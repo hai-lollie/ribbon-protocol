@@ -7,7 +7,7 @@ it became true. Nobody grades their own work, and "tests passed" is never proof.
 
 Seven roles. The senior architect is a person and never an LLM; "the architect" alone always
 means the LLM seat, so neither a coder nor a reviewer confuses the two. The other roles are
-LLMs, named by a nickname or by a vendor and a model id, except the trusted verifier, which is tools.
+LLMs, except the trusted verifier, which is tools.
 
 | Role | Writes | Never |
 |---|---|---|
@@ -19,19 +19,34 @@ LLMs, named by a nickname or by a vendor and a model id, except the trusted veri
 | Entry-level coder | small patches inside the allowlist | a correctness decision |
 | Trusted verifier | machine PASS or FAIL | trust a sentence |
 
-The security engineer is a fresh agent that the architect selects for each run, as "Selection
-and launch" says. The project fills in the other seats in the
-roster below, and the gate: the trusted verifier's exact commands, in order. An update keeps the
-roster and the gate as written, between their marks.
+The security engineer is an agent that the architect selects for each run, as "Selection and
+launch" says. The project fills in the other seats in the roster below, and the gate: the
+trusted verifier's exact commands, in order. An update keeps the roster and the gate as written,
+between their marks.
+
+Every LLM agent but the architect starts fresh: a new session that carries no earlier
+conversation. The security engineer starts one for each run, the independent reviewer for each
+review, and a coder for each session of its plan; the handoff carries what the next session
+needs. Whether the architect continues a session or starts a fresh one is the senior
+architect's decision.
+
+Each LLM row of the roster names a vendor and a model, the exact id with its version that a
+harness takes, and may give that model a nickname; a seat takes one row per agent, and a model
+has at most one nickname. An agent's name is its model's nickname when the roster gives one,
+otherwise its model. Everything that shows an agent to a person or to another agent
+uses that name: a tab label, a report, a review, a briefing, a message to the senior architect.
+A harness setting never takes a nickname, since a harness does not know it: an agent file, a
+model flag and the model checked in a session record name the vendor and model. The security
+engineer of a run takes the name of its selected model.
 
 <!-- ribbon:belt:start -->
-| Seat | Agent | Model |
-|---|---|---|
-| Senior architect | TODO(belt): a person's name | human |
-| Architect | TODO(belt): "Kuro-chan" or "Claude Opus" | TODO(belt): claude-opus-5-5 |
-| Independent reviewer | TODO(belt): "Kodo-chan" or "GPT Sol" | TODO(belt): gpt-6.1-sol |
-| General coder | TODO(belt): "Lyn-chan" or "GLM 5.3" | TODO(belt): glm-5.3 |
-| Entry-level coder | TODO(belt): "Lyn-chan flash" or "GLM 5.3 Flash" | TODO(belt): glm-5.3-flash |
+| Seat | Nickname | Vendor | Model |
+|---|---|---|---|
+| Senior architect | TODO(belt): a person's name | — | human |
+| Architect | TODO(belt): a nickname, or nothing | TODO(belt): Anthropic | TODO(belt): claude-opus-5-5 |
+| Independent reviewer | TODO(belt): a nickname, or nothing | TODO(belt): OpenAI | TODO(belt): gpt-6.1-sol |
+| General coder | TODO(belt): a nickname, or nothing | TODO(belt): Z.ai | TODO(belt): glm-5.3 |
+| Entry-level coder | TODO(belt): a nickname, or nothing | TODO(belt): Z.ai | TODO(belt): glm-5.3-flash |
 <!-- ribbon:belt:end -->
 
 <!-- ribbon:gate:start -->
