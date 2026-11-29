@@ -24,7 +24,9 @@
 # (protocol/rules/NAME_rule.md, written as rules/NAME.md) or a user rule
 # (~/.claude/rules/FILE, written as rules/FILE) installs only when it is
 # picked in a terminal or named by --rule NAME or --import-rules FILE.
-# Nothing under the instance's rules/ is ever overwritten or removed.
+# Nothing under the instance's rules/ is ever overwritten or removed. A
+# project's existing rules/ moves into the instance, all or nothing, and in
+# a Git repository its removal is committed.
 #
 # --update renders the standalone block of AGENTS.local.md again, keeping
 # only the roster and the gate between their marks, rewrites the seat files
@@ -82,6 +84,9 @@ PICKED_RULE_NUMBERS=()
 RULES_WRITTEN=()
 RULES_KEPT=0
 EXISTING_PROJECT_DOCS_AND_RULES=()
+MOVING_RULE_ENTRIES=()
+TRACKED_MOVING_RULE_ENTRIES=()
+RULES_MOVE_NOTE=''
 GNU_REALPATH=''
 
 #######################################
@@ -188,8 +193,10 @@ refreshes an existing instance (--update): template files and seed version, and 
 block and the seat files rendered again, keeping only the roster and the gate. Live
 plans, cards and reports are not rewritten. A coding rule installs only when it is
 picked in a terminal or named by --rule or --import-rules; with neither, only the
-rules guide (rules/README.md) installs. --uninstall removes the block, the pointer
-line and Ribbon's own hook from the project; it keeps the instance.
+rules guide (rules/README.md) installs. A project's existing rules/ moves into the
+instance, all or nothing, and in a Git repository its removal is committed.
+--uninstall removes the block, the pointer line and Ribbon's own hook from the
+project; it keeps the instance.
 
 Options:
   --projects DIR     Where per-project instances live. Required; the script
@@ -197,7 +204,7 @@ Options:
   --ribbon-home DIR  The template checkout. Default: the repository that
                      contains this script (~/ribbon-protocol when cloned
                      there).
-  --force            Rebuild an existing instance from scratch; its working
+  --force            Rebuild an existing instance from scratch, keeping its rules/; its other working
                      files are discarded. Refused together with --update.
   --update           Refresh an existing instance instead of unpacking;
                      offers the coding rules the instance lacks and never
@@ -209,7 +216,7 @@ Options:
                      anything is written.
   --uninstall        Preview what an uninstall would remove; no writes by default.
   --remove-ribbon    Apply the uninstall plan after confirmation; requires --uninstall.
-  --yes              Skip the confirmation; required for a removal without a terminal.
+  --yes              Skip the confirmations; required for a removal without a terminal (an uninstall, or moving a project's rules/ into the instance).
   -h, --help         Show this help and exit.
 
 Examples:
@@ -417,6 +424,102 @@ collect_existing_project_docs_and_rules() {
 }
 
 #######################################
+# Succeed when the project is inside a git work tree, where the removal
+# of tracked rules is committed.
+# Globals:
+#   PROJECT_REPO
+#######################################
+in_a_git_work_tree() {
+  git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree >/dev/null 2>&1
+}
+
+#######################################
+# Plan the move of the project's rules/ into the instance, before any
+# write (R3, R4). The entries are listed in byte order and each is checked
+# in that order: a regular file on its own, no other hard link, readable,
+# and an instance destination that is absent or identical; the first entry
+# that fails names the refusal. In a git work tree the entries git tracks
+# are noted, and when there is one a commit identity must be set. An empty
+# rules/ plans no entry. Nothing here writes.
+# Globals:
+#   PROJECT_REPO, INSTANCE, RENDER_WORK_DIR, MOVING_RULE_ENTRIES (set),
+#   TRACKED_MOVING_RULE_ENTRIES (set)
+#######################################
+plan_the_move() {
+  MOVING_RULE_ENTRIES=()
+  TRACKED_MOVING_RULE_ENTRIES=()
+  local rules="${PROJECT_REPO}/rules"
+  [[ -d "${rules}" ]] || return 0
+  local listing="${RENDER_WORK_DIR}/moving-rules"
+  # The listing goes to a file, never through a process substitution: a
+  # find that fails stops the run here, by its own exit status.
+  find "${rules}" -mindepth 1 -maxdepth 1 > "${listing}"
+  LC_ALL=C sort -o "${listing}.ordered" "${listing}"
+  local entry
+  while IFS= read -r entry; do
+    entry="${entry#"${rules}/"}"
+    MOVING_RULE_ENTRIES+=("${entry}")
+    [[ -f "${rules}/${entry}" && ! -L "${rules}/${entry}" ]] \
+      || die "cannot move rules/${entry}: not a regular file"
+    [[ -z "$(find "${rules}/${entry}" -maxdepth 0 -links +1 -print -quit)" ]] \
+      || die "cannot move rules/${entry}: it has other hard links"
+    [[ -r "${rules}/${entry}" ]] \
+      || die "cannot move rules/${entry}: not readable"
+    if path_present "${INSTANCE}/rules/${entry}"; then
+      cmp -s "${rules}/${entry}" "${INSTANCE}/rules/${entry}" \
+        || die "cannot move rules/${entry}: ${INSTANCE}/rules/${entry} exists and differs"
+    fi
+  done < "${listing}.ordered"
+  (( ${#MOVING_RULE_ENTRIES[@]} > 0 )) || return 0
+  in_a_git_work_tree || return 0
+  for entry in "${MOVING_RULE_ENTRIES[@]}"; do
+    if git -C "${PROJECT_REPO}" ls-files --error-unmatch -- ":(literal)rules/${entry}" >/dev/null 2>&1; then
+      TRACKED_MOVING_RULE_ENTRIES+=("${entry}")
+    fi
+  done
+  if (( ${#TRACKED_MOVING_RULE_ENTRIES[@]} > 0 )) \
+    && ! git -C "${PROJECT_REPO}" var GIT_COMMITTER_IDENT >/dev/null 2>&1; then
+    die "cannot commit the move: set git user.name and user.email"
+  fi
+}
+
+#######################################
+# Succeed when the instance's rules/ holds a file, or the move brings it:
+# for the guide, the picker, the kept count and the readability check, a
+# rule the move brings is as good as present (R5.5).
+# Globals:
+#   INSTANCE, MOVING_RULE_ENTRIES
+# Arguments:
+#   The file name under rules/.
+#######################################
+instance_has_rule() {
+  local entry
+  path_present "${INSTANCE}/rules/$1" && return 0
+  for entry in "${MOVING_RULE_ENTRIES[@]}"; do
+    [[ "${entry}" == "$1" ]] && return 0
+  done
+  return 1
+}
+
+#######################################
+# Hand every moving entry whose instance destination is absent to the
+# visitor, as (destination, source); an identical destination is kept as
+# it is and never handed over (R5.1).
+# Globals:
+#   PROJECT_REPO, INSTANCE, MOVING_RULE_ENTRIES
+# Arguments:
+#   The visitor.
+#######################################
+visit_moving_rule_entries() {
+  local visit="$1" entry destination
+  for entry in "${MOVING_RULE_ENTRIES[@]}"; do
+    destination="${INSTANCE}/rules/${entry}"
+    path_present "${destination}" && continue
+    "${visit}" "${destination}" "${PROJECT_REPO}/rules/${entry}"
+  done
+}
+
+#######################################
 # Find GNU realpath, whose -m resolves a path that does not exist yet: the
 # system's realpath on Linux, Homebrew coreutils' grealpath on macOS, whose
 # own realpath has no -m (and none at all before macOS 13).
@@ -496,17 +599,23 @@ validate_existing_project_paths() {
 # Rebuild the instance from scratch, but only after validation and
 # confirmation — a declined or invalid run must never delete data. The
 # instance's rules/ are the project's conventions, not working files, so
-# they stay as they are; every other entry goes.
+# they stay as they are; every other entry goes. The entries are listed
+# into a file, never through a process substitution, so find's own exit
+# status is seen before the first removal.
 # Globals:
-#   NEEDS_REBUILD, INSTANCE
+#   NEEDS_REBUILD, INSTANCE, RENDER_WORK_DIR
 #######################################
 rebuild_instance() {
   (( NEEDS_REBUILD == 1 )) || return 0
+  local listing="${RENDER_WORK_DIR}/instance-entries"
+  if ! find "${INSTANCE}" -mindepth 1 -maxdepth 1 ! -name rules -print0 > "${listing}"; then
+    die "cannot list ${INSTANCE} for --force"
+  fi
   local entry
   local -a entries=()
   while IFS= read -r -d '' entry; do
     entries+=("${entry}")
-  done < <(find "${INSTANCE}" -mindepth 1 -maxdepth 1 ! -name rules -print0)
+  done < "${listing}"
   (( ${#entries[@]} == 0 )) || rm -rf -- "${entries[@]}"
 }
 
@@ -528,10 +637,12 @@ plan_write_destination() {
 # otherwise the project's AGENTS.local.md), the pointer when it is added,
 # every seat file, the instance's docs/README.md and project-repo, on
 # --update every refreshed template file, the instance's
-# docs/llm-context/history when unpack_docs would create it, and every rule
-# the rules visitor will write: the directory of each new file and each
+# docs/llm-context/history when unpack_docs would create it, every rule
+# the rules visitor will write and every entry the move brings whose
+# destination is absent: the directory of each new file and each
 # rewritten file is writable and searchable, and each rewritten file is
-# writable.
+# writable. The removal needs the project's rules/ and the project
+# directory itself writable and searchable (R4).
 # Globals:
 #   PROJECT_REPO, PROJECTS_DIR, INSTANCE, RIBBON_HOME, SEAT_LIST_FILE,
 #   AGENTS_POINTER_NEEDED, LOCAL_BLOCK_TARGET, UPDATE
@@ -551,6 +662,7 @@ validate_write_destinations() {
   [[ -d "${INSTANCE}/docs/llm-context/history" ]] \
     || planned+=("${INSTANCE}/docs/llm-context/history")
   visit_instance_rule_copies plan_write_destination
+  visit_moving_rule_entries plan_write_destination
   for path in "${planned[@]}"; do
     directory="${path%/*}"
     while [[ ! -d "${directory}" ]]; do
@@ -560,6 +672,10 @@ validate_write_destinations() {
     if path_present "${path}"; then
       [[ -w "${path}" ]] || die "not writable: ${path}"
     fi
+  done
+  [[ -d "${PROJECT_REPO}/rules" ]] || return 0
+  for path in "${PROJECT_REPO}/rules" "${PROJECT_REPO}"; do
+    [[ -w "${path}" && -x "${path}" ]] || die "not writable: ${path}"
   done
 }
 
@@ -1169,6 +1285,39 @@ confirm_target() {
 }
 
 #######################################
+# A move is a removal from the project, so it asks like one (R3): in a
+# terminal without --yes, the list of what moves and a question, and any
+# answer but y or yes stops the run before any write; without a terminal,
+# only --yes moves. Nothing asks when nothing moves.
+# Globals:
+#   PROJECT_REPO, INSTANCE, ASSUME_YES, MOVING_RULE_ENTRIES
+# Outputs:
+#   The list and the question to STDERR.
+#######################################
+confirm_the_move() {
+  (( ${#MOVING_RULE_ENTRIES[@]} > 0 )) || return 0
+  if [[ "${ASSUME_YES}" -eq 1 ]]; then
+    return 0
+  fi
+  local entry answer
+  if [[ ! -t 0 ]]; then
+    die "${PROJECT_REPO}/rules holds ${#MOVING_RULE_ENTRIES[@]} coding rule file(s) to move into ${INSTANCE}/rules: run in a terminal, or pass --yes"
+  fi
+  if in_a_git_work_tree; then
+    printf 'These coding rules move from the project into %s, and their removal is committed:\n' "${INSTANCE}/rules" >&2
+  else
+    printf 'These coding rules move from the project into %s:\n' "${INSTANCE}/rules" >&2
+  fi
+  for entry in "${MOVING_RULE_ENTRIES[@]}"; do
+    printf '  rules/%s\n' "${entry}" >&2
+  done
+  printf 'Move these coding rules out of the project into %s/rules? [y/N] ' "${INSTANCE}" >&2
+  read -r answer || answer=''
+  [[ "${answer}" == y || "${answer}" == yes ]] \
+    || die "nothing changed: the coding rules stay in ${PROJECT_REPO}/rules"
+}
+
+#######################################
 # Seed or refresh the instance's docs tree. A full install copies everything;
 # --update copies only template and schema files, preserving live work.
 # Globals:
@@ -1205,20 +1354,21 @@ unpack_docs() {
 # destinations under the instance's rules/: first the rules guide when
 # rules/README.md is absent, then each selected template rule and each
 # selected user rule whose destination is absent. A selected rule whose
-# destination exists is counted in RULES_KEPT and never written (Q3.6, Q5).
+# destination exists, or that the move brings, is counted in RULES_KEPT
+# and never written (Q3.6, Q5, R5.5).
 # Globals:
-#   RIBBON_HOME, HOME, INSTANCE, SELECTED_TEMPLATE_RULES,
-#   SELECTED_USER_RULES, RULES_KEPT (set)
+#   RIBBON_HOME, HOME, INSTANCE, MOVING_RULE_ENTRIES,
+#   SELECTED_TEMPLATE_RULES, SELECTED_USER_RULES, RULES_KEPT (set)
 #######################################
 visit_instance_rule_copies() {
   local visit="$1" name destination
   RULES_KEPT=0
-  if ! path_present "${INSTANCE}/rules/README.md"; then
+  if ! instance_has_rule README.md; then
     "${visit}" "${INSTANCE}/rules/README.md" "${RIBBON_HOME}/protocol/rules/README.md"
   fi
   for name in "${SELECTED_TEMPLATE_RULES[@]}"; do
     destination="${INSTANCE}/rules/${name}.md"
-    if path_present "${destination}"; then
+    if instance_has_rule "${name}.md"; then
       RULES_KEPT=$((RULES_KEPT + 1))
       continue
     fi
@@ -1226,7 +1376,7 @@ visit_instance_rule_copies() {
   done
   for name in "${SELECTED_USER_RULES[@]}"; do
     destination="${INSTANCE}/rules/${name}"
-    if path_present "${destination}"; then
+    if instance_has_rule "${name}"; then
       RULES_KEPT=$((RULES_KEPT + 1))
       continue
     fi
@@ -1247,6 +1397,50 @@ visit_instance_rule_copies() {
 copy_rule_file() {
   cp "$2" "$1"
   RULES_WRITTEN+=("${1#"${INSTANCE}"/}")
+}
+
+#######################################
+# Move the planned entries into the instance, all or nothing (R5.1 to
+# R5.3): every entry is copied, every copy is compared with its source,
+# and only then are the entries and the empty rules/ removed; a copy that
+# differs stops the run before any removal. In a git work tree the removal
+# of the tracked entries is then staged and committed, exactly those paths
+# and nothing else. Runs after the instance is unpacked and before the
+# rules are seeded (R5.5).
+# Globals:
+#   PROJECT_REPO, INSTANCE, RIBBON_HOME, MOVING_RULE_ENTRIES,
+#   TRACKED_MOVING_RULE_ENTRIES, RULES_MOVE_NOTE (set)
+#######################################
+move_the_rules() {
+  local rules="${PROJECT_REPO}/rules" entry version
+  local -a literal_specs=()
+  [[ -d "${rules}" ]] || return 0
+  mkdir -p "${INSTANCE}/rules"
+  for entry in "${MOVING_RULE_ENTRIES[@]}"; do
+    path_present "${INSTANCE}/rules/${entry}" && continue
+    cp "${rules}/${entry}" "${INSTANCE}/rules/${entry}"
+  done
+  for entry in "${MOVING_RULE_ENTRIES[@]}"; do
+    cmp -s "${rules}/${entry}" "${INSTANCE}/rules/${entry}" \
+      || die "the copy of rules/${entry} differs from the project's; nothing was removed"
+  done
+  for entry in "${MOVING_RULE_ENTRIES[@]}"; do
+    rm -- "${rules}/${entry}"
+  done
+  rmdir -- "${rules}"
+  (( ${#MOVING_RULE_ENTRIES[@]} > 0 )) || return 0
+  RULES_MOVE_NOTE='not a git repository, nothing committed'
+  in_a_git_work_tree || return 0
+  RULES_MOVE_NOTE='nothing to commit (untracked files)'
+  (( ${#TRACKED_MOVING_RULE_ENTRIES[@]} > 0 )) || return 0
+  version="$(head -1 "${RIBBON_HOME}/VERSION")"
+  for entry in "${TRACKED_MOVING_RULE_ENTRIES[@]}"; do
+    literal_specs+=(":(literal)rules/${entry}")
+  done
+  git -C "${PROJECT_REPO}" add -- "${literal_specs[@]}"
+  git -C "${PROJECT_REPO}" commit -m "Move the coding rules into the Ribbon instance, ${version}" \
+    -- "${literal_specs[@]}"
+  RULES_MOVE_NOTE="committed as 'Move the coding rules into the Ribbon instance, ${version}'"
 }
 
 seed_rules() {
@@ -1464,14 +1658,14 @@ collect_rule_candidates() {
   RULE_CANDIDATE_KINDS=()
   RULE_CANDIDATE_NAMES=()
   while IFS= read -r name; do
-    path_present "${INSTANCE}/rules/${name}.md" && continue
+    instance_has_rule "${name}.md" && continue
     RULE_CANDIDATE_KINDS+=(template)
     RULE_CANDIDATE_NAMES+=("${name}")
   done < <(template_rule_names)
   [[ -d "${HOME}/.claude/rules" ]] || return 0
   for file in "${HOME}/.claude/rules"/*.md; do
     [[ -f "${file}" ]] || continue
-    path_present "${INSTANCE}/rules/${file##*/}" && continue
+    instance_has_rule "${file##*/}" && continue
     RULE_CANDIDATE_KINDS+=(user)
     RULE_CANDIDATE_NAMES+=("${file##*/}")
   done
@@ -1502,20 +1696,20 @@ select_picked_candidates() {
 # when rules/README.md is absent, its destination is already filled — then
 # the selected template rules, then the selected user rules; a destination
 # that is present, or that an earlier copy of this run fills, is kept and
-# its source is never read.
+# its source is never read; a rule the move brings counts as present (R5.5).
 # Globals:
-#   RIBBON_HOME, HOME, INSTANCE, SELECTED_TEMPLATE_RULES,
-#   SELECTED_USER_RULES
+#   RIBBON_HOME, HOME, INSTANCE, MOVING_RULE_ENTRIES,
+#   SELECTED_TEMPLATE_RULES, SELECTED_USER_RULES
 #######################################
 validate_rule_source_readability() {
   local name destination filled_destination seen
   local -a filled=()
-  if ! path_present "${INSTANCE}/rules/README.md"; then
+  if ! instance_has_rule README.md; then
     filled+=("rules/README.md")
   fi
   for name in "${SELECTED_TEMPLATE_RULES[@]}"; do
     destination="rules/${name}.md"
-    path_present "${INSTANCE}/${destination}" && continue
+    instance_has_rule "${name}.md" && continue
     seen=0
     for filled_destination in "${filled[@]}"; do
       [[ "${filled_destination}" == "${destination}" ]] && seen=1
@@ -1527,7 +1721,7 @@ validate_rule_source_readability() {
   done
   for name in "${SELECTED_USER_RULES[@]}"; do
     destination="rules/${name}"
-    path_present "${INSTANCE}/${destination}" && continue
+    instance_has_rule "${name}" && continue
     seen=0
     for filled_destination in "${filled[@]}"; do
       [[ "${filled_destination}" == "${destination}" ]] && seen=1
@@ -2008,7 +2202,8 @@ PY
 # Print a summary of what happened.
 # Globals:
 #   UPDATE, INSTANCE, PROJECT_NAME, PROJECT_REPO, BLOCK_MODE,
-#   AGENTS_POINTER_NEEDED, WORKTREE_NOTE, RULES_WRITTEN, RULES_KEPT
+#   AGENTS_POINTER_NEEDED, WORKTREE_NOTE, RULES_WRITTEN, RULES_KEPT,
+#   MOVING_RULE_ENTRIES, RULES_MOVE_NOTE
 #######################################
 print_summary() {
   local mode='Unpacked'
@@ -2024,6 +2219,8 @@ print_summary() {
   done
   [[ -z "${written}" ]] || rules_line="wrote ${written}"
   (( RULES_KEPT > 0 )) && rules_line+="; kept ${RULES_KEPT} existing"
+  (( ${#MOVING_RULE_ENTRIES[@]} > 0 )) \
+    && rules_line+=$'\n'"  moved rules:     ${#MOVING_RULE_ENTRIES[@]} file(s) from the project into ${INSTANCE}/rules; ${RULES_MOVE_NOTE}"
   cat <<EOF
 ${mode} Ribbon Protocol instance for ${PROJECT_NAME}:
 
@@ -2077,6 +2274,7 @@ main() {
   validate_project_rules_directory
   validate_instance_write_directories
   collect_existing_project_docs_and_rules
+  plan_the_move
   validate_instance_seed_instruction_links
   prepare_instruction_files
   render_the_protocol
@@ -2086,13 +2284,16 @@ main() {
   validate_instruction_link_safety
   prepare_worktree_hook
   confirm_target
+  confirm_the_move
   select_coding_rules
+  visit_moving_rule_entries validate_refresh_destination
   visit_instance_rule_copies validate_refresh_destination
   validate_rule_source_readability
   validate_write_destinations
   rebuild_instance
   unpack_docs
   write_instance_readme
+  move_the_rules
   write_pointer
   write_block
   write_seat_files
