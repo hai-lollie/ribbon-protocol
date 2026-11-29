@@ -222,7 +222,8 @@ render_with_template() {
 #######################################
 # Run a command with stdin on a pseudo-terminal, answering its questions
 # with the given answer lines in order; the exit code is the command's,
-# and its stderr is printed on stdout.
+# and its stderr is printed on stdout. The command gets at most 60
+# seconds, then is killed, and the helper exits 124.
 # Arguments:
 #   The answer lines, then --, then the command and its arguments.
 #######################################
@@ -241,8 +242,14 @@ process = subprocess.Popen(command, stdin=slave,
 os.close(slave)
 for answer in answers:
     os.write(master, answer.encode() + b"\n")
-stderr = process.stderr.read()
-process.wait()
+try:
+    _, stderr = process.communicate(timeout=60)
+except subprocess.TimeoutExpired:
+    process.kill()
+    _, stderr = process.communicate()
+    os.close(master)
+    sys.stdout.buffer.write(stderr)
+    sys.exit(124)
 os.close(master)
 sys.stdout.buffer.write(stderr)
 sys.exit(process.returncode)
@@ -2332,6 +2339,59 @@ test_update_import_rules_writes_a_user_rule() {
     && grep -Fq 'wrote rules/one.md' "${SANDBOX}/output"
 }
 
+test_rule_flag_is_refused_with_uninstall() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0 head
+
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+
+  seed --uninstall --rule testing "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+
+  [[ "${rc}" == 1 ]] \
+    && grep -Fxq 'ribbon-seed-project: --rule cannot be used with --uninstall' "${SANDBOX}/error" \
+    && cmp -s "${SANDBOX}/agents-before" "${repo}/AGENTS.md" \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
+}
+
+test_update_refuses_an_aliased_rules_guide_before_any_write() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0 head
+
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  git -C "${repo}" rm -q rules/README.md
+  git -C "${repo}" commit -qm 'remove the rules guide'
+  ln -s rules/README.md "${repo}/CLAUDE.md"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+
+  seed --update "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+
+  [[ "${rc}" == 1 ]] \
+    && grep -Fq 'rules/README.md aliases CLAUDE.md' "${SANDBOX}/error" \
+    && [[ -L "${repo}/CLAUDE.md" ]] \
+    && [[ "$(readlink "${repo}/CLAUDE.md")" == 'rules/README.md' ]] \
+    && [[ ! -e "${repo}/CLAUDE.md" ]] \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
+}
+
+test_update_refuses_an_unwritable_rules_directory_before_any_write() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0 head
+
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  chmod a-w "${repo}/rules"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+
+  seed --update --rule xunit-patterns "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+  chmod u+w "${repo}/rules"
+
+  [[ "${rc}" == 1 ]] \
+    && grep -Fq "not writable: ${repo}/rules" "${SANDBOX}/error" \
+    && [[ ! -e "${repo}/rules/xunit-patterns.md" ]] \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
+}
+
 readonly TESTS=(
   test_seeder_exists
   test_seeds_docs
@@ -2462,6 +2522,9 @@ readonly TESTS=(
   test_update_adds_a_named_rule_and_commits_it
   test_update_never_overwrites_a_rule
   test_update_import_rules_writes_a_user_rule
+  test_rule_flag_is_refused_with_uninstall
+  test_update_refuses_an_aliased_rules_guide_before_any_write
+  test_update_refuses_an_unwritable_rules_directory_before_any_write
 )
 
 #######################################

@@ -165,7 +165,8 @@ uninstall() {
 #######################################
 # Run a command with stdin on a pseudo-terminal, answering its question
 # with the given answer; the exit code is the command's, and its stderr
-# is printed on stdout.
+# is printed on stdout. The command gets at most 60 seconds, then is
+# killed, and the helper exits 124.
 # Arguments:
 #   The answer ('n' or 'yes'), then the command and its arguments.
 #######################################
@@ -184,8 +185,14 @@ process = subprocess.Popen(command, stdin=slave,
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 os.close(slave)
 os.write(master, answer.encode() + b"\n")
-stderr = process.stderr.read()
-process.wait()
+try:
+    _, stderr = process.communicate(timeout=60)
+except subprocess.TimeoutExpired:
+    process.kill()
+    _, stderr = process.communicate()
+    os.close(master)
+    sys.stdout.buffer.write(stderr)
+    sys.exit(124)
 os.close(master)
 sys.stdout.buffer.write(stderr)
 sys.exit(process.returncode)
@@ -195,7 +202,8 @@ PY
 #######################################
 # Run a command with stdin on a pseudo-terminal, answering its questions
 # with the given lines in order; the exit code is the command's, and its
-# stderr is printed on stdout.
+# stderr is printed on stdout. The command gets at most 60 seconds, then
+# is killed, and the helper exits 124.
 # Arguments:
 #   The answer lines, each ending in a newline, then the command and its
 #   arguments.
@@ -215,8 +223,14 @@ process = subprocess.Popen(command, stdin=slave,
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 os.close(slave)
 os.write(master, answers.encode())
-stderr = process.stderr.read()
-process.wait()
+try:
+    _, stderr = process.communicate(timeout=60)
+except subprocess.TimeoutExpired:
+    process.kill()
+    _, stderr = process.communicate()
+    os.close(master)
+    sys.stdout.buffer.write(stderr)
+    sys.exit(124)
 os.close(master)
 sys.stdout.buffer.write(stderr)
 sys.exit(process.returncode)
