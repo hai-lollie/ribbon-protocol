@@ -314,7 +314,7 @@ also change project docs, rules, or instruction files through links. Before
 instructions that depend on the instance; the rebuild keeps the instance's `rules/`.
 `--update` never touches live plans, cards or reports. These operations affect the
 separate managed instance; they never replace or delete existing project `docs/`
-entries or a project's own `rules/` (see "Coding rules").
+entries, and a project's `rules/` only moves into the instance (see "Coding rules").
 Instances are personal and unversioned.
 
 To take a standalone install out of a project, preview first:
@@ -394,12 +394,12 @@ these rules are enforced by review. A project adds its own themes (`rules/clojur
 …) as decisions, recorded in the decision log; `rules/README.md`, which every install
 writes when the project has none, has the step-by-step.
 
-This repository offers its own themes under `protocol/rules/`, each written into a
-project as `rules/<name>.md`: `testing` (universal test-craft: never test the test,
-never test language constructors, one behavior per test, and a pre-commit refactor
-checklist) and `xunit-patterns` (the xUnit test patterns: the four phases, fixtures,
-test doubles, smells and a refactor checklist). A theme installs only when someone
-chooses it:
+This repository offers its own themes under `protocol/rules/`, each written as
+`rules/<name>.md` into the project (or into a standalone install's instance):
+`testing` (universal test-craft: never test the test, never test language
+constructors, one behavior per test, and a pre-commit refactor checklist) and
+`xunit-patterns` (the xUnit test patterns: the four phases, fixtures, test doubles,
+smells and a refactor checklist). A theme installs only when someone chooses it:
 
 - in a terminal, the installer's picker lists the template's themes and the rule files
   of `~/.claude/rules` that the project lacks, with nothing checked;
@@ -410,18 +410,24 @@ chooses it:
   the guide, `rules/README.md`), and a note says so when the project lacks a theme
   it could have.
 
-Existing files under `rules/` are never overwritten or removed. `--update` offers the
-same choice for what the project still lacks, so a deleted theme comes back only when
+Existing files under `rules/` are never overwritten or removed (a standalone install
+moves a project's own `rules/` into its instance, below). `--update` offers the same
+choice for what the project still lacks, so a deleted theme comes back only when
 someone picks or names it. A theme in the project belongs to the project: customize
 it, or retire it by removing the file and its card references. Bring later template
 revisions into project rules by hand.
 
 A standalone install keeps the rules in its instance, `~/ribbon-projects/<name>/rules/`,
 never in the project; its block tells every agent that a card's `rules/<theme>.md` is
-there. A project's own `rules/`, if it has one, stays as it is: the standalone install
-never writes or removes it, and agents follow the block to the instance. To keep using
-a rule from it, copy the file into the instance's `rules/`. `--force` keeps the
-instance's rules.
+there. A project that already holds a `rules/` moves it into the instance on install,
+`--force` or `--update`: all of it or nothing, after a confirmation in a terminal, or
+with `--yes`. Anything that cannot move whole (a symlink, a subdirectory, a file with
+other hard links or that an instruction file links to, an instance file that differs)
+stops the run before any write, and every copy is checked before the first removal.
+In a Git repository the removal of the files Git has committed is one commit of exactly
+those files. When Git refuses that commit (a hook, for example), or a file cannot be
+removed, the install still finishes, and its summary says what is left for you to do.
+`--force` keeps the instance's rules.
 
 ## Versioning
 

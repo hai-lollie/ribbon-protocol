@@ -244,6 +244,33 @@ PY
 }
 
 #######################################
+# Run a command with no stdin and no terminal, printing its stderr on
+# stdout; the command gets at most the given seconds, so a regression that
+# blocks (for example on a FIFO) fails the test instead of hanging the
+# suite. On timeout the helper exits 124.
+# Arguments:
+#   The bound in seconds, then the command and its arguments.
+#######################################
+run_bounded() {
+  local seconds="$1"
+  shift
+  python3 - "${seconds}" "$@" <<'PY'
+import subprocess
+import sys
+
+seconds, command = float(sys.argv[1]), sys.argv[2:]
+try:
+    process = subprocess.run(command, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                             timeout=seconds)
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+sys.stdout.buffer.write(process.stderr)
+sys.exit(process.returncode)
+PY
+}
+
+#######################################
 # A ribbon 1 standalone install, made by hand: an AGENTS.local.md with a
 # ribbon 1 block (belt marks, no gate), the pointer line in AGENTS.md,
 # the ribbon 1 hook, and an instance with a live plan.
@@ -532,56 +559,62 @@ test_non_interactive_imports_nothing() {
   [[ ! -e "${repo}/rules" ]]
 }
 
+# No README.md among the project's files: the instance has held the guide there
+# since the install, and a differing one is refused (R4).
 test_update_preserves_existing_project_rules_byte_for_byte() {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" name
   install example-project "${repo}" >/dev/null 2>&1 || return 1
   mkdir -p "${repo}/rules"
-  for name in README.md testing.md clojure.md; do
+  for name in testing.md clojure.md; do
     printf '# Project-owned %s\r\nNo trailing newline' "${name}" > "${SANDBOX}/${name}"
     cp "${SANDBOX}/${name}" "${repo}/rules/${name}"
   done
 
-  install example-project --update >/dev/null 2>&1 || return 1
+  install example-project "${repo}" --update --yes >/dev/null 2>&1 || return 1
 
-  for name in README.md testing.md clojure.md; do
-    cmp -s "${SANDBOX}/${name}" "${repo}/rules/${name}" || return 1
+  for name in testing.md clojure.md; do
+    cmp -s "${SANDBOX}/${name}" "${instance}/rules/${name}" || return 1
   done
-  [[ "$(cd "${repo}/rules" && printf '%s\n' * | LC_ALL=C sort)" == "$(printf '%s\n' README.md clojure.md testing.md)" ]] \
-    && [[ -f "${instance}/rules/README.md" ]]
+  [[ ! -e "${repo}/rules" ]] || return 1
+  [[ "$(cd "${instance}/rules" && printf '%s\n' * | LC_ALL=C sort)" == "$(printf '%s\n' README.md clojure.md testing.md)" ]]
 }
 
-test_update_does_not_write_to_a_rule_linked_to_project_instructions() {
+test_update_refuses_to_move_a_rule_hard_linked_to_project_instructions() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  local repo="${SANDBOX}/repos/example-project" rc=0
   install example-project "${repo}" >/dev/null 2>&1 || return 1
-  ln -f "${repo}/AGENTS.md" "${instance}/rules/testing.md"
+  mkdir -p "${repo}/rules"
+  ln "${repo}/AGENTS.md" "${repo}/rules/testing.md"
   cp "${repo}/AGENTS.md" "${SANDBOX}/before"
 
-  install example-project --update >/dev/null 2>&1 || return 1
+  install example-project "${repo}" --update > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
 
-  cmp -s "${SANDBOX}/before" "${repo}/AGENTS.md" \
-    && [[ "${repo}/AGENTS.md" -ef "${instance}/rules/testing.md" ]]
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: cannot move rules/testing.md: it has other hard links' "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/before" "${repo}/AGENTS.md" || return 1
+  [[ "${repo}/AGENTS.md" -ef "${repo}/rules/testing.md" ]]
 }
 
-test_install_skips_dangling_project_rule_entries() {
+test_install_refuses_to_move_dangling_project_rule_entries() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" name
+  local repo="${SANDBOX}/repos/example-project" rc=0 name
   mkdir -p "${repo}/rules" "${HOME}/.claude/rules"
   printf 'import candidate\n' > "${HOME}/.claude/rules/personal.md"
   for name in testing.md personal.md; do
     ln -s "${SANDBOX}/missing-target" "${repo}/rules/${name}"
   done
 
-  install example-project "${repo}" --rule testing --import-rules personal.md >/dev/null 2>&1 || return 1
+  install example-project "${repo}" --rule testing --import-rules personal.md \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
 
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: cannot move rules/personal.md: not a regular file' "${SANDBOX}/stderr" || return 1
   for name in testing.md personal.md; do
     [[ "$(readlink "${repo}/rules/${name}")" == "${SANDBOX}/missing-target" && ! -e "${repo}/rules/${name}" ]] || return 1
   done
-  [[ ! -e "${repo}/rules/README.md" ]] || return 1
-  [[ -f "${instance}/rules/README.md" ]] \
-    && [[ -f "${instance}/rules/testing.md" ]] \
-    && [[ -f "${instance}/rules/personal.md" ]]
+  [[ ! -e "${PROJECTS}/example-project" ]] || return 1
+  [[ ! -e "${repo}/AGENTS.local.md" ]]
 }
 
 test_force_rejects_linked_project_rules_before_rebuild() {
@@ -1427,14 +1460,12 @@ test_install_keeps_existing_project_theme() {
   mkdir -p "${repo}/rules"
   printf 'custom testing rules\n' > "${repo}/rules/testing.md"
 
-  install example-project "${repo}" --rule testing \
-    >/dev/null 2>&1 || return 1
+  install example-project "${repo}" --yes --rule testing > "${SANDBOX}/summary" 2>&1 || return 1
 
-  [[ "$(cat "${repo}/rules/testing.md")" == "custom testing rules" ]] || return 1
-  [[ ! -e "${repo}/rules/README.md" ]] || return 1
-  [[ "$(cd "${repo}/rules" && printf '%s\n' *)" == "testing.md" ]] || return 1
-  [[ -f "${instance}/rules/README.md" ]] \
-    && cmp -s "${RIBBON_HOME}/protocol/rules/testing_rule.md" "${instance}/rules/testing.md"
+  grep -Fxq 'custom testing rules' "${instance}/rules/testing.md" || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
+  [[ -f "${instance}/rules/README.md" ]] || return 1
+  grep -Fxq '  rules:           wrote rules/README.md; kept 1 existing' "${SANDBOX}/summary"
 }
 
 test_block_is_the_rendering_of_the_standalone_structure() {
@@ -2523,7 +2554,7 @@ test_install_refuses_to_replace_a_block_through_a_link_into_the_project_rules() 
   install example-project "${repo}" --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
 
   [[ "${rc}" == 1 ]] || return 1
-  grep -Fxq "ribbon-new-project: ${repo}/AGENTS.local.md would change existing project path: rules/AGENTS.local.md" \
+  grep -Fxq 'ribbon-new-project: cannot move rules/AGENTS.local.md: AGENTS.local.md links to it' \
     "${SANDBOX}/stderr" || return 1
   cmp -s "${SANDBOX}/rule-before" "${repo}/rules/AGENTS.local.md" || return 1
   [[ -L "${repo}/AGENTS.local.md" ]] || return 1
@@ -2549,7 +2580,7 @@ test_force_refuses_to_replace_a_block_through_a_link_into_the_project_rules() {
   install example-project "${repo}" --force --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
 
   [[ "${rc}" == 1 ]] || return 1
-  grep -Fxq "ribbon-new-project: ${repo}/AGENTS.local.md would change existing project path: rules/AGENTS.local.md" \
+  grep -Fxq 'ribbon-new-project: cannot move rules/AGENTS.local.md: AGENTS.local.md links to it' \
     "${SANDBOX}/stderr" || return 1
   cmp -s "${SANDBOX}/rule-before" "${repo}/rules/AGENTS.local.md" || return 1
   [[ -L "${repo}/AGENTS.local.md" ]] || return 1
@@ -2575,7 +2606,7 @@ test_update_refuses_to_replace_a_block_through_a_link_into_the_project_rules() {
   install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
 
   [[ "${rc}" == 1 ]] || return 1
-  grep -Fxq "ribbon-new-project: ${repo}/AGENTS.local.md would change existing project path: rules/AGENTS.local.md" \
+  grep -Fxq 'ribbon-new-project: cannot move rules/AGENTS.local.md: AGENTS.local.md links to it' \
     "${SANDBOX}/stderr" || return 1
   cmp -s "${SANDBOX}/rule-before" "${repo}/rules/AGENTS.local.md" || return 1
   [[ -L "${repo}/AGENTS.local.md" ]] || return 1
@@ -2690,19 +2721,22 @@ test_rules_live_in_the_instance_not_the_project() {
     "${SANDBOX}/summary"
 }
 
-test_install_leaves_the_projects_own_rules_untouched() {
+test_install_moves_the_projects_rules_into_the_instance() {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   mkdir -p "${repo}/rules"
   printf 'house conventions\r\nNo trailing newline' > "${SANDBOX}/house.md"
   cp "${SANDBOX}/house.md" "${repo}/rules/house.md"
 
-  install example-project "${repo}" --rule testing >/dev/null 2>&1 || return 1
+  install example-project "${repo}" --yes --rule testing > "${SANDBOX}/summary" 2>&1 || return 1
 
-  cmp -s "${SANDBOX}/house.md" "${repo}/rules/house.md" || return 1
-  [[ "$(cd "${repo}/rules" && printf '%s\n' *)" == "house.md" ]] || return 1
+  cmp -s "${SANDBOX}/house.md" "${instance}/rules/house.md" || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
   cmp -s "${RIBBON_HOME}/protocol/rules/README.md" "${instance}/rules/README.md" || return 1
-  cmp -s "${RIBBON_HOME}/protocol/rules/testing_rule.md" "${instance}/rules/testing.md"
+  cmp -s "${RIBBON_HOME}/protocol/rules/testing_rule.md" "${instance}/rules/testing.md" || return 1
+  grep -Fxq '  rules:           wrote rules/README.md, rules/testing.md' "${SANDBOX}/summary" || return 1
+  grep -A1 '^  rules:' "${SANDBOX}/summary" \
+    | grep -Fxq "  moved rules:     1 file(s) from the project into ${instance}/rules; not a git repository, nothing committed"
 }
 
 test_force_keeps_the_instance_rules() {
@@ -2962,6 +2996,546 @@ test_a_kept_instance_rule_never_reads_its_unreadable_source() {
   grep -Fxq '  rules:           nothing written; kept 1 existing' "${SANDBOX}/summary"
 }
 
+test_update_moves_committed_rules_and_commits_the_removal() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" version
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\r\nNo trailing newline' > "${repo}/rules/house.md"
+  cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
+  git -C "${repo}" add rules/house.md || return 1
+  git -C "${repo}" commit -q -m 'Add the house rule' || return 1
+  version="$(head -1 "${RIBBON_HOME}/VERSION")"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/summary" 2>&1 || return 1
+
+  cmp -s "${SANDBOX}/house.md" "${instance}/rules/house.md" || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
+  [[ "$(git -C "${repo}" log -1 --format=%s)" == "Move the coding rules into the Ribbon instance, ${version}" ]] || return 1
+  [[ "$(git -C "${repo}" show --format= --name-status HEAD)" == $'D\trules/house.md' ]] || return 1
+  grep -Fxq "  moved rules:     1 file(s) from the project into ${instance}/rules; committed as 'Move the coding rules into the Ribbon instance, ${version}'" \
+    "${SANDBOX}/summary"
+}
+
+test_move_leaves_other_staged_changes_alone() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  git -C "${repo}" add rules/house.md || return 1
+  git -C "${repo}" commit -q -m 'Add the house rule' || return 1
+  printf 'staged before the update\n' > "${repo}/notes.txt"
+  git -C "${repo}" add notes.txt || return 1
+
+  install example-project "${repo}" --update --yes >/dev/null 2>&1 || return 1
+
+  [[ ! -e "${repo}/rules" ]] || return 1
+  [[ "$(git -C "${repo}" diff --cached --name-only)" == notes.txt ]] || return 1
+  ! git -C "${repo}" ls-tree -r --name-only HEAD | grep -Fxq notes.txt || return 1
+  [[ "$(git -C "${repo}" show --format= --name-status HEAD)" == $'D\trules/house.md' ]]
+}
+
+test_move_of_untracked_rules_commits_nothing() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" head_before
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  printf 'first commit\n' > "${repo}/notes.txt"
+  git -C "${repo}" add notes.txt || return 1
+  git -C "${repo}" commit -q -m 'First' || return 1
+  head_before="$(git -C "${repo}" rev-parse HEAD)"
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/summary" 2>&1 || return 1
+
+  grep -Fxq '# house conventions' "${instance}/rules/house.md" || return 1
+  [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head_before}" ]] || return 1
+  grep -Fxq "  moved rules:     1 file(s) from the project into ${instance}/rules; nothing to commit (untracked files)" \
+    "${SANDBOX}/summary"
+}
+
+test_move_without_a_terminal_needs_yes() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+
+  install example-project "${repo}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: ${repo}/rules holds 1 coding rule file(s) to move into ${PROJECTS}/example-project/rules: run in a terminal, or pass --yes" \
+    "${SANDBOX}/stderr" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]] || return 1
+  grep -Fxq '# house conventions' "${repo}/rules/house.md" || return 1
+  [[ ! -e "${repo}/AGENTS.local.md" ]]
+}
+
+test_move_asks_on_a_terminal_and_a_no_changes_nothing() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+
+  run_on_a_terminal_answers $'y\nn\n' \
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" \
+    > "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fq "These coding rules move from the project into ${PROJECTS}/example-project/rules:" "${SANDBOX}/stderr" || return 1
+  grep -Fxq '  rules/house.md' "${SANDBOX}/stderr" || return 1
+  grep -Fq "Move these coding rules out of the project into ${PROJECTS}/example-project/rules? [y/N] " \
+    "${SANDBOX}/stderr" || return 1
+  grep -Fq "ribbon-new-project: nothing changed: the coding rules stay in ${repo}/rules" \
+    "${SANDBOX}/stderr" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]] || return 1
+  grep -Fxq '# house conventions' "${repo}/rules/house.md"
+}
+
+test_move_refuses_an_instance_rule_that_differs() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  printf '# the instance keeps this\n' > "${instance}/rules/house.md"
+  cp "${instance}/rules/house.md" "${SANDBOX}/instance-house.md"
+  mkdir -p "${repo}/rules"
+  printf '# the project holds that\n' > "${repo}/rules/house.md"
+  cp "${repo}/rules/house.md" "${SANDBOX}/project-house.md"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: cannot move rules/house.md: ${instance}/rules/house.md exists and differs" \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/instance-house.md" "${instance}/rules/house.md" || return 1
+  cmp -s "${SANDBOX}/project-house.md" "${repo}/rules/house.md"
+}
+
+test_move_drops_an_identical_project_copy() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  install example-project "${repo}" --rule testing >/dev/null 2>&1 || return 1
+  cp "${instance}/rules/testing.md" "${SANDBOX}/instance-testing.md"
+  mkdir -p "${repo}/rules"
+  cp "${instance}/rules/testing.md" "${repo}/rules/testing.md"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/summary" 2>&1 || return 1
+
+  [[ ! -e "${repo}/rules" ]] || return 1
+  cmp -s "${SANDBOX}/instance-testing.md" "${instance}/rules/testing.md" || return 1
+  grep -Fxq "  moved rules:     1 file(s) from the project into ${instance}/rules; not a git repository, nothing committed" \
+    "${SANDBOX}/summary"
+}
+
+test_move_refuses_a_subdirectory() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  mkdir -p "${repo}/rules/sub"
+  printf '# nested\n' > "${repo}/rules/sub/nested.md"
+
+  install example-project "${repo}" --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: cannot move rules/sub: not a regular file' "${SANDBOX}/stderr" || return 1
+  grep -Fxq '# nested' "${repo}/rules/sub/nested.md" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]] || return 1
+  [[ ! -e "${repo}/AGENTS.local.md" ]]
+}
+
+test_move_refuses_without_a_commit_identity() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0 head_before
+  git -C "${repo}" init -q || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  git -C "${repo}" add rules/house.md || return 1
+  git -C "${repo}" -c user.name=test -c user.email=test@example.com \
+    commit -qm 'Add the house rule' || return 1
+  head_before="$(git -C "${repo}" rev-parse HEAD)"
+  cp "${repo}/AGENTS.local.md" "${SANDBOX}/before"
+
+  GIT_CONFIG_NOSYSTEM=1 install example-project "${repo}" --update --yes \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: cannot commit the move: set git user.name and user.email' \
+    "${SANDBOX}/stderr" || return 1
+  grep -Fxq '# house conventions' "${repo}/rules/house.md" || return 1
+  [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head_before}" ]] || return 1
+  [[ -z "$(git -C "${repo}" status --porcelain -- rules)" ]] || return 1
+  cmp -s "${SANDBOX}/before" "${repo}/AGENTS.local.md"
+}
+
+test_picker_does_not_offer_a_moving_rule() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  mkdir -p "${repo}/rules"
+  printf '# the project testing theme\n' > "${repo}/rules/testing.md"
+
+  run_on_a_terminal_answers $'y\ny\nd\n' \
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" \
+    > "${SANDBOX}/stderr" || return 1
+
+  grep -Fxq '  [ ] 1) xunit-patterns  (Ribbon Protocol)' "${SANDBOX}/stderr" || return 1
+  ! grep -Fq 'testing  (Ribbon Protocol)' "${SANDBOX}/stderr" || return 1
+  grep -Fxq '# the project testing theme' "${instance}/rules/testing.md"
+}
+
+test_update_refuses_an_instance_rule_that_an_instruction_file_aliases() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  cp "${repo}/AGENTS.local.md" "${SANDBOX}/before"
+  ln -s "${instance}/rules/testing.md" "${repo}/CLAUDE.md"
+
+  install example-project "${repo}" --update --rule testing \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: CLAUDE.md resolves inside ${instance}/rules; refusing to write through it" \
+    "${SANDBOX}/stderr" || return 1
+  [[ ! -e "${instance}/rules/testing.md" ]] || return 1
+  cmp -s "${SANDBOX}/before" "${repo}/AGENTS.local.md"
+}
+
+test_move_refuses_a_rule_an_instruction_file_links_to() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  mkdir -p "${repo}/rules"
+  printf '# claude conventions\n' > "${repo}/rules/claude.md"
+  ln -s 'rules/claude.md' "${repo}/CLAUDE.md"
+
+  install example-project "${repo}" --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: cannot move rules/claude.md: CLAUDE.md links to it' \
+    "${SANDBOX}/stderr" || return 1
+  [[ -L "${repo}/CLAUDE.md" ]] || return 1
+  [[ "$(cat "${repo}/CLAUDE.md")" == '# claude conventions' ]] || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+test_move_refuses_a_rule_an_instruction_file_reaches_through_another_link() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  mkdir -p "${repo}/rules" "${repo}/notes"
+  printf '# claude conventions\n' > "${repo}/rules/claude.md"
+  ln -s '../rules/claude.md' "${repo}/notes/rules-link.md"
+  ln -s 'notes/rules-link.md' "${repo}/CLAUDE.md"
+
+  install example-project "${repo}" --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: cannot move rules/claude.md: CLAUDE.md links to it' \
+    "${SANDBOX}/stderr" || return 1
+  [[ -L "${repo}/CLAUDE.md" ]] || return 1
+  [[ "$(cat "${repo}/CLAUDE.md")" == '# claude conventions' ]] || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+test_move_refuses_an_unwritable_project_rules_directory_before_asking() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  chmod 555 "${repo}/rules"
+
+  run_on_a_terminal_answers $'y\ny\n' \
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" \
+    > "${SANDBOX}/stderr" || rc=$?
+  chmod 755 "${repo}/rules"
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: not writable: ${repo}/rules" "${SANDBOX}/stderr" || return 1
+  ! grep -Fq '[y/N]' "${SANDBOX}/stderr" || return 1
+  grep -Fxq '# house conventions' "${repo}/rules/house.md" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+test_move_of_a_staged_rule_unstages_it_and_commits_nothing() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" head_before
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  printf 'first commit\n' > "${repo}/notes.txt"
+  git -C "${repo}" add notes.txt || return 1
+  git -C "${repo}" commit -q -m 'First' || return 1
+  head_before="$(git -C "${repo}" rev-parse HEAD)"
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
+  git -C "${repo}" add rules/house.md || return 1
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/summary" 2>&1 || return 1
+
+  cmp -s "${SANDBOX}/house.md" "${instance}/rules/house.md" || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
+  [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head_before}" ]] || return 1
+  [[ -z "$(git -C "${repo}" ls-files -- rules)" ]] || return 1
+  grep -Fxq "  moved rules:     1 file(s) from the project into ${instance}/rules; nothing to commit (untracked files)" \
+    "${SANDBOX}/summary"
+}
+
+test_move_commits_only_what_head_holds() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" version
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  printf 'first commit\n' > "${repo}/notes.txt"
+  git -C "${repo}" add notes.txt || return 1
+  git -C "${repo}" commit -q -m 'First' || return 1
+  mkdir -p "${repo}/rules"
+  printf '# committed conventions\n' > "${repo}/rules/committed.md"
+  cp "${repo}/rules/committed.md" "${SANDBOX}/committed.md"
+  git -C "${repo}" add rules/committed.md || return 1
+  git -C "${repo}" commit -q -m 'Add the committed rule' || return 1
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
+  git -C "${repo}" add rules/house.md || return 1
+  version="$(head -1 "${RIBBON_HOME}/VERSION")"
+
+  install example-project "${repo}" --update --yes >/dev/null 2>&1 || return 1
+
+  cmp -s "${SANDBOX}/committed.md" "${instance}/rules/committed.md" || return 1
+  cmp -s "${SANDBOX}/house.md" "${instance}/rules/house.md" || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
+  [[ "$(git -C "${repo}" log -1 --format=%s)" == "Move the coding rules into the Ribbon instance, ${version}" ]] || return 1
+  [[ "$(git -C "${repo}" show --format= --name-status HEAD)" == $'D\trules/committed.md' ]] || return 1
+  [[ -z "$(git -C "${repo}" ls-files -- rules)" ]]
+}
+
+test_a_refused_move_commit_still_finishes_the_install() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" head_before hooks
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
+  git -C "${repo}" add rules/house.md || return 1
+  git -C "${repo}" commit -q -m 'Add the house rule' || return 1
+  head_before="$(git -C "${repo}" rev-parse HEAD)"
+  hooks="$(git -C "${repo}" rev-parse --git-path hooks)" || return 1
+  mkdir -p "${repo}/${hooks}"
+  printf '#!/bin/sh\nexit 1\n' > "${repo}/${hooks}/commit-msg"
+  chmod +x "${repo}/${hooks}/commit-msg"
+
+  install example-project "${repo}" --yes > "${SANDBOX}/summary" 2>&1 || return 1
+
+  cmp -s "${SANDBOX}/house.md" "${instance}/rules/house.md" || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
+  [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head_before}" ]] || return 1
+  [[ "$(git -C "${repo}" diff --cached --name-status -- rules)" == $'D\trules/house.md' ]] || return 1
+  [[ "$(block_count)" == 1 ]] || return 1
+  grep -Fxq "  moved rules:     1 file(s) from the project into ${instance}/rules; not committed: git failed (its message is above); commit the removal of rules/ yourself" \
+    "${SANDBOX}/summary"
+}
+
+test_move_commits_a_rule_that_git_rm_cached_already_untracked() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" version
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
+  git -C "${repo}" add rules/house.md || return 1
+  git -C "${repo}" commit -q -m 'Add the house rule' || return 1
+  git -C "${repo}" rm -q --cached rules/house.md || return 1
+  version="$(head -1 "${RIBBON_HOME}/VERSION")"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/summary" 2>&1 || return 1
+
+  cmp -s "${SANDBOX}/house.md" "${instance}/rules/house.md" || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
+  [[ "$(git -C "${repo}" log -1 --format=%s)" == "Move the coding rules into the Ribbon instance, ${version}" ]] || return 1
+  [[ "$(git -C "${repo}" show --format= --name-status HEAD)" == $'D\trules/house.md' ]] || return 1
+  [[ -z "$(git -C "${repo}" status --porcelain -- rules)" ]] || return 1
+  grep -Fxq "  moved rules:     1 file(s) from the project into ${instance}/rules; committed as 'Move the coding rules into the Ribbon instance, ${version}'" \
+    "${SANDBOX}/summary"
+}
+
+test_move_refuses_a_symlinked_rule() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  printf '# house conventions\n' > "${SANDBOX}/outside-the-project.md"
+  cp "${SANDBOX}/outside-the-project.md" "${SANDBOX}/outside-the-project-before.md"
+  mkdir -p "${repo}/rules"
+  ln -s "${SANDBOX}/outside-the-project.md" "${repo}/rules/house.md"
+
+  install example-project "${repo}" --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: cannot move rules/house.md: not a regular file' "${SANDBOX}/stderr" || return 1
+  [[ -L "${repo}/rules/house.md" ]] || return 1
+  [[ "$(readlink "${repo}/rules/house.md")" == "${SANDBOX}/outside-the-project.md" ]] || return 1
+  cmp -s "${SANDBOX}/outside-the-project-before.md" "${SANDBOX}/outside-the-project.md" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+test_move_refuses_an_unreadable_rule() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
+  chmod 000 "${repo}/rules/house.md"
+
+  install example-project "${repo}" --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+  chmod 644 "${repo}/rules/house.md"
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: cannot move rules/house.md: not readable' "${SANDBOX}/stderr" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]] || return 1
+  cmp -s "${SANDBOX}/house.md" "${repo}/rules/house.md"
+}
+
+test_move_takes_yes_spelled_out() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
+
+  run_on_a_terminal_answers $'y\nyes\nd\n' \
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" \
+    > "${SANDBOX}/stderr" || return 1
+
+  cmp -s "${SANDBOX}/house.md" "${instance}/rules/house.md" || return 1
+  [[ ! -e "${repo}/rules" ]]
+}
+
+test_move_asks_in_a_git_work_tree_naming_the_commit() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0 head_before
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
+  git -C "${repo}" add rules/house.md || return 1
+  git -C "${repo}" commit -q -m 'Add the house rule' || return 1
+  head_before="$(git -C "${repo}" rev-parse HEAD)"
+
+  run_on_a_terminal_answers $'y\nn\n' \
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" \
+    > "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  # The list's header follows the first question's prompt, so it is matched as a substring.
+  grep -Fq "These coding rules move from the project into ${PROJECTS}/example-project/rules, and their removal is committed:" \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/house.md" "${repo}/rules/house.md" || return 1
+  [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head_before}" ]] || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+test_move_refuses_an_instruction_link_to_its_instance_destination() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  cp "${repo}/AGENTS.local.md" "${SANDBOX}/before-block"
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
+  ln -s "${instance}/rules/house.md" "${repo}/CLAUDE.md"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: CLAUDE.md resolves inside ${instance}/rules; refusing to write through it" \
+    "${SANDBOX}/stderr" || return 1
+  [[ ! -e "${instance}/rules/house.md" ]] || return 1
+  cmp -s "${SANDBOX}/house.md" "${repo}/rules/house.md" || return 1
+  cmp -s "${SANDBOX}/before-block" "${repo}/AGENTS.local.md"
+}
+
+test_move_refuses_an_unwritable_instance_rules_directory_before_any_write() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  cp "${repo}/AGENTS.local.md" "${SANDBOX}/before-block"
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
+  chmod 0555 "${instance}/rules"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+  chmod u+w "${instance}/rules"
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: not writable: ${instance}/rules" "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/house.md" "${repo}/rules/house.md" || return 1
+  [[ ! -e "${instance}/rules/house.md" ]] || return 1
+  cmp -s "${SANDBOX}/before-block" "${repo}/AGENTS.local.md"
+}
+
+test_a_copy_that_differs_stops_the_move_before_any_removal() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
+  local standin="${SANDBOX}/cp-standin"
+  mkdir -p "${standin}"
+  # The single quotes are the point: the stand-in is a script, written literally.
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nlast=""\nfor a in "$@"; do last="${a}"; done\ncase "${1}" in */rules/house.md) printf "other bytes\\n" > "${last}"; exit 0 ;; esac\nexec %q "$@"\n' \
+    "$(command -v cp)" > "${standin}/cp"
+  chmod +x "${standin}/cp"
+
+  PATH="${standin}:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: the copy of rules/house.md differs from the project's; nothing was removed" \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/house.md" "${repo}/rules/house.md" || return 1
+  [[ ! -e "${instance}/rules/house.md" ]] || return 1
+  [[ -z "$(find "${instance}" -maxdepth 1 -name '.rules-move.*' -print -quit)" ]]
+}
+
+test_force_stops_when_the_instance_cannot_be_listed() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  cp "${instance}/docs/README.md" "${SANDBOX}/before-readme"
+  cp "${instance}/rules/README.md" "${SANDBOX}/before-rules-readme"
+  local standin="${SANDBOX}/find-standin"
+  mkdir -p "${standin}"
+  # The single quotes are the point: the stand-in is a script, written literally.
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nbefore="" middle=""\nfor a in "$@"; do\n  if [[ "${before}" == "!" && "${middle}" == -name && "${a}" == rules ]]; then exit 7; fi\n  before="${middle}"\n  middle="${a}"\ndone\nexec %q "$@"\n' \
+    "$(command -v find)" > "${standin}/find"
+  chmod +x "${standin}/find"
+
+  PATH="${standin}:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --force \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: cannot list ${instance} for --force" "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/before-readme" "${instance}/docs/README.md" || return 1
+  cmp -s "${SANDBOX}/before-rules-readme" "${instance}/rules/README.md"
+}
+
 test_update_refuses_a_block_written_through_a_link_into_the_instance_rules() {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
@@ -3004,27 +3578,544 @@ test_update_refuses_a_pointer_written_through_a_link_into_the_instance_rules() {
   cmp -s "${SANDBOX}/before-block" "${repo}/AGENTS.local.md"
 }
 
-test_force_stops_when_the_instance_cannot_be_listed() {
+test_move_refuses_a_name_with_a_line_break() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/"$'B\nsection.md'
+
+  install example-project "${repo}" --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: cannot move a rules/ entry whose name holds a line break: rename it first' \
+    "${SANDBOX}/stderr" || return 1
+  grep -Fxq '# house conventions' "${repo}/rules/"$'B\nsection.md' || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+test_move_refuses_a_symlinked_instance_destination() {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
   install example-project "${repo}" >/dev/null 2>&1 || return 1
-  cp "${instance}/docs/README.md" "${SANDBOX}/before-readme"
-  cp "${instance}/rules/README.md" "${SANDBOX}/before-rules-readme"
-  local standin="${SANDBOX}/find-standin"
+  cp "${repo}/AGENTS.local.md" "${SANDBOX}/before-block"
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/B.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/house.md"
+  ln -s "${repo}/rules/B.md" "${instance}/rules/B.md"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: cannot move rules/B.md: ${instance}/rules/B.md is not a regular file" \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/house.md" "${repo}/rules/B.md" || return 1
+  [[ -L "${instance}/rules/B.md" ]] || return 1
+  [[ "$(readlink "${instance}/rules/B.md")" == "${repo}/rules/B.md" ]] || return 1
+  cmp -s "${SANDBOX}/before-block" "${repo}/AGENTS.local.md"
+}
+
+test_move_refuses_a_fifo_instance_destination() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  cp "${repo}/AGENTS.local.md" "${SANDBOX}/before-block"
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/B.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/house.md"
+  mkfifo "${instance}/rules/B.md" || return 1
+
+  run_bounded 30 "${INSTALLER}" --projects "${PROJECTS}" --update --yes example-project "${repo}" \
+    > "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: cannot move rules/B.md: ${instance}/rules/B.md is not a regular file" \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/house.md" "${repo}/rules/B.md" || return 1
+  [[ -p "${instance}/rules/B.md" ]] || return 1
+  cmp -s "${SANDBOX}/before-block" "${repo}/AGENTS.local.md"
+}
+
+test_move_refuses_a_hard_linked_instance_destination() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  cp "${repo}/AGENTS.local.md" "${SANDBOX}/before-block"
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/B.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/house.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/outside-house.md"
+  ln "${SANDBOX}/outside-house.md" "${instance}/rules/B.md"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: cannot move rules/B.md: ${instance}/rules/B.md has other hard links" \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/house.md" "${repo}/rules/B.md" || return 1
+  cmp -s "${SANDBOX}/house.md" "${SANDBOX}/outside-house.md" || return 1
+  [[ "${SANDBOX}/outside-house.md" -ef "${instance}/rules/B.md" ]] || return 1
+  cmp -s "${SANDBOX}/before-block" "${repo}/AGENTS.local.md"
+}
+
+test_move_refuses_a_path_git_holds_under_an_entry() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0 head_before index_before
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules/topic"
+  printf '# nested topic rule\n' > "${repo}/rules/topic/nested.md"
+  git -C "${repo}" add rules/topic/nested.md || return 1
+  git -C "${repo}" commit -q -m 'Add the nested topic rule' || return 1
+  head_before="$(git -C "${repo}" rev-parse HEAD)"
+  index_before="$(git -C "${repo}" ls-files -s)"
+  mv "${repo}/rules/topic" "${SANDBOX}/topic-aside"
+  printf '# topic as one file\n' > "${repo}/rules/topic"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: cannot move rules/topic: Git holds other paths under rules/topic' \
+    "${SANDBOX}/stderr" || return 1
+  [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head_before}" ]] || return 1
+  [[ "$(git -C "${repo}" ls-files -s)" == "${index_before}" ]] || return 1
+  grep -Fxq '# topic as one file' "${repo}/rules/topic"
+}
+
+test_move_refuses_a_path_only_the_index_holds_under_an_entry() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0 head_before index_before
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  printf 'first commit\n' > "${repo}/notes.txt"
+  git -C "${repo}" add notes.txt || return 1
+  git -C "${repo}" commit -q -m 'First' || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules/topic"
+  printf '# nested topic rule\n' > "${repo}/rules/topic/nested.md"
+  git -C "${repo}" add rules/topic/nested.md || return 1
+  head_before="$(git -C "${repo}" rev-parse HEAD)"
+  index_before="$(git -C "${repo}" ls-files -s)"
+  mv "${repo}/rules/topic" "${SANDBOX}/topic-aside"
+  printf '# topic as one file\n' > "${repo}/rules/topic"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: cannot move rules/topic: Git holds other paths under rules/topic' \
+    "${SANDBOX}/stderr" || return 1
+  [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head_before}" ]] || return 1
+  [[ "$(git -C "${repo}" ls-files -s)" == "${index_before}" ]] || return 1
+  grep -Fxq '# topic as one file' "${repo}/rules/topic"
+}
+
+test_move_refuses_an_assume_unchanged_rule() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0 index_before tags_before
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/B.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/house.md"
+  git -C "${repo}" add rules/B.md || return 1
+  git -C "${repo}" update-index --assume-unchanged -- rules/B.md || return 1
+  index_before="$(git -C "${repo}" ls-files -s)"
+  tags_before="$(git -C "${repo}" ls-files -v -- rules)"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: cannot move rules/B.md: Git marks it assume-unchanged or skip-worktree' \
+    "${SANDBOX}/stderr" || return 1
+  [[ "$(git -C "${repo}" ls-files -s)" == "${index_before}" ]] || return 1
+  [[ "$(git -C "${repo}" ls-files -v -- rules)" == "${tags_before}" ]] || return 1
+  cmp -s "${SANDBOX}/house.md" "${repo}/rules/B.md"
+}
+
+test_move_refuses_a_skip_worktree_rule() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0 head_before index_before
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/B.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/house.md"
+  git -C "${repo}" add rules/B.md || return 1
+  git -C "${repo}" commit -q -m 'Add the house rule' || return 1
+  git -C "${repo}" update-index --skip-worktree -- rules/B.md || return 1
+  head_before="$(git -C "${repo}" rev-parse HEAD)"
+  index_before="$(git -C "${repo}" ls-files -s)"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: cannot move rules/B.md: Git marks it assume-unchanged or skip-worktree' \
+    "${SANDBOX}/stderr" || return 1
+  [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head_before}" ]] || return 1
+  [[ "$(git -C "${repo}" ls-files -s)" == "${index_before}" ]] || return 1
+  cmp -s "${SANDBOX}/house.md" "${repo}/rules/B.md"
+}
+
+test_a_bare_repository_is_no_work_tree_for_the_move() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  git init -q --bare "${repo}" || return 1
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
+
+  install example-project "${repo}" --yes > "${SANDBOX}/summary" 2>&1 || return 1
+
+  cmp -s "${SANDBOX}/house.md" "${instance}/rules/house.md" || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
+  grep -A1 '^  rules:' "${SANDBOX}/summary" \
+    | grep -Fxq "  moved rules:     1 file(s) from the project into ${instance}/rules; not a git repository, nothing committed"
+}
+
+test_move_of_a_staged_rule_needs_no_identity() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" add AGENTS.md || return 1
+  git -C "${repo}" -c user.name=test -c user.email=test@example.com \
+    commit -qm 'First' || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
+  git -C "${repo}" add rules/house.md || return 1
+
+  GIT_CONFIG_NOSYSTEM=1 install example-project "${repo}" --update --yes \
+    > "${SANDBOX}/summary" 2>&1 || rc=$?
+
+  [[ "${rc}" == 0 ]] || return 1
+  cmp -s "${SANDBOX}/house.md" "${instance}/rules/house.md" || return 1
+  [[ -z "$(git -C "${repo}" ls-files -- rules)" ]] || return 1
+  grep -Fxq "  moved rules:     1 file(s) from the project into ${instance}/rules; nothing to commit (untracked files)" \
+    "${SANDBOX}/summary"
+}
+
+test_a_copy_that_fails_leaves_the_instance_rules_as_they_were() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# first convention\n' > "${repo}/rules/A.md"
+  printf '# second convention\n' > "${repo}/rules/B.md"
+  cp "${repo}/rules/A.md" "${SANDBOX}/A.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/B.md"
+  find "${instance}/rules" -mindepth 1 -maxdepth 1 > "${SANDBOX}/instance-rules-before"
+  local standin="${SANDBOX}/cp-standin"
   mkdir -p "${standin}"
   # The single quotes are the point: the stand-in is a script, written literally.
   # shellcheck disable=SC2016
-  printf '#!/usr/bin/env bash\nbefore="" middle=""\nfor a in "$@"; do\n  if [[ "${before}" == "!" && "${middle}" == -name && "${a}" == rules ]]; then exit 7; fi\n  before="${middle}"\n  middle="${a}"\ndone\nexec %q "$@"\n' \
-    "$(command -v find)" > "${standin}/find"
-  chmod +x "${standin}/find"
+  printf '#!/usr/bin/env bash\nlast=""\nfor a in "$@"; do last="${a}"; done\ncase "${1}" in */rules/B.md) printf "other bytes\\n" > "${last}"; exit 0 ;; esac\nexec %q "$@"\n' \
+    "$(command -v cp)" > "${standin}/cp"
+  chmod +x "${standin}/cp"
 
-  PATH="${standin}:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --force \
+  PATH="${standin}:${PATH}" install example-project "${repo}" --update --yes \
     > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
 
   [[ "${rc}" == 1 ]] || return 1
-  grep -Fxq "ribbon-new-project: cannot list ${instance} for --force" "${SANDBOX}/stderr" || return 1
-  cmp -s "${SANDBOX}/before-readme" "${instance}/docs/README.md" || return 1
-  cmp -s "${SANDBOX}/before-rules-readme" "${instance}/rules/README.md"
+  grep -Fxq "ribbon-new-project: the copy of rules/B.md differs from the project's; nothing was removed" \
+    "${SANDBOX}/stderr" || return 1
+  find "${instance}/rules" -mindepth 1 -maxdepth 1 | cmp -s "${SANDBOX}/instance-rules-before" - || return 1
+  [[ -z "$(find "${instance}" -maxdepth 1 -name '.rules-move.*' -print -quit)" ]] || return 1
+  cmp -s "${SANDBOX}/A.md" "${repo}/rules/A.md" || return 1
+  cmp -s "${SANDBOX}/B.md" "${repo}/rules/B.md"
+}
+
+test_a_removal_that_fails_finishes_and_names_what_is_left() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# first convention\n' > "${repo}/rules/A.md"
+  printf '# second convention\n' > "${repo}/rules/B.md"
+  cp "${repo}/rules/A.md" "${SANDBOX}/A.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/B.md"
+  git -C "${repo}" add rules || return 1
+  git -C "${repo}" commit -q -m 'Add the house rules' || return 1
+  local standin="${SANDBOX}/rm-standin"
+  mkdir -p "${standin}"
+  # The stand-in speaks as a real rm does: its own error line on stderr, then exit 1.
+  {
+    printf '#!/usr/bin/env bash\nreal_rm=%q\n' "$(command -v rm)"
+    cat <<'EOF'
+last=""
+for a in "$@"; do last="${a}"; done
+case "${last}" in
+  */rules/B.md) printf "rm: cannot remove '%s': Permission denied\n" "${last}" >&2; exit 1 ;;
+esac
+exec "${real_rm}" "$@"
+EOF
+  } > "${standin}/rm"
+  chmod +x "${standin}/rm"
+
+  PATH="${standin}:${PATH}" install example-project "${repo}" --update --yes \
+    > "${SANDBOX}/summary" 2>&1 || rc=$?
+
+  [[ "${rc}" == 0 ]] || return 1
+  [[ ! -e "${repo}/rules/A.md" ]] || return 1
+  cmp -s "${SANDBOX}/B.md" "${repo}/rules/B.md" || return 1
+  cmp -s "${SANDBOX}/A.md" "${instance}/rules/A.md" || return 1
+  cmp -s "${SANDBOX}/B.md" "${instance}/rules/B.md" || return 1
+  [[ "$(git -C "${repo}" show --format= --name-status HEAD)" == $'D\trules/A.md' ]] || return 1
+  grep -Fxq "rm: cannot remove '${repo}/rules/B.md': Permission denied" "${SANDBOX}/summary" || return 1
+  grep -A1 -E '^  moved rules:' "${SANDBOX}/summary" \
+    | grep -Fxq "  not removed:     rules/B.md (each is in ${instance}/rules; remove it, then commit the removal)"
+}
+
+test_a_later_run_finishes_a_removal_that_failed() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# first convention\n' > "${repo}/rules/A.md"
+  printf '# second convention\n' > "${repo}/rules/B.md"
+  git -C "${repo}" add rules || return 1
+  git -C "${repo}" commit -q -m 'Add the house rules' || return 1
+  local standin="${SANDBOX}/rm-standin"
+  mkdir -p "${standin}"
+  # The single quotes are the point: the stand-in is a script, written literally.
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nlast=""\nfor a in "$@"; do last="${a}"; done\ncase "${last}" in */rules/B.md) exit 7 ;; esac\nexec %q "$@"\n' \
+    "$(command -v rm)" > "${standin}/rm"
+  chmod +x "${standin}/rm"
+
+  # The first run: B.md cannot be removed and the install finishes, as the test above pins.
+  PATH="${standin}:${PATH}" install example-project "${repo}" --update --yes >/dev/null 2>&1 || return 1
+
+  install example-project "${repo}" --update --yes >/dev/null 2>&1 || return 1
+
+  [[ ! -e "${repo}/rules" ]] || return 1
+  [[ "$(git -C "${repo}" show --format= --name-status HEAD)" == $'D\trules/B.md' ]] || return 1
+  [[ -z "$(git -C "${repo}" status --porcelain -- rules)" ]] || return 1
+  [[ -z "$(find "${instance}" -maxdepth 1 -name '.rules-move.*' -print -quit)" ]]
+}
+
+test_a_failed_git_add_still_finishes_the_install() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0 lock
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
+  git -C "${repo}" add rules/house.md || return 1
+  git -C "${repo}" commit -q -m 'Add the house rule' || return 1
+  lock="$(git -C "${repo}" rev-parse --git-path index.lock)" || return 1
+  : > "${repo}/${lock}"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/summary" 2>&1 || rc=$?
+  rm -f "${repo}/${lock}"
+
+  [[ "${rc}" == 0 ]] || return 1
+  cmp -s "${SANDBOX}/house.md" "${instance}/rules/house.md" || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
+  grep -Fxq "  moved rules:     1 file(s) from the project into ${instance}/rules; not committed: git failed (its message is above); commit the removal of rules/ yourself" \
+    "${SANDBOX}/summary"
+}
+
+test_a_removal_that_fails_never_commits_what_stays() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# first convention\n' > "${repo}/rules/A.md"
+  printf '# second convention\n' > "${repo}/rules/B.md"
+  git -C "${repo}" add rules || return 1
+  git -C "${repo}" commit -q -m 'Add the house rules' || return 1
+  printf 'a change staged and not committed\n' >> "${repo}/rules/B.md"
+  git -C "${repo}" add rules/B.md || return 1
+  printf 'a change not staged\n' >> "${repo}/rules/B.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/B.md"
+  local standin="${SANDBOX}/rm-standin"
+  mkdir -p "${standin}"
+  # The single quotes are the point: the stand-in is a script, written literally.
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nlast=""\nfor a in "$@"; do last="${a}"; done\ncase "${last}" in */rules/B.md) exit 7 ;; esac\nexec %q "$@"\n' \
+    "$(command -v rm)" > "${standin}/rm"
+  chmod +x "${standin}/rm"
+
+  PATH="${standin}:${PATH}" install example-project "${repo}" --update --yes > "${SANDBOX}/summary" 2>&1 || rc=$?
+
+  [[ "${rc}" == 0 ]] || return 1
+  [[ "$(git -C "${repo}" show --format= --name-status HEAD)" == $'D\trules/A.md' ]] || return 1
+  [[ "$(git -C "${repo}" status --porcelain -- rules)" == $'MM rules/B.md' ]] || return 1
+  cmp -s "${SANDBOX}/B.md" "${repo}/rules/B.md" || return 1
+  cmp -s "${SANDBOX}/B.md" "${instance}/rules/B.md"
+}
+
+test_move_refuses_an_unmerged_rule() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  local rc=0 head_before index_before
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# base conventions\n' > "${repo}/rules/B.md"
+  git -C "${repo}" add rules/B.md || return 1
+  git -C "${repo}" commit -q -m 'Add the house rule' || return 1
+  git -C "${repo}" checkout -q -b modified || return 1
+  printf '# the other side\n' > "${repo}/rules/B.md"
+  git -C "${repo}" commit -q -am 'Modify the rule' || return 1
+  git -C "${repo}" checkout -q - || return 1
+  git -C "${repo}" rm -q rules/B.md || return 1
+  git -C "${repo}" commit -q -m 'Delete the rule' || return 1
+  git -C "${repo}" merge modified >/dev/null 2>&1 || true
+  cp "${repo}/rules/B.md" "${SANDBOX}/B.md"
+  cp -R "${instance}" "${SANDBOX}/instance-before"
+  head_before="$(git -C "${repo}" rev-parse HEAD)" || return 1
+  index_before="$(git -C "${repo}" ls-files -s -- rules/B.md)" || return 1
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: cannot move rules/B.md: Git holds it unmerged; resolve the conflict first" \
+    "${SANDBOX}/stderr" || return 1
+  [[ "$(git -C "${repo}" ls-files -s -- rules/B.md)" == "${index_before}" ]] || return 1
+  [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head_before}" ]] || return 1
+  cmp -s "${SANDBOX}/B.md" "${repo}/rules/B.md" || return 1
+  diff -r "${SANDBOX}/instance-before" "${instance}"
+}
+
+test_move_refuses_when_git_cannot_read_its_index() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  local index head_before
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  printf 'first commit\n' > "${repo}/notes.txt"
+  git -C "${repo}" add notes.txt || return 1
+  git -C "${repo}" commit -q -m 'First' || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/B.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/B.md"
+  git -C "${repo}" add rules/B.md || return 1
+  index="$(git -C "${repo}" rev-parse --git-path index)" || return 1
+  printf 'DIRC' > "${repo}/${index}"
+  cp "${repo}/${index}" "${SANDBOX}/index-before"
+  cp -R "${instance}" "${SANDBOX}/instance-before"
+  head_before="$(git -C "${repo}" rev-parse HEAD)" || return 1
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: cannot move rules/B.md: Git cannot read its index (its message is above)" \
+    "${SANDBOX}/stderr" || return 1
+  grep -Fq 'index file smaller than expected' "${SANDBOX}/stderr" || return 1
+  [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head_before}" ]] || return 1
+  cmp -s "${SANDBOX}/index-before" "${repo}/${index}" || return 1
+  cmp -s "${SANDBOX}/B.md" "${repo}/rules/B.md" || return 1
+  diff -r "${SANDBOX}/instance-before" "${instance}"
+}
+
+test_a_staged_rule_moves_with_an_unborn_head() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" add AGENTS.md || return 1
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
+  git -C "${repo}" add rules/house.md || return 1
+
+  install example-project "${repo}" --yes > "${SANDBOX}/summary" 2>&1 || return 1
+
+  cmp -s "${SANDBOX}/house.md" "${instance}/rules/house.md" || return 1
+  [[ -z "$(git -C "${repo}" ls-files -- rules)" ]] || return 1
+  grep -Fxq "  moved rules:     1 file(s) from the project into ${instance}/rules; nothing to commit (untracked files)" \
+    "${SANDBOX}/summary"
+}
+
+test_a_failed_copy_leaves_no_instance_rules_directory() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  mkdir -p "${repo}/rules"
+  printf '# first convention\n' > "${repo}/rules/A.md"
+  printf '# second convention\n' > "${repo}/rules/B.md"
+  cp "${repo}/rules/A.md" "${SANDBOX}/A.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/B.md"
+  local standin="${SANDBOX}/cp-standin"
+  mkdir -p "${standin}"
+  # The single quotes are the point: the stand-in is a script, written literally.
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\ncase "${1}" in */rules/B.md) exit 7 ;; esac\nexec %q "$@"\n' \
+    "$(command -v cp)" > "${standin}/cp"
+  chmod +x "${standin}/cp"
+
+  PATH="${standin}:${PATH}" install example-project "${repo}" --yes \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ ! -e "${instance}/rules" ]] || return 1
+  [[ -z "$(find "${instance}" -maxdepth 1 -name '.rules-move.*' -print -quit)" ]] || return 1
+  cmp -s "${SANDBOX}/A.md" "${repo}/rules/A.md" || return 1
+  cmp -s "${SANDBOX}/B.md" "${repo}/rules/B.md"
+}
+
+test_a_rules_directory_that_cannot_be_removed_finishes_and_names_it() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/B.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/B.md"
+  git -C "${repo}" add rules/B.md || return 1
+  git -C "${repo}" commit -q -m 'Add the house rule' || return 1
+  local standin="${SANDBOX}/rmdir-standin"
+  mkdir -p "${standin}"
+  # The stand-in speaks as a real rmdir does: its own error line on stderr, then exit 1.
+  {
+    printf '#!/usr/bin/env bash\nreal_rmdir=%q\n' "$(command -v rmdir)"
+    cat <<'EOF'
+last=""
+for a in "$@"; do last="${a}"; done
+case "${last}" in
+  */rules) printf "rmdir: failed to remove '%s': Permission denied\n" "${last}" >&2; exit 1 ;;
+esac
+exec "${real_rmdir}" "$@"
+EOF
+  } > "${standin}/rmdir"
+  chmod +x "${standin}/rmdir"
+
+  PATH="${standin}:${PATH}" install example-project "${repo}" --update --yes \
+    > "${SANDBOX}/summary" 2>&1 || rc=$?
+
+  [[ "${rc}" == 0 ]] || return 1
+  cmp -s "${SANDBOX}/B.md" "${instance}/rules/B.md" || return 1
+  [[ -d "${repo}/rules" ]] || return 1
+  [[ -z "$(find "${repo}/rules" -mindepth 1 -print -quit)" ]] || return 1
+  [[ "$(git -C "${repo}" show --format= --name-status HEAD)" == $'D\trules/B.md' ]] || return 1
+  [[ -z "$(git -C "${repo}" status --porcelain -- rules)" ]] || return 1
+  grep -A1 -E '^  moved rules:' "${SANDBOX}/summary" \
+    | grep -Fxq "  not removed:     rules/ (empty; remove it)" || return 1
+  grep -Fxq "rmdir: failed to remove '${repo}/rules': Permission denied" "${SANDBOX}/summary"
 }
 
 readonly TESTS=(
@@ -3046,8 +4137,8 @@ readonly TESTS=(
   test_import_rules_preflight_before_any_write
   test_non_interactive_imports_nothing
   test_update_preserves_existing_project_rules_byte_for_byte
-  test_update_does_not_write_to_a_rule_linked_to_project_instructions
-  test_install_skips_dangling_project_rule_entries
+  test_update_refuses_to_move_a_rule_hard_linked_to_project_instructions
+  test_install_refuses_to_move_dangling_project_rule_entries
   test_force_rejects_linked_project_rules_before_rebuild
   test_update_rejects_linked_instance_directory_before_writing
   test_update_rejects_a_linked_instance_template_before_writing
@@ -3180,7 +4271,7 @@ readonly TESTS=(
   test_force_writes_the_block_to_the_file_a_linked_directory_reaches
   test_update_writes_the_block_to_the_file_a_linked_directory_reaches
   test_rules_live_in_the_instance_not_the_project
-  test_install_leaves_the_projects_own_rules_untouched
+  test_install_moves_the_projects_rules_into_the_instance
   test_force_keeps_the_instance_rules
   test_refuses_a_symlinked_instance_rules_directory_before_any_write
   test_the_block_maps_rules_to_the_instance
@@ -3195,9 +4286,54 @@ readonly TESTS=(
   test_an_unreadable_selected_template_rule_is_refused_before_any_write
   test_an_aliased_destination_is_reported_before_an_unreadable_source
   test_a_kept_instance_rule_never_reads_its_unreadable_source
+  test_update_moves_committed_rules_and_commits_the_removal
+  test_move_leaves_other_staged_changes_alone
+  test_move_of_untracked_rules_commits_nothing
+  test_move_without_a_terminal_needs_yes
+  test_move_asks_on_a_terminal_and_a_no_changes_nothing
+  test_move_refuses_an_instance_rule_that_differs
+  test_move_drops_an_identical_project_copy
+  test_move_refuses_a_subdirectory
+  test_move_refuses_without_a_commit_identity
+  test_picker_does_not_offer_a_moving_rule
+  test_update_refuses_an_instance_rule_that_an_instruction_file_aliases
+  test_move_refuses_a_rule_an_instruction_file_links_to
+  test_move_refuses_a_rule_an_instruction_file_reaches_through_another_link
+  test_move_refuses_an_unwritable_project_rules_directory_before_asking
+  test_move_of_a_staged_rule_unstages_it_and_commits_nothing
+  test_move_commits_only_what_head_holds
+  test_a_refused_move_commit_still_finishes_the_install
+  test_move_commits_a_rule_that_git_rm_cached_already_untracked
+  test_move_refuses_a_symlinked_rule
+  test_move_refuses_an_unreadable_rule
+  test_move_takes_yes_spelled_out
+  test_move_asks_in_a_git_work_tree_naming_the_commit
+  test_move_refuses_an_instruction_link_to_its_instance_destination
+  test_move_refuses_an_unwritable_instance_rules_directory_before_any_write
+  test_a_copy_that_differs_stops_the_move_before_any_removal
+  test_force_stops_when_the_instance_cannot_be_listed
   test_update_refuses_a_block_written_through_a_link_into_the_instance_rules
   test_update_refuses_a_pointer_written_through_a_link_into_the_instance_rules
-  test_force_stops_when_the_instance_cannot_be_listed
+  test_move_refuses_a_name_with_a_line_break
+  test_move_refuses_a_symlinked_instance_destination
+  test_move_refuses_a_fifo_instance_destination
+  test_move_refuses_a_hard_linked_instance_destination
+  test_move_refuses_a_path_git_holds_under_an_entry
+  test_move_refuses_a_path_only_the_index_holds_under_an_entry
+  test_move_refuses_an_assume_unchanged_rule
+  test_move_refuses_a_skip_worktree_rule
+  test_a_bare_repository_is_no_work_tree_for_the_move
+  test_move_of_a_staged_rule_needs_no_identity
+  test_a_copy_that_fails_leaves_the_instance_rules_as_they_were
+  test_a_removal_that_fails_finishes_and_names_what_is_left
+  test_a_later_run_finishes_a_removal_that_failed
+  test_a_failed_git_add_still_finishes_the_install
+  test_a_removal_that_fails_never_commits_what_stays
+  test_move_refuses_an_unmerged_rule
+  test_move_refuses_when_git_cannot_read_its_index
+  test_a_staged_rule_moves_with_an_unborn_head
+  test_a_failed_copy_leaves_no_instance_rules_directory
+  test_a_rules_directory_that_cannot_be_removed_finishes_and_names_it
 )
 
 #######################################
