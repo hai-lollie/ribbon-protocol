@@ -220,7 +220,7 @@ Examples:
   # a new "ribbon N" appeared: refresh templates and version
   scripts/ribbon-new-project --update my-app --projects ~/ribbon-projects
 
-  # rebuild from scratch (discards the instance's working files)
+  # rebuild from scratch (discards the instance's working files, keeps its rules/)
   scripts/ribbon-new-project --force --projects ~/ribbon-projects my-app ~/dev/my-app
 
   # import your own conventions without the interactive picker
@@ -496,17 +496,23 @@ validate_existing_project_paths() {
 # Rebuild the instance from scratch, but only after validation and
 # confirmation — a declined or invalid run must never delete data. The
 # instance's rules/ are the project's conventions, not working files, so
-# they stay as they are; every other entry goes.
+# they stay as they are; every other entry goes. The entries are listed
+# into a file, never through a process substitution, so find's own exit
+# status is seen before the first removal.
 # Globals:
-#   NEEDS_REBUILD, INSTANCE
+#   NEEDS_REBUILD, INSTANCE, RENDER_WORK_DIR
 #######################################
 rebuild_instance() {
   (( NEEDS_REBUILD == 1 )) || return 0
+  local listing="${RENDER_WORK_DIR}/instance-entries"
+  if ! find "${INSTANCE}" -mindepth 1 -maxdepth 1 ! -name rules -print0 > "${listing}"; then
+    die "cannot list ${INSTANCE} for --force"
+  fi
   local entry
   local -a entries=()
   while IFS= read -r -d '' entry; do
     entries+=("${entry}")
-  done < <(find "${INSTANCE}" -mindepth 1 -maxdepth 1 ! -name rules -print0)
+  done < "${listing}"
   (( ${#entries[@]} == 0 )) || rm -rf -- "${entries[@]}"
 }
 
@@ -655,8 +661,25 @@ validate_instance_refresh_destination() {
   fi
 }
 
+#######################################
+# On --update, refuse an instruction file that resolves inside the
+# instance's rules/ before anything is written: the run would write its
+# block or pointer through the link into a coding rule (R6.1). Then compare
+# the instance destinations this run refreshes.
+#######################################
 validate_update_instruction_aliases() {
   (( UPDATE == 1 )) || return 0
+  local name instruction resolved_instruction resolved_rules
+  resolved_rules="$(canonical_path "${INSTANCE}/rules")"
+  for name in AGENTS.md AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
+    instruction="${PROJECT_REPO}/${name}"
+    [[ -L "${instruction}" ]] || continue
+    resolved_instruction="$(canonical_path "${instruction}")"
+    if [[ "${resolved_instruction}" == "${resolved_rules}" \
+        || "${resolved_instruction}" == "${resolved_rules}"/* ]]; then
+      die "${name} resolves inside ${INSTANCE}/rules; refusing to write through it"
+    fi
+  done
   local directory
   for directory in "${INSTANCE}/docs" "${INSTANCE}/docs/tasks" \
       "${INSTANCE}/docs/llm-context" "${INSTANCE}/docs/llm-context/history"; do

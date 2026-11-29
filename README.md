@@ -268,7 +268,7 @@ mkdir -p ~/ribbon-projects
 # kept); live plans, cards and reports stay. The repo path is read from the instance.
 ~/ribbon-protocol/scripts/ribbon-new-project --update my-project --projects ~/ribbon-projects
 
-# rebuild an instance from scratch (discards its working files)
+# rebuild an instance from scratch (discards its working files, keeps its rules/)
 ~/ribbon-protocol/scripts/ribbon-new-project --force --projects ~/ribbon-projects my-project ~/dev/my-project
 ```
 
@@ -314,7 +314,7 @@ also change project docs, rules, or instruction files through links. Before
 instructions that depend on the instance; the rebuild keeps the instance's `rules/`.
 `--update` never touches live plans, cards or reports. These operations affect the
 separate managed instance; they never replace or delete existing project `docs/`
-entries, and a project's `rules/` only moves into the instance (see "Coding rules").
+entries or a project's own `rules/` (see "Coding rules").
 Instances are personal and unversioned.
 
 To take a standalone install out of a project, preview first:
@@ -331,7 +331,8 @@ longer read, since the overlay is the architect's seat file now. It removes an o
 install too, which is the way to ribbon 2: uninstall, then run
 `ribbon-new-project --update my-project --projects ~/ribbon-projects` on the instance
 that stays, which writes the new block and seat files and keeps its plans and reports.
-A plain install refuses the existing instance, and `--force` would discard its working files.
+A plain install refuses the existing instance, and `--force` would discard its working files
+(it keeps the instance's `rules/`).
 
 ## Fill the belt 🎗️
 
@@ -417,11 +418,10 @@ revisions into project rules by hand.
 
 A standalone install keeps the rules in its instance, `~/ribbon-projects/<name>/rules/`,
 never in the project; its block tells every agent that a card's `rules/<theme>.md` is
-there. A project that already holds a `rules/` moves it into the instance on install,
-`--force` or `--update`: all of it or nothing (a symlink, a subdirectory, a file with
-other hard links, or an instance file that differs stops the run before any write),
-after a confirmation in a terminal, or with `--yes`. In a Git repository the removal is
-committed as one commit of exactly those files. `--force` keeps the instance's rules.
+there. A project's own `rules/`, if it has one, stays as it is: the standalone install
+never writes or removes it, and agents follow the block to the instance. To keep using
+a rule from it, copy the file into the instance's `rules/`. `--force` keeps the
+instance's rules.
 
 ## Versioning
 

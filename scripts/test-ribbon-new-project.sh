@@ -2462,6 +2462,7 @@ test_picker_lists_only_missing_rules() {
     > "${SANDBOX}/stderr" || return 1
 
   grep -Fxq '  [ ] 1) xunit-patterns  (Ribbon Protocol)' "${SANDBOX}/stderr" || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
   ! grep -Fq 'testing  (Ribbon Protocol)' "${SANDBOX}/stderr"
 }
 
@@ -2476,6 +2477,7 @@ test_yes_on_a_terminal_shows_no_picker() {
   ! grep -Fq 'Choose the coding rules' "${SANDBOX}/stderr" || return 1
   grep -Fxq 'note: 2 coding rule(s) not installed (not interactive): run in a terminal, or pass --rule NAME or --import-rules FILE' \
     "${SANDBOX}/stderr" || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
   [[ ! -e "${instance}/rules/testing.md" ]]
 }
 
@@ -2489,6 +2491,7 @@ test_update_adds_a_named_rule() {
 
   cmp -s "${RIBBON_HOME}/protocol/rules/xunit-patterns_rule.md" \
     "${instance}/rules/xunit-patterns.md" || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
   grep -Fxq '  rules:           wrote rules/xunit-patterns.md' "${SANDBOX}/summary"
 }
 
@@ -2501,6 +2504,7 @@ test_update_never_overwrites_a_rule() {
   install example-project --update --rule testing > "${SANDBOX}/summary" 2>&1 || return 1
 
   grep -Fxq '# edited in the instance' "${instance}/rules/testing.md" || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
   grep -Fxq '  rules:           nothing written; kept 1 existing' "${SANDBOX}/summary"
 }
 
@@ -2766,7 +2770,8 @@ test_an_aliased_destination_is_reported_before_an_unreadable_source() {
   chmod 644 "${HOME}/.claude/rules/locked.md"
 
   [[ "${rc}" == 1 ]] || return 1
-  grep -Fq 'would overwrite CLAUDE.md' "${SANDBOX}/stderr" || return 1
+  grep -Fxq "ribbon-new-project: CLAUDE.md resolves inside ${instance}/rules; refusing to write through it" \
+    "${SANDBOX}/stderr" || return 1
   ! grep -Fq 'cannot read coding rule' "${SANDBOX}/stderr" || return 1
   cmp -s "${SANDBOX}/before" "${repo}/AGENTS.local.md"
 }
@@ -2787,6 +2792,71 @@ test_a_kept_instance_rule_never_reads_its_unreadable_source() {
   [[ "${rc}" == 0 ]] || return 1
   cmp -s "${SANDBOX}/before" "${instance}/rules/testing.md" || return 1
   grep -Fxq '  rules:           nothing written; kept 1 existing' "${SANDBOX}/summary"
+}
+
+test_update_refuses_a_block_written_through_a_link_into_the_instance_rules() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  printf '# Custom conventions\n' > "${instance}/rules/AGENTS.local.md"
+  cp "${instance}/rules/AGENTS.local.md" "${SANDBOX}/rule-before"
+  cp "${repo}/AGENTS.md" "${SANDBOX}/project-agents.md"
+  mv "${repo}/AGENTS.local.md" "${SANDBOX}/project-agents-local.md"
+  ln -s "${instance}/rules/AGENTS.local.md" "${repo}/AGENTS.local.md"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: AGENTS.local.md resolves inside ${instance}/rules; refusing to write through it" \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/rule-before" "${instance}/rules/AGENTS.local.md" || return 1
+  [[ -L "${repo}/AGENTS.local.md" ]] || return 1
+  [[ "$(readlink "${repo}/AGENTS.local.md")" == "${instance}/rules/AGENTS.local.md" ]] || return 1
+  cmp -s "${SANDBOX}/project-agents.md" "${repo}/AGENTS.md"
+}
+
+test_update_refuses_a_pointer_written_through_a_link_into_the_instance_rules() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  printf '# Custom conventions\n' > "${instance}/rules/AGENTS.md"
+  cp "${instance}/rules/AGENTS.md" "${SANDBOX}/rule-before"
+  cp "${repo}/AGENTS.local.md" "${SANDBOX}/before-block"
+  mv "${repo}/AGENTS.md" "${SANDBOX}/project-agents.md"
+  ln -s "${instance}/rules/AGENTS.md" "${repo}/AGENTS.md"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: AGENTS.md resolves inside ${instance}/rules; refusing to write through it" \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/rule-before" "${instance}/rules/AGENTS.md" || return 1
+  [[ -L "${repo}/AGENTS.md" ]] || return 1
+  [[ "$(readlink "${repo}/AGENTS.md")" == "${instance}/rules/AGENTS.md" ]] || return 1
+  cmp -s "${SANDBOX}/before-block" "${repo}/AGENTS.local.md"
+}
+
+test_force_stops_when_the_instance_cannot_be_listed() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  cp "${instance}/docs/README.md" "${SANDBOX}/before-readme"
+  cp "${instance}/rules/README.md" "${SANDBOX}/before-rules-readme"
+  local standin="${SANDBOX}/find-standin"
+  mkdir -p "${standin}"
+  # The single quotes are the point: the stand-in is a script, written literally.
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nbefore="" middle=""\nfor a in "$@"; do\n  if [[ "${before}" == "!" && "${middle}" == -name && "${a}" == rules ]]; then exit 7; fi\n  before="${middle}"\n  middle="${a}"\ndone\nexec %q "$@"\n' \
+    "$(command -v find)" > "${standin}/find"
+  chmod +x "${standin}/find"
+
+  PATH="${standin}:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --force \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: cannot list ${instance} for --force" "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/before-readme" "${instance}/docs/README.md" || return 1
+  cmp -s "${SANDBOX}/before-rules-readme" "${instance}/rules/README.md"
 }
 
 readonly TESTS=(
@@ -2951,6 +3021,9 @@ readonly TESTS=(
   test_an_unreadable_selected_template_rule_is_refused_before_any_write
   test_an_aliased_destination_is_reported_before_an_unreadable_source
   test_a_kept_instance_rule_never_reads_its_unreadable_source
+  test_update_refuses_a_block_written_through_a_link_into_the_instance_rules
+  test_update_refuses_a_pointer_written_through_a_link_into_the_instance_rules
+  test_force_stops_when_the_instance_cannot_be_listed
 )
 
 #######################################
