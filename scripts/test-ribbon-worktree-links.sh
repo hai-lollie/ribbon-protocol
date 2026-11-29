@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Tests for the worktree links of scripts/ribbon-new-project: one function
-# per test, run in order by main. Each test builds its own throwaway sandbox
-# with a real git repository (the non-git test excepted) and its own projects
-# dir; the real template repo provides the seeds. The git environment is
-# pinned so no user or system config leaks into the sandboxes.
+# Tests for the worktree links of scripts/ribbon-new-project, and for
+# scripts/ribbon-worktree-links and scripts/ribbon-link-worktree, which the
+# last tests run directly: one function per test, run in order by main. Each
+# test builds its own throwaway sandbox with a real git repository (the
+# non-git test excepted) and its own projects dir; the real template repo
+# provides the seeds. The git environment is pinned so no user or system
+# config leaks into the sandboxes.
 set -u
 
 export GIT_CONFIG_GLOBAL=/dev/null
@@ -97,6 +99,25 @@ assert_linked() {
     [[ -L "${WT}/${f}" ]] || return 1
     [[ "$(readlink "${WT}/${f}")" = "${PROJ}/${f}" ]] || return 1
   done
+}
+
+#######################################
+# Add a worktree on a new branch that commits the given bytes as the named
+# file, so that the worktree holds a copy of its own. The main checkout is
+# back on main, as it was, and WT is the new worktree.
+# Arguments:
+#   Branch name, file name, file bytes.
+# Globals:
+#   PROJ, WT (set)
+#######################################
+worktree_with_own_file() {
+  gitc switch -q -c "$1" || return 1
+  printf '%s\n' "$3" > "${PROJ}/$2"
+  gitc add "$2" || return 1
+  gitc commit -q -m "own $2" || return 1
+  gitc switch -q main || return 1
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q "${WT}" "$1"
 }
 
 test_install_writes_managed_hook() {
@@ -293,6 +314,189 @@ test_linked_worktree_project_gets_no_hook() {
   grep -q "not the repository's main worktree" "${SANDBOX}/summary.txt"
 }
 
+test_script_links_the_three_files_into_a_new_worktree() {
+  new_sandbox
+  printf '# agents local\n' > "${PROJ}/AGENTS.local.md"
+  printf '# claude local\n' > "${PROJ}/CLAUDE.local.md"
+  mkdir -p "${SANDBOX}/outside"
+  printf '# claude, kept outside the repository\n' \
+    > "${SANDBOX}/outside/claude.md"
+  ln -s "${SANDBOX}/outside/claude.md" "${PROJ}/CLAUDE.md"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b three "${WT}" || return 1
+  # No hook is in place, so only the script can link the worktree.
+  [[ ! -e "${WT}/AGENTS.local.md" ]] || return 1
+  (cd "${WT}" && "${SCRIPT_DIR}/ribbon-worktree-links") || return 1
+  assert_linked AGENTS.local.md CLAUDE.md CLAUDE.local.md || return 1
+  local f
+  for f in AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
+    cmp -s "${WT}/${f}" "${PROJ}/${f}" || return 1
+  done
+}
+
+test_script_keeps_a_relative_link_relative_in_the_worktree() {
+  new_sandbox
+  ln -s AGENTS.md "${PROJ}/CLAUDE.md" || return 1
+  worktree_with_own_file e2 AGENTS.md '# AGENTS.md of the e2 branch' || return 1
+  # No hook is in place, so only the script can link the worktree.
+  [[ ! -e "${WT}/CLAUDE.md" ]] || return 1
+  (cd "${WT}" && "${SCRIPT_DIR}/ribbon-worktree-links") || return 1
+  [[ "$(readlink "${WT}/CLAUDE.md")" = AGENTS.md ]] || return 1
+  [[ "$(cat "${WT}/CLAUDE.md")" = '# AGENTS.md of the e2 branch' ]] || return 1
+  # Those bytes are the worktree's own, not the main checkout's AGENTS.md.
+  [[ "$(cat "${WT}/CLAUDE.md")" != "$(cat "${PROJ}/AGENTS.md")" ]]
+}
+
+test_script_leaves_what_the_worktree_already_has() {
+  new_sandbox
+  worktree_with_own_file own CLAUDE.md '# claude of the own branch' || return 1
+  printf '# agents local\n' > "${PROJ}/AGENTS.local.md"
+  printf '# claude\n' > "${PROJ}/CLAUDE.md"
+  local target="${SANDBOX}/own-agents-local.md"
+  printf '# own agents local\n' > "${target}"
+  ln -s "${target}" "${WT}/AGENTS.local.md" || return 1
+  (cd "${WT}" && "${SCRIPT_DIR}/ribbon-worktree-links") || return 1
+  [[ -f "${WT}/CLAUDE.md" && ! -L "${WT}/CLAUDE.md" ]] || return 1
+  [[ "$(cat "${WT}/CLAUDE.md")" = '# claude of the own branch' ]] || return 1
+  [[ "$(readlink "${WT}/AGENTS.local.md")" = "${target}" ]] || return 1
+  [[ "$(cat "${WT}/AGENTS.local.md")" = '# own agents local' ]]
+}
+
+test_script_does_nothing_in_the_main_checkout() {
+  new_sandbox
+  printf '# agents local\n' > "${PROJ}/AGENTS.local.md"
+  printf '# claude\n' > "${PROJ}/CLAUDE.md"
+  local before after rc
+  before=$(ls -A "${PROJ}")
+  rc=0
+  (cd "${PROJ}" && "${SCRIPT_DIR}/ribbon-worktree-links") || rc=$?
+  [[ ${rc} -eq 0 ]] || return 1
+  after=$(ls -A "${PROJ}")
+  [[ "${after}" = "${before}" ]] || return 1
+  [[ -f "${PROJ}/AGENTS.local.md" && ! -L "${PROJ}/AGENTS.local.md" ]] || return 1
+  [[ -f "${PROJ}/CLAUDE.md" && ! -L "${PROJ}/CLAUDE.md" ]]
+}
+
+test_script_fails_when_a_link_cannot_be_made() {
+  new_sandbox
+  printf '# agents local\n' > "${PROJ}/AGENTS.local.md"
+  printf '# claude\n' > "${PROJ}/CLAUDE.md"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b read-only "${WT}" || return 1
+  # A worktree this user cannot write into: the script's ln fails there.
+  chmod 0555 "${WT}"
+  local out rc
+  rc=0
+  out=$(cd "${WT}" && "${SCRIPT_DIR}/ribbon-worktree-links" 2>"${SANDBOX}/err") \
+    || rc=$?
+  chmod 0755 "${WT}"
+  [[ ${rc} -ne 0 ]] || return 1
+  [[ -z "${out}" ]] || return 1
+  grep -q '^ln: ' "${SANDBOX}/err" || return 1
+  [[ ! -e "${WT}/AGENTS.local.md" && ! -L "${WT}/AGENTS.local.md" ]]
+}
+
+test_link_worktree_links_a_worktree_added_without_checkout() {
+  new_sandbox
+  printf '# agents local\n' > "${PROJ}/AGENTS.local.md"
+  printf '# claude\n' > "${PROJ}/CLAUDE.md"
+  WT="${SANDBOX}/wt"
+  # Added without a checkout, no hook runs for this worktree; its branch is
+  # checked out inside it afterwards.
+  gitc worktree add -q --no-checkout -b late "${WT}" || return 1
+  git -C "${WT}" checkout -q late || return 1
+  # No hook is in place, so only the command can link the worktree.
+  [[ ! -e "${WT}/AGENTS.local.md" ]] || return 1
+  local out rc
+  rc=0
+  out=$("${SCRIPT_DIR}/ribbon-link-worktree" "${WT}") || rc=$?
+  [[ ${rc} -eq 0 ]] || return 1
+  [[ "${out}" = "${WT}: worktree links ensured" ]] || return 1
+  assert_linked AGENTS.local.md CLAUDE.md
+}
+
+test_link_worktree_ignores_an_exported_cdpath() {
+  new_sandbox
+  printf '# agents local\n' > "${PROJ}/AGENTS.local.md"
+  printf '# claude\n' > "${PROJ}/CLAUDE.md"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b cdpath "${WT}" || return 1
+  # No hook is in place, so only the command can link the worktree.
+  [[ ! -e "${WT}/AGENTS.local.md" ]] || return 1
+  # A decoy worktree named wt under the exported CDPATH, whose main checkout
+  # holds a local file to link: a cd that honours CDPATH would land there.
+  mkdir -p "${SANDBOX}/elsewhere" || return 1
+  git -C "${SANDBOX}/elsewhere" init -q -b main
+  printf '# elsewhere AGENTS\n' > "${SANDBOX}/elsewhere/AGENTS.md"
+  printf '# decoy\n' > "${SANDBOX}/elsewhere/AGENTS.local.md"
+  git -C "${SANDBOX}/elsewhere" add AGENTS.md
+  git -C "${SANDBOX}/elsewhere" -c user.name='Ribbon Test' \
+    -c user.email='ribbon@test.invalid' commit -q -m elsewhere
+  git -C "${SANDBOX}/elsewhere" -c user.name='Ribbon Test' \
+    -c user.email='ribbon@test.invalid' worktree add -q -b decoy \
+    "${SANDBOX}/elsewhere/wt"
+  local out rc
+  rc=0
+  out=$(cd "${SANDBOX}" && CDPATH="${SANDBOX}/elsewhere" \
+    "${SCRIPT_DIR}/ribbon-link-worktree" wt) || rc=$?
+  [[ ${rc} -eq 0 ]] || return 1
+  [[ "${out}" = "${WT}: worktree links ensured" ]] || return 1
+  assert_linked AGENTS.local.md CLAUDE.md || return 1
+  [[ ! -e "${SANDBOX}/elsewhere/wt/AGENTS.local.md" \
+    && ! -L "${SANDBOX}/elsewhere/wt/AGENTS.local.md" ]]
+}
+
+test_link_worktree_keeps_the_status_of_a_link_it_cannot_make() {
+  new_sandbox
+  printf '# agents local\n' > "${PROJ}/AGENTS.local.md"
+  printf '# claude\n' > "${PROJ}/CLAUDE.md"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b read-only "${WT}" || return 1
+  # A worktree this user cannot write into: the script's ln fails there.
+  chmod 0555 "${WT}"
+  local script_status command_status out
+  out=$(cd "${WT}" && "${SCRIPT_DIR}/ribbon-worktree-links" 2>/dev/null)
+  script_status=$?
+  out=$("${SCRIPT_DIR}/ribbon-link-worktree" "${WT}" 2>"${SANDBOX}/err")
+  command_status=$?
+  chmod 0755 "${WT}"
+  [[ ${script_status} -ne 0 ]] || return 1
+  [[ ${command_status} -eq ${script_status} ]] || return 1
+  [[ -z "${out}" ]]
+}
+
+test_link_worktree_links_nothing_in_the_main_checkout() {
+  new_sandbox
+  printf '# agents local\n' > "${PROJ}/AGENTS.local.md"
+  printf '# claude\n' > "${PROJ}/CLAUDE.md"
+  local out rc
+  rc=0
+  out=$("${SCRIPT_DIR}/ribbon-link-worktree" "${PROJ}" \
+    2>"${SANDBOX}/err") || rc=$?
+  [[ ${rc} -eq 0 ]] || return 1
+  [[ "${out}" = "${PROJ}: main checkout, nothing to link" ]] || return 1
+  [[ -f "${PROJ}/AGENTS.local.md" && ! -L "${PROJ}/AGENTS.local.md" ]] || return 1
+  [[ -f "${PROJ}/CLAUDE.md" && ! -L "${PROJ}/CLAUDE.md" ]]
+}
+
+test_script_links_a_relative_link_out_of_the_checkout_by_its_absolute_path() {
+  new_sandbox
+  # The main checkout's CLAUDE.local.md leads out of the checkout, to a file
+  # beside the repository.
+  mkdir -p "${SANDBOX}/repos/personal" || return 1
+  printf '# my personal claude\n' > "${SANDBOX}/repos/personal/CLAUDE.local.md"
+  ln -s ../personal/CLAUDE.local.md "${PROJ}/CLAUDE.local.md" || return 1
+  # A worktree at another depth, where ../personal leads nowhere.
+  WT="${SANDBOX}/worktrees/deep/wt"
+  gitc worktree add -q -b out-of-the-checkout "${WT}" || return 1
+  # No hook is in place, so only the script can link the worktree.
+  [[ ! -e "${WT}/CLAUDE.local.md" ]] || return 1
+  (cd "${WT}" && "${SCRIPT_DIR}/ribbon-worktree-links") || return 1
+  [[ "$(readlink "${WT}/CLAUDE.local.md")" = "${PROJ}/CLAUDE.local.md" ]] \
+    || return 1
+  [[ "$(cat "${WT}/CLAUDE.local.md")" = '# my personal claude' ]]
+}
+
 TESTS=(
   test_install_writes_managed_hook
   test_worktree_gets_links_to_local_files
@@ -311,6 +515,16 @@ TESTS=(
   test_custom_hooks_path_left_alone
   test_subdirectory_project_gets_no_hook
   test_linked_worktree_project_gets_no_hook
+  test_script_links_the_three_files_into_a_new_worktree
+  test_script_keeps_a_relative_link_relative_in_the_worktree
+  test_script_leaves_what_the_worktree_already_has
+  test_script_does_nothing_in_the_main_checkout
+  test_script_fails_when_a_link_cannot_be_made
+  test_link_worktree_links_a_worktree_added_without_checkout
+  test_link_worktree_ignores_an_exported_cdpath
+  test_link_worktree_keeps_the_status_of_a_link_it_cannot_make
+  test_link_worktree_links_nothing_in_the_main_checkout
+  test_script_links_a_relative_link_out_of_the_checkout_by_its_absolute_path
 )
 
 main() {
