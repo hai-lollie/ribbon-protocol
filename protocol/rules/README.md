@@ -25,7 +25,8 @@ standalone install keeps this directory in its instance
 
 The Ribbon Protocol's installers offer its own themes (`testing`,
 `xunit-patterns`, more later) beside the user's rules from `~/.claude/rules`;
-a project gets only the themes someone picks or names.
+a project gets only the themes someone picks or names. A standalone install
+also moves a project's own `rules/` into its instance.
 
 ## Adding a theme
 

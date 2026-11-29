@@ -25,8 +25,9 @@
 # (~/.claude/rules/FILE, written as rules/FILE) installs only when it is
 # picked in a terminal or named by --rule NAME or --import-rules FILE.
 # Nothing under the instance's rules/ is ever overwritten or removed. A
-# project's existing rules/ moves into the instance, all or nothing, and in
-# a Git repository its removal is committed.
+# project's existing rules/ moves into the instance, all or nothing; in a
+# Git work tree, the removal of the files Git has committed is committed,
+# and a commit that Git refuses is left to the user.
 #
 # --update renders the standalone block of AGENTS.local.md again, keeping
 # only the roster and the gate between their marks, rewrites the seat files
@@ -87,15 +88,19 @@ EXISTING_PROJECT_DOCS_AND_RULES=()
 MOVING_RULE_ENTRIES=()
 MOVING_RULE_ENTRIES_TO_COMMIT=()
 MOVING_RULE_ENTRIES_TO_UNSTAGE=()
+MOVING_RULE_ENTRIES_NOT_REMOVED=()
 RULES_MOVE_NOTE=''
+RULES_MOVE_STAGING_DIR=''
 GNU_REALPATH=''
 
 #######################################
-# Remove the render work dir when the run ends.
+# Remove the render work dir and the staging directory of the rules
+# move when the run ends, on success and on failure alike.
 # Globals:
-#   RENDER_WORK_DIR
+#   RENDER_WORK_DIR, RULES_MOVE_STAGING_DIR
 #######################################
 cleanup_work_dir() {
+  [[ -z "${RULES_MOVE_STAGING_DIR}" ]] || rm -rf "${RULES_MOVE_STAGING_DIR}"
   [[ -z "${RENDER_WORK_DIR}" ]] || rm -rf "${RENDER_WORK_DIR}"
 }
 trap cleanup_work_dir EXIT
@@ -195,7 +200,8 @@ block and the seat files rendered again, keeping only the roster and the gate. L
 plans, cards and reports are not rewritten. A coding rule installs only when it is
 picked in a terminal or named by --rule or --import-rules; with neither, only the
 rules guide (rules/README.md) installs. A project's existing rules/ moves into the
-instance, all or nothing, and in a Git repository its removal is committed.
+instance, all or nothing; in a Git work tree, the removal of the files Git has
+committed is committed, and a commit that Git refuses is left to you.
 --uninstall removes the block, the pointer line and Ribbon's own hook from the
 project; it keeps the instance.
 
@@ -228,7 +234,7 @@ Examples:
   # a new "ribbon N" appeared: refresh templates and version
   scripts/ribbon-new-project --update my-app --projects ~/ribbon-projects
 
-  # rebuild from scratch (discards the instance's working files)
+  # rebuild from scratch (discards the instance's working files, keeps its rules/)
   scripts/ribbon-new-project --force --projects ~/ribbon-projects my-app ~/dev/my-app
 
   # import your own conventions without the interactive picker
@@ -1474,41 +1480,96 @@ copy_rule_file() {
 }
 
 #######################################
+# Succeed when the entry is one of the moving entries the run removed
+# from the project (R6.8).
+# Arguments:
+#   The entry name under rules/, then the names of the removed entries.
+#######################################
+rule_entry_removed() {
+  local wanted="$1" entry
+  shift
+  for entry in "$@"; do
+    [[ "${entry}" == "${wanted}" ]] && return 0
+  done
+  return 1
+}
+
+#######################################
 # Move the planned entries into the instance, all or nothing (R5.1 to
-# R5.4): every entry is copied, every copy is compared with its source,
-# and only then are the entries and the empty rules/ removed; a copy that
-# differs stops the run before any removal. In a git work tree the removal
-# of the entries the index holds is staged (one that HEAD holds and the
-# index no longer does has its removal staged already), so the index keeps
-# nothing the move removed, and exactly the entries HEAD holds are
-# committed: an untracked or only-staged entry moves without a commit. A
-# Git that refuses the add or the commit does not stop the run: every file
-# is already safe in the instance, Git's message stays on stderr, the note
-# says what to do, and the install finishes. Runs after the instance is
+# R5.4, R6.8). Every entry whose destination is absent is copied into a
+# staging directory of the run inside the instance, every copy is compared
+# with its source there (an identical destination is left as it is and
+# compared with its source), and only then is each staged copy renamed
+# into the instance's rules/ and only then are the entries and the empty
+# rules/ removed: a copy that fails or differs stops the run, exit 1,
+# before any rename and any removal, with both rules/ as they were. A
+# removal that fails does not stop the run: every other entry is removed,
+# rules/ goes only when no entry is left, the lists to unstage and to
+# commit keep only the entries actually removed, and the summary names
+# what is left. In a git work tree the removal of the entries the index
+# holds is staged (one that HEAD holds and the index no longer does has
+# its removal staged already), so the index keeps nothing the move
+# removed, and exactly the entries HEAD holds are committed: an untracked
+# or only-staged entry moves without a commit. A Git that refuses the add
+# or the commit does not stop the run: every file is already safe in the
+# instance, Git's message stays on stderr, the note says what to do, and
+# the install finishes. The staging directory is the run's own:
+# cleanup_work_dir removes it on every exit. Runs after the instance is
 # unpacked and before the rules are seeded (R5.5).
 # Globals:
 #   PROJECT_REPO, INSTANCE, RIBBON_HOME, MOVING_RULE_ENTRIES,
 #   MOVING_RULE_ENTRIES_TO_COMMIT, MOVING_RULE_ENTRIES_TO_UNSTAGE,
+#   MOVING_RULE_ENTRIES_NOT_REMOVED, RULES_MOVE_STAGING_DIR,
 #   RULES_MOVE_NOTE (set)
 #######################################
 move_the_rules() {
-  local rules="${PROJECT_REPO}/rules" entry version
+  local rules="${PROJECT_REPO}/rules" entry version staging copy
   local failure_note='not committed: git failed (its message is above); commit the removal of rules/ yourself'
-  local -a unstage_specs=() commit_specs=()
+  local -a unstage_specs=() commit_specs=() removed=() removed_to_unstage=() removed_to_commit=()
   [[ -d "${rules}" ]] || return 0
   mkdir -p "${INSTANCE}/rules"
+  staging="$(mktemp -d "${INSTANCE}/.rules-move.XXXXXX")"
+  RULES_MOVE_STAGING_DIR="${staging}"
+  # A copy that fails stops the run, exit 1, with cp's own message on
+  # stderr (R6.8).
   for entry in "${MOVING_RULE_ENTRIES[@]}"; do
     path_present "${INSTANCE}/rules/${entry}" && continue
-    cp "${rules}/${entry}" "${INSTANCE}/rules/${entry}"
+    cp "${rules}/${entry}" "${staging}/${entry}" || exit 1
   done
   for entry in "${MOVING_RULE_ENTRIES[@]}"; do
-    cmp -s "${rules}/${entry}" "${INSTANCE}/rules/${entry}" \
+    copy="${INSTANCE}/rules/${entry}"
+    path_present "${staging}/${entry}" && copy="${staging}/${entry}"
+    cmp -s "${rules}/${entry}" "${copy}" \
       || die "the copy of rules/${entry} differs from the project's; nothing was removed"
   done
   for entry in "${MOVING_RULE_ENTRIES[@]}"; do
-    rm -- "${rules}/${entry}"
+    path_present "${staging}/${entry}" || continue
+    mv -- "${staging}/${entry}" "${INSTANCE}/rules/${entry}"
   done
-  rmdir -- "${rules}"
+  # A removal that fails does not stop the run (R6.8): rm's own message
+  # stays on stderr, the entry stays in the project, and the summary names
+  # it.
+  for entry in "${MOVING_RULE_ENTRIES[@]}"; do
+    if rm -- "${rules}/${entry}"; then
+      removed+=("${entry}")
+    else
+      MOVING_RULE_ENTRIES_NOT_REMOVED+=("${entry}")
+    fi
+  done
+  # The lists to unstage and to commit keep only the entries actually
+  # removed (R6.8).
+  for entry in "${MOVING_RULE_ENTRIES_TO_UNSTAGE[@]}"; do
+    rule_entry_removed "${entry}" "${removed[@]}" && removed_to_unstage+=("${entry}")
+  done
+  MOVING_RULE_ENTRIES_TO_UNSTAGE=("${removed_to_unstage[@]}")
+  for entry in "${MOVING_RULE_ENTRIES_TO_COMMIT[@]}"; do
+    rule_entry_removed "${entry}" "${removed[@]}" && removed_to_commit+=("${entry}")
+  done
+  MOVING_RULE_ENTRIES_TO_COMMIT=("${removed_to_commit[@]}")
+  # rules/ goes only when no entry is left (R6.8).
+  if (( ${#MOVING_RULE_ENTRIES_NOT_REMOVED[@]} == 0 )); then
+    rmdir -- "${rules}"
+  fi
   (( ${#MOVING_RULE_ENTRIES[@]} > 0 )) || return 0
   RULES_MOVE_NOTE='not a git repository, nothing committed'
   in_a_git_work_tree || return 0
@@ -2295,7 +2356,7 @@ PY
 # Globals:
 #   UPDATE, INSTANCE, PROJECT_NAME, PROJECT_REPO, BLOCK_MODE,
 #   AGENTS_POINTER_NEEDED, WORKTREE_NOTE, RULES_WRITTEN, RULES_KEPT,
-#   MOVING_RULE_ENTRIES, RULES_MOVE_NOTE
+#   MOVING_RULE_ENTRIES, MOVING_RULE_ENTRIES_NOT_REMOVED, RULES_MOVE_NOTE
 #######################################
 print_summary() {
   local mode='Unpacked'
@@ -2313,6 +2374,15 @@ print_summary() {
   (( RULES_KEPT > 0 )) && rules_line+="; kept ${RULES_KEPT} existing"
   (( ${#MOVING_RULE_ENTRIES[@]} > 0 )) \
     && rules_line+=$'\n'"  moved rules:     ${#MOVING_RULE_ENTRIES[@]} file(s) from the project into ${INSTANCE}/rules; ${RULES_MOVE_NOTE}"
+  # The entries a failed removal left in the project, in byte order, right
+  # after the moved rules: line (R6.8).
+  local not_removed='' not_removed_separator='' entry
+  for entry in "${MOVING_RULE_ENTRIES_NOT_REMOVED[@]}"; do
+    not_removed+="${not_removed_separator}rules/${entry}"
+    not_removed_separator=', '
+  done
+  [[ -z "${not_removed}" ]] \
+    || rules_line+=$'\n'"  not removed:     ${not_removed} (each is in ${INSTANCE}/rules; remove it, then commit the removal)"
   cat <<EOF
 ${mode} Ribbon Protocol instance for ${PROJECT_NAME}:
 

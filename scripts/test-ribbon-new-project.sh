@@ -3322,7 +3322,7 @@ test_move_refuses_an_unwritable_instance_rules_directory_before_any_write() {
 
 test_a_copy_that_differs_stops_the_move_before_any_removal() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project" rc=0
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
   mkdir -p "${repo}/rules"
   printf '# house conventions\n' > "${repo}/rules/house.md"
   cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
@@ -3330,7 +3330,7 @@ test_a_copy_that_differs_stops_the_move_before_any_removal() {
   mkdir -p "${standin}"
   # The single quotes are the point: the stand-in is a script, written literally.
   # shellcheck disable=SC2016
-  printf '#!/usr/bin/env bash\nlast=""\nfor a in "$@"; do last="${a}"; done\ncase "${last}" in */rules/house.md) printf "other bytes\\n" > "${last}"; exit 0 ;; esac\nexec %q "$@"\n' \
+  printf '#!/usr/bin/env bash\nlast=""\nfor a in "$@"; do last="${a}"; done\ncase "${1}" in */rules/house.md) printf "other bytes\\n" > "${last}"; exit 0 ;; esac\nexec %q "$@"\n' \
     "$(command -v cp)" > "${standin}/cp"
   chmod +x "${standin}/cp"
 
@@ -3340,7 +3340,9 @@ test_a_copy_that_differs_stops_the_move_before_any_removal() {
   [[ "${rc}" == 1 ]] || return 1
   grep -Fxq "ribbon-new-project: the copy of rules/house.md differs from the project's; nothing was removed" \
     "${SANDBOX}/stderr" || return 1
-  cmp -s "${SANDBOX}/house.md" "${repo}/rules/house.md"
+  cmp -s "${SANDBOX}/house.md" "${repo}/rules/house.md" || return 1
+  [[ ! -e "${instance}/rules/house.md" ]] || return 1
+  [[ -z "$(find "${instance}" -maxdepth 1 -name '.rules-move.*' -print -quit)" ]]
 }
 
 test_force_stops_when_the_instance_cannot_be_listed() {
@@ -3631,6 +3633,169 @@ test_move_of_a_staged_rule_needs_no_identity() {
     "${SANDBOX}/summary"
 }
 
+test_a_copy_that_fails_leaves_the_instance_rules_as_they_were() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# first convention\n' > "${repo}/rules/A.md"
+  printf '# second convention\n' > "${repo}/rules/B.md"
+  cp "${repo}/rules/A.md" "${SANDBOX}/A.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/B.md"
+  find "${instance}/rules" -mindepth 1 -maxdepth 1 > "${SANDBOX}/instance-rules-before"
+  local standin="${SANDBOX}/cp-standin"
+  mkdir -p "${standin}"
+  # The single quotes are the point: the stand-in is a script, written literally.
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nlast=""\nfor a in "$@"; do last="${a}"; done\ncase "${1}" in */rules/B.md) printf "other bytes\\n" > "${last}"; exit 0 ;; esac\nexec %q "$@"\n' \
+    "$(command -v cp)" > "${standin}/cp"
+  chmod +x "${standin}/cp"
+
+  PATH="${standin}:${PATH}" install example-project "${repo}" --update --yes \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: the copy of rules/B.md differs from the project's; nothing was removed" \
+    "${SANDBOX}/stderr" || return 1
+  find "${instance}/rules" -mindepth 1 -maxdepth 1 | cmp -s "${SANDBOX}/instance-rules-before" - || return 1
+  [[ -z "$(find "${instance}" -maxdepth 1 -name '.rules-move.*' -print -quit)" ]] || return 1
+  cmp -s "${SANDBOX}/A.md" "${repo}/rules/A.md" || return 1
+  cmp -s "${SANDBOX}/B.md" "${repo}/rules/B.md"
+}
+
+test_a_removal_that_fails_finishes_and_names_what_is_left() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# first convention\n' > "${repo}/rules/A.md"
+  printf '# second convention\n' > "${repo}/rules/B.md"
+  cp "${repo}/rules/A.md" "${SANDBOX}/A.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/B.md"
+  git -C "${repo}" add rules || return 1
+  git -C "${repo}" commit -q -m 'Add the house rules' || return 1
+  local standin="${SANDBOX}/rm-standin"
+  mkdir -p "${standin}"
+  # The stand-in speaks as a real rm does: its own error line on stderr, then exit 1.
+  {
+    printf '#!/usr/bin/env bash\nreal_rm=%q\n' "$(command -v rm)"
+    cat <<'EOF'
+last=""
+for a in "$@"; do last="${a}"; done
+case "${last}" in
+  */rules/B.md) printf "rm: cannot remove '%s': Permission denied\n" "${last}" >&2; exit 1 ;;
+esac
+exec "${real_rm}" "$@"
+EOF
+  } > "${standin}/rm"
+  chmod +x "${standin}/rm"
+
+  PATH="${standin}:${PATH}" install example-project "${repo}" --update --yes \
+    > "${SANDBOX}/summary" 2>&1 || rc=$?
+
+  [[ "${rc}" == 0 ]] || return 1
+  [[ ! -e "${repo}/rules/A.md" ]] || return 1
+  cmp -s "${SANDBOX}/B.md" "${repo}/rules/B.md" || return 1
+  cmp -s "${SANDBOX}/A.md" "${instance}/rules/A.md" || return 1
+  cmp -s "${SANDBOX}/B.md" "${instance}/rules/B.md" || return 1
+  [[ "$(git -C "${repo}" show --format= --name-status HEAD)" == $'D\trules/A.md' ]] || return 1
+  grep -Fxq "rm: cannot remove '${repo}/rules/B.md': Permission denied" "${SANDBOX}/summary" || return 1
+  grep -A1 -E '^  moved rules:' "${SANDBOX}/summary" \
+    | grep -Fxq "  not removed:     rules/B.md (each is in ${instance}/rules; remove it, then commit the removal)"
+}
+
+test_a_later_run_finishes_a_removal_that_failed() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# first convention\n' > "${repo}/rules/A.md"
+  printf '# second convention\n' > "${repo}/rules/B.md"
+  git -C "${repo}" add rules || return 1
+  git -C "${repo}" commit -q -m 'Add the house rules' || return 1
+  local standin="${SANDBOX}/rm-standin"
+  mkdir -p "${standin}"
+  # The single quotes are the point: the stand-in is a script, written literally.
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nlast=""\nfor a in "$@"; do last="${a}"; done\ncase "${last}" in */rules/B.md) exit 7 ;; esac\nexec %q "$@"\n' \
+    "$(command -v rm)" > "${standin}/rm"
+  chmod +x "${standin}/rm"
+
+  # The first run: B.md cannot be removed and the install finishes, as the test above pins.
+  PATH="${standin}:${PATH}" install example-project "${repo}" --update --yes >/dev/null 2>&1 || return 1
+
+  install example-project "${repo}" --update --yes >/dev/null 2>&1 || return 1
+
+  [[ ! -e "${repo}/rules" ]] || return 1
+  [[ "$(git -C "${repo}" show --format= --name-status HEAD)" == $'D\trules/B.md' ]] || return 1
+  [[ -z "$(git -C "${repo}" status --porcelain -- rules)" ]] || return 1
+  [[ -z "$(find "${instance}" -maxdepth 1 -name '.rules-move.*' -print -quit)" ]]
+}
+
+test_a_failed_git_add_still_finishes_the_install() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0 lock
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
+  git -C "${repo}" add rules/house.md || return 1
+  git -C "${repo}" commit -q -m 'Add the house rule' || return 1
+  lock="$(git -C "${repo}" rev-parse --git-path index.lock)" || return 1
+  : > "${repo}/${lock}"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/summary" 2>&1 || rc=$?
+  rm -f "${repo}/${lock}"
+
+  [[ "${rc}" == 0 ]] || return 1
+  cmp -s "${SANDBOX}/house.md" "${instance}/rules/house.md" || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
+  grep -Fxq "  moved rules:     1 file(s) from the project into ${instance}/rules; not committed: git failed (its message is above); commit the removal of rules/ yourself" \
+    "${SANDBOX}/summary"
+}
+
+test_a_removal_that_fails_never_commits_what_stays() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# first convention\n' > "${repo}/rules/A.md"
+  printf '# second convention\n' > "${repo}/rules/B.md"
+  git -C "${repo}" add rules || return 1
+  git -C "${repo}" commit -q -m 'Add the house rules' || return 1
+  printf 'a change staged and not committed\n' >> "${repo}/rules/B.md"
+  git -C "${repo}" add rules/B.md || return 1
+  printf 'a change not staged\n' >> "${repo}/rules/B.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/B.md"
+  local standin="${SANDBOX}/rm-standin"
+  mkdir -p "${standin}"
+  # The single quotes are the point: the stand-in is a script, written literally.
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nlast=""\nfor a in "$@"; do last="${a}"; done\ncase "${last}" in */rules/B.md) exit 7 ;; esac\nexec %q "$@"\n' \
+    "$(command -v rm)" > "${standin}/rm"
+  chmod +x "${standin}/rm"
+
+  PATH="${standin}:${PATH}" install example-project "${repo}" --update --yes > "${SANDBOX}/summary" 2>&1 || rc=$?
+
+  [[ "${rc}" == 0 ]] || return 1
+  [[ "$(git -C "${repo}" show --format= --name-status HEAD)" == $'D\trules/A.md' ]] || return 1
+  [[ "$(git -C "${repo}" status --porcelain -- rules)" == $'MM rules/B.md' ]] || return 1
+  cmp -s "${SANDBOX}/B.md" "${repo}/rules/B.md" || return 1
+  cmp -s "${SANDBOX}/B.md" "${instance}/rules/B.md"
+}
+
 readonly TESTS=(
   test_installer_exists
   test_creates_layout
@@ -3831,6 +3996,11 @@ readonly TESTS=(
   test_move_refuses_a_skip_worktree_rule
   test_a_bare_repository_is_no_work_tree_for_the_move
   test_move_of_a_staged_rule_needs_no_identity
+  test_a_copy_that_fails_leaves_the_instance_rules_as_they_were
+  test_a_removal_that_fails_finishes_and_names_what_is_left
+  test_a_later_run_finishes_a_removal_that_failed
+  test_a_failed_git_add_still_finishes_the_install
+  test_a_removal_that_fails_never_commits_what_stays
 )
 
 #######################################

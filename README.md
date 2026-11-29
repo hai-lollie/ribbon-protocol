@@ -268,7 +268,7 @@ mkdir -p ~/ribbon-projects
 # kept); live plans, cards and reports stay. The repo path is read from the instance.
 ~/ribbon-protocol/scripts/ribbon-new-project --update my-project --projects ~/ribbon-projects
 
-# rebuild an instance from scratch (discards its working files)
+# rebuild an instance from scratch (discards its working files, keeps its rules/)
 ~/ribbon-protocol/scripts/ribbon-new-project --force --projects ~/ribbon-projects my-project ~/dev/my-project
 ```
 
@@ -331,7 +331,8 @@ longer read, since the overlay is the architect's seat file now. It removes an o
 install too, which is the way to ribbon 2: uninstall, then run
 `ribbon-new-project --update my-project --projects ~/ribbon-projects` on the instance
 that stays, which writes the new block and seat files and keeps its plans and reports.
-A plain install refuses the existing instance, and `--force` would discard its working files.
+A plain install refuses the existing instance, and `--force` would discard its working files
+(it keeps the instance's `rules/`).
 
 ## Fill the belt 🎗️
 
@@ -393,12 +394,12 @@ these rules are enforced by review. A project adds its own themes (`rules/clojur
 …) as decisions, recorded in the decision log; `rules/README.md`, which every install
 writes when the project has none, has the step-by-step.
 
-This repository offers its own themes under `protocol/rules/`, each written into a
-project as `rules/<name>.md`: `testing` (universal test-craft: never test the test,
-never test language constructors, one behavior per test, and a pre-commit refactor
-checklist) and `xunit-patterns` (the xUnit test patterns: the four phases, fixtures,
-test doubles, smells and a refactor checklist). A theme installs only when someone
-chooses it:
+This repository offers its own themes under `protocol/rules/`, each written as
+`rules/<name>.md` into the project (or into a standalone install's instance):
+`testing` (universal test-craft: never test the test, never test language
+constructors, one behavior per test, and a pre-commit refactor checklist) and
+`xunit-patterns` (the xUnit test patterns: the four phases, fixtures, test doubles,
+smells and a refactor checklist). A theme installs only when someone chooses it:
 
 - in a terminal, the installer's picker lists the template's themes and the rule files
   of `~/.claude/rules` that the project lacks, with nothing checked;
@@ -409,8 +410,9 @@ chooses it:
   the guide, `rules/README.md`), and a note says so when the project lacks a theme
   it could have.
 
-Existing files under `rules/` are never overwritten or removed. `--update` offers the
-same choice for what the project still lacks, so a deleted theme comes back only when
+Existing files under `rules/` are never overwritten or removed (a standalone install
+moves a project's own `rules/` into its instance, below). `--update` offers the same
+choice for what the project still lacks, so a deleted theme comes back only when
 someone picks or names it. A theme in the project belongs to the project: customize
 it, or retire it by removing the file and its card references. Bring later template
 revisions into project rules by hand.
@@ -418,13 +420,14 @@ revisions into project rules by hand.
 A standalone install keeps the rules in its instance, `~/ribbon-projects/<name>/rules/`,
 never in the project; its block tells every agent that a card's `rules/<theme>.md` is
 there. A project that already holds a `rules/` moves it into the instance on install,
-`--force` or `--update`: all of it or nothing (a symlink, a subdirectory, a file with
-other hard links or that an instruction file links to, or an instance file that differs
-stops the run before any write), after a confirmation in a terminal, or with `--yes`.
+`--force` or `--update`: all of it or nothing, after a confirmation in a terminal, or
+with `--yes`. Anything that cannot move whole (a symlink, a subdirectory, a file with
+other hard links or that an instruction file links to, an instance file that differs)
+stops the run before any write, and every copy is checked before the first removal.
 In a Git repository the removal of the files Git has committed is one commit of exactly
-those files; when Git refuses that commit (a hook, for example), the install still
-finishes, and its summary asks you to commit the removal yourself. `--force` keeps the
-instance's rules.
+those files. When Git refuses that commit (a hook, for example), or a file cannot be
+removed, the install still finishes, and its summary says what is left for you to do.
+`--force` keeps the instance's rules.
 
 ## Versioning
 
