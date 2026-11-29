@@ -338,27 +338,42 @@ replace every `TODO(belt)` there. Standalone: the same roster and gate live in y
 project's `AGENTS.local.md`; leave the shared `AGENTS.md` alone. In both, `--update`
 keeps the roster and the gate exactly as written and replaces the rest of the block.
 
-- **Senior architect:** a person's name. This role is never an LLM.
-- **Architect, Independent reviewer, General coder, Entry-level coder:** the agent's
-  nickname, or the vendor and model id when the agent has no nickname. Few people give
-  cute names to their partners in crime, and the protocol does not need them.
-- **Trusted verifier:** the exact command or commands your gate runs, in order.
+- **Senior architect:** a person's name, in the Nickname column. This role is never an LLM.
+- **Architect, Independent reviewer, General coder, Entry-level coder:** the vendor and the
+  model, the exact id with its version that your harness takes (`claude-opus-5-5`,
+  `gpt-6.1-sol`, an OpenCode `provider/model`), and, if you like, a nickname for that model.
+  The agents then show the nickname everywhere, in tab labels, reports and reviews, and still
+  give the harness the vendor and model, which is all a harness understands. A seat takes one
+  row per agent, and a model has at most one nickname. Few people give cute names to their
+  partners in crime, and the protocol does not need them.
+- **Trusted verifier:** the exact command or commands your gate runs, in order, between the
+  `ribbon:gate` marks.
 - **Security engineer:** retain the Sol 6.1+/Kimi K3.1+ eligibility and effort rules; the architect
   selects a fresh agent for each run, at most three per design, and records the actual
-  provider/model/effort.
+  provider/model/effort. A run shows its selected model's nickname when the roster gives one.
 - Keep the rule that the architect and the reviewer are different models.
 
-Two example belts:
+Two example rosters, one with nicknames and one without:
 
-| Role | Belt with nicknames | Belt with vendors |
-|---|---|---|
-| Senior architect | Lollie | Ana |
-| Architect | Kuro-chan, `claude-opus-5-5` | Claude Opus 5.5 |
-| Security engineer | fresh Sol 6.1+ or Kimi K3.1+ agent; coin flip when both qualify | OpenAI GPT Sol 6.1+ at xhigh/high, or Moonshot Kimi K3.1+ at high |
-| Independent reviewer | Kodo-chan, `gpt-6.1-sol` | GPT 6.1 Sol |
-| General coder | Lyn-chan, `glm-5.3`; Kimi-chan, `kimi-for-coding` at high effort | GLM 5.3 |
-| Entry-level coder | Lyn-chan flash, `glm-5.3-flash`; Kimi-chan K2.8, `kimi-for-coding` at low effort | GLM 5.3 Flash, Claude Haiku |
-| Trusted verifier | `clj-kondo`, `lein nsorg`, `lein splint`, `lein test` | `make check` |
+| Seat | Nickname | Vendor | Model |
+|---|---|---|---|
+| Senior architect | Lollie | — | human |
+| Architect | Kuro-chan | Anthropic | `claude-opus-5-5` |
+| Independent reviewer | Kodo-chan | OpenAI | `gpt-6.1-sol` |
+| General coder | Lyn-chan | Z.ai | `glm-5.3` |
+| General coder | Kimi-chan | Moonshot | `kimi-for-coding` |
+| Entry-level coder | Lyn-chan flash | Z.ai | `glm-5.3-flash` |
+
+| Seat | Nickname | Vendor | Model |
+|---|---|---|---|
+| Senior architect | Ana | — | human |
+| Architect | | Anthropic | `claude-opus-5-5` |
+| Independent reviewer | | OpenAI | `gpt-6.1-sol` |
+| General coder | | Z.ai | `glm-5.3` |
+| Entry-level coder | | Anthropic | `claude-haiku-5-5` |
+
+Their gates: `clj-kondo`, `lein nsorg`, `lein splint`, `lein test` for the first, and
+`make check` for the second.
 
 Model names are candidate assignments, not quality rankings. Route by measured task
 class and risk; see "Which LLM should do what?" in the field guide.

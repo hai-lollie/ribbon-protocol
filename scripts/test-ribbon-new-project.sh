@@ -898,7 +898,7 @@ test_update_keeps_one_belt_section() {
     && [[ "$(belt_count 'ribbon:belt:end')" == "1" ]] \
     && [[ "$(belt_count 'ribbon:gate:start')" == "1" ]] \
     && [[ "$(belt_count 'ribbon:gate:end')" == "1" ]] \
-    && [[ "$(grep -c '^| Seat | Agent | Model |$' "${local_md}")" == "1" ]]
+    && [[ "$(grep -c '^| Seat | Nickname | Vendor | Model |$' "${local_md}")" == "1" ]]
 }
 
 test_update_keeps_belt_text_verbatim() {
@@ -943,7 +943,7 @@ test_install_marks_belt_section() {
   [[ "$(belt_count 'ribbon:belt:start')" == "1" ]] \
     && [[ "$(belt_count 'ribbon:belt:end')" == "1" ]] \
     && sed -n '/ribbon:belt:start/,/ribbon:belt:end/p' "${local_md}" \
-      | grep -q '^| Seat | Agent | Model |$' \
+      | grep -q '^| Seat | Nickname | Vendor | Model |$' \
     && ! sed -n '/ribbon:belt:start/,/ribbon:belt:end/p' "${local_md}" \
       | grep -q '^## The belt$' \
     && [[ "$(belt_count 'ribbon:gate:start')" == "1" ]]
@@ -1377,7 +1377,7 @@ test_update_keeps_the_roster_and_the_gate() {
   local repo="${SANDBOX}/repos/example-project"
   local local_md="${repo}/AGENTS.local.md"
   install example-project "${repo}" >/dev/null 2>&1 || return 1
-  sed -i 's/TODO(belt): "Kuro-chan" or "Claude Opus"/Kuro-chan/' "${local_md}"
+  sed -i 's/| Architect | TODO(belt): a nickname, or nothing | TODO(belt): Anthropic | TODO(belt): claude-opus-5-5 |/| Architect | Kuro-chan | Anthropic | claude-opus-5-5 |/' "${local_md}"
   sed -i 's/The gate: TODO(belt): the exact commands, in order\./The gate: make check./' "${local_md}"
   sed -i '/ribbon:standalone:start/a stale line inside the block' "${local_md}"
   cp "${local_md}" "${SANDBOX}/old-block"

@@ -236,9 +236,10 @@ The tab label is:
 <Agent>@<plan-id>/card-<number>
 ```
 
-`<Agent>` is the agent's name in the belt. For example, where the belt names the general coder
-Lyn-chan and the independent reviewer Kodo-chan (nicknames that the senior architect chose; a
-project's own come from its belt):
+`<Agent>` is the agent's name under the belt's naming rule: its model's nickname when the roster
+gives one, otherwise its vendor and model. For example, where the roster nicknames the general
+coder's model Lyn-chan and the independent reviewer's Kodo-chan (nicknames that the senior
+architect chose; a project's own come from its roster):
 
 ```text
 Lyn-chan@hundred-pokemon/card-4
