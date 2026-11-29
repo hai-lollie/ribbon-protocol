@@ -2,7 +2,9 @@
 
 This directory holds the project's coding conventions, split by theme. The
 protocol stays language-neutral; the rules here are craft: how tests are
-written, how a language is used idiomatically, how evidence is produced.
+written, how a language is used idiomatically, how evidence is produced. A
+standalone install keeps this directory in its instance
+(`~/ribbon-projects/<name>/rules/`), not in the project; all below holds there.
 
 ## The contract
 
@@ -23,7 +25,7 @@ written, how a language is used idiomatically, how evidence is produced.
 
 The Ribbon Protocol's installers offer its own themes (`testing`,
 `xunit-patterns`, more later) beside the user's rules from `~/.claude/rules`;
-a project gets only the themes someone picks.
+a project gets only the themes someone picks or names.
 
 ## Adding a theme
 

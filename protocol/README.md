@@ -30,4 +30,4 @@ fresh temporary file, so that a failed rendering leaves the old one in place:
 | `flows/trusted-verifier.md` | the trusted verifier and its gate |
 | `actors/<seat>_template.md` | each seat's part, and the reviewer's brief |
 | `handlers/herdr_template.md` | the Herdr overlay |
-| `rules/<name>_rule.md` | the coding rules an install offers a project, each written as `rules/<name>.md`; `rules/README.md` is the project's guide to them |
+| `rules/<name>_rule.md` | the coding rules an install offers a project, copied as they are (never rendered, never a seat file), each written as `rules/<name>.md`; `rules/README.md` is the project's guide to them |

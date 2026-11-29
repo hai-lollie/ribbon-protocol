@@ -154,8 +154,8 @@ plans, cards, ADRs and evidence, and the decision history is the project's histo
 
 **Standalone — Ribbon for me.** Keep the working files out of the repository: clone this
 project to `~/ribbon-protocol`, unpack a per-project instance to `~/ribbon-projects/<name>/`,
-and commit only the final artifacts — `docs/adrs/`, `docs/diagrams/` and the `rules/`
-conventions — to the project. See "Standalone: Ribbon for me" below.
+and commit only the final artifacts — `docs/adrs/` and `docs/diagrams/` — to the project;
+the coding rules live in the instance too. See "Standalone: Ribbon for me" below.
 
 **Requirements.** Both installers need bash 4.4 or newer, GNU `realpath`, git and
 python3. Start them from any shell, zsh included: their first line runs them under bash.
@@ -276,12 +276,12 @@ Both scripts print their full usage with `-h`.
 
 It unpacks `~/ribbon-projects/my-project/` holding `docs/tasks/`, `docs/llm-context/` and
 each seat's files under `.ribbon/protocol/`, seeded from this template, records the seed
-version, and links the instance to the project repo. Into the project it writes three
-small things: `AGENTS.local.md` — a marked block with the rules that bind every seat,
-where each file lives, and which seat files each seat reads; a one-line pointer in
-`AGENTS.md` so agents find that block; and `rules/` — the rules guide and the coding
-rules you choose (see "Coding rules"), committed with the project like code.
-`AGENTS.local.md` is personal to your machine: add it to the project's `.gitignore`.
+version, and links the instance to the project repo. The coding rules you choose live in
+the instance's `rules/` (see "Coding rules"). Into the project it writes two small
+things: `AGENTS.local.md` — a marked block with the rules that bind every seat, where
+each file lives, and which seat files each seat reads; and a one-line pointer in
+`AGENTS.md` so agents find that block. `AGENTS.local.md` is personal to your machine:
+add it to the project's `.gitignore`.
 
 Every `git worktree` you add gets symlinks to this machine's untracked Ribbon files
 (`AGENTS.local.md`, `CLAUDE.md`, `CLAUDE.local.md`) through a managed
@@ -310,10 +310,12 @@ never changes, and an older (ribbon 1) block is refused: uninstall it, then run 
 you relocate an instance or the template checkout, run `--update` from the new place. Before writing, an update refuses
 linked instance directories or refresh targets, and planned writes that would
 also change project docs, rules, or instruction files through links. Before
-`--force` deletes the old instance, it rejects symlinks in project docs, rules or
-instructions that depend on the instance. `--update` never touches live plans, cards or reports. These operations affect the separate
-managed instance; they never replace or delete existing project `docs/` or
-`rules/` entries. Instances are personal and unversioned.
+`--force` rebuilds the old instance, it rejects symlinks in project docs, rules or
+instructions that depend on the instance; the rebuild keeps the instance's `rules/`.
+`--update` never touches live plans, cards or reports. These operations affect the
+separate managed instance; they never replace or delete existing project `docs/`
+entries, and a project's `rules/` only moves into the instance (see "Coding rules").
+Instances are personal and unversioned.
 
 To take a standalone install out of a project, preview first:
 
@@ -383,7 +385,8 @@ class and risk; see "Which LLM should do what?" in the field guide.
 ## Coding rules
 
 The protocol stays language-neutral; craft conventions live in the project's `rules/`,
-one theme per file, committed with the project. A card names its themes in
+one theme per file, committed with the project (a standalone install keeps them in its
+instance instead, below). A card names its themes in
 `context.read_first`; the coder reads them before the first edit, and the reviewer
 checks them like any other contract term. The trusted verifier stays mechanical —
 these rules are enforced by review. A project adds its own themes (`rules/clojure.md`,
@@ -401,15 +404,24 @@ chooses it:
   of `~/.claude/rules` that the project lacks, with nothing checked;
 - `--rule testing --rule xunit-patterns` names template themes, and
   `--import-rules clojure-preferences.md` names your own, one file per occurrence,
-  without a prompt;
-- without a terminal, or with `--yes`, no theme installs (only the guide,
-  `rules/README.md`), and a note says so.
+  without the picker;
+- with neither flag, a run without a terminal, or with `--yes`, installs no theme (only
+  the guide, `rules/README.md`), and a note says so when the project lacks a theme
+  it could have.
 
 Existing files under `rules/` are never overwritten or removed. `--update` offers the
 same choice for what the project still lacks, so a deleted theme comes back only when
 someone picks or names it. A theme in the project belongs to the project: customize
 it, or retire it by removing the file and its card references. Bring later template
 revisions into project rules by hand.
+
+A standalone install keeps the rules in its instance, `~/ribbon-projects/<name>/rules/`,
+never in the project; its block tells every agent that a card's `rules/<theme>.md` is
+there. A project that already holds a `rules/` moves it into the instance on install,
+`--force` or `--update`: all of it or nothing (a symlink, a subdirectory, a file with
+other hard links, or an instance file that differs stops the run before any write),
+after a confirmation in a terminal, or with `--yes`. In a Git repository the removal is
+committed as one commit of exactly those files. `--force` keeps the instance's rules.
 
 ## Versioning
 
