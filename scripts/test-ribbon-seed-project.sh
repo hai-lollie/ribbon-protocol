@@ -2468,6 +2468,36 @@ test_update_refuses_a_dangling_alias_to_an_absent_rules_directory() {
     && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
 }
 
+test_a_template_rule_fills_the_destination_of_an_unreadable_user_rule() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/testing.md"
+  chmod 000 "${HOME}/.claude/rules/testing.md"
+
+  seed --rule testing --import-rules testing.md "${repo}" </dev/null > "${SANDBOX}/output" 2>&1 || rc=$?
+  chmod 644 "${HOME}/.claude/rules/testing.md"
+
+  [[ "${rc}" == 0 ]] \
+    && cmp -s "${RIBBON_HOME}/protocol/rules/testing_rule.md" "${repo}/rules/testing.md" \
+    && grep -Fxq '  rules/          wrote rules/README.md, rules/testing.md; kept 1 existing' "${SANDBOX}/output"
+}
+
+test_the_guide_fills_the_destination_of_an_unreadable_user_readme() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/README.md"
+  chmod 000 "${HOME}/.claude/rules/README.md"
+
+  seed --import-rules README.md "${repo}" </dev/null > "${SANDBOX}/output" 2>&1 || rc=$?
+  chmod 644 "${HOME}/.claude/rules/README.md"
+
+  [[ "${rc}" == 0 ]] \
+    && cmp -s "${RIBBON_HOME}/protocol/rules/README.md" "${repo}/rules/README.md" \
+    && grep -Fxq '  rules/          wrote rules/README.md; kept 1 existing' "${SANDBOX}/output"
+}
+
 readonly TESTS=(
   test_seeder_exists
   test_seeds_docs
@@ -2605,6 +2635,8 @@ readonly TESTS=(
   test_template_without_the_rules_guide_is_refused_before_any_write
   test_update_with_a_template_without_the_rules_guide_changes_nothing
   test_update_refuses_a_dangling_alias_to_an_absent_rules_directory
+  test_a_template_rule_fills_the_destination_of_an_unreadable_user_rule
+  test_the_guide_fills_the_destination_of_an_unreadable_user_readme
 )
 
 #######################################

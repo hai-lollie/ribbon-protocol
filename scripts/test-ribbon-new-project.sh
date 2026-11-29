@@ -2586,6 +2586,97 @@ test_force_with_an_unreadable_import_keeps_the_instance() {
   [[ -f "${instance}/docs/tasks/live-plan.yaml" ]]
 }
 
+test_a_template_rule_fills_the_destination_of_an_unreadable_user_rule() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/testing.md"
+  chmod 000 "${HOME}/.claude/rules/testing.md"
+
+  install example-project "${repo}" --rule testing --import-rules testing.md \
+    > "${SANDBOX}/stdout" 2>&1 || rc=$?
+  chmod 644 "${HOME}/.claude/rules/testing.md"
+
+  [[ "${rc}" == 0 ]] || return 1
+  cmp -s "${RIBBON_HOME}/protocol/rules/testing_rule.md" "${repo}/rules/testing.md" || return 1
+  grep -Fxq '  rules:           wrote rules/README.md, rules/testing.md; kept 1 existing' "${SANDBOX}/stdout"
+}
+
+test_the_guide_fills_the_destination_of_an_unreadable_user_readme() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/README.md"
+  chmod 000 "${HOME}/.claude/rules/README.md"
+
+  install example-project "${repo}" --import-rules README.md \
+    > "${SANDBOX}/stdout" 2>&1 || rc=$?
+  chmod 644 "${HOME}/.claude/rules/README.md"
+
+  [[ "${rc}" == 0 ]] || return 1
+  cmp -s "${RIBBON_HOME}/protocol/rules/README.md" "${repo}/rules/README.md" || return 1
+  grep -Fxq '  rules:           wrote rules/README.md; kept 1 existing' "${SANDBOX}/stdout"
+}
+
+test_an_unreadable_unselected_template_rule_does_not_stop_an_install() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  local fake="${SANDBOX}/fake-template"
+  mkdir -p "${fake}/scripts"
+  cp -R "${RIBBON_HOME}/docs" "${RIBBON_HOME}/protocol" "${fake}/"
+  cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
+    "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+  cp "${RIBBON_HOME}/VERSION" "${fake}/"
+  chmod 000 "${fake}/protocol/rules/testing_rule.md"
+
+  install --ribbon-home "${fake}" --yes example-project "${repo}" \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+  chmod 644 "${fake}/protocol/rules/testing_rule.md"
+
+  [[ "${rc}" == 0 ]] || return 1
+  [[ ! -e "${repo}/rules/testing.md" ]] || return 1
+  cmp -s "${fake}/protocol/rules/README.md" "${repo}/rules/README.md"
+}
+
+test_an_unreadable_selected_template_rule_is_refused_before_any_write() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  local fake="${SANDBOX}/fake-template"
+  mkdir -p "${fake}/scripts"
+  cp -R "${RIBBON_HOME}/docs" "${RIBBON_HOME}/protocol" "${fake}/"
+  cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
+    "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+  cp "${RIBBON_HOME}/VERSION" "${fake}/"
+  chmod 000 "${fake}/protocol/rules/testing_rule.md"
+
+  install --ribbon-home "${fake}" example-project "${repo}" --rule testing \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+  chmod 644 "${fake}/protocol/rules/testing_rule.md"
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fq "cannot read coding rule: ${fake}/protocol/rules/testing_rule.md" "${SANDBOX}/stderr" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]] || return 1
+  [[ ! -e "${repo}/AGENTS.local.md" ]]
+}
+
+test_an_aliased_destination_is_reported_before_an_unreadable_source() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/locked.md"
+  chmod 000 "${HOME}/.claude/rules/locked.md"
+  ln -s rules/locked.md "${repo}/CLAUDE.md"
+
+  install example-project "${repo}" --import-rules locked.md \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+  chmod 644 "${HOME}/.claude/rules/locked.md"
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fq 'would overwrite CLAUDE.md' "${SANDBOX}/stderr" || return 1
+  ! grep -Fq 'cannot read coding rule' "${SANDBOX}/stderr" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
 readonly TESTS=(
   test_installer_exists
   test_creates_layout
@@ -2737,6 +2828,11 @@ readonly TESTS=(
   test_unreadable_import_is_refused_before_any_write
   test_template_without_the_rules_guide_is_refused_before_any_write
   test_force_with_an_unreadable_import_keeps_the_instance
+  test_a_template_rule_fills_the_destination_of_an_unreadable_user_rule
+  test_the_guide_fills_the_destination_of_an_unreadable_user_readme
+  test_an_unreadable_unselected_template_rule_does_not_stop_an_install
+  test_an_unreadable_selected_template_rule_is_refused_before_any_write
+  test_an_aliased_destination_is_reported_before_an_unreadable_source
 )
 
 #######################################
