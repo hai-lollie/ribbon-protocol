@@ -1039,7 +1039,9 @@ PY
 
 prepare_instruction_files() {
   prepare_local_block
-  if [[ "${BLOCK_MODE}" == append ]]; then
+  if [[ "${BLOCK_MODE}" == replace ]]; then
+    validate_existing_project_paths "${PROJECT_REPO}/AGENTS.local.md"
+  else
     validate_agents_destination AGENTS.local.md
   fi
   if ! grep -q 'AGENTS\.local\.md' "${PROJECT_REPO}/AGENTS.md"; then
