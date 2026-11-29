@@ -1025,7 +1025,11 @@ while os.path.islink(current):
         refuse()
     if not os.path.isabs(target):
         target = os.path.join(os.path.dirname(current), target)
-    current = os.path.normpath(target)
+    # The directory is resolved as the system resolves it, so a linked
+    # directory followed by '..' leads to its target's parent. The last part
+    # stays unresolved: the loop follows the chain link by link.
+    current = os.path.join(os.path.realpath(os.path.dirname(target)),
+                           os.path.basename(target))
     if current in seen:
         refuse()
     seen.add(current)

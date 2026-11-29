@@ -2583,6 +2583,99 @@ test_update_refuses_to_replace_a_block_through_a_link_into_the_project_rules() {
   grep -Fxq 'edited by hand' "${instance}/.ribbon/protocol/actors/architect.md"
 }
 
+test_install_writes_the_block_to_the_file_a_linked_directory_reaches() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" shared="${SANDBOX}/shared"
+  mkdir -p "${shared}/nested" "${shared}/docs" "${repo}/docs"
+  {
+    printf '%s\n' '<!-- ribbon:standalone:start -->' 'a line of the shared block, dropped by a replace'
+    render_standalone standalone-structure.md
+    printf '%s\n' '<!-- ribbon:standalone:end -->'
+  } > "${shared}/docs/AGENTS.local.md"
+  # Through shared-link, '..' is <sandbox>/shared: the system opens the shared
+  # file, and only the path's text looks like the project's docs/.
+  ln -s "${shared}/nested" "${repo}/shared-link"
+  ln -s shared-link/../docs/AGENTS.local.md "${repo}/AGENTS.local.md"
+  {
+    printf '%s\n' '<!-- ribbon:standalone:start -->' 'the docs block of the project, with other bytes'
+    render_standalone standalone-structure.md
+    printf '%s\n' '<!-- ribbon:standalone:end -->'
+  } > "${repo}/docs/AGENTS.local.md"
+  cp "${shared}/docs/AGENTS.local.md" "${SANDBOX}/shared-before"
+  cp "${repo}/docs/AGENTS.local.md" "${SANDBOX}/docs-before"
+  render_standalone standalone-structure.md > "${SANDBOX}/expected" || return 1
+
+  install example-project "${repo}" --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || return 1
+
+  cmp -s "${SANDBOX}/docs-before" "${repo}/docs/AGENTS.local.md" || return 1
+  ! cmp -s "${SANDBOX}/shared-before" "${shared}/docs/AGENTS.local.md" || return 1
+  assert_block_is_rendering "${shared}/docs/AGENTS.local.md" "${SANDBOX}/expected" || return 1
+  [[ -L "${repo}/AGENTS.local.md" ]] || return 1
+  [[ "$(readlink "${repo}/AGENTS.local.md")" == shared-link/../docs/AGENTS.local.md ]]
+}
+
+test_force_writes_the_block_to_the_file_a_linked_directory_reaches() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" shared="${SANDBOX}/shared"
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${shared}/nested" "${shared}/docs" "${repo}/docs"
+  {
+    printf '%s\n' '<!-- ribbon:standalone:start -->' 'a line of the shared block, dropped by a replace'
+    render_standalone standalone-structure.md
+    printf '%s\n' '<!-- ribbon:standalone:end -->'
+  } > "${shared}/docs/AGENTS.local.md"
+  mv "${repo}/AGENTS.local.md" "${SANDBOX}/installed-agents-local.md"
+  ln -s "${shared}/nested" "${repo}/shared-link"
+  ln -s shared-link/../docs/AGENTS.local.md "${repo}/AGENTS.local.md"
+  {
+    printf '%s\n' '<!-- ribbon:standalone:start -->' 'the docs block of the project, with other bytes'
+    render_standalone standalone-structure.md
+    printf '%s\n' '<!-- ribbon:standalone:end -->'
+  } > "${repo}/docs/AGENTS.local.md"
+  cp "${shared}/docs/AGENTS.local.md" "${SANDBOX}/shared-before"
+  cp "${repo}/docs/AGENTS.local.md" "${SANDBOX}/docs-before"
+  render_standalone standalone-structure.md > "${SANDBOX}/expected" || return 1
+
+  install example-project "${repo}" --force --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || return 1
+
+  cmp -s "${SANDBOX}/docs-before" "${repo}/docs/AGENTS.local.md" || return 1
+  ! cmp -s "${SANDBOX}/shared-before" "${shared}/docs/AGENTS.local.md" || return 1
+  assert_block_is_rendering "${shared}/docs/AGENTS.local.md" "${SANDBOX}/expected" || return 1
+  [[ -L "${repo}/AGENTS.local.md" ]] || return 1
+  [[ "$(readlink "${repo}/AGENTS.local.md")" == shared-link/../docs/AGENTS.local.md ]]
+}
+
+test_update_writes_the_block_to_the_file_a_linked_directory_reaches() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" shared="${SANDBOX}/shared"
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${shared}/nested" "${shared}/docs" "${repo}/docs"
+  {
+    printf '%s\n' '<!-- ribbon:standalone:start -->' 'a line of the shared block, dropped by a replace'
+    render_standalone standalone-structure.md
+    printf '%s\n' '<!-- ribbon:standalone:end -->'
+  } > "${shared}/docs/AGENTS.local.md"
+  mv "${repo}/AGENTS.local.md" "${SANDBOX}/installed-agents-local.md"
+  ln -s "${shared}/nested" "${repo}/shared-link"
+  ln -s shared-link/../docs/AGENTS.local.md "${repo}/AGENTS.local.md"
+  {
+    printf '%s\n' '<!-- ribbon:standalone:start -->' 'the docs block of the project, with other bytes'
+    render_standalone standalone-structure.md
+    printf '%s\n' '<!-- ribbon:standalone:end -->'
+  } > "${repo}/docs/AGENTS.local.md"
+  cp "${shared}/docs/AGENTS.local.md" "${SANDBOX}/shared-before"
+  cp "${repo}/docs/AGENTS.local.md" "${SANDBOX}/docs-before"
+  render_standalone standalone-structure.md > "${SANDBOX}/expected" || return 1
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || return 1
+
+  cmp -s "${SANDBOX}/docs-before" "${repo}/docs/AGENTS.local.md" || return 1
+  ! cmp -s "${SANDBOX}/shared-before" "${shared}/docs/AGENTS.local.md" || return 1
+  assert_block_is_rendering "${shared}/docs/AGENTS.local.md" "${SANDBOX}/expected" || return 1
+  [[ -L "${repo}/AGENTS.local.md" ]] || return 1
+  [[ "$(readlink "${repo}/AGENTS.local.md")" == shared-link/../docs/AGENTS.local.md ]]
+}
+
 test_rules_live_in_the_instance_not_the_project() {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
@@ -3083,6 +3176,9 @@ readonly TESTS=(
   test_install_refuses_to_replace_a_block_through_a_link_into_the_project_rules
   test_force_refuses_to_replace_a_block_through_a_link_into_the_project_rules
   test_update_refuses_to_replace_a_block_through_a_link_into_the_project_rules
+  test_install_writes_the_block_to_the_file_a_linked_directory_reaches
+  test_force_writes_the_block_to_the_file_a_linked_directory_reaches
+  test_update_writes_the_block_to_the_file_a_linked_directory_reaches
   test_rules_live_in_the_instance_not_the_project
   test_install_leaves_the_projects_own_rules_untouched
   test_force_keeps_the_instance_rules
