@@ -111,7 +111,9 @@ validate_import_rules() {
 }
 
 #######################################
-# Print the template rules' names, one per line, in byte order (Q1).
+# Print the template rules' names, one per line, in byte order (Q1): every
+# regular file protocol/rules/<name>_rule.md whose <name> matches
+# [a-z0-9]+(-[a-z0-9]+)*; any other file under protocol/rules/ is not a rule.
 # Globals:
 #   RIBBON_HOME
 # Outputs:
@@ -122,26 +124,34 @@ template_rule_names() {
   for template in "${RIBBON_HOME}/protocol/rules"/*_rule.md; do
     [[ -f "${template}" ]] || continue
     name="${template##*/}"
-    printf '%s\n' "${name%_rule.md}"
+    name="${name%_rule.md}"
+    [[ "${name}" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || continue
+    printf '%s\n' "${name}"
   done | LC_ALL=C sort
 }
 
 #######################################
 # Check every --rule name before any write (Q3): a name is not a path, and
-# it has a template rule.
+# the template rules' listing holds it.
 # Globals:
 #   RIBBON_HOME, RULE_FLAGS
 #######################################
 validate_rule_names() {
   [[ "${#RULE_FLAGS[@]}" -gt 0 ]] || return 0
-  local name listed='' separator=''
+  local name listed='' separator='' known candidate
+  local -a names=()
   while IFS= read -r name; do
+    names+=("${name}")
     listed+="${separator}${name}"
     separator=', '
   done < <(template_rule_names)
   for name in "${RULE_FLAGS[@]}"; do
     [[ "${name}" != */* ]] || die "--rule takes rule names, not paths: ${name}"
-    [[ -f "${RIBBON_HOME}/protocol/rules/${name}_rule.md" ]] \
+    known=0
+    for candidate in ${names[@]+"${names[@]}"}; do
+      [[ "${candidate}" == "${name}" ]] && known=1
+    done
+    (( known == 1 )) \
       || die "--rule: no such template rule: ${name} (one of: ${listed})"
   done
 }
@@ -1031,6 +1041,8 @@ validate_template() {
     || die "template docs not found under ${RIBBON_HOME}/docs"
   [[ -d "${RIBBON_HOME}/protocol/rules" ]] \
     || die "template rules not found under ${RIBBON_HOME}/protocol/rules"
+  [[ -f "${RIBBON_HOME}/protocol/rules/README.md" && -r "${RIBBON_HOME}/protocol/rules/README.md" ]] \
+    || die "template not found: ${RIBBON_HOME}/protocol/rules/README.md (point --ribbon-home at the template repo)"
   [[ -f "${RIBBON_HOME}/scripts/standalone-post-checkout" ]] \
     || die "template not found: ${RIBBON_HOME}/scripts/standalone-post-checkout (point --ribbon-home at the template repo)"
   validate_seed_version
@@ -1054,14 +1066,17 @@ validate_seed_version() {
 }
 
 #######################################
-# Every template file the run will copy is a readable regular file.
+# Every template file the run will copy from docs/ is a readable regular
+# file. protocol/rules is not scanned here: the rules guide is required by
+# validate_template, and an optional template rule is checked when the run
+# will copy it (Q3.8).
 # Globals:
 #   RIBBON_HOME, RENDER_WORK_DIR
 #######################################
 validate_template_files() {
   local listing="${RENDER_WORK_DIR}/template-files" file
   if ! find "${RIBBON_HOME}/docs/tasks" "${RIBBON_HOME}/docs/llm-context" \
-      "${RIBBON_HOME}/protocol/rules" \( -type f -o -type l \) -print0 > "${listing}"; then
+      \( -type f -o -type l \) -print0 > "${listing}"; then
     die "cannot inspect the template files under ${RIBBON_HOME}"
   fi
   while IFS= read -r -d '' file; do
@@ -1477,6 +1492,50 @@ select_picked_candidates() {
     else
       SELECTED_USER_RULES+=("${RULE_CANDIDATE_NAMES[$((number - 1))]}")
     fi
+  done
+}
+
+#######################################
+# Every source this run will actually copy is readable, checked once the
+# selection is final and before any write, the --force rebuild included
+# (Q3.8). "Will actually copy" follows the writer's order: the guide first —
+# when rules/README.md is absent, its destination is already filled — then
+# the selected template rules, then the selected user rules; a destination
+# that is present, or that an earlier copy of this run fills, is kept and
+# its source is never read.
+# Globals:
+#   RIBBON_HOME, HOME, INSTANCE, SELECTED_TEMPLATE_RULES,
+#   SELECTED_USER_RULES
+#######################################
+validate_rule_source_readability() {
+  local name destination filled_destination seen
+  local -a filled=()
+  if ! path_present "${INSTANCE}/rules/README.md"; then
+    filled+=("rules/README.md")
+  fi
+  for name in "${SELECTED_TEMPLATE_RULES[@]}"; do
+    destination="rules/${name}.md"
+    path_present "${INSTANCE}/${destination}" && continue
+    seen=0
+    for filled_destination in "${filled[@]}"; do
+      [[ "${filled_destination}" == "${destination}" ]] && seen=1
+    done
+    (( seen == 0 )) || continue
+    [[ -r "${RIBBON_HOME}/protocol/rules/${name}_rule.md" ]] \
+      || die "cannot read coding rule: ${RIBBON_HOME}/protocol/rules/${name}_rule.md"
+    filled+=("${destination}")
+  done
+  for name in "${SELECTED_USER_RULES[@]}"; do
+    destination="rules/${name}"
+    path_present "${INSTANCE}/${destination}" && continue
+    seen=0
+    for filled_destination in "${filled[@]}"; do
+      [[ "${filled_destination}" == "${destination}" ]] && seen=1
+    done
+    (( seen == 0 )) || continue
+    [[ -r "${HOME}/.claude/rules/${name}" ]] \
+      || die "cannot read coding rule: ${HOME}/.claude/rules/${name}"
+    filled+=("${destination}")
   done
 }
 
@@ -2029,6 +2088,7 @@ main() {
   confirm_target
   select_coding_rules
   visit_instance_rule_copies validate_refresh_destination
+  validate_rule_source_readability
   validate_write_destinations
   rebuild_instance
   unpack_docs
