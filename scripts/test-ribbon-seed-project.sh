@@ -222,8 +222,9 @@ render_with_template() {
 #######################################
 # Run a command with stdin on a pseudo-terminal, answering its questions
 # with the given answer lines in order; the exit code is the command's,
-# and its stderr is printed on stdout. The command gets at most 60
-# seconds, then is killed, and the helper exits 124.
+# and its stderr is printed on stdout. The command runs in its own
+# session and gets at most 60 seconds; on timeout its whole process
+# group is killed, and the helper exits 124.
 # Arguments:
 #   The answer lines, then --, then the command and its arguments.
 #######################################
@@ -231,6 +232,7 @@ run_on_a_terminal() {
   python3 - "$@" <<'PY'
 import os
 import pty
+import signal
 import subprocess
 import sys
 
@@ -238,14 +240,15 @@ separator = sys.argv.index("--")
 answers, command = sys.argv[1:separator], sys.argv[separator + 1:]
 master, slave = pty.openpty()
 process = subprocess.Popen(command, stdin=slave,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                           start_new_session=True)
 os.close(slave)
 for answer in answers:
     os.write(master, answer.encode() + b"\n")
 try:
     _, stderr = process.communicate(timeout=60)
 except subprocess.TimeoutExpired:
-    process.kill()
+    os.killpg(process.pid, signal.SIGKILL)
     _, stderr = process.communicate()
     os.close(master)
     sys.stdout.buffer.write(stderr)
@@ -2392,6 +2395,79 @@ test_update_refuses_an_unwritable_rules_directory_before_any_write() {
     && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
 }
 
+test_unreadable_import_is_refused_before_any_write() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0 head
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/locked.md"
+  chmod 000 "${HOME}/.claude/rules/locked.md"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+
+  seed --import-rules locked.md "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+  chmod 644 "${HOME}/.claude/rules/locked.md"
+
+  [[ "${rc}" == 1 ]] \
+    && grep -Fq "cannot read coding rule: ${HOME}/.claude/rules/locked.md" "${SANDBOX}/error" \
+    && [[ ! -e "${repo}/docs" ]] \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
+}
+
+test_template_without_the_rules_guide_is_refused_before_any_write() {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" rc=0 head
+
+  copy_template "${template}"
+  rm "${template}/protocol/rules/README.md"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+
+  seed --ribbon-home "${template}" "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+
+  [[ "${rc}" == 1 ]] \
+    && grep -Fq "template not found under ${template} (point --ribbon-home at the template repo)" "${SANDBOX}/error" \
+    && [[ ! -e "${repo}/docs" ]] \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
+}
+
+test_update_with_a_template_without_the_rules_guide_changes_nothing() {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" rc=0 head
+
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  copy_template "${template}"
+  rm "${template}/protocol/rules/README.md"
+  cp "${repo}/docs/.ribbon-full-install" "${SANDBOX}/record-before"
+  cp "${repo}/docs/.ribbon-full-install-receipt" "${SANDBOX}/receipt-before"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+
+  seed --update --ribbon-home "${template}" "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+
+  [[ "${rc}" == 1 ]] \
+    && grep -Fq "template not found under ${template} (point --ribbon-home at the template repo)" "${SANDBOX}/error" \
+    && cmp -s "${SANDBOX}/record-before" "${repo}/docs/.ribbon-full-install" \
+    && cmp -s "${SANDBOX}/receipt-before" "${repo}/docs/.ribbon-full-install-receipt" \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
+}
+
+test_update_refuses_a_dangling_alias_to_an_absent_rules_directory() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0 head
+
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  git -C "${repo}" rm -qr rules
+  git -C "${repo}" commit -qm 'remove the rules directory'
+  ln -s rules "${repo}/CLAUDE.md"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+
+  seed --update "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+
+  [[ "${rc}" == 1 ]] \
+    && grep -Fq 'rules aliases CLAUDE.md' "${SANDBOX}/error" \
+    && [[ -L "${repo}/CLAUDE.md" ]] \
+    && [[ "$(readlink "${repo}/CLAUDE.md")" == 'rules' ]] \
+    && [[ ! -e "${repo}/CLAUDE.md" ]] \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
+}
+
 readonly TESTS=(
   test_seeder_exists
   test_seeds_docs
@@ -2525,6 +2601,10 @@ readonly TESTS=(
   test_rule_flag_is_refused_with_uninstall
   test_update_refuses_an_aliased_rules_guide_before_any_write
   test_update_refuses_an_unwritable_rules_directory_before_any_write
+  test_unreadable_import_is_refused_before_any_write
+  test_template_without_the_rules_guide_is_refused_before_any_write
+  test_update_with_a_template_without_the_rules_guide_changes_nothing
+  test_update_refuses_a_dangling_alias_to_an_absent_rules_directory
 )
 
 #######################################
