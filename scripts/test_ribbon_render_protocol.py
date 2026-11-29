@@ -826,6 +826,9 @@ def test_whole_rendering_reads_every_piece_but_the_install_ones(render_repositor
             continue
         if relative == Path("README.md"):
             continue
+        if relative.parts[0] == "rules":
+            # The coding rules an install offers a project: not pieces.
+            continue
         if path.name.endswith("-structure.md") or path.name == "seats.md":
             continue
         if relative.parts[0] == "handlers":
@@ -867,3 +870,30 @@ def test_set_value_that_is_not_utf8_is_a_usage_error(write_piece, render):
     assert completed.stderr.endswith(
         b"ribbon-render-protocol: error: --set value is not UTF-8: V\n"
     )
+
+
+def test_seat_files_leave_the_top_rules_directory_out(write_piece, render):
+    write_piece("a.md", b"a\n")
+    write_piece("rules/x_rule.md", b"x\n")
+    write_piece("rules/README.md", b"readme\n")
+    write_piece("sub/rules/y.md", b"y\n")
+
+    completed = render("--seat-files", "a.md")
+
+    assert completed.returncode == 0
+    assert completed.stderr == b""
+    assert completed.stdout == b"sub/rules/y.md\tsub/rules/y.md\n"
+
+
+def test_every_template_rule_is_a_rule_file():
+    rules_home = REPO / "protocol" / "rules"
+
+    entries = sorted(rules_home.iterdir())
+    names = [entry.name for entry in entries]
+    rule_names = [name for name in names if name != "README.md"]
+    rule_file = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*_rule\.md")
+
+    assert all(entry.is_file() for entry in entries), names
+    assert "README.md" in names
+    for name in rule_names:
+        assert rule_file.fullmatch(name), name
