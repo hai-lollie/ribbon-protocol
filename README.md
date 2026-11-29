@@ -419,9 +419,12 @@ A standalone install keeps the rules in its instance, `~/ribbon-projects/<name>/
 never in the project; its block tells every agent that a card's `rules/<theme>.md` is
 there. A project that already holds a `rules/` moves it into the instance on install,
 `--force` or `--update`: all of it or nothing (a symlink, a subdirectory, a file with
-other hard links, or an instance file that differs stops the run before any write),
-after a confirmation in a terminal, or with `--yes`. In a Git repository the removal is
-committed as one commit of exactly those files. `--force` keeps the instance's rules.
+other hard links or that an instruction file links to, or an instance file that differs
+stops the run before any write), after a confirmation in a terminal, or with `--yes`.
+In a Git repository the removal of the files Git has committed is one commit of exactly
+those files; when Git refuses that commit (a hook, for example), the install still
+finishes, and its summary asks you to commit the removal yourself. `--force` keeps the
+instance's rules.
 
 ## Versioning
 

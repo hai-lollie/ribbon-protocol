@@ -85,7 +85,8 @@ RULES_WRITTEN=()
 RULES_KEPT=0
 EXISTING_PROJECT_DOCS_AND_RULES=()
 MOVING_RULE_ENTRIES=()
-TRACKED_MOVING_RULE_ENTRIES=()
+MOVING_RULE_ENTRIES_TO_COMMIT=()
+MOVING_RULE_ENTRIES_TO_UNSTAGE=()
 RULES_MOVE_NOTE=''
 GNU_REALPATH=''
 
@@ -435,19 +436,23 @@ in_a_git_work_tree() {
 
 #######################################
 # Plan the move of the project's rules/ into the instance, before any
-# write (R3, R4). The entries are listed in byte order and each is checked
-# in that order: a regular file on its own, no other hard link, readable,
-# and an instance destination that is absent or identical; the first entry
-# that fails names the refusal. In a git work tree the entries git tracks
-# are noted, and when there is one a commit identity must be set. An empty
-# rules/ plans no entry. Nothing here writes.
+# write and before the first question (R3, R4). The entries are listed in
+# byte order and each is checked in that order: a regular file on its own,
+# no other hard link, readable, no instruction file links to it, and an
+# instance destination that is absent or identical; the first entry that
+# fails names the refusal. Then the removal's writability, an empty rules/
+# included. In a git work tree the entries HEAD holds are noted for the
+# commit, and every entry HEAD or the index holds for the staging; when
+# HEAD holds one a commit identity must be set. An empty rules/ plans no
+# entry. Nothing here writes.
 # Globals:
 #   PROJECT_REPO, INSTANCE, RENDER_WORK_DIR, MOVING_RULE_ENTRIES (set),
-#   TRACKED_MOVING_RULE_ENTRIES (set)
+#   MOVING_RULE_ENTRIES_TO_COMMIT (set), MOVING_RULE_ENTRIES_TO_UNSTAGE (set)
 #######################################
 plan_the_move() {
   MOVING_RULE_ENTRIES=()
-  TRACKED_MOVING_RULE_ENTRIES=()
+  MOVING_RULE_ENTRIES_TO_COMMIT=()
+  MOVING_RULE_ENTRIES_TO_UNSTAGE=()
   local rules="${PROJECT_REPO}/rules"
   [[ -d "${rules}" ]] || return 0
   local listing="${RENDER_WORK_DIR}/moving-rules"
@@ -455,7 +460,7 @@ plan_the_move() {
   # find that fails stops the run here, by its own exit status.
   find "${rules}" -mindepth 1 -maxdepth 1 > "${listing}"
   LC_ALL=C sort -o "${listing}.ordered" "${listing}"
-  local entry
+  local entry instruction resolved_entry
   while IFS= read -r entry; do
     entry="${entry#"${rules}/"}"
     MOVING_RULE_ENTRIES+=("${entry}")
@@ -465,19 +470,41 @@ plan_the_move() {
       || die "cannot move rules/${entry}: it has other hard links"
     [[ -r "${rules}/${entry}" ]] \
       || die "cannot move rules/${entry}: not readable"
+    resolved_entry="$(canonical_path "${rules}/${entry}")"
+    for instruction in AGENTS.md AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
+      [[ -L "${PROJECT_REPO}/${instruction}" ]] || continue
+      [[ "$(canonical_path "${PROJECT_REPO}/${instruction}")" != "${resolved_entry}" ]] \
+        || die "cannot move rules/${entry}: ${instruction} links to it"
+    done
     if path_present "${INSTANCE}/rules/${entry}"; then
       cmp -s "${rules}/${entry}" "${INSTANCE}/rules/${entry}" \
         || die "cannot move rules/${entry}: ${INSTANCE}/rules/${entry} exists and differs"
     fi
   done < "${listing}.ordered"
+  local path
+  for path in "${rules}" "${PROJECT_REPO}"; do
+    [[ -w "${path}" && -x "${path}" ]] || die "not writable: ${path}"
+  done
   (( ${#MOVING_RULE_ENTRIES[@]} > 0 )) || return 0
   in_a_git_work_tree || return 0
+  local holds_head holds_index
   for entry in "${MOVING_RULE_ENTRIES[@]}"; do
+    holds_head=0
+    holds_index=0
+    if git -C "${PROJECT_REPO}" cat-file -e "HEAD:./rules/${entry}" >/dev/null 2>&1; then
+      holds_head=1
+    fi
     if git -C "${PROJECT_REPO}" ls-files --error-unmatch -- ":(literal)rules/${entry}" >/dev/null 2>&1; then
-      TRACKED_MOVING_RULE_ENTRIES+=("${entry}")
+      holds_index=1
+    fi
+    if (( holds_head == 1 )); then
+      MOVING_RULE_ENTRIES_TO_COMMIT+=("${entry}")
+    fi
+    if (( holds_head == 1 || holds_index == 1 )); then
+      MOVING_RULE_ENTRIES_TO_UNSTAGE+=("${entry}")
     fi
   done
-  if (( ${#TRACKED_MOVING_RULE_ENTRIES[@]} > 0 )) \
+  if (( ${#MOVING_RULE_ENTRIES_TO_COMMIT[@]} > 0 )) \
     && ! git -C "${PROJECT_REPO}" var GIT_COMMITTER_IDENT >/dev/null 2>&1; then
     die "cannot commit the move: set git user.name and user.email"
   fi
@@ -641,8 +668,7 @@ plan_write_destination() {
 # the rules visitor will write and every entry the move brings whose
 # destination is absent: the directory of each new file and each
 # rewritten file is writable and searchable, and each rewritten file is
-# writable. The removal needs the project's rules/ and the project
-# directory itself writable and searchable (R4).
+# writable.
 # Globals:
 #   PROJECT_REPO, PROJECTS_DIR, INSTANCE, RIBBON_HOME, SEAT_LIST_FILE,
 #   AGENTS_POINTER_NEEDED, LOCAL_BLOCK_TARGET, UPDATE
@@ -672,10 +698,6 @@ validate_write_destinations() {
     if path_present "${path}"; then
       [[ -w "${path}" ]] || die "not writable: ${path}"
     fi
-  done
-  [[ -d "${PROJECT_REPO}/rules" ]] || return 0
-  for path in "${PROJECT_REPO}/rules" "${PROJECT_REPO}"; do
-    [[ -w "${path}" && -x "${path}" ]] || die "not writable: ${path}"
   done
 }
 
@@ -1401,19 +1423,25 @@ copy_rule_file() {
 
 #######################################
 # Move the planned entries into the instance, all or nothing (R5.1 to
-# R5.3): every entry is copied, every copy is compared with its source,
+# R5.4): every entry is copied, every copy is compared with its source,
 # and only then are the entries and the empty rules/ removed; a copy that
 # differs stops the run before any removal. In a git work tree the removal
-# of the tracked entries is then staged and committed, exactly those paths
-# and nothing else. Runs after the instance is unpacked and before the
-# rules are seeded (R5.5).
+# of the entries HEAD or the index holds is staged, so the index keeps
+# nothing the move removed, and exactly the entries HEAD holds are
+# committed: an untracked or only-staged entry moves without a commit. A
+# Git that refuses the add or the commit does not stop the run: every file
+# is already safe in the instance, Git's message stays on stderr, the note
+# says what to do, and the install finishes. Runs after the instance is
+# unpacked and before the rules are seeded (R5.5).
 # Globals:
 #   PROJECT_REPO, INSTANCE, RIBBON_HOME, MOVING_RULE_ENTRIES,
-#   TRACKED_MOVING_RULE_ENTRIES, RULES_MOVE_NOTE (set)
+#   MOVING_RULE_ENTRIES_TO_COMMIT, MOVING_RULE_ENTRIES_TO_UNSTAGE,
+#   RULES_MOVE_NOTE (set)
 #######################################
 move_the_rules() {
   local rules="${PROJECT_REPO}/rules" entry version
-  local -a literal_specs=()
+  local failure_note='not committed: git failed (its message is above); commit the removal of rules/ yourself'
+  local -a unstage_specs=() commit_specs=()
   [[ -d "${rules}" ]] || return 0
   mkdir -p "${INSTANCE}/rules"
   for entry in "${MOVING_RULE_ENTRIES[@]}"; do
@@ -1432,14 +1460,24 @@ move_the_rules() {
   RULES_MOVE_NOTE='not a git repository, nothing committed'
   in_a_git_work_tree || return 0
   RULES_MOVE_NOTE='nothing to commit (untracked files)'
-  (( ${#TRACKED_MOVING_RULE_ENTRIES[@]} > 0 )) || return 0
-  version="$(head -1 "${RIBBON_HOME}/VERSION")"
-  for entry in "${TRACKED_MOVING_RULE_ENTRIES[@]}"; do
-    literal_specs+=(":(literal)rules/${entry}")
+  (( ${#MOVING_RULE_ENTRIES_TO_UNSTAGE[@]} > 0 )) || return 0
+  for entry in "${MOVING_RULE_ENTRIES_TO_UNSTAGE[@]}"; do
+    unstage_specs+=(":(literal)rules/${entry}")
   done
-  git -C "${PROJECT_REPO}" add -- "${literal_specs[@]}"
-  git -C "${PROJECT_REPO}" commit -m "Move the coding rules into the Ribbon instance, ${version}" \
-    -- "${literal_specs[@]}"
+  if ! git -C "${PROJECT_REPO}" add -- "${unstage_specs[@]}"; then
+    RULES_MOVE_NOTE="${failure_note}"
+    return 0
+  fi
+  (( ${#MOVING_RULE_ENTRIES_TO_COMMIT[@]} > 0 )) || return 0
+  version="$(head -1 "${RIBBON_HOME}/VERSION")"
+  for entry in "${MOVING_RULE_ENTRIES_TO_COMMIT[@]}"; do
+    commit_specs+=(":(literal)rules/${entry}")
+  done
+  if ! git -C "${PROJECT_REPO}" commit -m "Move the coding rules into the Ribbon instance, ${version}" \
+      -- "${commit_specs[@]}"; then
+    RULES_MOVE_NOTE="${failure_note}"
+    return 0
+  fi
   RULES_MOVE_NOTE="committed as 'Move the coding rules into the Ribbon instance, ${version}'"
 }
 
