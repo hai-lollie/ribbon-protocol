@@ -24,7 +24,7 @@ stay in full; every older one is its header line and three lines under 200 chara
 together, `What:`, `Why:` and `Now:`, compressed by the commit that appends the eleventh.
 A plan names the entries that bind it under `decisions`, and the coder reads those only.
 
-`field-guide.md` is the long-form guide, the reference PDF as text. An architect new to
+`field-guide.md` is the long-form guide. An architect new to
 the protocol reads the Ribbon block, its seat files, this file, and then the field guide. An
 architect inside Herdr also reads its seat file, the Herdr overlay, before execution. That is
 the full context.
