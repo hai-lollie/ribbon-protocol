@@ -10,10 +10,13 @@ command writes nothing on stdout and one line on stderr. See cards p1-01
 and p2-01 of the protocol-pieces plan for the contract.
 """
 
+from __future__ import annotations
+
 import argparse
 import os
 import re
 import sys
+from typing import NoReturn
 
 INCLUDE_LINE = re.compile(r"<!-- ribbon:include ([^ ]+) -->")
 PLACEHOLDER = re.compile(r"\{\{([A-Z][A-Z0-9_]*)\}\}")
@@ -23,91 +26,104 @@ TEMPLATE_SUFFIX = "_template.md"
 STRUCTURE_SUFFIX = "-structure.md"
 
 
-class RenderFailure(Exception):
+class RenderError(Exception):
     """A rendering error: one line on stderr, exit 1."""
 
-    def __init__(self, message):
-        super().__init__(message)
-        self.message = message
 
+def message_path(path_as_written: str) -> str:
+    r"""Return a path for a one-line message.
 
-def message_path(path_as_written):
-    """A path for a one-line message: control characters and undecodable bytes become \\xNN."""
+    Control characters and undecodable bytes become \xNN.
+    """
     parts = []
     for char in path_as_written:
         code = ord(char)
         if 0xDC80 <= code <= 0xDCFF:
-            parts.append("\\x%02x" % (code - 0xDC00))
+            parts.append(f"\\x{code - 0xDC00:02x}")
         elif code < 0x20 or code == 0x7F:
-            parts.append("\\x%02x" % code)
+            parts.append(f"\\x{code:02x}")
         else:
             parts.append(char)
     return "".join(parts)
 
 
-def list_refusal(path):
-    """The message when one UTF-8 line cannot carry this canonical path, else None."""
+def list_refusal(path: str) -> str | None:
+    """Return the message when one UTF-8 line cannot carry this canonical path."""
     try:
         path.encode("utf-8")
     except UnicodeEncodeError:
-        return "cannot list template: %s" % message_path(path)
+        return f"cannot list template: {message_path(path)}"
     if any(ord(char) < 0x20 or ord(char) == 0x7F for char in path):
-        return "cannot list template: %s" % message_path(path)
+        return f"cannot list template: {message_path(path)}"
     return None
 
 
-def resolve_piece(path_as_written, protocol_root, read_pieces):
-    """Resolve one template path and check relativity, containment,
-    existence and uniqueness."""
+def outside_protocol_directory(real: str, protocol_root: str) -> bool:
+    """Return True when a resolved path lies outside the protocol directory."""
+    return real != protocol_root and not real.startswith(protocol_root + os.sep)
+
+
+def resolve_piece(
+    path_as_written: str, protocol_root: str, read_pieces: set[str]
+) -> str:
+    """Resolve one template path and check it.
+
+    The path must be relative, inside the protocol directory, existing and
+    not read before.
+    """
     if "\x00" in path_as_written:
-        raise RenderFailure(
-            "no such template: %s" % message_path(path_as_written))
+        raise RenderError(f"no such template: {message_path(path_as_written)}")
     if os.path.isabs(path_as_written):
-        raise RenderFailure(
-            "template path is not relative: %s" % message_path(path_as_written))
+        raise RenderError(
+            f"template path is not relative: {message_path(path_as_written)}"
+        )
     real = os.path.realpath(os.path.join(protocol_root, path_as_written))
-    if real != protocol_root and not real.startswith(protocol_root + os.sep):
-        raise RenderFailure(
-            "template outside the protocol directory: %s"
-            % message_path(path_as_written))
+    if outside_protocol_directory(real, protocol_root):
+        raise RenderError(
+            f"template outside the protocol directory: {message_path(path_as_written)}"
+        )
     if not os.path.isfile(real):
-        raise RenderFailure(
-            "no such template: %s" % message_path(path_as_written))
+        raise RenderError(f"no such template: {message_path(path_as_written)}")
     if real in read_pieces:
-        raise RenderFailure(
-            "included twice: %s" % message_path(path_as_written))
+        raise RenderError(f"included twice: {message_path(path_as_written)}")
     read_pieces.add(real)
     return real
 
 
-def read_old_block(path_as_written):
-    """Read the --keep-from file as UTF-8; a read or decode failure names it as written."""
+def read_old_block(path_as_written: str) -> str:
+    """Read the --keep-from file as UTF-8; a failure names it as written."""
     try:
-        with open(path_as_written, "r", encoding="utf-8", newline="") as old_file:
+        with open(path_as_written, encoding="utf-8", newline="") as old_file:
             return old_file.read()
-    except (OSError, UnicodeDecodeError):
-        raise RenderFailure("cannot read %s" % message_path(path_as_written))
+    except (OSError, UnicodeDecodeError) as error:
+        raise RenderError(f"cannot read {message_path(path_as_written)}") from error
 
 
-def replace_placeholders(line, values, path_as_written, lineno):
+def replace_placeholders(
+    line: str, values: dict[str, str], path_as_written: str, lineno: int
+) -> str:
     """Replace each {{NAME}} with its value, inserted literally."""
     parts = []
     pos = 0
     for match in PLACEHOLDER.finditer(line):
         name = match.group(1)
         if name not in values:
-            raise RenderFailure(
-                "no value for {{%s}} in %s, line %d"
-                % (name, message_path(path_as_written), lineno))
-        parts.append(line[pos:match.start()])
+            raise RenderError(
+                f"no value for {{{{{name}}}}} in "
+                f"{message_path(path_as_written)}, line {lineno}"
+            )
+        parts.append(line[pos : match.start()])
         parts.append(values[name])
         pos = match.end()
     parts.append(line[pos:])
     return "".join(parts)
 
 
-def lf_lines(text):
-    """Cut text into lines at LF only: each line keeps its LF, a bare CR stays inside."""
+def lf_lines(text: str) -> list[str]:
+    """Cut text into lines at LF only.
+
+    Each line keeps its LF; a bare CR stays inside.
+    """
     lines = []
     start = 0
     while True:
@@ -116,44 +132,51 @@ def lf_lines(text):
             if start < len(text):
                 lines.append(text[start:])
             return lines
-        lines.append(text[start:end + 1])
+        lines.append(text[start : end + 1])
         start = end + 1
 
 
-def render_piece(path_as_written, protocol_root, values, read_pieces, pieces):
+def render_piece(
+    path_as_written: str,
+    protocol_root: str,
+    values: dict[str, str],
+    read_pieces: set[str],
+    pieces: list[str],
+) -> str:
     """Render one template to text; record every file read, in reading order."""
     real = resolve_piece(path_as_written, protocol_root, read_pieces)
     pieces.append(os.path.relpath(real, protocol_root))
     try:
-        with open(real, "r", encoding="utf-8", newline="") as piece_file:
+        with open(real, encoding="utf-8", newline="") as piece_file:
             text = piece_file.read()
-    except (OSError, UnicodeDecodeError):
-        raise RenderFailure(
-            "cannot read template: %s" % message_path(path_as_written))
+    except (OSError, UnicodeDecodeError) as error:
+        raise RenderError(
+            f"cannot read template: {message_path(path_as_written)}"
+        ) from error
     rendered = []
     for lineno, line in enumerate(lf_lines(text), start=1):
-        body = line[:-1] if line.endswith("\n") else line
+        body = line.removesuffix("\n")
         include_body = body[:-1] if line.endswith("\r\n") else body
         include = INCLUDE_LINE.fullmatch(include_body)
         if include is not None:
             piece_text = render_piece(
-                include.group(1), protocol_root, values, read_pieces, pieces)
+                include.group(1), protocol_root, values, read_pieces, pieces
+            )
             rendered.append(piece_text)
             if not piece_text.endswith("\n"):
                 rendered.append("\n")
         elif "ribbon:include" in body:
-            raise RenderFailure(
-                "malformed include in %s, line %d"
-                % (message_path(path_as_written), lineno))
+            raise RenderError(
+                f"malformed include in {message_path(path_as_written)}, line {lineno}"
+            )
         else:
-            rendered.append(
-                replace_placeholders(body, values, path_as_written, lineno))
+            rendered.append(replace_placeholders(body, values, path_as_written, lineno))
             if line.endswith("\n"):
                 rendered.append("\n")
     return "".join(rendered)
 
 
-def mark_of(line):
+def mark_of(line: str) -> tuple[str, str] | None:
     """Return (NAME, start or end) when the line is exactly a region mark, else None.
 
     A mark line may end in LF, in CR LF, or at the end of the text; a bare CR
@@ -171,11 +194,14 @@ def mark_of(line):
     return match.group(1), match.group(2)
 
 
-def scan_regions(lines, where):
-    """Check every region mark of a text; return (NAME, start line, end line) per region.
+def scan_regions(
+    lines: list[str], where: str, kept_names: set[str] | None = None
+) -> list[tuple[str, int, int]]:
+    """Check region marks; return (NAME, start line, end line) per region.
 
-    Each NAME has at most one start and one end, the start comes first, and no
-    other region's mark lies between them.
+    Each NAME has at most one start and one end, the start comes first, and
+    no other region's mark lies between them. When kept_names is given, only
+    the marks of those names count; the marks of other names are ignored.
     """
     regions = []
     closed = set()
@@ -186,213 +212,237 @@ def scan_regions(lines, where):
         if mark is None:
             continue
         name, kind = mark
+        if kept_names is not None and name not in kept_names:
+            continue
         if open_name is not None:
-            if name == open_name and kind == "end":
+            if (name, kind) == (open_name, "end"):
                 regions.append((name, open_start, index))
                 closed.add(name)
                 open_name = None
             else:
-                raise RenderFailure(
-                    "malformed region %s in %s" % (open_name, where))
-        elif name in closed:
-            raise RenderFailure("malformed region %s in %s" % (name, where))
-        elif kind == "start":
+                raise RenderError(f"malformed region {open_name} in {where}")
+        elif name in closed or kind == "end":
+            raise RenderError(f"malformed region {name} in {where}")
+        else:
             open_name = name
             open_start = index
-        else:
-            raise RenderFailure("malformed region %s in %s" % (name, where))
     if open_name is not None:
-        raise RenderFailure("malformed region %s in %s" % (open_name, where))
+        raise RenderError(f"malformed region {open_name} in {where}")
     return regions
 
 
-def kept_regions(old_lines, names, path_as_written):
-    """Validate the kept names' marks in the old block; return {NAME: (start, end)}.
+def kept_bodies(
+    lines: list[str],
+    regions: list[tuple[str, int, int]],
+    old_text: str,
+    path_as_written: str,
+) -> str:
+    """Replace each region's body with the old block's body of the same NAME.
 
-    Each kept name has at most one start and one end, in any order; a kept
-    region may not nest or overlap another. Marks of other names are ignored.
+    The old block's body is taken byte for byte.
     """
-    regions = {}
-    closed = set()
-    open_name = None
-    open_start = 0
-    for index, line in enumerate(old_lines):
-        mark = mark_of(line)
-        if mark is None:
-            continue
-        name, kind = mark
-        if name not in names:
-            continue
-        if open_name is not None:
-            if name == open_name and kind == "end":
-                regions[name] = (open_start, index)
-                closed.add(name)
-                open_name = None
-            else:
-                raise RenderFailure(
-                    "malformed region %s in %s"
-                    % (open_name, message_path(path_as_written)))
-        elif name in closed:
-            raise RenderFailure(
-                "malformed region %s in %s"
-                % (name, message_path(path_as_written)))
-        elif kind == "start":
-            open_name = name
-            open_start = index
-        else:
-            raise RenderFailure(
-                "malformed region %s in %s"
-                % (name, message_path(path_as_written)))
-    if open_name is not None:
-        raise RenderFailure(
-            "malformed region %s in %s"
-            % (open_name, message_path(path_as_written)))
-    return regions
-
-
-def kept_bodies(lines, regions, old_text, path_as_written):
-    """Replace each region's body with the old block's body of the same NAME, byte for byte."""
     old_lines = lf_lines(old_text)
-    kept = kept_regions(old_lines, {name for name, _, _ in regions},
-                        path_as_written)
-    result = []
+    kept = {
+        name: (start, end)
+        for name, start, end in scan_regions(
+            old_lines,
+            message_path(path_as_written),
+            {name for name, _, _ in regions},
+        )
+    }
+    kept_lines = []
     position = 0
     for name, start, end in regions:
-        result.extend(lines[position:start + 1])
+        kept_lines.extend(lines[position : start + 1])
         if name in kept:
             old_start, old_end = kept[name]
-            result.extend(old_lines[old_start + 1:old_end])
+            kept_lines.extend(old_lines[old_start + 1 : old_end])
         else:
-            result.extend(lines[start + 1:end])
+            kept_lines.extend(lines[start + 1 : end])
         position = end
-    result.extend(lines[position:])
-    return "".join(result)
+    kept_lines.extend(lines[position:])
+    return "".join(kept_lines)
 
 
-def installed_path(path):
-    """The path that an install writes for a piece: a final _template.md becomes .md."""
+def installed_path(path: str) -> str:
+    """Return the path an install writes for a piece.
+
+    A final _template.md becomes .md.
+    """
     if path.endswith(TEMPLATE_SUFFIX):
-        return path[:-len(TEMPLATE_SUFFIX)] + ".md"
+        return path.removesuffix(TEMPLATE_SUFFIX) + ".md"
     return path
 
 
-def seat_files(protocol_root, read_pieces):
+def is_seat_file(name: str) -> bool:
+    """Return True when a file name is a seat file.
+
+    A seat file is a .md piece that an install copies on its own: README.md
+    and the structure files are not seat files.
+    """
+    return (
+        name.endswith(".md")
+        and name != "README.md"
+        and not name.endswith(STRUCTURE_SUFFIX)
+    )
+
+
+def seat_file_paths(
+    path: str, protocol_root: str, read_pieces: set[str]
+) -> tuple[str, str] | None:
+    """Return (relative path, installed path) of one seat file.
+
+    None when the path is not a file or the rendering already read the piece.
+    Fail closed when the file escapes the protocol directory or a path cannot
+    be listed.
+    """
+    if not os.path.isfile(path):
+        return None
+    real = os.path.realpath(path)
+    if real in read_pieces:
+        return None
+    relative = os.path.relpath(path, protocol_root).replace(os.sep, "/")
+    if outside_protocol_directory(real, protocol_root):
+        raise RenderError(
+            f"template outside the protocol directory: {message_path(relative)}"
+        )
+    target = installed_path(relative)
+    refusal = list_refusal(relative)
+    if refusal is None:
+        refusal = list_refusal(target)
+    if refusal is not None:
+        raise RenderError(refusal)
+    return relative, target
+
+
+def seat_files(protocol_root: str, read_pieces: set[str]) -> list[tuple[str, str]]:
     """Return (path, installed path) for every .md piece the rendering does not read.
 
     The path is relative to the protocol directory with '/' separators, sorted
     in byte order. README.md and the structure files are not seat files. An
     enumeration error, and a path that one UTF-8 line cannot carry, fail closed.
     """
-    found = []
+    listing = []
     installed = set()
 
-    def unreadable(error):
-        raise RenderFailure(
-            "cannot read the protocol directory: %s"
-            % message_path(os.fsdecode(error.filename or protocol_root)))
+    def unreadable(error: OSError) -> NoReturn:
+        raise RenderError(
+            "cannot read the protocol directory: "
+            f"{message_path(os.fsdecode(error.filename or protocol_root))}"
+        )
 
     for directory, _, names in os.walk(protocol_root, onerror=unreadable):
         for name in names:
-            if not name.endswith(".md"):
+            if not is_seat_file(name):
                 continue
-            if name == "README.md" or name.endswith(STRUCTURE_SUFFIX):
+            pair = seat_file_paths(
+                os.path.join(directory, name), protocol_root, read_pieces
+            )
+            if pair is None:
                 continue
-            path = os.path.join(directory, name)
-            if not os.path.isfile(path):
-                continue
-            real = os.path.realpath(path)
-            if real in read_pieces:
-                continue
-            if real != protocol_root and not real.startswith(protocol_root + os.sep):
-                raise RenderFailure(
-                    "template outside the protocol directory: %s"
-                    % message_path(
-                        os.path.relpath(path, protocol_root).replace(os.sep, "/")))
-            relative = os.path.relpath(path, protocol_root).replace(os.sep, "/")
-            target = installed_path(relative)
-            refusal = list_refusal(relative)
-            if refusal is None:
-                refusal = list_refusal(target)
-            if refusal is not None:
-                raise RenderFailure(refusal)
-            if target in installed:
-                raise RenderFailure("two pieces install as %s" % target)
-            installed.add(target)
-            found.append((relative, target))
-    found.sort(key=lambda pair: os.fsencode(pair[0]))
-    return found
+            if pair[1] in installed:
+                raise RenderError(f"two pieces install as {pair[1]}")
+            installed.add(pair[1])
+            listing.append(pair)
+    listing.sort(key=lambda entry: os.fsencode(entry[0]))
+    return listing
 
 
-def parse_sets(parser, set_options):
+def placeholder_values(
+    cli: argparse.ArgumentParser, set_options: list[str]
+) -> dict[str, str]:
     """Turn each --set NAME=VALUE into a value; the last one wins."""
     values = {}
     for option in set_options:
         name, sep, value = option.partition("=")
         if not sep:
-            parser.error("--set expects NAME=VALUE: %s" % option)
+            cli.error(f"--set expects NAME=VALUE: {option}")
         if not PLACEHOLDER_NAME.fullmatch(name):
-            parser.error("invalid placeholder name in --set: %s" % name)
+            cli.error(f"invalid placeholder name in --set: {name}")
         values[name] = value
     return values
 
 
-def default_protocol_directory():
-    """The protocol directory beside the directory that holds the command."""
+def default_protocol_directory() -> str:
+    """Return the protocol directory beside the directory that holds the command."""
     command_path = os.path.realpath(sys.argv[0])
     return os.path.join(os.path.dirname(command_path), os.pardir, "protocol")
 
 
-def main(argv):
-    parser = argparse.ArgumentParser(
+def main(argv: list[str]) -> int:
+    """Render one template and write the output; on a failure return 1."""
+    cli = argparse.ArgumentParser(
         prog="ribbon-render-protocol",
         usage="ribbon-render-protocol [-h] [--protocol DIR] "
-              "[--set NAME=VALUE] [--keep-from FILE] "
-              "[--list | --seat-files] TEMPLATE")
-    parser.add_argument("--protocol", metavar="DIR",
-                        help="the protocol directory (default: beside the command)")
-    parser.add_argument("--set", dest="sets", metavar="NAME=VALUE",
-                        action="append", default=[],
-                        help="the value of one placeholder (repeatable)")
-    parser.add_argument("--keep-from", dest="keep_from", metavar="FILE",
-                        help="take each region's body from this old block instead")
-    modes = parser.add_mutually_exclusive_group()
-    modes.add_argument("--list", dest="list_mode", action="store_true",
-                       help="print the files the rendering reads, in reading order")
-    modes.add_argument("--seat-files", dest="seat_mode", action="store_true",
-                       help="print the pieces the rendering does not read, with "
-                            "their installed paths")
-    parser.add_argument("template", metavar="TEMPLATE",
-                        help="a path relative to the protocol directory")
-    args = parser.parse_args(argv)
+        "[--set NAME=VALUE] [--keep-from FILE] "
+        "[--list | --seat-files] TEMPLATE",
+    )
+    cli.add_argument(
+        "--protocol",
+        metavar="DIR",
+        help="the protocol directory (default: beside the command)",
+    )
+    cli.add_argument(
+        "--set",
+        dest="sets",
+        metavar="NAME=VALUE",
+        action="append",
+        default=[],
+        help="the value of one placeholder (repeatable)",
+    )
+    cli.add_argument(
+        "--keep-from",
+        dest="keep_from",
+        metavar="FILE",
+        help="take each region's body from this old block instead",
+    )
+    modes = cli.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--list",
+        dest="list_mode",
+        action="store_true",
+        help="print the files the rendering reads, in reading order",
+    )
+    modes.add_argument(
+        "--seat-files",
+        dest="seat_mode",
+        action="store_true",
+        help="print the pieces the rendering does not read, with their installed paths",
+    )
+    cli.add_argument(
+        "template", metavar="TEMPLATE", help="a path relative to the protocol directory"
+    )
+    args = cli.parse_args(argv)
 
-    values = parse_sets(parser, args.sets)
+    values = placeholder_values(cli, args.sets)
     protocol_root = os.path.realpath(args.protocol or default_protocol_directory())
     read_pieces = set()
     pieces = []
     try:
-        rendered = render_piece(args.template, protocol_root, values,
-                                read_pieces, pieces)
+        rendered = render_piece(
+            args.template, protocol_root, values, read_pieces, pieces
+        )
         if not args.list_mode and not args.seat_mode:
             lines = lf_lines(rendered)
             regions = scan_regions(lines, "the rendering")
             if args.keep_from is not None:
                 old_text = read_old_block(args.keep_from)
-                rendered = kept_bodies(lines, regions, old_text,
-                                       args.keep_from)
+                rendered = kept_bodies(lines, regions, old_text, args.keep_from)
         if args.seat_mode:
             output = "".join(
-                "%s\t%s\n" % pair
-                for pair in seat_files(protocol_root, read_pieces))
+                f"{relative}\t{target}\n"
+                for relative, target in seat_files(protocol_root, read_pieces)
+            )
         elif args.list_mode:
             for path in pieces:
                 refusal = list_refusal(path)
                 if refusal is not None:
-                    raise RenderFailure(refusal)
+                    raise RenderError(refusal)
             output = "".join(path + "\n" for path in pieces)
         else:
             output = rendered
-    except RenderFailure as failure:
-        sys.stderr.write("ribbon-render-protocol: %s\n" % failure.message)
+    except RenderError as error:
+        sys.stderr.write(f"ribbon-render-protocol: {error}\n")
         return 1
     sys.stdout.buffer.write(output.encode("utf-8"))
     return 0
