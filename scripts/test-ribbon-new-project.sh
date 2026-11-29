@@ -2539,6 +2539,81 @@ test_update_never_overwrites_a_rule() {
   grep -Fxq '  rules:           nothing written; kept 1 existing' "${SANDBOX}/summary"
 }
 
+test_install_refuses_to_replace_a_block_through_a_link_into_the_project_rules() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  mkdir "${repo}/rules"
+  {
+    printf '%s\n' '<!-- ribbon:standalone:start -->' 'a line of the rule, dropped by a replace'
+    render_standalone standalone-structure.md
+    printf '%s\n' '<!-- ribbon:standalone:end -->'
+  } > "${repo}/rules/AGENTS.local.md"
+  ln -s rules/AGENTS.local.md "${repo}/AGENTS.local.md"
+  cp "${repo}/rules/AGENTS.local.md" "${SANDBOX}/rule-before"
+
+  install example-project "${repo}" --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: ${repo}/AGENTS.local.md would change existing project path: rules/AGENTS.local.md" \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/rule-before" "${repo}/rules/AGENTS.local.md" || return 1
+  [[ -L "${repo}/AGENTS.local.md" ]] || return 1
+  [[ "$(readlink "${repo}/AGENTS.local.md")" == rules/AGENTS.local.md ]] || return 1
+  [[ ! -e "${instance}" ]]
+}
+
+test_force_refuses_to_replace_a_block_through_a_link_into_the_project_rules() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  printf 'live work\n' > "${instance}/docs/tasks/live-card.yaml"
+  mkdir "${repo}/rules"
+  {
+    printf '%s\n' '<!-- ribbon:standalone:start -->' 'a line of the rule, dropped by a replace'
+    render_standalone standalone-structure.md
+    printf '%s\n' '<!-- ribbon:standalone:end -->'
+  } > "${repo}/rules/AGENTS.local.md"
+  mv "${repo}/AGENTS.local.md" "${SANDBOX}/installed-agents-local.md"
+  ln -s rules/AGENTS.local.md "${repo}/AGENTS.local.md"
+  cp "${repo}/rules/AGENTS.local.md" "${SANDBOX}/rule-before"
+
+  install example-project "${repo}" --force --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: ${repo}/AGENTS.local.md would change existing project path: rules/AGENTS.local.md" \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/rule-before" "${repo}/rules/AGENTS.local.md" || return 1
+  [[ -L "${repo}/AGENTS.local.md" ]] || return 1
+  [[ "$(readlink "${repo}/AGENTS.local.md")" == rules/AGENTS.local.md ]] || return 1
+  grep -Fxq 'live work' "${instance}/docs/tasks/live-card.yaml"
+}
+
+test_update_refuses_to_replace_a_block_through_a_link_into_the_project_rules() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  printf 'edited by hand\n' > "${instance}/.ribbon/protocol/actors/architect.md"
+  mkdir "${repo}/rules"
+  {
+    printf '%s\n' '<!-- ribbon:standalone:start -->' 'a line of the rule, dropped by a replace'
+    render_standalone standalone-structure.md
+    printf '%s\n' '<!-- ribbon:standalone:end -->'
+  } > "${repo}/rules/AGENTS.local.md"
+  mv "${repo}/AGENTS.local.md" "${SANDBOX}/installed-agents-local.md"
+  ln -s rules/AGENTS.local.md "${repo}/AGENTS.local.md"
+  cp "${repo}/rules/AGENTS.local.md" "${SANDBOX}/rule-before"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: ${repo}/AGENTS.local.md would change existing project path: rules/AGENTS.local.md" \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/rule-before" "${repo}/rules/AGENTS.local.md" || return 1
+  [[ -L "${repo}/AGENTS.local.md" ]] || return 1
+  [[ "$(readlink "${repo}/AGENTS.local.md")" == rules/AGENTS.local.md ]] || return 1
+  grep -Fxq 'edited by hand' "${instance}/.ribbon/protocol/actors/architect.md"
+}
+
 test_rules_live_in_the_instance_not_the_project() {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
@@ -4096,6 +4171,9 @@ readonly TESTS=(
   test_yes_on_a_terminal_shows_no_picker
   test_update_adds_a_named_rule
   test_update_never_overwrites_a_rule
+  test_install_refuses_to_replace_a_block_through_a_link_into_the_project_rules
+  test_force_refuses_to_replace_a_block_through_a_link_into_the_project_rules
+  test_update_refuses_to_replace_a_block_through_a_link_into_the_project_rules
   test_rules_live_in_the_instance_not_the_project
   test_install_moves_the_projects_rules_into_the_instance
   test_force_keeps_the_instance_rules
