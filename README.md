@@ -131,6 +131,7 @@ ribbon-protocol/
 │   ├── test-ribbon-seed-project.sh            the full installer's test suite
 │   ├── test-ribbon-worktree-links.sh          the worktree-link hook's test suite
 │   └── test_ribbon_render_protocol.py         the renderer's and the pieces' test suite (pytest)
+├── .gitignore                                 the tools' caches and a virtual environment, kept out of Git
 ├── VERSION                                    "ribbon N"
 ├── pyproject.toml                             ruff's settings for the repository's Python
 ├── requirements-dev.txt                       the pinned development checks: pytest and ruff
@@ -432,8 +433,9 @@ implement routing. Organisational security policy always overrides personal work
 ## Run the repository's checks 🧪
 
 A change to this repository passes every check below, run from its root. The bash suites
-need what the installers need. The renderer's suite and the linter need Python 3.9 or newer
-and the pinned tools of `requirements-dev.txt`, installed once into a virtual environment:
+need what the installers need, and the shell lint needs ShellCheck (`brew install shellcheck`
+on macOS). The renderer's suite and the linter need Python 3.9 or newer and the pinned tools of
+`requirements-dev.txt`, installed once into a virtual environment:
 
 ```sh
 python3 -m venv .venv
@@ -451,6 +453,8 @@ bash scripts/test-ribbon-new-project.sh
 bash scripts/test-ribbon-worktree-links.sh
 shellcheck scripts/ribbon-seed-project scripts/ribbon-new-project scripts/test-ribbon-*.sh
 shellcheck -s sh scripts/standalone-post-checkout
+git diff --check HEAD
+git diff --check main...HEAD
 ```
 
 `scripts/test-ribbon-bash-versions.sh` runs both installers under bash 3.2 and 4.4; it
