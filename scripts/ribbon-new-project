@@ -89,6 +89,7 @@ MOVING_RULE_ENTRIES=()
 MOVING_RULE_ENTRIES_TO_COMMIT=()
 MOVING_RULE_ENTRIES_TO_UNSTAGE=()
 MOVING_RULE_ENTRIES_NOT_REMOVED=()
+MOVING_RULES_DIRECTORY_NOT_REMOVED=0
 RULES_MOVE_NOTE=''
 RULES_MOVE_STAGING_DIR=''
 GNU_REALPATH=''
@@ -444,21 +445,44 @@ in_a_git_work_tree() {
 }
 
 #######################################
+# Write one Git listing that plans the move to a file of the run, and
+# succeed only when Git's own exit status says the listing succeeded
+# (R7.4). The caller reads the list from that file, never through a
+# process substitution, so an empty answer only ever comes from a listing
+# Git finished; Git's message stays on stderr.
+# Globals:
+#   PROJECT_REPO
+# Arguments:
+#   The file to write, then the Git arguments.
+#######################################
+write_git_listing() {
+  local file="$1"
+  shift
+  git -C "${PROJECT_REPO}" "$@" > "${file}"
+}
+
+#######################################
 # Plan the move of the project's rules/ into the instance, before any
 # write and before the first question (R3, R4). A name that holds a line
 # break is refused before the listing is read. The entries are listed in
 # byte order and each is checked in that order: a regular file on its own,
 # no other hard link, readable, no instruction file links to it, an
 # instance destination that is absent, or a plain regular file with one
-# hard link and identical bytes; then, in a git work tree, the exact paths
-# Git knows: no path under the entry in the index or in HEAD, no
-# assume-unchanged or skip-worktree mark. The first entry that fails names
-# the refusal. Then the removal's writability, an empty rules/ included. In
-# a git work tree the entries HEAD holds as a blob are noted for the
-# commit, and every entry the index holds exactly for the staging (one that
-# HEAD holds and the index no longer does has its removal staged already);
-# when HEAD holds one a commit identity must be set. An empty rules/ plans
-# no entry. Nothing here writes.
+# hard link and identical bytes; then, in a git work tree, the index and
+# the exact paths Git knows: an entry the index holds unmerged is refused
+# first, then no path under the entry in the index or in HEAD, then no
+# assume-unchanged or skip-worktree mark. Each listing is written to a
+# file of the run and read only after Git's exit status says it
+# succeeded, so an empty answer is a listing Git finished and its message
+# stays on stderr (R7.4): a failed index listing, or a failed HEAD listing
+# of a commit, is refused; an unborn HEAD holds nothing and is not a
+# failure. The first entry that fails names the refusal. Then the
+# removal's writability, an empty rules/ included. In a git work tree the
+# entries HEAD holds as a blob are noted for the commit, and every entry
+# the index holds exactly for the staging (one that HEAD holds and the
+# index no longer does has its removal staged already); when HEAD holds
+# one a commit identity must be set. An empty rules/ plans no entry.
+# Nothing here writes.
 # Globals:
 #   PROJECT_REPO, INSTANCE, RENDER_WORK_DIR, MOVING_RULE_ENTRIES (set),
 #   MOVING_RULE_ENTRIES_TO_COMMIT (set), MOVING_RULE_ENTRIES_TO_UNSTAGE (set)
@@ -515,15 +539,30 @@ plan_the_move() {
         || die "cannot move rules/${entry}: ${destination} exists and differs"
     fi
     (( git_work_tree == 1 )) || continue
+    # An entry the index holds unmerged is refused first among the entry's
+    # Git checks: the move cannot choose a side, and its stages would stay
+    # behind it (R7.3).
+    write_git_listing "${listing}.unmerged" ls-files -u -z -- ":(literal)rules/${entry}" \
+      || die "cannot move rules/${entry}: Git cannot read its index (its message is above)"
+    [[ ! -s "${listing}.unmerged" ]] \
+      || die "cannot move rules/${entry}: Git holds it unmerged; resolve the conflict first"
     index_paths=()
-    tree_paths=()
+    write_git_listing "${listing}.index" ls-files -z -- ":(literal)rules/${entry}" \
+      || die "cannot move rules/${entry}: Git cannot read its index (its message is above)"
     while IFS= read -r -d '' path; do
       index_paths+=("${path}")
-    done < <(git -C "${PROJECT_REPO}" ls-files -z -- ":(literal)rules/${entry}" 2>/dev/null)
-    while IFS= read -r -d '' path; do
-      tree_paths+=("${path}")
-    done < <(git -C "${PROJECT_REPO}" ls-tree -r -z --name-only HEAD \
-      -- ":(literal)rules/${entry}" 2>/dev/null)
+    done < "${listing}.index"
+    tree_paths=()
+    # An unborn HEAD holds nothing: the listing of HEAD runs only when HEAD
+    # names a commit, and its failure then is a refusal (R7.4).
+    if git -C "${PROJECT_REPO}" rev-parse -q --verify 'HEAD^{commit}' >/dev/null; then
+      write_git_listing "${listing}.tree" ls-tree -r -z --name-only HEAD \
+        -- ":(literal)rules/${entry}" \
+        || die "cannot move rules/${entry}: Git cannot read HEAD (its message is above)"
+      while IFS= read -r -d '' path; do
+        tree_paths+=("${path}")
+      done < "${listing}.tree"
+    fi
     for path in ${index_paths[@]+"${index_paths[@]}"} ${tree_paths[@]+"${tree_paths[@]}"}; do
       [[ "${path}" == "rules/${entry}" ]] \
         || die "cannot move rules/${entry}: Git holds other paths under rules/${entry}"
@@ -534,12 +573,14 @@ plan_the_move() {
     if [[ "$(git -C "${PROJECT_REPO}" cat-file -t "HEAD:./rules/${entry}" 2>/dev/null)" == blob ]]; then
       MOVING_RULE_ENTRIES_TO_COMMIT+=("${entry}")
     fi
+    write_git_listing "${listing}.marks" ls-files -v -z -- ":(literal)rules/${entry}" \
+      || die "cannot move rules/${entry}: Git cannot read its index (its message is above)"
     while IFS= read -r -d '' record; do
       tag="${record:0:1}"
       case "${tag}" in
         [a-z]|S) die "cannot move rules/${entry}: Git marks it assume-unchanged or skip-worktree" ;;
       esac
-    done < <(git -C "${PROJECT_REPO}" ls-files -v -z -- ":(literal)rules/${entry}" 2>/dev/null)
+    done < "${listing}.marks"
   done < "${listing}.ordered"
   for path in "${rules}" "${PROJECT_REPO}"; do
     [[ -w "${path}" && -x "${path}" ]] || die "not writable: ${path}"
@@ -1502,32 +1543,34 @@ rule_entry_removed() {
 # compared with its source), and only then is each staged copy renamed
 # into the instance's rules/ and only then are the entries and the empty
 # rules/ removed: a copy that fails or differs stops the run, exit 1,
-# before any rename and any removal, with both rules/ as they were. A
-# removal that fails does not stop the run: every other entry is removed,
-# rules/ goes only when no entry is left, the lists to unstage and to
-# commit keep only the entries actually removed, and the summary names
-# what is left. In a git work tree the removal of the entries the index
-# holds is staged (one that HEAD holds and the index no longer does has
-# its removal staged already), so the index keeps nothing the move
-# removed, and exactly the entries HEAD holds are committed: an untracked
-# or only-staged entry moves without a commit. A Git that refuses the add
-# or the commit does not stop the run: every file is already safe in the
-# instance, Git's message stays on stderr, the note says what to do, and
-# the install finishes. The staging directory is the run's own:
-# cleanup_work_dir removes it on every exit. Runs after the instance is
-# unpacked and before the rules are seeded (R5.5).
+# before any rename and any removal, with both rules/ as they were and
+# the instance's rules/ as it was, absent included (R7.5). A removal that
+# fails does not stop the run: every other entry is removed, rules/ goes
+# only when no entry is left, and a removal that fails leaves its own
+# error on stderr and is named by the summary, an entry left behind
+# (R6.8) or a rules/ that stays empty (R7.6); the lists to unstage and to
+# commit keep only the entries actually removed. In a git work tree the
+# removal of the entries the index holds is staged (one that HEAD holds
+# and the index no longer does has its removal staged already), so the
+# index keeps nothing the move removed, and exactly the entries HEAD
+# holds are committed: an untracked or only-staged entry moves without a
+# commit. A Git that refuses the add or the commit does not stop the run:
+# every file is already safe in the instance, Git's message stays on
+# stderr, the note says what to do, and the install finishes. The staging
+# directory is the run's own: cleanup_work_dir removes it on every exit.
+# Runs after the instance is unpacked and before the rules are seeded
+# (R5.5).
 # Globals:
 #   PROJECT_REPO, INSTANCE, RIBBON_HOME, MOVING_RULE_ENTRIES,
 #   MOVING_RULE_ENTRIES_TO_COMMIT, MOVING_RULE_ENTRIES_TO_UNSTAGE,
-#   MOVING_RULE_ENTRIES_NOT_REMOVED, RULES_MOVE_STAGING_DIR,
-#   RULES_MOVE_NOTE (set)
+#   MOVING_RULE_ENTRIES_NOT_REMOVED, MOVING_RULES_DIRECTORY_NOT_REMOVED,
+#   RULES_MOVE_STAGING_DIR, RULES_MOVE_NOTE (set)
 #######################################
 move_the_rules() {
   local rules="${PROJECT_REPO}/rules" entry version staging copy
   local failure_note='not committed: git failed (its message is above); commit the removal of rules/ yourself'
   local -a unstage_specs=() commit_specs=() removed=() removed_to_unstage=() removed_to_commit=()
   [[ -d "${rules}" ]] || return 0
-  mkdir -p "${INSTANCE}/rules"
   staging="$(mktemp -d "${INSTANCE}/.rules-move.XXXXXX")"
   RULES_MOVE_STAGING_DIR="${staging}"
   # A copy that fails stops the run, exit 1, with cp's own message on
@@ -1544,6 +1587,9 @@ move_the_rules() {
   done
   for entry in "${MOVING_RULE_ENTRIES[@]}"; do
     path_present "${staging}/${entry}" || continue
+    # The instance's rules/ is made only now, after every copy is staged
+    # and compared, right before the first rename (R7.5).
+    mkdir -p "${INSTANCE}/rules"
     mv -- "${staging}/${entry}" "${INSTANCE}/rules/${entry}"
   done
   # A removal that fails does not stop the run (R6.8): rm's own message
@@ -1566,9 +1612,10 @@ move_the_rules() {
     rule_entry_removed "${entry}" "${removed[@]}" && removed_to_commit+=("${entry}")
   done
   MOVING_RULE_ENTRIES_TO_COMMIT=("${removed_to_commit[@]}")
-  # rules/ goes only when no entry is left (R6.8).
+  # rules/ goes only when no entry is left; a removal of the empty rules/
+  # that fails does not stop the run either (R6.8, R7.6).
   if (( ${#MOVING_RULE_ENTRIES_NOT_REMOVED[@]} == 0 )); then
-    rmdir -- "${rules}"
+    rmdir -- "${rules}" || MOVING_RULES_DIRECTORY_NOT_REMOVED=1
   fi
   (( ${#MOVING_RULE_ENTRIES[@]} > 0 )) || return 0
   RULES_MOVE_NOTE='not a git repository, nothing committed'
@@ -2356,7 +2403,8 @@ PY
 # Globals:
 #   UPDATE, INSTANCE, PROJECT_NAME, PROJECT_REPO, BLOCK_MODE,
 #   AGENTS_POINTER_NEEDED, WORKTREE_NOTE, RULES_WRITTEN, RULES_KEPT,
-#   MOVING_RULE_ENTRIES, MOVING_RULE_ENTRIES_NOT_REMOVED, RULES_MOVE_NOTE
+#   MOVING_RULE_ENTRIES, MOVING_RULE_ENTRIES_NOT_REMOVED,
+#   MOVING_RULES_DIRECTORY_NOT_REMOVED, RULES_MOVE_NOTE
 #######################################
 print_summary() {
   local mode='Unpacked'
@@ -2374,6 +2422,10 @@ print_summary() {
   (( RULES_KEPT > 0 )) && rules_line+="; kept ${RULES_KEPT} existing"
   (( ${#MOVING_RULE_ENTRIES[@]} > 0 )) \
     && rules_line+=$'\n'"  moved rules:     ${#MOVING_RULE_ENTRIES[@]} file(s) from the project into ${INSTANCE}/rules; ${RULES_MOVE_NOTE}"
+  # A rules/ the move failed to remove holds no entry and follows the moved
+  # rules: line (R7.6), so it never meets the entry list below.
+  (( ${#MOVING_RULE_ENTRIES[@]} > 0 && MOVING_RULES_DIRECTORY_NOT_REMOVED == 1 )) \
+    && rules_line+=$'\n'"  not removed:     rules/ (empty; remove it)"
   # The entries a failed removal left in the project, in byte order, right
   # after the moved rules: line (R6.8).
   local not_removed='' not_removed_separator='' entry
