@@ -2554,7 +2554,7 @@ test_install_refuses_to_replace_a_block_through_a_link_into_the_project_rules() 
   install example-project "${repo}" --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
 
   [[ "${rc}" == 1 ]] || return 1
-  grep -Fxq "ribbon-new-project: ${repo}/AGENTS.local.md would change existing project path: rules/AGENTS.local.md" \
+  grep -Fxq 'ribbon-new-project: cannot move rules/AGENTS.local.md: AGENTS.local.md links to it' \
     "${SANDBOX}/stderr" || return 1
   cmp -s "${SANDBOX}/rule-before" "${repo}/rules/AGENTS.local.md" || return 1
   [[ -L "${repo}/AGENTS.local.md" ]] || return 1
@@ -2580,7 +2580,7 @@ test_force_refuses_to_replace_a_block_through_a_link_into_the_project_rules() {
   install example-project "${repo}" --force --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
 
   [[ "${rc}" == 1 ]] || return 1
-  grep -Fxq "ribbon-new-project: ${repo}/AGENTS.local.md would change existing project path: rules/AGENTS.local.md" \
+  grep -Fxq 'ribbon-new-project: cannot move rules/AGENTS.local.md: AGENTS.local.md links to it' \
     "${SANDBOX}/stderr" || return 1
   cmp -s "${SANDBOX}/rule-before" "${repo}/rules/AGENTS.local.md" || return 1
   [[ -L "${repo}/AGENTS.local.md" ]] || return 1
@@ -2606,7 +2606,7 @@ test_update_refuses_to_replace_a_block_through_a_link_into_the_project_rules() {
   install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
 
   [[ "${rc}" == 1 ]] || return 1
-  grep -Fxq "ribbon-new-project: ${repo}/AGENTS.local.md would change existing project path: rules/AGENTS.local.md" \
+  grep -Fxq 'ribbon-new-project: cannot move rules/AGENTS.local.md: AGENTS.local.md links to it' \
     "${SANDBOX}/stderr" || return 1
   cmp -s "${SANDBOX}/rule-before" "${repo}/rules/AGENTS.local.md" || return 1
   [[ -L "${repo}/AGENTS.local.md" ]] || return 1
