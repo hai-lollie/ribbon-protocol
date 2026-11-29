@@ -342,10 +342,11 @@ keeps the roster and the gate exactly as written and replaces the rest of the bl
 - **Architect, Independent reviewer, General coder, Entry-level coder:** the vendor and the
   model, the exact id with its version that your harness takes (`claude-opus-5-5`,
   `gpt-6.1-sol`, an OpenCode `provider/model`), and, if you like, a nickname for that model.
-  The agents then show the nickname everywhere, in tab labels, reports and reviews, and still
-  give the harness the vendor and model, which is all a harness understands. A seat takes one
-  row per agent, and a model has at most one nickname. Few people give cute names to their
-  partners in crime, and the protocol does not need them.
+  The agents then show the nickname everywhere, in tab labels, reports and reviews, and the
+  model alone, such as `glm-5.3`, for a model without one; they still give the harness the
+  vendor and model, which is all a harness understands. A seat takes one row per agent, and a
+  model has at most one nickname. Few people give cute names to their partners in crime, and
+  the protocol does not need them.
 - **Trusted verifier:** the exact command or commands your gate runs, in order, between the
   `ribbon:gate` marks.
 - **Security engineer:** retain the Sol 6.1+/Kimi K3.1+ eligibility and effort rules; the architect
@@ -361,7 +362,7 @@ Two example rosters, one with nicknames and one without:
 | Architect | Kuro-chan | Anthropic | `claude-opus-5-5` |
 | Independent reviewer | Kodo-chan | OpenAI | `gpt-6.1-sol` |
 | General coder | Lyn-chan | Z.ai | `glm-5.3` |
-| General coder | Kimi-chan | Moonshot | `kimi-for-coding` |
+| General coder | Kimi-chan | Moonshot | `k3.1-pro` |
 | Entry-level coder | Lyn-chan flash | Z.ai | `glm-5.3-flash` |
 
 | Seat | Nickname | Vendor | Model |

@@ -18,7 +18,7 @@ fresh temporary file, so that a failed rendering leaves the old one in place:
 
 | Piece | Holds |
 |---|---|
-| `belt.md` | the principle, the seven roles of the belt, the roster, the gate and the routing rules |
+| `belt.md` | the principle, the seven roles of the belt, the fresh-session and naming rules, the roster, the gate and the routing rules |
 | `seats.md` | which seat reads which installed file |
 | `homes.md` | the homes: who writes where |
 | `guidance/memory.md` | who may write memory |
