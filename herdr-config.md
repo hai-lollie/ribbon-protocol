@@ -50,10 +50,10 @@ timeout rule below and does not wait for a second validation; its coder runs pre
 The senior architect may assign exact agents, models and efforts during plan review. When she does
 not, the architect uses these defaults:
 
-| Assignment | Default agent and model family | Effort |
+| Assignment | Default model family | Effort |
 |---|---|---|
-| General coder | Lyn-chan, GLM 5.3 or the newest available GLM general coding model | high |
-| Entry-level coder | Lyn-chan Flash, GLM 5.3 Flash or the newest available GLM `-flash` model | high |
+| General coder | GLM 5.3 or the newest available GLM general coding model | high |
+| Entry-level coder | GLM 5.3 Flash or the newest available GLM `-flash` model | high |
 | Security engineer | equal-chance selection between eligible OpenAI GPT Sol 6.1+ and Moonshot Kimi K3.1+ | Sol: xhigh, or high if unavailable; Kimi: high |
 | Independent reviewer | GPT Sol 6.1 or the newest available Sol model | xhigh, or high when xhigh is unavailable |
 | Entry-level fallback | Claude Haiku 5.5 or the newest available Haiku model | maximum supported effort |
@@ -236,7 +236,9 @@ The tab label is:
 <Agent>@<plan-id>/card-<number>
 ```
 
-For example:
+`<Agent>` is the agent's name in the belt. For example, where the belt names the general coder
+Lyn-chan and the independent reviewer Kodo-chan (nicknames that the senior architect chose; a
+project's own come from its belt):
 
 ```text
 Lyn-chan@hundred-pokemon/card-4
@@ -248,7 +250,8 @@ A reviewer uses its review cycle instead of a card number:
 Kodo-chan@hundred-pokemon/review-1
 ```
 
-A security engineer uses the ADR id and security-report revision:
+A security engineer uses the ADR id and security-report revision; in this example, the run
+selected Kodo-chan's model:
 
 ```text
 Kodo-chan@0001/security-r1
