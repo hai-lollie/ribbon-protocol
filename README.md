@@ -16,9 +16,9 @@ invariants on the inside.
 
 ## The flow at a glance
 
-![Ribbon Protocol flow: you frame the problem, the architect drafts the ADR and diagrams, the security engineer challenges the design, you approve, the architect plans into cards, coders build card by card with evidence, the trusted verifier checks at the gate, an independent reviewer checks the commits against the plan, and you merge.](ribbon-protocol-flow.png)
+![Ribbon Protocol flow: you frame the problem, the architect drafts the ADR and diagrams, the security engineer challenges the design, you approve, the architect plans into cards, coders build card by card with evidence, the trusted verifier checks at the gate, an independent reviewer checks the commits against the plan, and you merge.](assets/ribbon-protocol-flow.png)
 
-The [overview image](ribbon-protocol-flow.png) shows the nine flow steps and the recommended
+The [overview image](assets/ribbon-protocol-flow.png) shows the nine flow steps and the recommended
 tool line: Claude, GPT, Kimi and GLM models, orchestrated by herdr in opencode. Vendor labels
 are recommendations, not claims of current availability. Resolve exact approved model
 identifiers and effort at launch; the architect and implementation reviewer must
@@ -96,7 +96,7 @@ the sessions apart. An agent handler does that: one terminal program the archite
 drives to spawn, watch and stop agents, each in its own pane with its own context —
 no shared window, no pre-loaded conversation leaking from one mind into another.
 
-![herdr drives one pane per agent: architect, security engineer, coder and reviewer each keep their own context and model, so no conversation leaks between them; away from the machine, Tailscale reaches the handler and Moshi follows from a phone (third parties, not affiliated).](agent-handler.svg)
+![herdr drives one pane per agent: architect, security engineer, coder and reviewer each keep their own context and model, so no conversation leaks between them; away from the machine, Tailscale reaches the handler and Moshi follows from a phone (third parties, not affiliated).](assets/agent-handler.svg)
 
 Any handler that isolates sessions works (herdr, orca, and similar). We recommend
 **herdr** for its simplicity, and this repository ships its overlay ready: every install
@@ -114,8 +114,9 @@ while away.
 ribbon-protocol/
 ├── README.md                                  this file
 ├── LICENSE                                    Apache License 2.0
-├── ribbon-protocol-flow.png                    overview image embedded above
-├── agent-handler.svg                           handler and agents: one pane, one mind
+├── assets/                                    the README's images
+│   ├── agent-handler.svg                      handler and agents: one pane, one mind
+│   └── ribbon-protocol-flow.png               overview image embedded above
 ├── AGENTS.md                                  the whole protocol in one file, rendered from protocol/: the belt, memory, file removal,
 │                                              security, the homes, the two flows, the gate, the branches and each seat's part
 ├── protocol/                                  the protocol pieces, one file per rule: an install renders its block and seat files from
