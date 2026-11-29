@@ -24,6 +24,7 @@ PLACEHOLDER_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
 REGION_MARK = re.compile(r"<!-- ribbon:([a-z][a-z0-9-]*):(start|end) -->")
 TEMPLATE_SUFFIX = "_template.md"
 STRUCTURE_SUFFIX = "-structure.md"
+MAX_INCLUDE_DEPTH = 100
 
 
 class RenderError(Exception):
@@ -142,8 +143,18 @@ def render_piece(
     values: dict[str, str],
     read_pieces: set[str],
     pieces: list[str],
+    depth: int,
 ) -> str:
-    """Render one template to text; record every file read, in reading order."""
+    """Render one template to text; record every file read, in reading order.
+
+    The template on the command line is depth 0 and each include adds one; a
+    piece past MAX_INCLUDE_DEPTH is refused before it is read.
+    """
+    if depth > MAX_INCLUDE_DEPTH:
+        raise RenderError(
+            f"includes nested deeper than {MAX_INCLUDE_DEPTH}: "
+            f"{message_path(path_as_written)}"
+        )
     real = resolve_piece(path_as_written, protocol_root, read_pieces)
     pieces.append(os.path.relpath(real, protocol_root))
     try:
@@ -160,7 +171,12 @@ def render_piece(
         include = INCLUDE_LINE.fullmatch(include_body)
         if include is not None:
             piece_text = render_piece(
-                include.group(1), protocol_root, values, read_pieces, pieces
+                include.group(1),
+                protocol_root,
+                values,
+                read_pieces,
+                pieces,
+                depth + 1,
             )
             rendered.append(piece_text)
             if not piece_text.endswith("\n"):
@@ -359,6 +375,10 @@ def placeholder_values(
             cli.error(f"--set expects NAME=VALUE: {option}")
         if not PLACEHOLDER_NAME.fullmatch(name):
             cli.error(f"invalid placeholder name in --set: {name}")
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            cli.error(f"--set value is not UTF-8: {name}")
         values[name] = value
     return values
 
@@ -420,7 +440,7 @@ def main(argv: list[str]) -> int:
     pieces = []
     try:
         rendered = render_piece(
-            args.template, protocol_root, values, read_pieces, pieces
+            args.template, protocol_root, values, read_pieces, pieces, 0
         )
         if not args.list_mode and not args.seat_mode:
             lines = lf_lines(rendered)

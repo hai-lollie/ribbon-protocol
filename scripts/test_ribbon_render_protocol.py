@@ -1,9 +1,9 @@
 """The renderer's and the pieces' test suite.
 
-The pytest port of scripts/test-ribbon-protocol.sh: one test function per bash
-test, with the same name, in the same order. The expected values are the bash
-suite's literals, never a run of the renderer. The renderer is a black box: it
-runs as a subprocess under the Python that runs pytest, bytes in and bytes out.
+Its first 56 tests are the bash suite it replaced (scripts/test-ribbon-protocol.sh, in
+the git history), ported test for test: the same names in the same order, whose expected
+values are that suite's literals, never a run of the renderer. The renderer is a black
+box: it runs as a subprocess under the Python that runs pytest, bytes in and bytes out.
 """
 
 import os
@@ -309,14 +309,12 @@ def test_absolute_template_path_fails(protocol, write_piece, expect_render_failu
     )
 
 
-def test_absolute_include_path_fails(write_piece, tmp_path, expect_render_failure):
-    absolute = tmp_path / "absolute"
-    absolute.mkdir()
-    (absolute / "b.md").write_bytes(b"middle\n")
-    write_piece("a.md", f"<!-- ribbon:include {absolute}/b.md -->\n".encode())
+def test_absolute_include_path_fails(write_piece, expect_render_failure):
+    write_piece("a.md", b"<!-- ribbon:include /ribbon-absolute-include/b.md -->\n")
 
     expect_render_failure(
-        f"ribbon-render-protocol: template path is not relative: {absolute}/b.md",
+        "ribbon-render-protocol: template path is not relative: "
+        "/ribbon-absolute-include/b.md",
         "a.md",
     )
 
@@ -836,3 +834,36 @@ def test_whole_rendering_reads_every_piece_but_the_install_ones(render_repositor
     expected.append("whole-structure.md")
 
     assert sorted(read) == sorted(piece.encode("utf-8") for piece in expected)
+
+
+def test_includes_nested_100_deep_render(write_piece, expect_render):
+    for depth in range(100):
+        include = f"<!-- ribbon:include p{depth + 1}.md -->\n"
+        write_piece(f"p{depth}.md", include.encode())
+    write_piece("p100.md", b"bottom")
+
+    expect_render("bottom", "p0.md")
+
+
+def test_include_nested_deeper_than_100_fails_with_one_line(
+    write_piece, expect_render_failure
+):
+    for depth in range(101):
+        include = f"<!-- ribbon:include p{depth + 1}.md -->\n"
+        write_piece(f"p{depth}.md", include.encode())
+
+    expect_render_failure(
+        "ribbon-render-protocol: includes nested deeper than 100: p101.md", "p0.md"
+    )
+
+
+def test_set_value_that_is_not_utf8_is_a_usage_error(write_piece, render):
+    write_piece("a.md", b"{{V}}")
+
+    completed = render("--set", b"V=\xff", "a.md")
+
+    assert completed.returncode == 2
+    assert completed.stdout == b""
+    assert completed.stderr.endswith(
+        b"ribbon-render-protocol: error: --set value is not UTF-8: V\n"
+    )
