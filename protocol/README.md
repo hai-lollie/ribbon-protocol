@@ -14,7 +14,7 @@ fresh temporary file, so that a failed rendering leaves the old one in place:
 
     tmp="$(mktemp)" && scripts/ribbon-render-protocol whole-structure.md > "$tmp" && cp "$tmp" AGENTS.md
 
-`scripts/test-ribbon-protocol.sh` fails when a rendering differs from its pieces.
+`scripts/test_ribbon_render_protocol.py` fails when a rendering differs from its pieces.
 
 | Piece | Holds |
 |---|---|
