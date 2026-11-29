@@ -449,49 +449,53 @@ test_writes_no_herdr_config() {
     && [[ ! -e "${SANDBOX}/repos/example-project/herdr-config.md" ]]
 }
 
-test_seeds_rules_into_repo() {
+test_seeds_rules_into_the_instance() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project"
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
 
   install example-project "${repo}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || return 1
 
-  [[ -f "${repo}/rules/README.md" ]] || return 1
-  [[ ! -e "${repo}/rules/testing.md" ]] || return 1
+  [[ -f "${instance}/rules/README.md" ]] || return 1
+  [[ ! -e "${instance}/rules/testing.md" ]] || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
   grep -Fxq 'note: 2 coding rule(s) not installed (not interactive): run in a terminal, or pass --rule NAME or --import-rules FILE' \
     "${SANDBOX}/stderr"
 }
 
 test_update_seeds_rules_when_missing() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project"
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   install example-project "${repo}" >/dev/null 2>&1 || return 1
-  rm -rf "${repo}/rules"
+  rm -rf "${instance}/rules"
 
   install example-project --update >/dev/null 2>&1 || return 1
 
-  [[ -f "${repo}/rules/README.md" ]] && [[ ! -e "${repo}/rules/testing.md" ]]
+  [[ -f "${instance}/rules/README.md" ]] && [[ ! -e "${instance}/rules/testing.md" ]] \
+    && [[ ! -e "${repo}/rules" ]]
 }
 
 test_update_does_not_resurrect_deleted_theme() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project"
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   install example-project "${repo}" --rule testing >/dev/null 2>&1 || return 1
-  rm "${repo}/rules/testing.md"
+  rm "${instance}/rules/testing.md"
 
   install example-project --update >/dev/null 2>&1 || return 1
 
-  [[ ! -e "${repo}/rules/testing.md" ]]
+  [[ ! -e "${instance}/rules/testing.md" ]] && [[ ! -e "${repo}/rules" ]]
 }
 
 test_import_rules_flag() {
   new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   mkdir -p "${HOME}/.claude/rules"
   printf '# one\n' > "${HOME}/.claude/rules/one.md"
   printf '# two\n' > "${HOME}/.claude/rules/two.md"
-  install example-project "${SANDBOX}/repos/example-project" --import-rules one.md \
+  install example-project "${repo}" --import-rules one.md \
     >/dev/null 2>&1
-  [[ -f "${SANDBOX}/repos/example-project/rules/one.md" ]] \
-    && [[ ! -f "${SANDBOX}/repos/example-project/rules/two.md" ]]
+  [[ -f "${instance}/rules/one.md" ]] \
+    && [[ ! -f "${instance}/rules/two.md" ]] \
+    && [[ ! -e "${repo}/rules" ]]
 }
 
 test_import_rules_missing_file_fails() {
@@ -510,21 +514,23 @@ test_import_rules_preflight_before_any_write() {
 
 test_non_interactive_imports_nothing() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project"
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   mkdir -p "${HOME}/.claude/rules"
   printf '# one\n' > "${HOME}/.claude/rules/one.md"
 
   install example-project "${repo}" >/dev/null 2>&1 || return 1
 
-  [[ -f "${repo}/rules/README.md" ]] || return 1
-  [[ ! -e "${repo}/rules/one.md" ]] || return 1
-  [[ ! -e "${repo}/rules/testing.md" ]]
+  [[ -f "${instance}/rules/README.md" ]] || return 1
+  [[ ! -e "${instance}/rules/one.md" ]] || return 1
+  [[ ! -e "${instance}/rules/testing.md" ]] || return 1
+  [[ ! -e "${repo}/rules" ]]
 }
 
 test_update_preserves_existing_project_rules_byte_for_byte() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project" name
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" name
   install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
   for name in README.md testing.md clojure.md; do
     printf '# Project-owned %s\r\nNo trailing newline' "${name}" > "${SANDBOX}/${name}"
     cp "${SANDBOX}/${name}" "${repo}/rules/${name}"
@@ -535,24 +541,26 @@ test_update_preserves_existing_project_rules_byte_for_byte() {
   for name in README.md testing.md clojure.md; do
     cmp -s "${SANDBOX}/${name}" "${repo}/rules/${name}" || return 1
   done
+  [[ "$(cd "${repo}/rules" && printf '%s\n' * | LC_ALL=C sort)" == "$(printf '%s\n' README.md clojure.md testing.md)" ]] \
+    && [[ -f "${instance}/rules/README.md" ]]
 }
 
 test_update_does_not_write_to_a_rule_linked_to_project_instructions() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project"
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   install example-project "${repo}" >/dev/null 2>&1 || return 1
-  ln -f "${repo}/AGENTS.md" "${repo}/rules/testing.md"
+  ln -f "${repo}/AGENTS.md" "${instance}/rules/testing.md"
   cp "${repo}/AGENTS.md" "${SANDBOX}/before"
 
   install example-project --update >/dev/null 2>&1 || return 1
 
   cmp -s "${SANDBOX}/before" "${repo}/AGENTS.md" \
-    && [[ "${repo}/AGENTS.md" -ef "${repo}/rules/testing.md" ]]
+    && [[ "${repo}/AGENTS.md" -ef "${instance}/rules/testing.md" ]]
 }
 
 test_install_skips_dangling_project_rule_entries() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project" name
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" name
   mkdir -p "${repo}/rules" "${HOME}/.claude/rules"
   printf 'import candidate\n' > "${HOME}/.claude/rules/personal.md"
   for name in testing.md personal.md; do
@@ -564,14 +572,17 @@ test_install_skips_dangling_project_rule_entries() {
   for name in testing.md personal.md; do
     [[ "$(readlink "${repo}/rules/${name}")" == "${SANDBOX}/missing-target" && ! -e "${repo}/rules/${name}" ]] || return 1
   done
-  [[ -f "${repo}/rules/README.md" ]]
+  [[ ! -e "${repo}/rules/README.md" ]] || return 1
+  [[ -f "${instance}/rules/README.md" ]] \
+    && [[ -f "${instance}/rules/testing.md" ]] \
+    && [[ -f "${instance}/rules/personal.md" ]]
 }
 
 test_force_rejects_linked_project_rules_before_rebuild() {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" live_card="${PROJECTS}/example-project/docs/tasks/live-card.yaml" rc=0
   install example-project "${repo}" >/dev/null 2>&1 || return 1
-  mv "${repo}/rules" "${SANDBOX}/outside-rules"
+  mkdir -p "${SANDBOX}/outside-rules"
   ln -s "${SANDBOX}/outside-rules" "${repo}/rules"
   printf 'live work\n' > "${live_card}"
   mkdir -p "${HOME}/.claude/rules"
@@ -1260,16 +1271,16 @@ test_force_keeps_a_working_overlay_link_outside_the_instance() {
 }
 
 test_rule_seeds_and_imports_keep_instruction_aliases_dangling() {
-  local row mode name destination repo instance rc failed=0
+  local row mode name rule origin repo instance rc failed=0
   local -a flags
   for row in \
-      'install CLAUDE.md rules/testing.md' \
-      'update CLAUDE.md rules/testing.md' \
-      'force CLAUDE.local.md rules/testing.md' \
-      'install CLAUDE.local.md rules/personal.md' \
-      'update CLAUDE.local.md rules/personal.md' \
-      'force CLAUDE.local.md rules/personal.md'; do
-    read -r mode name destination <<< "${row}"
+      'install CLAUDE.md testing' \
+      'update CLAUDE.md testing' \
+      'force CLAUDE.local.md testing' \
+      'install CLAUDE.local.md personal' \
+      'update CLAUDE.local.md personal' \
+      'force CLAUDE.local.md personal'; do
+    read -r mode name rule <<< "${row}"
     new_sandbox
     repo="${SANDBOX}/repos/example-project"
     instance="${PROJECTS}/example-project"
@@ -1279,30 +1290,27 @@ test_rule_seeds_and_imports_keep_instruction_aliases_dangling() {
       mkdir -p "${instance}/docs/tasks"
       printf 'live work\n' > "${instance}/docs/tasks/live-card.yaml"
     fi
-    if [[ "${destination}" == rules/personal.md ]]; then
+    if [[ "${rule}" == personal ]]; then
       mkdir -p "${HOME}/.claude/rules"
       printf '# Personal rule\n' > "${HOME}/.claude/rules/personal.md"
       flags+=(--import-rules personal.md)
-    fi
-    if [[ "${destination}" == rules/testing.md ]]; then
+      origin="${HOME}/.claude/rules/personal.md"
+    else
       flags+=(--rule testing)
+      origin="${RIBBON_HOME}/protocol/rules/testing_rule.md"
     fi
-    ln -s "${destination}" "${repo}/${name}"
-    cp "${repo}/AGENTS.md" "${SANDBOX}/before"
+    ln -s "rules/${rule}.md" "${repo}/${name}"
 
     rc=0
     install example-project "${repo}" "${flags[@]}" --yes >/dev/null 2> "${SANDBOX}/error" || rc=$?
 
-    if [[ "${rc}" != "1" || -e "${repo}/rules" || -e "${instance}/docs/README.md" ]] \
-      || ! grep -Fq "would overwrite ${name}" "${SANDBOX}/error" \
-      || ! cmp -s "${SANDBOX}/before" "${repo}/AGENTS.md" \
-      || [[ "$(readlink "${repo}/${name}")" != "${destination}" ]]; then
-      printf 'install did not protect: %s\n' "${row}" >&2
+    if [[ "${rc}" != "0" || -e "${repo}/${name}" || -e "${repo}/rules" ]] \
+      || [[ "$(readlink "${repo}/${name}")" != "rules/${rule}.md" ]] \
+      || ! cmp -s "${origin}" "${instance}/rules/${rule}.md"; then
+      printf 'install did not keep the alias dangling: %s\n' "${row}" >&2
       failed=1
     fi
-    if [[ "${mode}" == install ]]; then
-      [[ ! -e "${instance}" ]] || failed=1
-    else
+    if [[ "${mode}" == update ]]; then
       grep -Fxq 'live work' "${instance}/docs/tasks/live-card.yaml" || failed=1
     fi
   done
@@ -1387,7 +1395,8 @@ test_import_rules_usage_order_works() {
   printf '# one\n' > "${HOME}/.claude/rules/one.md"
   install --import-rules one.md example-project "${SANDBOX}/repos/example-project" \
     >/dev/null 2>&1
-  [[ -f "${SANDBOX}/repos/example-project/rules/one.md" ]]
+  [[ -f "${PROJECTS}/example-project/rules/one.md" ]] \
+    && [[ ! -e "${SANDBOX}/repos/example-project/rules" ]]
 }
 
 test_import_rules_requires_one_value() {
@@ -1408,14 +1417,18 @@ test_import_rules_rejects_paths() {
 
 test_install_keeps_existing_project_theme() {
   new_sandbox
-  mkdir -p "${SANDBOX}/repos/example-project/rules"
-  printf 'custom testing rules\n' > "${SANDBOX}/repos/example-project/rules/testing.md"
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  mkdir -p "${repo}/rules"
+  printf 'custom testing rules\n' > "${repo}/rules/testing.md"
 
-  install example-project "${SANDBOX}/repos/example-project" --rule testing \
+  install example-project "${repo}" --rule testing \
     >/dev/null 2>&1 || return 1
 
-  [[ "$(cat "${SANDBOX}/repos/example-project/rules/testing.md")" == "custom testing rules" ]] \
-    && [[ -f "${SANDBOX}/repos/example-project/rules/README.md" ]]
+  [[ "$(cat "${repo}/rules/testing.md")" == "custom testing rules" ]] || return 1
+  [[ ! -e "${repo}/rules/README.md" ]] || return 1
+  [[ "$(cd "${repo}/rules" && printf '%s\n' *)" == "testing.md" ]] || return 1
+  [[ -f "${instance}/rules/README.md" ]] \
+    && cmp -s "${RIBBON_HOME}/protocol/rules/testing_rule.md" "${instance}/rules/testing.md"
 }
 
 test_block_is_the_rendering_of_the_standalone_structure() {
@@ -2169,20 +2182,21 @@ test_update_refuses_an_unwritable_seat_directory_before_any_write() {
   cmp -s "${SANDBOX}/before-seat" "${instance}/.ribbon/protocol/flows/adr.md"
 }
 
-test_install_refuses_an_unwritable_rules_directory_before_any_write() {
+test_update_refuses_an_unwritable_instance_rules_directory_before_any_write() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project" rc=0
-  mkdir -p "${repo}/rules"
-  chmod 0555 "${repo}/rules"
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  cp "${repo}/AGENTS.local.md" "${SANDBOX}/before-block"
+  chmod 0555 "${instance}/rules"
 
-  install example-project "${repo}" --rule testing \
+  install example-project --update --rule testing \
     > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
-  chmod u+w "${repo}/rules"
+  chmod u+w "${instance}/rules"
 
   [[ "${rc}" == 1 ]] || return 1
   grep -Fq 'not writable:' "${SANDBOX}/stderr" || return 1
-  [[ ! -e "${PROJECTS}/example-project" ]] || return 1
-  [[ ! -e "${repo}/AGENTS.local.md" ]]
+  [[ ! -e "${instance}/rules/testing.md" ]] || return 1
+  cmp -s "${SANDBOX}/before-block" "${repo}/AGENTS.local.md"
 }
 
 test_refuses_a_projects_directory_whose_real_name_holds_a_backtick() {
@@ -2349,13 +2363,13 @@ test_update_refuses_a_read_only_template_refresh_before_any_write() {
 
 test_rule_flag_installs_a_template_rule() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project"
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
 
   install example-project "${repo}" --rule xunit-patterns >/dev/null 2>&1 || return 1
 
   cmp -s "${RIBBON_HOME}/protocol/rules/xunit-patterns_rule.md" \
-    "${repo}/rules/xunit-patterns.md" || return 1
-  [[ ! -e "${repo}/rules/testing.md" ]]
+    "${instance}/rules/xunit-patterns.md" || return 1
+  [[ ! -e "${instance}/rules/testing.md" ]] && [[ ! -e "${repo}/rules" ]]
 }
 
 test_rule_flag_refuses_an_unknown_rule_before_any_write() {
@@ -2412,7 +2426,7 @@ test_rule_flag_is_refused_with_uninstall() {
 
 test_picker_offers_template_and_user_rules() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project"
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   mkdir -p "${HOME}/.claude/rules"
   printf '# clojure preferences\n' > "${HOME}/.claude/rules/clojure-preferences.md"
 
@@ -2420,9 +2434,10 @@ test_picker_offers_template_and_user_rules() {
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" \
     > "${SANDBOX}/stderr" || return 1
 
-  [[ -f "${repo}/rules/testing.md" ]] || return 1
-  [[ -f "${repo}/rules/clojure-preferences.md" ]] || return 1
-  [[ ! -e "${repo}/rules/xunit-patterns.md" ]] || return 1
+  [[ -f "${instance}/rules/testing.md" ]] || return 1
+  [[ -f "${instance}/rules/clojure-preferences.md" ]] || return 1
+  [[ ! -e "${instance}/rules/xunit-patterns.md" ]] || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
   grep -Fxq 'Choose the coding rules to write into rules/ (only those the project lacks are listed):' \
     "${SANDBOX}/stderr" || return 1
   grep -Fxq '  [ ] 1) testing  (Ribbon Protocol)' "${SANDBOX}/stderr" || return 1
@@ -2432,12 +2447,12 @@ test_picker_offers_template_and_user_rules() {
 
 test_picker_lists_only_missing_rules() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project"
-  mkdir -p "${repo}/rules"
-  printf 'custom testing rules\n' > "${repo}/rules/testing.md"
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  printf 'custom testing rules\n' > "${instance}/rules/testing.md"
 
   run_on_a_terminal_answers $'y\nd\n' \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" \
+    "${INSTALLER}" --projects "${PROJECTS}" --update example-project "${repo}" \
     > "${SANDBOX}/stderr" || return 1
 
   grep -Fxq '  [ ] 1) xunit-patterns  (Ribbon Protocol)' "${SANDBOX}/stderr" || return 1
@@ -2446,7 +2461,7 @@ test_picker_lists_only_missing_rules() {
 
 test_yes_on_a_terminal_shows_no_picker() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project"
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
 
   run_on_a_terminal_answers '' \
     "${INSTALLER}" --projects "${PROJECTS}" --yes example-project "${repo}" \
@@ -2455,32 +2470,106 @@ test_yes_on_a_terminal_shows_no_picker() {
   ! grep -Fq 'Choose the coding rules' "${SANDBOX}/stderr" || return 1
   grep -Fxq 'note: 2 coding rule(s) not installed (not interactive): run in a terminal, or pass --rule NAME or --import-rules FILE' \
     "${SANDBOX}/stderr" || return 1
-  [[ ! -e "${repo}/rules/testing.md" ]]
+  [[ ! -e "${instance}/rules/testing.md" ]]
 }
 
 test_update_adds_a_named_rule() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project"
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   install example-project "${repo}" >/dev/null 2>&1 || return 1
 
   install example-project --update --rule xunit-patterns \
     > "${SANDBOX}/summary" 2>&1 || return 1
 
   cmp -s "${RIBBON_HOME}/protocol/rules/xunit-patterns_rule.md" \
-    "${repo}/rules/xunit-patterns.md" || return 1
+    "${instance}/rules/xunit-patterns.md" || return 1
   grep -Fxq '  rules:           wrote rules/xunit-patterns.md' "${SANDBOX}/summary"
 }
 
 test_update_never_overwrites_a_rule() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project"
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   install example-project "${repo}" --rule testing >/dev/null 2>&1 || return 1
-  printf '# edited by the project\n' > "${repo}/rules/testing.md"
+  printf '# edited in the instance\n' > "${instance}/rules/testing.md"
 
   install example-project --update --rule testing > "${SANDBOX}/summary" 2>&1 || return 1
 
-  grep -Fxq '# edited by the project' "${repo}/rules/testing.md" || return 1
+  grep -Fxq '# edited in the instance' "${instance}/rules/testing.md" || return 1
   grep -Fxq '  rules:           nothing written; kept 1 existing' "${SANDBOX}/summary"
+}
+
+test_rules_live_in_the_instance_not_the_project() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+
+  install example-project "${repo}" --rule testing > "${SANDBOX}/summary" 2>&1 || return 1
+
+  cmp -s "${RIBBON_HOME}/protocol/rules/README.md" "${instance}/rules/README.md" || return 1
+  cmp -s "${RIBBON_HOME}/protocol/rules/testing_rule.md" "${instance}/rules/testing.md" || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
+  grep -Fxq '  rules:           wrote rules/README.md, rules/testing.md' "${SANDBOX}/summary" || return 1
+  grep -Fxq "  working files:   ${instance}/docs/tasks, ${instance}/docs/llm-context, ${instance}/rules" \
+    "${SANDBOX}/summary"
+}
+
+test_install_leaves_the_projects_own_rules_untouched() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  mkdir -p "${repo}/rules"
+  printf 'house conventions\r\nNo trailing newline' > "${SANDBOX}/house.md"
+  cp "${SANDBOX}/house.md" "${repo}/rules/house.md"
+
+  install example-project "${repo}" --rule testing >/dev/null 2>&1 || return 1
+
+  cmp -s "${SANDBOX}/house.md" "${repo}/rules/house.md" || return 1
+  [[ "$(cd "${repo}/rules" && printf '%s\n' *)" == "house.md" ]] || return 1
+  cmp -s "${RIBBON_HOME}/protocol/rules/README.md" "${instance}/rules/README.md" || return 1
+  cmp -s "${RIBBON_HOME}/protocol/rules/testing_rule.md" "${instance}/rules/testing.md"
+}
+
+test_force_keeps_the_instance_rules() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  install example-project "${repo}" --rule testing >/dev/null 2>&1 || return 1
+  printf '# edited in the instance\n' > "${instance}/rules/testing.md"
+  printf 'live working file\n' > "${instance}/docs/tasks/live-card.yaml"
+
+  install example-project "${repo}" --force >/dev/null 2>&1 || return 1
+
+  grep -Fxq '# edited in the instance' "${instance}/rules/testing.md" || return 1
+  [[ ! -e "${instance}/docs/tasks/live-card.yaml" ]] || return 1
+  [[ -f "${instance}/docs/tasks/README.md" ]]
+}
+
+test_refuses_a_symlinked_instance_rules_directory_before_any_write() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mv "${instance}/rules" "${SANDBOX}/rules-kept"
+  mkdir "${SANDBOX}/outside-rules"
+  ln -s "${SANDBOX}/outside-rules" "${instance}/rules"
+  cp "${repo}/AGENTS.local.md" "${SANDBOX}/before-block"
+
+  install example-project --update --rule xunit-patterns \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: unsafe instance directory: ${instance}/rules" "${SANDBOX}/stderr" || return 1
+  [[ -z "$(find "${SANDBOX}/outside-rules" -mindepth 1 -maxdepth 1 -print -quit)" ]] || return 1
+  cmp -s "${SANDBOX}/before-block" "${repo}/AGENTS.local.md"
+}
+
+test_the_block_maps_rules_to_the_instance() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+
+  grep -Fxq -e "- Treat \`${instance}/rules/\` as this project's \`rules/\`: a card's \`rules/<theme>.md\` is" \
+    "${repo}/AGENTS.local.md" || return 1
+  grep -Fxq -e "  \`${instance}/rules/<theme>.md\`." "${repo}/AGENTS.local.md" || return 1
+  grep -Fxq -e "- The coding-rule themes that a card names live in \`${instance}/rules/\`." \
+    "${repo}/AGENTS.local.md" || return 1
+  ! grep -Fq "${repo}/rules" "${repo}/AGENTS.local.md"
 }
 
 readonly TESTS=(
@@ -2494,7 +2583,7 @@ readonly TESTS=(
   test_update_warns_for_unlinked_claude_files_without_editing_them
   test_install_does_not_warn_for_linked_claude_files
   test_writes_no_herdr_config
-  test_seeds_rules_into_repo
+  test_seeds_rules_into_the_instance
   test_update_seeds_rules_when_missing
   test_update_does_not_resurrect_deleted_theme
   test_import_rules_flag
@@ -2611,7 +2700,7 @@ readonly TESTS=(
   test_relative_projects_render_absolute_seat_paths
   test_claude_links_to_the_agents_files_stay_supported
   test_update_refuses_an_unwritable_seat_directory_before_any_write
-  test_install_refuses_an_unwritable_rules_directory_before_any_write
+  test_update_refuses_an_unwritable_instance_rules_directory_before_any_write
   test_refuses_a_projects_directory_whose_real_name_holds_a_backtick
   test_relative_ribbon_home_renders_an_absolute_field_guide_path
   test_force_refuses_a_version_with_junk_after_its_line
@@ -2629,6 +2718,11 @@ readonly TESTS=(
   test_yes_on_a_terminal_shows_no_picker
   test_update_adds_a_named_rule
   test_update_never_overwrites_a_rule
+  test_rules_live_in_the_instance_not_the_project
+  test_install_leaves_the_projects_own_rules_untouched
+  test_force_keeps_the_instance_rules
+  test_refuses_a_symlinked_instance_rules_directory_before_any_write
+  test_the_block_maps_rules_to_the_instance
 )
 
 #######################################

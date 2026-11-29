@@ -18,12 +18,13 @@
 # into each new worktree. Only the final artifacts (docs/adrs,
 # docs/diagrams) are ever written into the project repository.
 #
-# Coding rules reach the project's rules/ only by choice. The rules guide
-# (protocol/rules/README.md) always installs when rules/README.md is absent;
-# a template rule (protocol/rules/NAME_rule.md, written as rules/NAME.md) or
-# a user rule (~/.claude/rules/FILE, written as rules/FILE) installs only
-# when it is picked in a terminal or named by --rule NAME or
-# --import-rules FILE. Nothing under rules/ is ever overwritten or removed.
+# Coding rules reach the instance's rules/ only by choice, never the
+# project's. The rules guide (protocol/rules/README.md) always installs when
+# the instance's rules/README.md is absent; a template rule
+# (protocol/rules/NAME_rule.md, written as rules/NAME.md) or a user rule
+# (~/.claude/rules/FILE, written as rules/FILE) installs only when it is
+# picked in a terminal or named by --rule NAME or --import-rules FILE.
+# Nothing under the instance's rules/ is ever overwritten or removed.
 #
 # --update renders the standalone block of AGENTS.local.md again, keeping
 # only the roster and the gate between their marks, rewrites the seat files
@@ -189,10 +190,10 @@ Options:
   --force            Rebuild an existing instance from scratch; its working
                      files are discarded. Refused together with --update.
   --update           Refresh an existing instance instead of unpacking;
-                     offers the coding rules the project lacks and never
+                     offers the coding rules the instance lacks and never
                      overwrites or removes one.
-  --rule NAME        Write protocol/rules/NAME_rule.md as rules/NAME.md (repeatable).
-  --import-rules F   Copy F from ~/.claude/rules into the project's rules/.
+  --rule NAME        Write protocol/rules/NAME_rule.md as rules/NAME.md in the instance (repeatable).
+  --import-rules F   Copy F from ~/.claude/rules into the instance's rules/.
                      One file name per occurrence; repeat the flag for more.
                      Unknown names and paths containing / fail the run before
                      anything is written.
@@ -362,7 +363,7 @@ validate_project_rules_directory() {
 
 validate_instance_write_directories() {
   local directory
-  local -a directories=("${INSTANCE}")
+  local -a directories=("${INSTANCE}" "${INSTANCE}/rules")
   if (( UPDATE == 1 )); then
     directories+=("${INSTANCE}/docs" "${INSTANCE}/docs/tasks"
       "${INSTANCE}/docs/llm-context" "${INSTANCE}/docs/llm-context/history")
@@ -483,14 +484,20 @@ validate_existing_project_paths() {
 
 #######################################
 # Rebuild the instance from scratch, but only after validation and
-# confirmation — a declined or invalid run must never delete data.
+# confirmation — a declined or invalid run must never delete data. The
+# instance's rules/ are the project's conventions, not working files, so
+# they stay as they are; every other entry goes.
 # Globals:
 #   NEEDS_REBUILD, INSTANCE
 #######################################
 rebuild_instance() {
-  if (( NEEDS_REBUILD == 1 )); then
-    rm -rf "${INSTANCE}"
-  fi
+  (( NEEDS_REBUILD == 1 )) || return 0
+  local entry
+  local -a entries=()
+  while IFS= read -r -d '' entry; do
+    entries+=("${entry}")
+  done < <(find "${INSTANCE}" -mindepth 1 -maxdepth 1 ! -name rules -print0)
+  (( ${#entries[@]} == 0 )) || rm -rf -- "${entries[@]}"
 }
 
 #######################################
@@ -533,7 +540,7 @@ validate_write_destinations() {
   fi
   [[ -d "${INSTANCE}/docs/llm-context/history" ]] \
     || planned+=("${INSTANCE}/docs/llm-context/history")
-  visit_project_rule_copies plan_write_destination
+  visit_instance_rule_copies plan_write_destination
   for path in "${planned[@]}"; do
     directory="${path%/*}"
     while [[ ! -d "${directory}" ]]; do
@@ -1179,23 +1186,23 @@ unpack_docs() {
 }
 
 #######################################
-# Hand every rule this run writes to the visitor, as (destination, source):
-# first the rules guide when rules/README.md is absent, then each selected
-# template rule and each selected user rule whose destination is absent. A
-# selected rule whose destination exists is counted in RULES_KEPT and never
-# written (Q3.6, Q5).
+# Hand every rule this run writes to the visitor, as (destination, source),
+# destinations under the instance's rules/: first the rules guide when
+# rules/README.md is absent, then each selected template rule and each
+# selected user rule whose destination is absent. A selected rule whose
+# destination exists is counted in RULES_KEPT and never written (Q3.6, Q5).
 # Globals:
-#   RIBBON_HOME, HOME, PROJECT_REPO, SELECTED_TEMPLATE_RULES,
+#   RIBBON_HOME, HOME, INSTANCE, SELECTED_TEMPLATE_RULES,
 #   SELECTED_USER_RULES, RULES_KEPT (set)
 #######################################
-visit_project_rule_copies() {
+visit_instance_rule_copies() {
   local visit="$1" name destination
   RULES_KEPT=0
-  if ! path_present "${PROJECT_REPO}/rules/README.md"; then
-    "${visit}" "${PROJECT_REPO}/rules/README.md" "${RIBBON_HOME}/protocol/rules/README.md"
+  if ! path_present "${INSTANCE}/rules/README.md"; then
+    "${visit}" "${INSTANCE}/rules/README.md" "${RIBBON_HOME}/protocol/rules/README.md"
   fi
   for name in "${SELECTED_TEMPLATE_RULES[@]}"; do
-    destination="${PROJECT_REPO}/rules/${name}.md"
+    destination="${INSTANCE}/rules/${name}.md"
     if path_present "${destination}"; then
       RULES_KEPT=$((RULES_KEPT + 1))
       continue
@@ -1203,7 +1210,7 @@ visit_project_rule_copies() {
     "${visit}" "${destination}" "${RIBBON_HOME}/protocol/rules/${name}_rule.md"
   done
   for name in "${SELECTED_USER_RULES[@]}"; do
-    destination="${PROJECT_REPO}/rules/${name}"
+    destination="${INSTANCE}/rules/${name}"
     if path_present "${destination}"; then
       RULES_KEPT=$((RULES_KEPT + 1))
       continue
@@ -1215,21 +1222,22 @@ visit_project_rule_copies() {
 #######################################
 # Copy one rule from its source to its destination: a template rule's
 # destination takes the rule's name, not the source's basename (Q1). The
-# summary names what was written, in the order written (Q6).
+# summary names what was written, in the order written, relative to the
+# instance (Q6).
 # Arguments:
 #   The destination, the source.
 # Globals:
-#   PROJECT_REPO, RULES_WRITTEN (set)
+#   INSTANCE, RULES_WRITTEN (set)
 #######################################
 copy_rule_file() {
   cp "$2" "$1"
-  RULES_WRITTEN+=("${1#"${PROJECT_REPO}"/}")
+  RULES_WRITTEN+=("${1#"${INSTANCE}"/}")
 }
 
 seed_rules() {
   RULES_WRITTEN=()
-  mkdir -p "${PROJECT_REPO}/rules"
-  visit_project_rule_copies copy_rule_file
+  mkdir -p "${INSTANCE}/rules"
+  visit_instance_rule_copies copy_rule_file
 }
 
 #######################################
@@ -1429,11 +1437,11 @@ warn_unlinked_claude_files() {
 
 #######################################
 # Collect the picker's candidates: every template rule and every user rule
-# (~/.claude/rules/*.md) whose destination the project does not have. The
+# (~/.claude/rules/*.md) whose destination the instance does not have. The
 # template rules come first, in byte order of their names, then the user
 # rules.
 # Globals:
-#   RIBBON_HOME, HOME, PROJECT_REPO, RULE_CANDIDATE_KINDS,
+#   RIBBON_HOME, HOME, INSTANCE, RULE_CANDIDATE_KINDS,
 #   RULE_CANDIDATE_NAMES (set)
 #######################################
 collect_rule_candidates() {
@@ -1441,14 +1449,14 @@ collect_rule_candidates() {
   RULE_CANDIDATE_KINDS=()
   RULE_CANDIDATE_NAMES=()
   while IFS= read -r name; do
-    path_present "${PROJECT_REPO}/rules/${name}.md" && continue
+    path_present "${INSTANCE}/rules/${name}.md" && continue
     RULE_CANDIDATE_KINDS+=(template)
     RULE_CANDIDATE_NAMES+=("${name}")
   done < <(template_rule_names)
   [[ -d "${HOME}/.claude/rules" ]] || return 0
   for file in "${HOME}/.claude/rules"/*.md; do
     [[ -f "${file}" ]] || continue
-    path_present "${PROJECT_REPO}/rules/${file##*/}" && continue
+    path_present "${INSTANCE}/rules/${file##*/}" && continue
     RULE_CANDIDATE_KINDS+=(user)
     RULE_CANDIDATE_NAMES+=("${file##*/}")
   done
@@ -1475,7 +1483,7 @@ select_picked_candidates() {
 #######################################
 # Decide which coding rules this run writes: exactly the rules the flags
 # name; otherwise, in a terminal without --yes, the picker's picks;
-# otherwise none, with a note when the project lacks rules. No rule is ever
+# otherwise none, with a note when the instance lacks rules. No rule is ever
 # written without a pick or a flag.
 # Globals:
 #   RULE_FLAGS, IMPORT_RULES, ASSUME_YES, SELECTED_TEMPLATE_RULES,
@@ -1961,7 +1969,7 @@ print_summary() {
 ${mode} Ribbon Protocol instance for ${PROJECT_NAME}:
 
   instance:        ${INSTANCE}
-  working files:   ${INSTANCE}/docs/tasks, ${INSTANCE}/docs/llm-context
+  working files:   ${INSTANCE}/docs/tasks, ${INSTANCE}/docs/llm-context, ${INSTANCE}/rules
   project repo:    ${PROJECT_REPO}
   artifacts go to: ${PROJECT_REPO}/docs/adrs, ${PROJECT_REPO}/docs/diagrams
   AGENTS.local.md: ${local_note}
@@ -2016,14 +2024,11 @@ main() {
   validate_block_seat_pointers
   validate_update_instruction_aliases
   prepare_seat_sweep
-  if ! path_present "${PROJECT_REPO}/rules"; then
-    validate_refresh_destination "${PROJECT_REPO}/rules"
-  fi
   validate_instruction_link_safety
   prepare_worktree_hook
   confirm_target
   select_coding_rules
-  visit_project_rule_copies validate_refresh_destination
+  visit_instance_rule_copies validate_refresh_destination
   validate_write_destinations
   rebuild_instance
   unpack_docs

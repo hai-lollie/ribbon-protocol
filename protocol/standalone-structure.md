@@ -18,7 +18,7 @@ to this file.
 | Plans, cards, acceptance files | `{{INSTANCE}}/docs/tasks/` |
 | Reports, notes, handoff, evidence | `{{INSTANCE}}/docs/llm-context/` |
 | ADRs and diagrams (final artifacts) | `{{PROJECT_REPO}}/docs/adrs/`, `{{PROJECT_REPO}}/docs/diagrams/` |
-| Coding rules, one theme per file | `{{PROJECT_REPO}}/rules/`, committed with the project |
+| Coding rules, one theme per file | `{{INSTANCE}}/rules/`, kept in the instance, never committed |
 
 ## Rules for every agent
 
@@ -27,6 +27,8 @@ to this file.
 - Treat `{{INSTANCE}}/docs/` as this project's `docs/`: read plans and cards from
   `{{INSTANCE}}/docs/tasks/`, write reports, notes, handoff and evidence to
   `{{INSTANCE}}/docs/llm-context/`.
+- Treat `{{INSTANCE}}/rules/` as this project's `rules/`: a card's `rules/<theme>.md` is
+  `{{INSTANCE}}/rules/<theme>.md`.
 - The instance is not a Git repository. Where a rule reads a card from Git
   (`git show main:docs/tasks/<task-id>.yaml`), read it from `{{INSTANCE}}/docs/tasks/`:
   the architect revises a card there and tells the coder, and no merge carries it. Where a
@@ -35,10 +37,10 @@ to this file.
   `BLOCKED`) in this repository, so Git still proves the order. Where a rule commits evidence
   with the work, or moves closed work into `docs/llm-context/history/` with `git mv`, the
   evidence stays in the instance, uncommitted, and closed work moves there with `mv`.
-- The coding-rule themes that a card names live in `{{PROJECT_REPO}}/rules/`.
+- The coding-rule themes that a card names live in `{{INSTANCE}}/rules/`.
 - Write ADRs and diagrams only under `{{PROJECT_REPO}}/docs/adrs/` and
   `{{PROJECT_REPO}}/docs/diagrams/`, committed on the story's contract branch.
-- Do not create a `docs/tasks/` or `docs/llm-context/` tree in this repository;
+- Do not create a `docs/tasks/`, `docs/llm-context/` or `rules/` tree in this repository;
   that is what standalone mode means.
 
 The instance was seeded as `{{PROJECT_NAME}}`; its recorded seed version and linked
