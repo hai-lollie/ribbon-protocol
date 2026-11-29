@@ -128,10 +128,12 @@ ribbon-protocol/
 │   ├── standalone-post-checkout               the post-checkout hook template the installer copies into git projects
 │   ├── test-ribbon-bash-versions.sh           both installers under real bash 3.2 and 4.4 (opt-in, needs podman)
 │   ├── test-ribbon-new-project.sh             the standalone installer's test suite
-│   ├── test-ribbon-protocol.sh                the renderer's and the pieces' test suite
 │   ├── test-ribbon-seed-project.sh            the full installer's test suite
-│   └── test-ribbon-worktree-links.sh          the worktree-link hook's test suite
+│   ├── test-ribbon-worktree-links.sh          the worktree-link hook's test suite
+│   └── test_ribbon_render_protocol.py         the renderer's and the pieces' test suite (pytest)
 ├── VERSION                                    "ribbon N"
+├── pyproject.toml                             ruff's settings for the repository's Python
+├── requirements-dev.txt                       the pinned development checks: pytest and ruff
 ├── Ribbon-Protocol-Multi-LLM-FieldGuide.pdf   the reference guide, October 2026, working edition 1.0
 └── docs/                                      copied into a full install; a standalone install copies docs/tasks/ and docs/llm-context/ into its instance
     ├── README.md                              the homes: who writes where, who reads what
@@ -411,6 +413,33 @@ Neither includes later protocol amendments such as the security-engineer checkpo
 The guide is a reusable engineering framework, not a claim that any model will follow every
 instruction. Verify current model capabilities, pricing and provider terms when you
 implement routing. Organisational security policy always overrides personal workflows.
+
+## Run the repository's checks 🧪
+
+A change to this repository passes every check below, run from its root. The bash suites
+need what the installers need. The renderer's suite and the linter need Python 3.9 or newer
+and the pinned tools of `requirements-dev.txt`, installed once into a virtual environment:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt
+```
+
+Then:
+
+```sh
+.venv/bin/python -m pytest scripts/test_ribbon_render_protocol.py
+.venv/bin/ruff check
+.venv/bin/ruff format --check
+bash scripts/test-ribbon-seed-project.sh
+bash scripts/test-ribbon-new-project.sh
+bash scripts/test-ribbon-worktree-links.sh
+shellcheck scripts/ribbon-seed-project scripts/ribbon-new-project scripts/test-ribbon-*.sh
+shellcheck -s sh scripts/standalone-post-checkout
+```
+
+`scripts/test-ribbon-bash-versions.sh` runs both installers under bash 3.2 and 4.4; it
+needs podman.
 
 ## Questions, bugs, ideas ❓
 

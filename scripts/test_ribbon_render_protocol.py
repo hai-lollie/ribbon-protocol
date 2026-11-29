@@ -1,0 +1,838 @@
+"""The renderer's and the pieces' test suite.
+
+The pytest port of scripts/test-ribbon-protocol.sh: one test function per bash
+test, with the same name, in the same order. The expected values are the bash
+suite's literals, never a run of the renderer. The renderer is a black box: it
+runs as a subprocess under the Python that runs pytest, bytes in and bytes out.
+"""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPTS = Path(__file__).resolve().parent
+REPO = SCRIPTS.parent
+RENDER = SCRIPTS / "ribbon-render-protocol"
+
+# The usage line of card p2-01, command_rules 9 to 13 on top of p1-01's.
+USAGE = (
+    "usage: ribbon-render-protocol [-h] [--protocol DIR] "
+    "[--set NAME=VALUE] [--keep-from FILE] "
+    "[--list | --seat-files] TEMPLATE"
+)
+
+
+@pytest.fixture
+def protocol(tmp_path):
+    """The sandbox protocol directory, the bash suite's P."""
+    directory = tmp_path / "protocol"
+    directory.mkdir()
+    return directory
+
+
+@pytest.fixture
+def write_piece(protocol):
+    """A call that writes a piece's bytes under the protocol directory."""
+
+    def write_piece(name, body):
+        path = protocol / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body)
+        return path
+
+    return write_piece
+
+
+@pytest.fixture
+def render(protocol):
+    """Run the renderer against the sandbox protocol directory, bytes in and out."""
+
+    def render_through_protocol(*arguments):
+        return subprocess.run(
+            [sys.executable, str(RENDER), "--protocol", str(protocol), *arguments],
+            capture_output=True,
+            check=False,
+        )
+
+    return render_through_protocol
+
+
+@pytest.fixture
+def render_repository():
+    """Run the renderer against the repository's own protocol directory."""
+
+    def render_in_repository(*arguments):
+        return subprocess.run(
+            [sys.executable, str(RENDER), *arguments],
+            capture_output=True,
+            check=False,
+        )
+
+    return render_in_repository
+
+
+def assert_render_failure(completed, expected):
+    """Assert the one-line failure: exit 1, no stdout, stderr exactly the line."""
+    assert completed.returncode == 1
+    assert completed.stdout == b""
+    assert completed.stderr == expected.encode("utf-8") + b"\n"
+
+
+@pytest.fixture
+def expect_render(render):
+    """Assert a successful render, byte-equal to the expected text plus one LF."""
+
+    def expect_render_succeeds(expected, *arguments):
+        completed = render(*arguments)
+        assert completed.returncode == 0
+        assert completed.stderr == b""
+        assert completed.stdout == expected.encode("utf-8") + b"\n"
+
+    return expect_render_succeeds
+
+
+@pytest.fixture
+def expect_render_failure(render):
+    """Assert a one-line rendering failure, with the expected stderr line."""
+
+    def expect_render_fails(expected, *arguments):
+        completed = render(*arguments)
+        assert_render_failure(completed, expected)
+
+    return expect_render_fails
+
+
+def test_plain_template_renders_byte_for_byte(protocol, render):
+    body = b"alpha\nbeta\ngamma\n"
+    (protocol / "a.md").write_bytes(body)
+
+    completed = render("a.md")
+
+    assert completed.returncode == 0
+    assert completed.stderr == b""
+    assert completed.stdout == body
+
+
+def test_include_line_is_replaced_by_the_piece(write_piece, expect_render):
+    write_piece("a.md", b"top\n<!-- ribbon:include b.md -->\nend\n")
+    write_piece("b.md", b"middle\n")
+
+    expect_render("top\nmiddle\nend", "a.md")
+
+
+def test_nested_includes_render_in_reading_order(write_piece, expect_render):
+    write_piece("a.md", b"A\n<!-- ribbon:include sub/b.md -->\nZ\n")
+    write_piece("sub/b.md", b"B\n<!-- ribbon:include c.md -->\n")
+    write_piece("c.md", b"C\n")
+
+    expect_render("A\nB\nC\nZ", "a.md")
+
+
+def test_placeholder_takes_its_value(write_piece, expect_render):
+    write_piece("a.md", b"root: {{HOME_DIR}}\n")
+
+    expect_render("root: /x/y", "--set", "HOME_DIR=/x/y", "a.md")
+
+
+def test_every_occurrence_of_a_placeholder_is_replaced(write_piece, expect_render):
+    write_piece("a.md", b"{{A}} {{A}} {{B}}\n")
+
+    expect_render("1 1 2", "--set", "A=1", "--set", "B=2", "a.md")
+
+
+def test_placeholder_in_an_included_piece_takes_its_value(write_piece, expect_render):
+    write_piece("a.md", b"start\n<!-- ribbon:include b.md -->\n")
+    write_piece("b.md", b"piece says {{WORD}}\n")
+
+    expect_render("start\npiece says hello", "--set", "WORD=hello", "a.md")
+
+
+def test_value_is_inserted_literally(write_piece, expect_render):
+    write_piece("a.md", b"x {{V}} y\n")
+
+    # The value must stay literal: no expansion of &, \, or $HOME, and
+    # {{OTHER}} is not a placeholder here.
+    expect_render(
+        "x a&b\\c\\1$HOME{{OTHER}} y",
+        "--set",
+        "V=a&b\\c\\1$HOME{{OTHER}}",
+        "a.md",
+    )
+
+
+def test_placeholder_without_value_fails_and_names_it(
+    write_piece, expect_render_failure
+):
+    write_piece("a.md", b"first\n{{MISSING}}\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: no value for {{MISSING}} in a.md, line 2",
+        "a.md",
+    )
+
+
+def test_include_of_a_missing_piece_fails(write_piece, expect_render_failure):
+    write_piece("a.md", b"top\n<!-- ribbon:include nope.md -->\n")
+
+    expect_render_failure("ribbon-render-protocol: no such template: nope.md", "a.md")
+
+
+def test_piece_included_twice_fails(write_piece, expect_render_failure):
+    write_piece("a.md", b"<!-- ribbon:include b.md -->\n<!-- ribbon:include b.md -->\n")
+    write_piece("b.md", b"middle\n")
+
+    expect_render_failure("ribbon-render-protocol: included twice: b.md", "a.md")
+
+
+def test_include_cycle_fails(write_piece, expect_render_failure):
+    write_piece("a.md", b"<!-- ribbon:include b.md -->\n")
+    write_piece("b.md", b"<!-- ribbon:include a.md -->\n")
+
+    expect_render_failure("ribbon-render-protocol: included twice: a.md", "a.md")
+
+
+def test_template_outside_the_protocol_directory_fails(tmp_path, expect_render_failure):
+    (tmp_path / "outside.md").write_bytes(b"outside\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: template outside the protocol directory: "
+        "../outside.md",
+        "../outside.md",
+    )
+
+
+def test_symlink_out_of_the_protocol_directory_fails(
+    protocol, write_piece, tmp_path, expect_render_failure
+):
+    secret = tmp_path / "secret.md"
+    secret.write_bytes(b"secret\n")
+    (protocol / "link.md").symlink_to(secret)
+    write_piece("a.md", b"<!-- ribbon:include link.md -->\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: template outside the protocol directory: link.md",
+        "a.md",
+    )
+
+
+def test_malformed_include_fails(write_piece, render):
+    write_piece("a.md", b"one\ntwo\n <!-- ribbon:include b.md -->\n")
+
+    completed = render("a.md")
+    assert_render_failure(
+        completed, "ribbon-render-protocol: malformed include in a.md, line 3"
+    )
+
+    write_piece("a.md", b"one\ntwo\n<!-- ribbon:include b.md --> trailing\n")
+
+    completed = render("a.md")
+    assert_render_failure(
+        completed, "ribbon-render-protocol: malformed include in a.md, line 3"
+    )
+
+
+def test_include_line_with_a_crlf_ending_is_replaced_by_the_piece(write_piece, render):
+    write_piece("a.md", b"top\r\n<!-- ribbon:include b.md -->\r\nend\r\n")
+    write_piece("b.md", b"middle\n")
+
+    completed = render("a.md")
+
+    assert completed.returncode == 0
+    assert completed.stderr == b""
+    assert completed.stdout == b"top\r\nmiddle\nend\r\n"
+
+
+def test_include_line_with_text_before_its_crlf_is_malformed(
+    write_piece, expect_render_failure
+):
+    write_piece("a.md", b"<!-- ribbon:include b.md --> \r\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: malformed include in a.md, line 1", "a.md"
+    )
+
+
+def test_include_line_at_the_end_of_a_file_without_newline_is_replaced(
+    write_piece, render
+):
+    write_piece("a.md", b"top\n<!-- ribbon:include b.md -->")
+    write_piece("b.md", b"middle\n")
+
+    completed = render("a.md")
+
+    assert completed.returncode == 0
+    assert completed.stderr == b""
+    assert completed.stdout == b"top\nmiddle\n"
+
+
+def test_unreadable_piece_fails_with_one_line(write_piece, expect_render_failure):
+    write_piece("a.md", b"<!-- ribbon:include b.md -->\n")
+    piece = write_piece("b.md", b"middle\n")
+    piece.chmod(0o000)
+    try:
+        if os.access(piece, os.R_OK):
+            pytest.skip(
+                "not applicable: this process can read a mode-000 file "
+                "(running as root)"
+            )
+        expect_render_failure(
+            "ribbon-render-protocol: cannot read template: b.md", "a.md"
+        )
+    finally:
+        piece.chmod(0o644)
+
+
+def test_piece_that_is_not_utf8_fails_with_one_line(write_piece, expect_render_failure):
+    write_piece("a.md", b"<!-- ribbon:include b.md -->\n")
+    write_piece("b.md", b"middle\n\xff\n")
+
+    expect_render_failure("ribbon-render-protocol: cannot read template: b.md", "a.md")
+
+
+def test_control_characters_in_a_path_stay_on_one_line(expect_render_failure):
+    expect_render_failure(
+        "ribbon-render-protocol: no such template: a\\x0ab.md", "a\nb.md"
+    )
+
+
+def test_absolute_template_path_fails(protocol, write_piece, expect_render_failure):
+    write_piece("a.md", b"alpha\n")
+
+    expect_render_failure(
+        f"ribbon-render-protocol: template path is not relative: {protocol}/a.md",
+        str(protocol / "a.md"),
+    )
+
+
+def test_absolute_include_path_fails(write_piece, tmp_path, expect_render_failure):
+    absolute = tmp_path / "absolute"
+    absolute.mkdir()
+    (absolute / "b.md").write_bytes(b"middle\n")
+    write_piece("a.md", f"<!-- ribbon:include {absolute}/b.md -->\n".encode())
+
+    expect_render_failure(
+        f"ribbon-render-protocol: template path is not relative: {absolute}/b.md",
+        "a.md",
+    )
+
+
+def test_nul_byte_in_an_include_path_fails_with_one_line(
+    write_piece, expect_render_failure
+):
+    write_piece("a.md", b"<!-- ribbon:include b\x00c.md -->\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: no such template: b\\x00c.md", "a.md"
+    )
+
+
+def test_list_names_canonical_relative_paths(protocol, write_piece, expect_render):
+    write_piece(
+        "a.md",
+        b"<!-- ribbon:include ./sub/../c.md -->\n<!-- ribbon:include link.md -->\n",
+    )
+    write_piece("c.md", b"C\n")
+    write_piece("sub/d.md", b"D\n")
+    (protocol / "link.md").symlink_to(protocol / "sub/d.md")
+
+    expect_render("a.md\nc.md\nsub/d.md", "--list", "a.md")
+
+
+def test_bare_cr_inside_an_include_line_is_malformed(
+    write_piece, expect_render_failure
+):
+    write_piece("a.md", b"<!-- ribbon:include b.md -->\rnext\n")
+    write_piece("b.md", b"middle\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: malformed include in a.md, line 1", "a.md"
+    )
+
+
+def test_bare_cr_inside_a_text_line_passes_through(write_piece, render):
+    write_piece("a.md", b"one\rtwo\n")
+
+    completed = render("a.md")
+
+    assert completed.returncode == 0
+    assert completed.stderr == b""
+    assert completed.stdout == b"one\rtwo\n"
+
+
+def test_include_line_ending_in_a_bare_cr_at_the_end_of_the_file_is_malformed(
+    write_piece, expect_render_failure
+):
+    write_piece("a.md", b"<!-- ribbon:include b.md -->\r")
+    write_piece("b.md", b"middle\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: malformed include in a.md, line 1", "a.md"
+    )
+
+
+def test_list_refuses_a_canonical_path_that_one_line_cannot_carry(
+    protocol, write_piece, expect_render_failure, expect_render
+):
+    name = "new\nline.md"
+    write_piece("a.md", b"<!-- ribbon:include link.md -->\n")
+    write_piece(name, b"piece\n")
+    (protocol / "link.md").symlink_to(name)
+
+    expect_render_failure(
+        "ribbon-render-protocol: cannot list template: new\\x0aline.md",
+        "--list",
+        "a.md",
+    )
+    expect_render("piece", "a.md")
+
+
+def test_kept_regions_of_a_crlf_old_block_keep_their_bodies(
+    write_piece, tmp_path, render
+):
+    (tmp_path / "OLD").write_bytes(
+        b"<!-- ribbon:belt:start -->\r\n"
+        b"| Seat |\r\n"
+        b"|---|---|\r\n"
+        b"| Senior | Ana |\r\n"
+        b"<!-- ribbon:belt:end -->\r\n"
+        b"<!-- ribbon:gate:start -->\r\n"
+        b"The gate: make test\r\n"
+        b"<!-- ribbon:gate:end -->\r\n"
+    )
+    write_piece(
+        "a.md",
+        b"<!-- ribbon:belt:start -->\ntemplate belt\n"
+        b"<!-- ribbon:belt:end -->\n"
+        b"<!-- ribbon:gate:start -->\ntemplate gate\n"
+        b"<!-- ribbon:gate:end -->\n",
+    )
+
+    completed = render("--keep-from", str(tmp_path / "OLD"), "a.md")
+
+    assert completed.returncode == 0
+    assert completed.stderr == b""
+    assert completed.stdout == (
+        b"<!-- ribbon:belt:start -->\n"
+        b"| Seat |\r\n"
+        b"|---|---|\r\n"
+        b"| Senior | Ana |\r\n"
+        b"<!-- ribbon:belt:end -->\n"
+        b"<!-- ribbon:gate:start -->\n"
+        b"The gate: make test\r\n"
+        b"<!-- ribbon:gate:end -->\n"
+    )
+
+
+def test_a_bare_cr_before_a_mark_is_no_line_break(write_piece, tmp_path, expect_render):
+    (tmp_path / "OLD").write_bytes(b"not-a-mark\r<!-- ribbon:belt:start -->\n")
+    write_piece(
+        "a.md",
+        b"<!-- ribbon:belt:start -->\ntemplate body\n<!-- ribbon:belt:end -->\n",
+    )
+
+    expect_render(
+        "<!-- ribbon:belt:start -->\ntemplate body\n<!-- ribbon:belt:end -->",
+        "--keep-from",
+        str(tmp_path / "OLD"),
+        "a.md",
+    )
+
+
+def test_kept_regions_nested_in_the_old_block_fail(write_piece, tmp_path, render):
+    (tmp_path / "OLD").write_bytes(
+        b"<!-- ribbon:belt:start -->\n<!-- ribbon:gate:start -->\ninner\n"
+        b"<!-- ribbon:gate:end -->\n<!-- ribbon:belt:end -->\n"
+    )
+    write_piece(
+        "a.md",
+        b"<!-- ribbon:belt:start -->\ntemplate belt\n"
+        b"<!-- ribbon:belt:end -->\n"
+        b"<!-- ribbon:gate:start -->\ntemplate gate\n"
+        b"<!-- ribbon:gate:end -->\n",
+    )
+
+    completed = render("--keep-from", str(tmp_path / "OLD"), "a.md")
+
+    assert completed.returncode == 1
+    assert completed.stdout == b""
+    assert completed.stderr.count(b"\n") == 1
+    assert re.match(
+        rb"^ribbon-render-protocol: malformed region (gate|belt) in ",
+        completed.stderr,
+    )
+
+
+def test_seat_files_refuse_a_tab_in_a_path(write_piece, expect_render_failure):
+    write_piece("a.md", b"x\n")
+    write_piece("problem\tname.md", b"x\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: cannot list template: problem\\x09name.md",
+        "--seat-files",
+        "a.md",
+    )
+
+
+def test_seat_files_fail_on_an_unreadable_directory(protocol, write_piece, render):
+    write_piece("a.md", b"x\n")
+    locked = protocol / "locked"
+    locked.mkdir()
+    (locked / "seat.md").write_bytes(b"piece\n")
+    locked.chmod(0o000)
+    try:
+        completed = render("--seat-files", "a.md")
+    finally:
+        locked.chmod(0o755)
+
+    assert_render_failure(
+        completed,
+        f"ribbon-render-protocol: cannot read the protocol directory: {locked}",
+    )
+
+
+def test_keep_from_messages_stay_on_one_line(
+    protocol, write_piece, expect_render_failure
+):
+    write_piece("a.md", b"x\n")
+
+    expect_render_failure(
+        f"ribbon-render-protocol: cannot read {protocol}/old\\x0amissing",
+        "--keep-from",
+        f"{protocol}/old\nmissing",
+        "a.md",
+    )
+
+
+def test_sibling_directory_with_the_same_prefix_is_outside(
+    tmp_path, expect_render_failure
+):
+    evil = tmp_path / "protocol-evil"
+    evil.mkdir()
+    (evil / "x.md").write_bytes(b"evil\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: template outside the protocol directory: "
+        "../protocol-evil/x.md",
+        "../protocol-evil/x.md",
+    )
+
+
+def test_piece_without_final_newline_keeps_the_next_line(write_piece, expect_render):
+    write_piece("a.md", b"before\n<!-- ribbon:include b.md -->\nafter\n")
+    write_piece("b.md", b"middle")
+
+    expect_render("before\nmiddle\nafter", "a.md")
+
+
+def test_list_names_every_file_in_reading_order(write_piece, expect_render):
+    write_piece("a.md", b"A\n<!-- ribbon:include sub/b.md -->\nZ\n")
+    write_piece("sub/b.md", b"B\n<!-- ribbon:include c.md -->\n")
+    write_piece("c.md", b"C\n")
+
+    expect_render("a.md\nsub/b.md\nc.md", "--list", "a.md")
+
+
+def test_default_protocol_directory_is_beside_the_scripts(write_piece, tmp_path):
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    copy = scripts / "ribbon-render-protocol"
+    shutil.copy(RENDER, copy)
+    write_piece("a.md", b"home sweet home\n")
+
+    completed = subprocess.run(
+        [sys.executable, str(copy), "a.md"],
+        cwd=elsewhere,
+        capture_output=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0
+    assert completed.stderr == b""
+    assert completed.stdout == b"home sweet home\n"
+
+
+def test_help_prints_usage(render):
+    short = render("-h")
+    assert short.returncode == 0
+    assert short.stderr == b""
+    assert short.stdout.split(b"\n")[0] == USAGE.encode("utf-8")
+
+    long = render("--help")
+    assert long.returncode == 0
+    assert long.stderr == b""
+    assert long.stdout.split(b"\n")[0] == USAGE.encode("utf-8")
+
+
+def test_missing_template_argument_prints_usage(render):
+    completed = render()
+
+    assert completed.returncode == 2
+    assert completed.stdout == b""
+    assert completed.stderr.split(b"\n")[0] == USAGE.encode("utf-8")
+
+
+def test_invalid_placeholder_name_is_a_usage_error(write_piece, render):
+    write_piece("a.md", b"x\n")
+
+    completed = render("--set", "lower=1", "a.md")
+
+    assert completed.returncode == 2
+    assert completed.stdout == b""
+    assert b"lower" in completed.stderr
+
+
+def test_kept_region_takes_its_body_from_the_old_file(
+    write_piece, tmp_path, expect_render
+):
+    write_piece(
+        "a.md",
+        b"<!-- ribbon:belt:start -->\ntemplate body\n<!-- ribbon:belt:end -->\n",
+    )
+    (tmp_path / "OLD").write_bytes(
+        b"<!-- ribbon:belt:start -->\nmy roster\nand a second line\n"
+        b"<!-- ribbon:belt:end -->\n"
+    )
+
+    expect_render(
+        "<!-- ribbon:belt:start -->\nmy roster\nand a second line\n"
+        "<!-- ribbon:belt:end -->",
+        "--keep-from",
+        str(tmp_path / "OLD"),
+        "a.md",
+    )
+
+
+def test_kept_region_missing_from_the_old_file_keeps_the_template_body(
+    write_piece, tmp_path, expect_render
+):
+    write_piece(
+        "a.md",
+        b"<!-- ribbon:belt:start -->\ntemplate body\n<!-- ribbon:belt:end -->\n",
+    )
+    (tmp_path / "OLD").write_bytes(b"the old file has no marks\n")
+
+    expect_render(
+        "<!-- ribbon:belt:start -->\ntemplate body\n<!-- ribbon:belt:end -->",
+        "--keep-from",
+        str(tmp_path / "OLD"),
+        "a.md",
+    )
+
+
+def test_two_kept_regions_keep_their_own_bodies(write_piece, tmp_path, expect_render):
+    write_piece(
+        "a.md",
+        b"<!-- ribbon:belt:start -->\ntemplate belt\n"
+        b"<!-- ribbon:belt:end -->\n"
+        b"<!-- ribbon:gate:start -->\ntemplate gate\n"
+        b"<!-- ribbon:gate:end -->\n",
+    )
+    (tmp_path / "OLD").write_bytes(
+        b"<!-- ribbon:gate:start -->\nmy gate\n<!-- ribbon:gate:end -->\n"
+        b"<!-- ribbon:belt:start -->\nmy belt\n<!-- ribbon:belt:end -->\n"
+    )
+
+    expect_render(
+        "<!-- ribbon:belt:start -->\nmy belt\n<!-- ribbon:belt:end -->\n"
+        "<!-- ribbon:gate:start -->\nmy gate\n<!-- ribbon:gate:end -->",
+        "--keep-from",
+        str(tmp_path / "OLD"),
+        "a.md",
+    )
+
+
+def test_kept_body_is_inserted_verbatim(write_piece, tmp_path, expect_render):
+    write_piece(
+        "a.md",
+        b"<!-- ribbon:belt:start -->\ntemplate body\n<!-- ribbon:belt:end -->\n",
+    )
+    (tmp_path / "OLD").write_bytes(
+        b"<!-- ribbon:belt:start -->\n{{NOPE}}\n"
+        b"<!-- ribbon:include x.md -->\n<!-- ribbon:belt:end -->\n"
+    )
+
+    expect_render(
+        "<!-- ribbon:belt:start -->\n{{NOPE}}\n"
+        "<!-- ribbon:include x.md -->\n<!-- ribbon:belt:end -->",
+        "--keep-from",
+        str(tmp_path / "OLD"),
+        "a.md",
+    )
+
+
+def test_malformed_region_in_the_old_file_fails(
+    write_piece, tmp_path, expect_render_failure
+):
+    write_piece(
+        "a.md",
+        b"<!-- ribbon:belt:start -->\ntemplate body\n<!-- ribbon:belt:end -->\n",
+    )
+    (tmp_path / "OLD").write_bytes(
+        b"<!-- ribbon:belt:start -->\nfirst body\n"
+        b"<!-- ribbon:belt:start -->\nsecond body\n"
+        b"<!-- ribbon:belt:end -->\n"
+    )
+
+    expect_render_failure(
+        f"ribbon-render-protocol: malformed region belt in {tmp_path}/OLD",
+        "--keep-from",
+        str(tmp_path / "OLD"),
+        "a.md",
+    )
+
+
+def test_malformed_region_in_the_rendering_fails(write_piece, expect_render_failure):
+    write_piece("a.md", b"<!-- ribbon:belt:start -->\nbody without an end mark\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: malformed region belt in the rendering", "a.md"
+    )
+
+
+def test_region_mark_with_a_crlf_ending_is_kept(write_piece, tmp_path, render):
+    write_piece(
+        "a.md",
+        b"<!-- ribbon:belt:start -->\r\nnew body\r\n<!-- ribbon:belt:end -->\r\n",
+    )
+    old = b"<!-- ribbon:belt:start -->\r\nold body\r\n<!-- ribbon:belt:end -->\r\n"
+    (tmp_path / "OLD").write_bytes(old)
+
+    completed = render("--keep-from", str(tmp_path / "OLD"), "a.md")
+
+    assert completed.returncode == 0
+    assert completed.stderr == b""
+    assert completed.stdout == old
+
+
+def test_unreadable_keep_from_file_stays_on_one_line(
+    write_piece, expect_render_failure
+):
+    write_piece("a.md", b"plain\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: cannot read no\\x0ape",
+        "--keep-from",
+        "no\npe",
+        "a.md",
+    )
+
+
+def test_seat_files_are_the_pieces_the_template_does_not_read(
+    write_piece, expect_render
+):
+    write_piece("a.md", b"<!-- ribbon:include b.md -->\n")
+    write_piece("b.md", b"b\n")
+    write_piece("c_template.md", b"c\n")
+    write_piece("sub/d.md", b"d\n")
+    write_piece("README.md", b"readme\n")
+    write_piece("sub/README.md", b"readme\n")
+    write_piece("x-structure.md", b"x\n")
+
+    expect_render("c_template.md\tc.md\nsub/d.md\tsub/d.md", "--seat-files", "a.md")
+
+
+def test_two_pieces_with_one_installed_path_fail(write_piece, expect_render_failure):
+    write_piece("a.md", b"a\n")
+    write_piece("c.md", b"c\n")
+    write_piece("c_template.md", b"c template\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: two pieces install as c.md",
+        "--seat-files",
+        "a.md",
+    )
+
+
+def test_seat_files_and_list_together_are_a_usage_error(write_piece, render):
+    write_piece("a.md", b"a\n")
+
+    completed = render("--seat-files", "--list", "a.md")
+
+    assert completed.returncode == 2
+    assert completed.stdout == b""
+
+
+def test_root_agents_md_is_the_whole_rendering(render_repository):
+    completed = render_repository("whole-structure.md")
+
+    assert completed.returncode == 0
+    assert completed.stderr == b""
+    assert completed.stdout == (REPO / "AGENTS.md").read_bytes()
+
+
+def test_project_block_has_one_roster_and_one_gate(render_repository):
+    completed = render_repository(
+        "--set", "PROTOCOL_DIR=.ribbon/protocol", "project-structure.md"
+    )
+
+    assert completed.returncode == 0
+    assert completed.stderr == b""
+    marks = [
+        "<!-- ribbon:belt:start -->",
+        "<!-- ribbon:belt:end -->",
+        "<!-- ribbon:gate:start -->",
+        "<!-- ribbon:gate:end -->",
+    ]
+    for mark in marks:
+        assert completed.stdout.count(mark.encode("utf-8")) == 1
+
+
+def test_every_seat_pointer_names_a_seat_file(render_repository):
+    rendering = render_repository(
+        "--set", "PROTOCOL_DIR=.ribbon/protocol", "project-structure.md"
+    )
+    assert rendering.returncode == 0
+    assert rendering.stderr == b""
+    # The backticks are Markdown here, not shell substitution.
+    pointers = {
+        pointer[1:-1].decode("utf-8")
+        for pointer in re.findall(rb"`\.ribbon/protocol/[^`]*`", rendering.stdout)
+        if pointer != b"`.ribbon/protocol/`"
+    }
+
+    installed_rendering = render_repository(
+        "--set",
+        "PROTOCOL_DIR=.ribbon/protocol",
+        "--seat-files",
+        "project-structure.md",
+    )
+    assert installed_rendering.returncode == 0
+    assert installed_rendering.stderr == b""
+    installed = {
+        ".ribbon/protocol/" + line.split(b"\t")[1].decode("utf-8")
+        for line in installed_rendering.stdout.splitlines()
+    }
+
+    assert pointers == installed
+
+
+def test_whole_rendering_reads_every_piece_but_the_install_ones(render_repository):
+    completed = render_repository("--list", "whole-structure.md")
+
+    assert completed.returncode == 0
+    assert completed.stderr == b""
+    read = completed.stdout.removesuffix(b"\n").split(b"\n")
+
+    protocol_home = REPO / "protocol"
+    expected = []
+    for path in protocol_home.rglob("*.md"):
+        relative = path.relative_to(protocol_home)
+        if not path.is_file():
+            continue
+        if relative == Path("README.md"):
+            continue
+        if path.name.endswith("-structure.md") or path.name == "seats.md":
+            continue
+        if relative.parts[0] == "handlers":
+            continue
+        expected.append(str(relative))
+    expected.append("whole-structure.md")
+
+    assert sorted(read) == sorted(piece.encode("utf-8") for piece in expected)
