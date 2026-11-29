@@ -335,8 +335,11 @@ def seat_files(protocol_root: str, read_pieces: set[str]) -> list[tuple[str, str
     """Return (path, installed path) for every .md piece the rendering does not read.
 
     The path is relative to the protocol directory with '/' separators, sorted
-    in byte order. README.md and the structure files are not seat files. An
-    enumeration error, and a path that one UTF-8 line cannot carry, fail closed.
+    in byte order. README.md and the structure files are not seat files. The
+    protocol directory's own rules/ holds the coding rules an install offers a
+    project, so the walk leaves it out; a rules/ deeper in the tree is walked
+    as before. An enumeration error, and a path that one UTF-8 line cannot
+    carry, fail closed.
     """
     listing = []
     installed = set()
@@ -347,7 +350,9 @@ def seat_files(protocol_root: str, read_pieces: set[str]) -> list[tuple[str, str
             f"{message_path(os.fsdecode(error.filename or protocol_root))}"
         )
 
-    for directory, _, names in os.walk(protocol_root, onerror=unreadable):
+    for directory, directories, names in os.walk(protocol_root, onerror=unreadable):
+        if directory == protocol_root and "rules" in directories:
+            directories.remove("rules")
         for name in names:
             if not is_seat_file(name):
                 continue

@@ -120,8 +120,8 @@ ribbon-protocol/
 ├── AGENTS.md                                  the whole protocol in one file, rendered from protocol/: the belt, memory, file removal,
 │                                              security, the homes, the two flows, the gate, the branches and each seat's part
 ├── protocol/                                  the protocol pieces, one file per rule: an install renders its block and seat files from
-│                                              them; README.md says what each holds and how to render it
-├── rules/                                     coding conventions, one theme per file, seeded into projects
+│                                              them; README.md says what each holds and how to render it; rules/ holds the coding
+│                                              rules an install offers a project
 ├── scripts/                                   the installers, the renderer and their tests
 │   ├── ribbon-new-project                     unpacks or updates a per-project standalone instance
 │   ├── ribbon-render-protocol                 renders a structure file of protocol/ and the pieces that it includes
@@ -177,8 +177,9 @@ installers find Homebrew's `grealpath` on their own.
 ~/ribbon-protocol/scripts/ribbon-seed-project .
 ```
 
-The script adds missing `docs/` (homes, schemas, templates, field guide) and `rules/`
-(coding conventions) files. Existing paths are kept, including symlinks with missing
+The script adds missing `docs/` files (homes, schemas, templates, field guide), the
+rules guide `rules/README.md`, and the coding rules you choose (see "Coding rules").
+Existing paths are kept, including symlinks with missing
 targets. Both installers refuse directory symlinks in project `docs/` or `rules/`
 instead of following them into another tree. They also refuse unsafe write parents
 and planned writes that would change or populate a linked project doc or rule,
@@ -278,10 +279,9 @@ each seat's files under `.ribbon/protocol/`, seeded from this template, records 
 version, and links the instance to the project repo. Into the project it writes three
 small things: `AGENTS.local.md` — a marked block with the rules that bind every seat,
 where each file lives, and which seat files each seat reads; a one-line pointer in
-`AGENTS.md` so agents find that block; and `rules/` — coding conventions
-seeded from this project (`testing.md` is universal; add per-language themes as
-decisions), committed with the project like code. `AGENTS.local.md` is personal to
-your machine: add it to the project's `.gitignore`.
+`AGENTS.md` so agents find that block; and `rules/` — the rules guide and the coding
+rules you choose (see "Coding rules"), committed with the project like code.
+`AGENTS.local.md` is personal to your machine: add it to the project's `.gitignore`.
 
 Every `git worktree` you add gets symlinks to this machine's untracked Ribbon files
 (`AGENTS.local.md`, `CLAUDE.md`, `CLAUDE.local.md`) through a managed
@@ -382,29 +382,34 @@ class and risk; see "Which LLM should do what?" in the field guide.
 
 ## Coding rules
 
-The protocol stays language-neutral; craft conventions live in `rules/`, one theme
-per file, committed with the project. This project ships `rules/testing.md` —
-universal test-craft: never test the test, never test language constructors, one
-behavior per test, and a pre-commit refactor checklist. A project adds its own themes
-(`rules/clojure.md`, …) as decisions, recorded in the decision log — `rules/README.md`
-has the step-by-step. A card names its
-themes in `context.read_first`; the coder reads them before the first edit, and the
-reviewer checks them like any other contract term. The trusted verifier stays
-mechanical — these rules are enforced by review.
+The protocol stays language-neutral; craft conventions live in the project's `rules/`,
+one theme per file, committed with the project. A card names its themes in
+`context.read_first`; the coder reads them before the first edit, and the reviewer
+checks them like any other contract term. The trusted verifier stays mechanical —
+these rules are enforced by review. A project adds its own themes (`rules/clojure.md`,
+…) as decisions, recorded in the decision log; `rules/README.md`, which every install
+writes when the project has none, has the step-by-step.
 
-Bring your own conventions: on install or update, a terminal run offers a
-multi-select of the rule files in `~/.claude/rules` and copies the chosen ones into
-the project's `rules/`, so every collaborator and agent works with them. Existing
-project themes are never overwritten. A non-interactive run skips with a note;
-`--import-rules xunit-patterns.md --import-rules clojure-preferences.md` (one file per
-occurrence) does it without a prompt.
+This repository offers its own themes under `protocol/rules/`, each written into a
+project as `rules/<name>.md`: `testing` (universal test-craft: never test the test,
+never test language constructors, one behavior per test, and a pre-commit refactor
+checklist) and `xunit-patterns` (the xUnit test patterns: the four phases, fixtures,
+test doubles, smells and a refactor checklist). A theme installs only when someone
+chooses it:
 
-The bundled `rules/testing.md` is a theme like any other: customize it in the
-project or retire it by removing the file and its card references. `--update`
-neither rewrites kept themes nor restores individual deleted ones. If the whole
-`rules/` directory or its `README.md` is missing, `--update` treats the project as
-one that predates the bundled rules and adds missing files without changing
-existing ones. Bring later template revisions into project rules by hand.
+- in a terminal, the installer's picker lists the template's themes and the rule files
+  of `~/.claude/rules` that the project lacks, with nothing checked;
+- `--rule testing --rule xunit-patterns` names template themes, and
+  `--import-rules clojure-preferences.md` names your own, one file per occurrence,
+  without a prompt;
+- without a terminal, or with `--yes`, no theme installs (only the guide,
+  `rules/README.md`), and a note says so.
+
+Existing files under `rules/` are never overwritten or removed. `--update` offers the
+same choice for what the project still lacks, so a deleted theme comes back only when
+someone picks or names it. A theme in the project belongs to the project: customize
+it, or retire it by removing the file and its card references. Bring later template
+revisions into project rules by hand.
 
 ## Versioning
 

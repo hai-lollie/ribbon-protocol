@@ -18,7 +18,12 @@ written, how a language is used idiomatically, how evidence is produced.
 | File | Scope |
 |---|---|
 | `testing.md` | universal test-craft, any language |
+| `xunit-patterns.md` | the xUnit test patterns: four phases, fixtures, doubles, smells, a refactor checklist |
 | `<language>.md` | per-language idioms (for example `clojure.md`), added by the project |
+
+The Ribbon Protocol's installers offer its own themes (`testing`,
+`xunit-patterns`, more later) beside the user's rules from `~/.claude/rules`;
+a project gets only the themes someone picks.
 
 ## Adding a theme
 
@@ -26,8 +31,9 @@ A theme is plain markdown with imperative rules, one file per theme. To
 install one:
 
 1. **Drop the file into `rules/`** — for example `rules/clojure.md` — or
-   import it from your machine with the installer's picker or
-   `--import-rules`. The file alone only makes the theme available.
+   let the installer write it: its picker in a terminal, `--rule NAME` for
+   one of the protocol's themes, or `--import-rules FILE` for one of yours
+   from `~/.claude/rules`. The file alone only makes the theme available.
 2. **Name it in the cards that must follow it** — the architect adds the
    theme to a card's `context.read_first`, next to the files the card
    already names. New cards name it from the start; cards already in
@@ -41,5 +47,6 @@ term. Nothing auto-reads `rules/` — a theme nobody names reaches no agent,
 which is what keeps contexts small.
 
 To retire a theme, `rm` its file and remove its name from the cards that
-referenced it; `--update` never resurrects a deleted theme. Keep themes
-small; a theme that needs a table of contents is two themes.
+referenced it; `--update` installs a deleted theme again only when someone
+picks or names it. Keep themes small; a theme that needs a table of contents
+is two themes.

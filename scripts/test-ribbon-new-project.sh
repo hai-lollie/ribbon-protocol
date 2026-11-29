@@ -165,7 +165,9 @@ uninstall() {
 #######################################
 # Run a command with stdin on a pseudo-terminal, answering its question
 # with the given answer; the exit code is the command's, and its stderr
-# is printed on stdout.
+# is printed on stdout. The command runs in its own session and gets at
+# most 60 seconds; on timeout its whole process group is killed, and the
+# helper exits 124.
 # Arguments:
 #   The answer ('n' or 'yes'), then the command and its arguments.
 #######################################
@@ -175,17 +177,66 @@ run_on_a_terminal() {
   python3 - "${answer}" "$@" <<'PY'
 import os
 import pty
+import signal
 import subprocess
 import sys
 
 answer, command = sys.argv[1], sys.argv[2:]
 master, slave = pty.openpty()
 process = subprocess.Popen(command, stdin=slave,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                           start_new_session=True)
 os.close(slave)
 os.write(master, answer.encode() + b"\n")
-stderr = process.stderr.read()
-process.wait()
+try:
+    _, stderr = process.communicate(timeout=60)
+except subprocess.TimeoutExpired:
+    os.killpg(process.pid, signal.SIGKILL)
+    _, stderr = process.communicate()
+    os.close(master)
+    sys.stdout.buffer.write(stderr)
+    sys.exit(124)
+os.close(master)
+sys.stdout.buffer.write(stderr)
+sys.exit(process.returncode)
+PY
+}
+
+#######################################
+# Run a command with stdin on a pseudo-terminal, answering its questions
+# with the given lines in order; the exit code is the command's, and its
+# stderr is printed on stdout. The command runs in its own session and
+# gets at most 60 seconds; on timeout its whole process group is killed,
+# and the helper exits 124.
+# Arguments:
+#   The answer lines, each ending in a newline, then the command and its
+#   arguments.
+#######################################
+run_on_a_terminal_answers() {
+  local answers="$1"
+  shift
+  python3 - "${answers}" "$@" <<'PY'
+import os
+import pty
+import signal
+import subprocess
+import sys
+
+answers, command = sys.argv[1], sys.argv[2:]
+master, slave = pty.openpty()
+process = subprocess.Popen(command, stdin=slave,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                           start_new_session=True)
+os.close(slave)
+os.write(master, answers.encode())
+try:
+    _, stderr = process.communicate(timeout=60)
+except subprocess.TimeoutExpired:
+    os.killpg(process.pid, signal.SIGKILL)
+    _, stderr = process.communicate()
+    os.close(master)
+    sys.stdout.buffer.write(stderr)
+    sys.exit(124)
 os.close(master)
 sys.stdout.buffer.write(stderr)
 sys.exit(process.returncode)
@@ -406,26 +457,36 @@ test_writes_no_herdr_config() {
 
 test_seeds_rules_into_repo() {
   new_sandbox
-  install example-project "${SANDBOX}/repos/example-project" >/dev/null 2>&1
-  [[ -f "${SANDBOX}/repos/example-project/rules/README.md" ]] \
-    && [[ -f "${SANDBOX}/repos/example-project/rules/testing.md" ]]
+  local repo="${SANDBOX}/repos/example-project"
+
+  install example-project "${repo}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || return 1
+
+  [[ -f "${repo}/rules/README.md" ]] || return 1
+  [[ ! -e "${repo}/rules/testing.md" ]] || return 1
+  grep -Fxq 'note: 2 coding rule(s) not installed (not interactive): run in a terminal, or pass --rule NAME or --import-rules FILE' \
+    "${SANDBOX}/stderr"
 }
 
 test_update_seeds_rules_when_missing() {
   new_sandbox
-  install example-project "${SANDBOX}/repos/example-project" >/dev/null 2>&1
-  rm -rf "${SANDBOX}/repos/example-project/rules"
-  install example-project --update >/dev/null 2>&1
-  [[ -f "${SANDBOX}/repos/example-project/rules/README.md" ]] \
-    && [[ -f "${SANDBOX}/repos/example-project/rules/testing.md" ]]
+  local repo="${SANDBOX}/repos/example-project"
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  rm -rf "${repo}/rules"
+
+  install example-project --update >/dev/null 2>&1 || return 1
+
+  [[ -f "${repo}/rules/README.md" ]] && [[ ! -e "${repo}/rules/testing.md" ]]
 }
 
 test_update_does_not_resurrect_deleted_theme() {
   new_sandbox
-  install example-project "${SANDBOX}/repos/example-project" >/dev/null 2>&1
-  rm "${SANDBOX}/repos/example-project/rules/testing.md"
+  local repo="${SANDBOX}/repos/example-project"
+  install example-project "${repo}" --rule testing >/dev/null 2>&1 || return 1
+  rm "${repo}/rules/testing.md"
+
   install example-project --update >/dev/null 2>&1 || return 1
-  [[ ! -e "${SANDBOX}/repos/example-project/rules/testing.md" ]]
+
+  [[ ! -e "${repo}/rules/testing.md" ]]
 }
 
 test_import_rules_flag() {
@@ -455,11 +516,15 @@ test_import_rules_preflight_before_any_write() {
 
 test_non_interactive_imports_nothing() {
   new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
   mkdir -p "${HOME}/.claude/rules"
   printf '# one\n' > "${HOME}/.claude/rules/one.md"
-  install example-project "${SANDBOX}/repos/example-project" >/dev/null 2>&1
-  [[ -f "${SANDBOX}/repos/example-project/rules/testing.md" ]] \
-    && [[ ! -f "${SANDBOX}/repos/example-project/rules/one.md" ]]
+
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+
+  [[ -f "${repo}/rules/README.md" ]] || return 1
+  [[ ! -e "${repo}/rules/one.md" ]] || return 1
+  [[ ! -e "${repo}/rules/testing.md" ]]
 }
 
 test_update_preserves_existing_project_rules_byte_for_byte() {
@@ -500,7 +565,7 @@ test_install_skips_dangling_project_rule_entries() {
     ln -s "${SANDBOX}/missing-target" "${repo}/rules/${name}"
   done
 
-  install example-project "${repo}" --import-rules personal.md >/dev/null 2>&1 || return 1
+  install example-project "${repo}" --rule testing --import-rules personal.md >/dev/null 2>&1 || return 1
 
   for name in testing.md personal.md; do
     [[ "$(readlink "${repo}/rules/${name}")" == "${SANDBOX}/missing-target" && ! -e "${repo}/rules/${name}" ]] || return 1
@@ -991,7 +1056,8 @@ test_refuses_symlinked_overlap() {
 test_refuses_template_as_instance() {
   new_sandbox
   local tmpl="${PROJECTS}/example-project"
-  mkdir -p "${tmpl}/docs/tasks" "${tmpl}/docs/llm-context" "${tmpl}/rules" "${tmpl}/scripts" "${tmpl}/protocol"
+  mkdir -p "${tmpl}/docs/tasks" "${tmpl}/docs/llm-context" "${tmpl}/protocol/rules" "${tmpl}/scripts" "${tmpl}/protocol"
+  printf '# rules guide\n' > "${tmpl}/protocol/rules/README.md"
   printf '# fake template\n' > "${tmpl}/AGENTS.standalone.md"
   printf '# fake\n' > "${tmpl}/AGENTS.md"
   printf 'ribbon 1\n' > "${tmpl}/VERSION"
@@ -1009,7 +1075,8 @@ test_refuses_template_as_instance() {
 test_refuses_template_inside_instance() {
   new_sandbox
   local tmpl="${PROJECTS}/example-project/inner-template"
-  mkdir -p "${tmpl}/docs/tasks" "${tmpl}/docs/llm-context" "${tmpl}/rules" "${tmpl}/scripts" "${tmpl}/protocol"
+  mkdir -p "${tmpl}/docs/tasks" "${tmpl}/docs/llm-context" "${tmpl}/protocol/rules" "${tmpl}/scripts" "${tmpl}/protocol"
+  printf '# rules guide\n' > "${tmpl}/protocol/rules/README.md"
   printf '# fake\n' > "${tmpl}/AGENTS.standalone.md"
   printf '# fake\n' > "${tmpl}/AGENTS.md"
   printf 'ribbon 1\n' > "${tmpl}/VERSION"
@@ -1223,6 +1290,9 @@ test_rule_seeds_and_imports_keep_instruction_aliases_dangling() {
       printf '# Personal rule\n' > "${HOME}/.claude/rules/personal.md"
       flags+=(--import-rules personal.md)
     fi
+    if [[ "${destination}" == rules/testing.md ]]; then
+      flags+=(--rule testing)
+    fi
     ln -s "${destination}" "${repo}/${name}"
     cp "${repo}/AGENTS.md" "${SANDBOX}/before"
 
@@ -1346,7 +1416,10 @@ test_install_keeps_existing_project_theme() {
   new_sandbox
   mkdir -p "${SANDBOX}/repos/example-project/rules"
   printf 'custom testing rules\n' > "${SANDBOX}/repos/example-project/rules/testing.md"
-  install example-project "${SANDBOX}/repos/example-project" >/dev/null 2>&1
+
+  install example-project "${SANDBOX}/repos/example-project" --rule testing \
+    >/dev/null 2>&1 || return 1
+
   [[ "$(cat "${SANDBOX}/repos/example-project/rules/testing.md")" == "custom testing rules" ]] \
     && [[ -f "${SANDBOX}/repos/example-project/rules/README.md" ]]
 }
@@ -1443,7 +1516,8 @@ test_render_failure_stops_before_any_write() {
   install example-project "${repo}" >/dev/null 2>&1 || return 1
   local fake="${SANDBOX}/fake-template"
   mkdir -p "${fake}/protocol" "${fake}/docs/tasks" "${fake}/docs/llm-context" \
-    "${fake}/rules" "${fake}/scripts"
+    "${fake}/protocol/rules" "${fake}/scripts"
+  printf '# rules guide\n' > "${fake}/protocol/rules/README.md"
   cp "${RIBBON_HOME}/protocol/standalone-structure.md" "${fake}/protocol/"
   printf '#!/usr/bin/env bash\nprintf "boom\\n" >&2\nexit 1\n' \
     > "${fake}/scripts/ribbon-render-protocol"
@@ -1665,7 +1739,8 @@ test_force_refuses_a_template_without_version_before_deleting_the_instance() {
   cp "${repo}/AGENTS.local.md" "${SANDBOX}/before"
   local fake="${SANDBOX}/no-version-template"
   mkdir -p "${fake}/protocol" "${fake}/docs/tasks" "${fake}/docs/llm-context" \
-    "${fake}/rules" "${fake}/scripts"
+    "${fake}/protocol/rules" "${fake}/scripts"
+  printf '# rules guide\n' > "${fake}/protocol/rules/README.md"
   cp "${RIBBON_HOME}/protocol/standalone-structure.md" "${fake}/protocol/"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
   cp "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
@@ -1798,7 +1873,7 @@ test_refuses_a_block_that_names_a_missing_seat_file() {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" rc=0
   local fake="${SANDBOX}/missing-seat-template"
-  mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/rules" "${fake}/scripts"
+  mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/scripts"
   cp -R "${RIBBON_HOME}/protocol" "${fake}/protocol"
   rm "${fake}/protocol/actors/general-coder_template.md"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
@@ -1947,7 +2022,8 @@ test_force_refuses_a_version_with_a_second_line() {
   cp "${repo}/AGENTS.local.md" "${SANDBOX}/before"
   local fake="${SANDBOX}/two-line-version-template"
   mkdir -p "${fake}/protocol" "${fake}/docs/tasks" "${fake}/docs/llm-context" \
-    "${fake}/rules" "${fake}/scripts"
+    "${fake}/protocol/rules" "${fake}/scripts"
+  printf '# rules guide\n' > "${fake}/protocol/rules/README.md"
   cp "${RIBBON_HOME}/protocol/standalone-structure.md" "${fake}/protocol/"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
   cp "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
@@ -2008,7 +2084,7 @@ test_update_keeps_a_worktree_link_a_link() {
   git -C "${repo}" worktree add -q -b linked "${wt}" || return 1
   [[ -L "${wt}/AGENTS.local.md" ]] || return 1
   local fake="${SANDBOX}/edited-template"
-  mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/rules" "${fake}/scripts"
+  mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/scripts"
   cp -R "${RIBBON_HOME}/protocol" "${fake}/protocol"
   printf '\nAn edited sentence of guidance.\n' >> "${fake}/protocol/guidance/memory.md"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
@@ -2082,7 +2158,7 @@ test_update_refuses_an_unwritable_seat_directory_before_any_write() {
   cp "${instance}/.ribbon/protocol/flows/adr.md" "${SANDBOX}/before-seat"
   chmod 0555 "${instance}/.ribbon/protocol/flows"
   local fake="${SANDBOX}/edited-template"
-  mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/rules" "${fake}/scripts"
+  mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/scripts"
   cp -R "${RIBBON_HOME}/protocol" "${fake}/protocol"
   printf '\nAn edited sentence of the adr flow.\n' >> "${fake}/protocol/flows/adr.md"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
@@ -2105,7 +2181,8 @@ test_install_refuses_an_unwritable_rules_directory_before_any_write() {
   mkdir -p "${repo}/rules"
   chmod 0555 "${repo}/rules"
 
-  install example-project "${repo}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+  install example-project "${repo}" --rule testing \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
   chmod u+w "${repo}/rules"
 
   [[ "${rc}" == 1 ]] || return 1
@@ -2160,7 +2237,8 @@ test_force_refuses_a_version_with_junk_after_its_line() {
   cp "${repo}/AGENTS.local.md" "${SANDBOX}/before"
   local fake="${SANDBOX}/junk-version-template"
   mkdir -p "${fake}/protocol" "${fake}/docs/tasks" "${fake}/docs/llm-context" \
-    "${fake}/rules" "${fake}/scripts"
+    "${fake}/protocol/rules" "${fake}/scripts"
+  printf '# rules guide\n' > "${fake}/protocol/rules/README.md"
   cp "${RIBBON_HOME}/protocol/standalone-structure.md" "${fake}/protocol/"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
   cp "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
@@ -2181,7 +2259,7 @@ test_update_keeps_the_mode_of_a_rewritten_seat() {
   install example-project "${repo}" >/dev/null 2>&1 || return 1
   chmod 0600 "${instance}/.ribbon/protocol/flows/adr.md"
   local fake="${SANDBOX}/edited-template"
-  mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/rules" "${fake}/scripts"
+  mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/scripts"
   cp -R "${RIBBON_HOME}/protocol" "${fake}/protocol"
   printf '\nAn edited sentence of the adr flow.\n' >> "${fake}/protocol/flows/adr.md"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
@@ -2231,7 +2309,7 @@ test_update_refuses_an_unwritable_main_checkout_before_any_write() {
   cp -R "${instance}/.ribbon/protocol" "${SANDBOX}/seats.before"
   chmod 0555 "${repo}"
   local fake="${SANDBOX}/edited-template"
-  mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/rules" "${fake}/scripts"
+  mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/scripts"
   cp -R "${RIBBON_HOME}/protocol" "${fake}/protocol"
   printf '\nAn edited sentence of guidance.\n' >> "${fake}/protocol/guidance/memory.md"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
@@ -2257,7 +2335,7 @@ test_update_refuses_a_read_only_template_refresh_before_any_write() {
   cp -R "${instance}/.ribbon/protocol" "${SANDBOX}/seats.before"
   chmod 0444 "${instance}/docs/tasks/_template.task.yaml"
   local fake="${SANDBOX}/edited-template"
-  mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/rules" "${fake}/scripts"
+  mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/scripts"
   cp -R "${RIBBON_HOME}/protocol" "${fake}/protocol"
   cp "${RIBBON_HOME}/docs/tasks/_template.task.yaml" "${fake}/docs/tasks/"
   printf '\n# an edited line of the template.\n' >> "${fake}/docs/tasks/_template.task.yaml"
@@ -2273,6 +2351,330 @@ test_update_refuses_a_read_only_template_refresh_before_any_write() {
   grep -Fq "not writable: ${instance}/docs/tasks/_template.task.yaml" "${SANDBOX}/stderr" || return 1
   cmp -s "${SANDBOX}/local.before" "${repo}/AGENTS.local.md" || return 1
   diff -r "${SANDBOX}/seats.before" "${instance}/.ribbon/protocol" > /dev/null || return 1
+}
+
+test_rule_flag_installs_a_template_rule() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+
+  install example-project "${repo}" --rule xunit-patterns >/dev/null 2>&1 || return 1
+
+  cmp -s "${RIBBON_HOME}/protocol/rules/xunit-patterns_rule.md" \
+    "${repo}/rules/xunit-patterns.md" || return 1
+  [[ ! -e "${repo}/rules/testing.md" ]]
+}
+
+test_rule_flag_refuses_an_unknown_rule_before_any_write() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+
+  install example-project "${repo}" --rule nope \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: --rule: no such template rule: nope (one of: testing, xunit-patterns)' \
+    "${SANDBOX}/stderr" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]] || return 1
+  [[ ! -e "${repo}/AGENTS.local.md" ]]
+}
+
+test_rule_flag_refuses_a_path() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+
+  install example-project "${repo}" --rule ../x \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: --rule takes rule names, not paths: ../x' "${SANDBOX}/stderr" || return 1
+  [[ ! -e "${repo}/AGENTS.local.md" ]]
+}
+
+test_rule_flag_requires_one_value() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+
+  install example-project "${repo}" --rule \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: --rule takes exactly one rule name (repeat the flag for more)' \
+    "${SANDBOX}/stderr"
+}
+
+test_rule_flag_is_refused_with_uninstall() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  cp "${repo}/AGENTS.local.md" "${SANDBOX}/before"
+
+  uninstall example-project "${repo}" --rule testing \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: --rule cannot be used with --uninstall' "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/before" "${repo}/AGENTS.local.md"
+}
+
+test_picker_offers_template_and_user_rules() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# clojure preferences\n' > "${HOME}/.claude/rules/clojure-preferences.md"
+
+  run_on_a_terminal_answers $'y\n1 3\nd\n' \
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" \
+    > "${SANDBOX}/stderr" || return 1
+
+  [[ -f "${repo}/rules/testing.md" ]] || return 1
+  [[ -f "${repo}/rules/clojure-preferences.md" ]] || return 1
+  [[ ! -e "${repo}/rules/xunit-patterns.md" ]] || return 1
+  grep -Fxq 'Choose the coding rules to write into rules/ (only those the project lacks are listed):' \
+    "${SANDBOX}/stderr" || return 1
+  grep -Fxq '  [ ] 1) testing  (Ribbon Protocol)' "${SANDBOX}/stderr" || return 1
+  grep -Fxq '  [ ] 2) xunit-patterns  (Ribbon Protocol)' "${SANDBOX}/stderr" || return 1
+  grep -Fxq '  [ ] 3) clojure-preferences.md  (~/.claude/rules)' "${SANDBOX}/stderr"
+}
+
+test_picker_lists_only_missing_rules() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  mkdir -p "${repo}/rules"
+  printf 'custom testing rules\n' > "${repo}/rules/testing.md"
+
+  run_on_a_terminal_answers $'y\nd\n' \
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" \
+    > "${SANDBOX}/stderr" || return 1
+
+  grep -Fxq '  [ ] 1) xunit-patterns  (Ribbon Protocol)' "${SANDBOX}/stderr" || return 1
+  ! grep -Fq 'testing  (Ribbon Protocol)' "${SANDBOX}/stderr"
+}
+
+test_yes_on_a_terminal_shows_no_picker() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+
+  run_on_a_terminal_answers '' \
+    "${INSTALLER}" --projects "${PROJECTS}" --yes example-project "${repo}" \
+    > "${SANDBOX}/stderr" || return 1
+
+  ! grep -Fq 'Choose the coding rules' "${SANDBOX}/stderr" || return 1
+  grep -Fxq 'note: 2 coding rule(s) not installed (not interactive): run in a terminal, or pass --rule NAME or --import-rules FILE' \
+    "${SANDBOX}/stderr" || return 1
+  [[ ! -e "${repo}/rules/testing.md" ]]
+}
+
+test_update_adds_a_named_rule() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+
+  install example-project --update --rule xunit-patterns \
+    > "${SANDBOX}/summary" 2>&1 || return 1
+
+  cmp -s "${RIBBON_HOME}/protocol/rules/xunit-patterns_rule.md" \
+    "${repo}/rules/xunit-patterns.md" || return 1
+  grep -Fxq '  rules:           wrote rules/xunit-patterns.md' "${SANDBOX}/summary"
+}
+
+test_update_never_overwrites_a_rule() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  install example-project "${repo}" --rule testing >/dev/null 2>&1 || return 1
+  printf '# edited by the project\n' > "${repo}/rules/testing.md"
+
+  install example-project --update --rule testing > "${SANDBOX}/summary" 2>&1 || return 1
+
+  grep -Fxq '# edited by the project' "${repo}/rules/testing.md" || return 1
+  grep -Fxq '  rules:           nothing written; kept 1 existing' "${SANDBOX}/summary"
+}
+
+test_rule_flag_refuses_a_malformed_template_rule_name() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  local fake="${SANDBOX}/fake-template"
+  mkdir -p "${fake}/scripts"
+  cp -R "${RIBBON_HOME}/docs" "${RIBBON_HOME}/protocol" "${fake}/"
+  cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
+    "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+  cp "${RIBBON_HOME}/VERSION" "${fake}/"
+  printf '# a malformed rule\n' > "${fake}/protocol/rules/A_bad_rule.md"
+
+  install --ribbon-home "${fake}" example-project "${repo}" --rule A_bad \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: --rule: no such template rule: A_bad (one of: testing, xunit-patterns)' \
+    "${SANDBOX}/stderr" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]] || return 1
+  [[ ! -e "${repo}/AGENTS.local.md" ]]
+}
+
+test_picker_leaves_out_a_malformed_template_rule_name() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  local fake="${SANDBOX}/fake-template"
+  mkdir -p "${fake}/scripts"
+  cp -R "${RIBBON_HOME}/docs" "${RIBBON_HOME}/protocol" "${fake}/"
+  cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
+    "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+  cp "${RIBBON_HOME}/VERSION" "${fake}/"
+  printf '# a malformed rule\n' > "${fake}/protocol/rules/A_bad_rule.md"
+
+  run_on_a_terminal_answers $'y\nd\n' \
+    "${INSTALLER}" --projects "${PROJECTS}" --ribbon-home "${fake}" example-project "${repo}" \
+    > "${SANDBOX}/stderr" || return 1
+
+  grep -Fq 'Choose the coding rules' "${SANDBOX}/stderr" || return 1
+  ! grep -Fq 'A_bad' "${SANDBOX}/stderr"
+}
+
+test_unreadable_import_is_refused_before_any_write() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/locked.md"
+  chmod 000 "${HOME}/.claude/rules/locked.md"
+
+  install example-project "${repo}" --import-rules locked.md \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+  chmod 644 "${HOME}/.claude/rules/locked.md"
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fq "cannot read coding rule: ${HOME}/.claude/rules/locked.md" "${SANDBOX}/stderr" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]] || return 1
+  [[ ! -e "${repo}/AGENTS.local.md" ]]
+}
+
+test_template_without_the_rules_guide_is_refused_before_any_write() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  local fake="${SANDBOX}/fake-template"
+  mkdir -p "${fake}/scripts"
+  cp -R "${RIBBON_HOME}/docs" "${RIBBON_HOME}/protocol" "${fake}/"
+  cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
+    "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+  cp "${RIBBON_HOME}/VERSION" "${fake}/"
+  rm "${fake}/protocol/rules/README.md"
+
+  install --ribbon-home "${fake}" example-project "${repo}" \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fq "ribbon-new-project: template not found: ${fake}/protocol/rules/README.md (point --ribbon-home at the template repo)" \
+    "${SANDBOX}/stderr" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]] || return 1
+  [[ ! -e "${repo}/AGENTS.local.md" ]]
+}
+
+test_force_with_an_unreadable_import_keeps_the_instance() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  local instance="${PROJECTS}/example-project"
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  printf 'live plan\n' > "${instance}/docs/tasks/live-plan.yaml"
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/locked.md"
+  chmod 000 "${HOME}/.claude/rules/locked.md"
+
+  install --force --yes example-project "${repo}" --import-rules locked.md \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+  chmod 644 "${HOME}/.claude/rules/locked.md"
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fq "cannot read coding rule: ${HOME}/.claude/rules/locked.md" "${SANDBOX}/stderr" || return 1
+  [[ -f "${instance}/docs/tasks/live-plan.yaml" ]]
+}
+
+test_a_template_rule_fills_the_destination_of_an_unreadable_user_rule() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/testing.md"
+  chmod 000 "${HOME}/.claude/rules/testing.md"
+
+  install example-project "${repo}" --rule testing --import-rules testing.md \
+    > "${SANDBOX}/stdout" 2>&1 || rc=$?
+  chmod 644 "${HOME}/.claude/rules/testing.md"
+
+  [[ "${rc}" == 0 ]] || return 1
+  cmp -s "${RIBBON_HOME}/protocol/rules/testing_rule.md" "${repo}/rules/testing.md" || return 1
+  grep -Fxq '  rules:           wrote rules/README.md, rules/testing.md; kept 1 existing' "${SANDBOX}/stdout"
+}
+
+test_the_guide_fills_the_destination_of_an_unreadable_user_readme() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/README.md"
+  chmod 000 "${HOME}/.claude/rules/README.md"
+
+  install example-project "${repo}" --import-rules README.md \
+    > "${SANDBOX}/stdout" 2>&1 || rc=$?
+  chmod 644 "${HOME}/.claude/rules/README.md"
+
+  [[ "${rc}" == 0 ]] || return 1
+  cmp -s "${RIBBON_HOME}/protocol/rules/README.md" "${repo}/rules/README.md" || return 1
+  grep -Fxq '  rules:           wrote rules/README.md; kept 1 existing' "${SANDBOX}/stdout"
+}
+
+test_an_unreadable_unselected_template_rule_does_not_stop_an_install() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  local fake="${SANDBOX}/fake-template"
+  mkdir -p "${fake}/scripts"
+  cp -R "${RIBBON_HOME}/docs" "${RIBBON_HOME}/protocol" "${fake}/"
+  cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
+    "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+  cp "${RIBBON_HOME}/VERSION" "${fake}/"
+  chmod 000 "${fake}/protocol/rules/testing_rule.md"
+
+  install --ribbon-home "${fake}" --yes example-project "${repo}" \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+  chmod 644 "${fake}/protocol/rules/testing_rule.md"
+
+  [[ "${rc}" == 0 ]] || return 1
+  [[ ! -e "${repo}/rules/testing.md" ]] || return 1
+  cmp -s "${fake}/protocol/rules/README.md" "${repo}/rules/README.md"
+}
+
+test_an_unreadable_selected_template_rule_is_refused_before_any_write() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  local fake="${SANDBOX}/fake-template"
+  mkdir -p "${fake}/scripts"
+  cp -R "${RIBBON_HOME}/docs" "${RIBBON_HOME}/protocol" "${fake}/"
+  cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
+    "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+  cp "${RIBBON_HOME}/VERSION" "${fake}/"
+  chmod 000 "${fake}/protocol/rules/testing_rule.md"
+
+  install --ribbon-home "${fake}" example-project "${repo}" --rule testing \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+  chmod 644 "${fake}/protocol/rules/testing_rule.md"
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fq "cannot read coding rule: ${fake}/protocol/rules/testing_rule.md" "${SANDBOX}/stderr" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]] || return 1
+  [[ ! -e "${repo}/AGENTS.local.md" ]]
+}
+
+test_an_aliased_destination_is_reported_before_an_unreadable_source() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/locked.md"
+  chmod 000 "${HOME}/.claude/rules/locked.md"
+  ln -s rules/locked.md "${repo}/CLAUDE.md"
+
+  install example-project "${repo}" --import-rules locked.md \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+  chmod 644 "${HOME}/.claude/rules/locked.md"
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fq 'would overwrite CLAUDE.md' "${SANDBOX}/stderr" || return 1
+  ! grep -Fq 'cannot read coding rule' "${SANDBOX}/stderr" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
 }
 
 readonly TESTS=(
@@ -2411,6 +2813,26 @@ readonly TESTS=(
   test_uninstall_refuses_a_project_whose_real_path_ends_in_an_lf
   test_update_refuses_an_unwritable_main_checkout_before_any_write
   test_update_refuses_a_read_only_template_refresh_before_any_write
+  test_rule_flag_installs_a_template_rule
+  test_rule_flag_refuses_an_unknown_rule_before_any_write
+  test_rule_flag_refuses_a_path
+  test_rule_flag_requires_one_value
+  test_rule_flag_is_refused_with_uninstall
+  test_picker_offers_template_and_user_rules
+  test_picker_lists_only_missing_rules
+  test_yes_on_a_terminal_shows_no_picker
+  test_update_adds_a_named_rule
+  test_update_never_overwrites_a_rule
+  test_rule_flag_refuses_a_malformed_template_rule_name
+  test_picker_leaves_out_a_malformed_template_rule_name
+  test_unreadable_import_is_refused_before_any_write
+  test_template_without_the_rules_guide_is_refused_before_any_write
+  test_force_with_an_unreadable_import_keeps_the_instance
+  test_a_template_rule_fills_the_destination_of_an_unreadable_user_rule
+  test_the_guide_fills_the_destination_of_an_unreadable_user_readme
+  test_an_unreadable_unselected_template_rule_does_not_stop_an_install
+  test_an_unreadable_selected_template_rule_is_refused_before_any_write
+  test_an_aliased_destination_is_reported_before_an_unreadable_source
 )
 
 #######################################

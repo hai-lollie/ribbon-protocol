@@ -202,7 +202,7 @@ expected_block() {
 copy_template() {
   local target="$1"
   mkdir -p "${target}/scripts"
-  cp -R "${RIBBON_HOME}/docs" "${RIBBON_HOME}/rules" "${RIBBON_HOME}/protocol" "${target}/"
+  cp -R "${RIBBON_HOME}/docs" "${RIBBON_HOME}/protocol" "${target}/"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${target}/scripts/"
   cp "${RIBBON_HOME}/VERSION" "${target}/"
 }
@@ -217,6 +217,46 @@ render_with_template() {
   shift
   "${template}/scripts/ribbon-render-protocol" --protocol "${template}/protocol" \
     --set PROTOCOL_DIR=.ribbon/protocol "$@"
+}
+
+#######################################
+# Run a command with stdin on a pseudo-terminal, answering its questions
+# with the given answer lines in order; the exit code is the command's,
+# and its stderr is printed on stdout. The command runs in its own
+# session and gets at most 60 seconds; on timeout its whole process
+# group is killed, and the helper exits 124.
+# Arguments:
+#   The answer lines, then --, then the command and its arguments.
+#######################################
+run_on_a_terminal() {
+  python3 - "$@" <<'PY'
+import os
+import pty
+import signal
+import subprocess
+import sys
+
+separator = sys.argv.index("--")
+answers, command = sys.argv[1:separator], sys.argv[separator + 1:]
+master, slave = pty.openpty()
+process = subprocess.Popen(command, stdin=slave,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                           start_new_session=True)
+os.close(slave)
+for answer in answers:
+    os.write(master, answer.encode() + b"\n")
+try:
+    _, stderr = process.communicate(timeout=60)
+except subprocess.TimeoutExpired:
+    os.killpg(process.pid, signal.SIGKILL)
+    _, stderr = process.communicate()
+    os.close(master)
+    sys.stdout.buffer.write(stderr)
+    sys.exit(124)
+os.close(master)
+sys.stdout.buffer.write(stderr)
+sys.exit(process.returncode)
+PY
 }
 
 #######################################
@@ -273,10 +313,12 @@ test_appends_protocol_preserving_content() {
 
 test_seeds_rules() {
   new_repo
-  seed "${SANDBOX}/example-project" >/dev/null 2>&1
+  seed "${SANDBOX}/example-project" </dev/null > /dev/null 2> "${SANDBOX}/error"
   [[ -f "${SANDBOX}/example-project/rules/README.md" ]] \
-    && [[ -f "${SANDBOX}/example-project/rules/testing.md" ]] \
-    && git -C "${SANDBOX}/example-project" ls-files --error-unmatch rules/testing.md >/dev/null 2>&1
+    && [[ ! -e "${SANDBOX}/example-project/rules/testing.md" ]] \
+    && git -C "${SANDBOX}/example-project" ls-files --error-unmatch rules/README.md >/dev/null 2>&1 \
+    && grep -Fq 'note: 2 coding rule(s) not installed (not interactive): run in a terminal, or pass --rule NAME or --import-rules FILE' \
+      "${SANDBOX}/error"
 }
 
 test_amends_pre_rules_project() {
@@ -315,9 +357,9 @@ test_non_interactive_imports_nothing() {
   new_repo
   mkdir -p "${HOME}/.claude/rules"
   printf '# one\n' > "${HOME}/.claude/rules/one.md"
-  seed "${SANDBOX}/example-project" >/dev/null 2>&1
-  [[ -f "${SANDBOX}/example-project/rules/testing.md" ]] \
-    && [[ ! -f "${SANDBOX}/example-project/rules/one.md" ]]
+  seed "${SANDBOX}/example-project" </dev/null >/dev/null 2>&1
+  [[ ! -e "${SANDBOX}/example-project/rules/one.md" ]] \
+    && [[ ! -e "${SANDBOX}/example-project/rules/testing.md" ]]
 }
 
 test_leaves_missing_claude_files_absent() {
@@ -420,6 +462,9 @@ test_seeding_rejects_dangling_instruction_aliases_before_writing() {
       printf '# Personal rule\n' > "${HOME}/.claude/rules/personal.md"
       flags=(--import-rules personal.md)
     fi
+    if [[ "${destination}" == rules/testing.md ]]; then
+      flags=(--rule testing)
+    fi
     ln -s "${destination}" "${repo}/${name}"
     cp "${repo}/AGENTS.md" "${SANDBOX}/before-agents"
 
@@ -512,7 +557,7 @@ test_seeder_merges_into_existing_rules() {
   new_repo
   mkdir -p "${SANDBOX}/example-project/rules"
   printf 'house rules\n' > "${SANDBOX}/example-project/rules/house.md"
-  seed "${SANDBOX}/example-project" >/dev/null 2>&1
+  seed --rule testing "${SANDBOX}/example-project" >/dev/null 2>&1
   [[ "$(cat "${SANDBOX}/example-project/rules/house.md")" == "house rules" ]] \
     && [[ -f "${SANDBOX}/example-project/rules/testing.md" ]] \
     && [[ ! -d "${SANDBOX}/example-project/rules/rules" ]]
@@ -663,7 +708,7 @@ test_seed_record_is_generated_not_copied_from_the_source() {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
   mkdir "${template}"
-  cp -R "${RIBBON_HOME}/docs" "${RIBBON_HOME}/rules" "${RIBBON_HOME}/protocol" "${template}/"
+  cp -R "${RIBBON_HOME}/docs" "${RIBBON_HOME}/protocol" "${template}/"
   mkdir "${template}/scripts"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${template}/scripts/"
   cp "${RIBBON_HOME}/VERSION" "${template}/"
@@ -696,7 +741,7 @@ test_seed_skips_dangling_docs_and_rule_entries() {
     ln -s "${SANDBOX}/missing-target" "${repo}/${path}"
   done
 
-  seed "${repo}" --import-rules personal.md >/dev/null 2>&1 || return 1
+  seed "${repo}" --rule testing --import-rules personal.md >/dev/null 2>&1 || return 1
 
   for path in docs/tasks/README.md rules/testing.md rules/personal.md; do
     [[ "$(readlink "${repo}/${path}")" == "${SANDBOX}/missing-target" && ! -e "${repo}/${path}" ]] || return 1
@@ -766,7 +811,7 @@ test_amend_commit_keeps_staged_rules() {
   printf 'Seeded from the Ribbon Protocol, ribbon 1.\n' > "${SANDBOX}/example-project/docs/README.md"
   printf 'house\n' > "${SANDBOX}/example-project/rules/house.md"
   git -C "${SANDBOX}/example-project" add rules/house.md
-  seed "${SANDBOX}/example-project" >/dev/null 2>&1
+  seed --rule testing "${SANDBOX}/example-project" >/dev/null 2>&1
   ! git -C "${SANDBOX}/example-project" show --name-only --format= HEAD | grep -qx 'rules/house.md' \
     && git -C "${SANDBOX}/example-project" diff --cached --name-only | grep -qx 'rules/house.md' \
     && git -C "${SANDBOX}/example-project" show --name-only --format= HEAD | grep -qx 'rules/testing.md'
@@ -776,7 +821,7 @@ test_seeder_keeps_existing_project_theme() {
   new_repo
   mkdir -p "${SANDBOX}/example-project/rules"
   printf 'custom testing rules\n' > "${SANDBOX}/example-project/rules/testing.md"
-  seed "${SANDBOX}/example-project" >/dev/null 2>&1
+  seed --rule testing "${SANDBOX}/example-project" >/dev/null 2>&1
   [[ "$(cat "${SANDBOX}/example-project/rules/testing.md")" == "custom testing rules" ]] \
     && [[ -f "${SANDBOX}/example-project/rules/README.md" ]]
 }
@@ -864,7 +909,7 @@ test_uninstall_removes_only_unchanged_owned_full_install_content() {
   printf '# Project README\r\nNo trailing newline' > "${repo}/docs/README.md"
   cp "${repo}/docs/README.md" "${SANDBOX}/readme-before"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
-  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  seed --rule testing "${repo}" </dev/null >/dev/null 2>&1 || return 1
   head="$(git -C "${repo}" rev-parse HEAD)"
   printf 'changed template bytes\r\n' > "${repo}/docs/tasks/_template.plan.yaml"
   printf '# Live plan\n' > "${repo}/docs/tasks/live.plan.yaml"
@@ -1432,7 +1477,9 @@ test_update_of_a_current_install_changes_nothing() {
 
   seed --update "${repo}" </dev/null > "${SANDBOX}/output" 2>&1 || return 1
 
-  [[ "$(cat "${SANDBOX}/output")" == "Nothing to update: ${repo} already holds the current rendering." ]] \
+  grep -Fxq "Nothing to update: ${repo} already holds the current rendering." "${SANDBOX}/output" \
+    && grep -Fq 'note: 2 coding rule(s) not installed (not interactive): run in a terminal, or pass --rule NAME or --import-rules FILE' \
+      "${SANDBOX}/output" \
     && cmp -s "${SANDBOX}/agents-before" "${repo}/AGENTS.md" \
     && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]] \
     && [[ -z "$(git -C "${repo}" status --porcelain)" ]]
@@ -1556,15 +1603,20 @@ test_update_then_uninstall_removes_everything() {
     && [[ ! -e "${repo}/.ribbon" ]]
 }
 
-test_update_refuses_import_rules() {
+test_update_import_rules_checks_the_file_before_any_write() {
   new_repo
-  local repo="${SANDBOX}/example-project" rc=0
+  local repo="${SANDBOX}/example-project" rc=0 head
+
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  head="$(git -C "${repo}" rev-parse HEAD)"
 
   seed --update --import-rules x.md "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
 
   [[ "${rc}" == 1 ]] \
-    && grep -Fq -- '--update cannot be used with --import-rules' "${SANDBOX}/error" \
-    && [[ ! -e "${repo}/docs" && ! -e "${repo}/.ribbon" ]]
+    && grep -Fq -- '--import-rules file not found' "${SANDBOX}/error" \
+    && ! grep -Fq -- '--update cannot be used with --import-rules' "${SANDBOX}/error" \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]] \
+    && [[ ! -e "${repo}/rules/x.md" ]]
 }
 
 test_refuses_an_agents_md_that_is_a_symlink() {
@@ -1957,7 +2009,7 @@ test_seed_refuses_an_ignored_rule_seed_before_any_write() {
   git -C "${repo}" commit -qm 'ignore a rule seed'
   head="$(git -C "${repo}" rev-parse HEAD)"
 
-  seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+  seed --rule testing "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
 
   [[ "${rc}" == 1 ]] \
     && grep -Fq 'rules/testing.md is ignored by Git; allow it before installing' "${SANDBOX}/error" \
@@ -2147,6 +2199,305 @@ EOF
     && grep -Fq 'Full-install removal complete' "${SANDBOX}/output"
 }
 
+test_rule_flag_installs_a_template_rule() {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+
+  seed --rule xunit-patterns "${repo}" </dev/null >/dev/null 2>&1 || return 1
+
+  cmp -s "${RIBBON_HOME}/protocol/rules/xunit-patterns_rule.md" "${repo}/rules/xunit-patterns.md" \
+    && [[ ! -e "${repo}/rules/testing.md" ]] \
+    && git -C "${repo}" ls-files --error-unmatch rules/xunit-patterns.md >/dev/null 2>&1
+}
+
+test_rule_flag_refuses_an_unknown_rule_before_any_write() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0 head
+
+  head="$(git -C "${repo}" rev-parse HEAD)"
+  cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
+
+  seed --rule nope "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+
+  [[ "${rc}" == 1 ]] \
+    && grep -Fq -- '--rule: no such template rule: nope (one of: testing, xunit-patterns)' "${SANDBOX}/error" \
+    && [[ ! -e "${repo}/docs" ]] \
+    && cmp -s "${SANDBOX}/agents-before" "${repo}/AGENTS.md" \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
+}
+
+test_rule_flag_refuses_a_path() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0
+
+  seed --rule ../x "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+
+  [[ "${rc}" == 1 ]] \
+    && grep -Fq -- '--rule takes rule names, not paths: ../x' "${SANDBOX}/error" \
+    && [[ ! -e "${repo}/docs" ]]
+}
+
+test_rule_flag_requires_one_value() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0
+
+  seed "${repo}" --rule </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+
+  [[ "${rc}" == 1 ]] \
+    && grep -Fq -- '--rule takes exactly one rule name (repeat the flag for more)' "${SANDBOX}/error" \
+    && [[ ! -e "${repo}/docs" ]]
+}
+
+test_picker_offers_template_and_user_rules() {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# Clojure preferences\n' > "${HOME}/.claude/rules/clojure-preferences.md"
+
+  run_on_a_terminal 'y' '1 3' 'd' -- "${SEEDER}" "${repo}" > "${SANDBOX}/menu" 2>&1 || return 1
+
+  [[ -f "${repo}/rules/testing.md" ]] \
+    && [[ -f "${repo}/rules/clojure-preferences.md" ]] \
+    && [[ ! -e "${repo}/rules/xunit-patterns.md" ]] \
+    && git -C "${repo}" ls-files --error-unmatch rules/testing.md >/dev/null 2>&1 \
+    && git -C "${repo}" ls-files --error-unmatch rules/clojure-preferences.md >/dev/null 2>&1 \
+    && grep -Fxq 'Choose the coding rules to write into rules/ (only those the project lacks are listed):' \
+      "${SANDBOX}/menu" \
+    && grep -Fxq '  [ ] 1) testing  (Ribbon Protocol)' "${SANDBOX}/menu" \
+    && grep -Fxq '  [ ] 2) xunit-patterns  (Ribbon Protocol)' "${SANDBOX}/menu" \
+    && grep -Fxq '  [ ] 3) clojure-preferences.md  (~/.claude/rules)' "${SANDBOX}/menu" \
+    && grep -Fxq '  [x] 1) testing  (Ribbon Protocol)' "${SANDBOX}/menu" \
+    && grep -Fxq '  [x] 3) clojure-preferences.md  (~/.claude/rules)' "${SANDBOX}/menu"
+}
+
+test_picker_lists_only_missing_rules() {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  mkdir -p "${repo}/rules"
+  printf 'my own testing rules\n' > "${repo}/rules/testing.md"
+
+  run_on_a_terminal 'y' 'd' -- "${SEEDER}" "${repo}" > "${SANDBOX}/menu" 2>&1 || return 1
+
+  grep -Fxq '  [ ] 1) xunit-patterns  (Ribbon Protocol)' "${SANDBOX}/menu" \
+    && ! grep -Fq 'testing  (Ribbon Protocol)' "${SANDBOX}/menu" \
+    && [[ "$(cat "${repo}/rules/testing.md")" == 'my own testing rules' ]]
+}
+
+test_yes_on_a_terminal_shows_no_picker() {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+
+  run_on_a_terminal -- "${SEEDER}" --yes "${repo}" > "${SANDBOX}/menu" 2>&1 || return 1
+
+  [[ -f "${repo}/rules/README.md" ]] \
+    && [[ ! -e "${repo}/rules/testing.md" ]] \
+    && [[ ! -e "${repo}/rules/xunit-patterns.md" ]] \
+    && ! grep -Fq 'Choose the coding rules' "${SANDBOX}/menu" \
+    && grep -Fq 'note: 2 coding rule(s) not installed (not interactive): run in a terminal, or pass --rule NAME or --import-rules FILE' \
+      "${SANDBOX}/menu"
+}
+
+test_update_adds_a_named_rule_and_commits_it() {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+
+  seed --update --rule xunit-patterns "${repo}" </dev/null > "${SANDBOX}/output" 2>&1 || return 1
+
+  cmp -s "${RIBBON_HOME}/protocol/rules/xunit-patterns_rule.md" "${repo}/rules/xunit-patterns.md" \
+    && [[ "$(git -C "${repo}" show -s --format=%s HEAD)" == "Update the Ribbon Protocol, $(template_version)" ]] \
+    && git -C "${repo}" show --name-only --format= HEAD | grep -qx 'rules/xunit-patterns.md' \
+    && grep -Fxq '  rules/          wrote rules/xunit-patterns.md' "${SANDBOX}/output"
+}
+
+test_update_never_overwrites_a_rule() {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+
+  seed --rule testing "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  printf '\nUser edit.\n' >> "${repo}/rules/testing.md"
+  git -C "${repo}" add rules/testing.md
+  git -C "${repo}" commit -qm 'user edit'
+
+  seed --update --rule testing "${repo}" </dev/null > "${SANDBOX}/output" 2>&1 || return 1
+
+  grep -Fq 'User edit.' "${repo}/rules/testing.md" \
+    && grep -Fxq "Nothing to update: ${repo} already holds the current rendering." "${SANDBOX}/output" \
+    && grep -Fq 'kept 1 existing' "${SANDBOX}/output"
+}
+
+test_update_import_rules_writes_a_user_rule() {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# one\n' > "${HOME}/.claude/rules/one.md"
+
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+
+  seed --update --import-rules one.md "${repo}" </dev/null > "${SANDBOX}/output" 2>&1 || return 1
+
+  [[ -f "${repo}/rules/one.md" ]] \
+    && git -C "${repo}" show --name-only --format= HEAD | grep -qx 'rules/one.md' \
+    && grep -Fq 'wrote rules/one.md' "${SANDBOX}/output"
+}
+
+test_rule_flag_is_refused_with_uninstall() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0 head
+
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+
+  seed --uninstall --rule testing "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+
+  [[ "${rc}" == 1 ]] \
+    && grep -Fxq 'ribbon-seed-project: --rule cannot be used with --uninstall' "${SANDBOX}/error" \
+    && cmp -s "${SANDBOX}/agents-before" "${repo}/AGENTS.md" \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
+}
+
+test_update_refuses_an_aliased_rules_guide_before_any_write() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0 head
+
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  git -C "${repo}" rm -q rules/README.md
+  git -C "${repo}" commit -qm 'remove the rules guide'
+  ln -s rules/README.md "${repo}/CLAUDE.md"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+
+  seed --update "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+
+  [[ "${rc}" == 1 ]] \
+    && grep -Fq 'rules/README.md aliases CLAUDE.md' "${SANDBOX}/error" \
+    && [[ -L "${repo}/CLAUDE.md" ]] \
+    && [[ "$(readlink "${repo}/CLAUDE.md")" == 'rules/README.md' ]] \
+    && [[ ! -e "${repo}/CLAUDE.md" ]] \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
+}
+
+test_update_refuses_an_unwritable_rules_directory_before_any_write() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0 head
+
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  chmod a-w "${repo}/rules"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+
+  seed --update --rule xunit-patterns "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+  chmod u+w "${repo}/rules"
+
+  [[ "${rc}" == 1 ]] \
+    && grep -Fq "not writable: ${repo}/rules" "${SANDBOX}/error" \
+    && [[ ! -e "${repo}/rules/xunit-patterns.md" ]] \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
+}
+
+test_unreadable_import_is_refused_before_any_write() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0 head
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/locked.md"
+  chmod 000 "${HOME}/.claude/rules/locked.md"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+
+  seed --import-rules locked.md "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+  chmod 644 "${HOME}/.claude/rules/locked.md"
+
+  [[ "${rc}" == 1 ]] \
+    && grep -Fq "cannot read coding rule: ${HOME}/.claude/rules/locked.md" "${SANDBOX}/error" \
+    && [[ ! -e "${repo}/docs" ]] \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
+}
+
+test_template_without_the_rules_guide_is_refused_before_any_write() {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" rc=0 head
+
+  copy_template "${template}"
+  rm "${template}/protocol/rules/README.md"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+
+  seed --ribbon-home "${template}" "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+
+  [[ "${rc}" == 1 ]] \
+    && grep -Fq "template not found under ${template} (point --ribbon-home at the template repo)" "${SANDBOX}/error" \
+    && [[ ! -e "${repo}/docs" ]] \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
+}
+
+test_update_with_a_template_without_the_rules_guide_changes_nothing() {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" rc=0 head
+
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  copy_template "${template}"
+  rm "${template}/protocol/rules/README.md"
+  cp "${repo}/docs/.ribbon-full-install" "${SANDBOX}/record-before"
+  cp "${repo}/docs/.ribbon-full-install-receipt" "${SANDBOX}/receipt-before"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+
+  seed --update --ribbon-home "${template}" "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+
+  [[ "${rc}" == 1 ]] \
+    && grep -Fq "template not found under ${template} (point --ribbon-home at the template repo)" "${SANDBOX}/error" \
+    && cmp -s "${SANDBOX}/record-before" "${repo}/docs/.ribbon-full-install" \
+    && cmp -s "${SANDBOX}/receipt-before" "${repo}/docs/.ribbon-full-install-receipt" \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
+}
+
+test_update_refuses_a_dangling_alias_to_an_absent_rules_directory() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0 head
+
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  git -C "${repo}" rm -qr rules
+  git -C "${repo}" commit -qm 'remove the rules directory'
+  ln -s rules "${repo}/CLAUDE.md"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+
+  seed --update "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+
+  [[ "${rc}" == 1 ]] \
+    && grep -Fq 'rules aliases CLAUDE.md' "${SANDBOX}/error" \
+    && [[ -L "${repo}/CLAUDE.md" ]] \
+    && [[ "$(readlink "${repo}/CLAUDE.md")" == 'rules' ]] \
+    && [[ ! -e "${repo}/CLAUDE.md" ]] \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
+}
+
+test_a_template_rule_fills_the_destination_of_an_unreadable_user_rule() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/testing.md"
+  chmod 000 "${HOME}/.claude/rules/testing.md"
+
+  seed --rule testing --import-rules testing.md "${repo}" </dev/null > "${SANDBOX}/output" 2>&1 || rc=$?
+  chmod 644 "${HOME}/.claude/rules/testing.md"
+
+  [[ "${rc}" == 0 ]] \
+    && cmp -s "${RIBBON_HOME}/protocol/rules/testing_rule.md" "${repo}/rules/testing.md" \
+    && grep -Fxq '  rules/          wrote rules/README.md, rules/testing.md; kept 1 existing' "${SANDBOX}/output"
+}
+
+test_the_guide_fills_the_destination_of_an_unreadable_user_readme() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/README.md"
+  chmod 000 "${HOME}/.claude/rules/README.md"
+
+  seed --import-rules README.md "${repo}" </dev/null > "${SANDBOX}/output" 2>&1 || rc=$?
+  chmod 644 "${HOME}/.claude/rules/README.md"
+
+  [[ "${rc}" == 0 ]] \
+    && cmp -s "${RIBBON_HOME}/protocol/rules/README.md" "${repo}/rules/README.md" \
+    && grep -Fxq '  rules/          wrote rules/README.md; kept 1 existing' "${SANDBOX}/output"
+}
+
 readonly TESTS=(
   test_seeder_exists
   test_seeds_docs
@@ -2237,7 +2588,7 @@ readonly TESTS=(
   test_update_refuses_a_project_without_a_full_install
   test_update_refuses_a_block_with_broken_marks
   test_update_then_uninstall_removes_everything
-  test_update_refuses_import_rules
+  test_update_import_rules_checks_the_file_before_any_write
   test_refuses_an_agents_md_that_is_a_symlink
   test_refuses_an_agents_md_with_another_hard_link
   test_refuses_an_ignored_agents_md_before_any_write
@@ -2267,6 +2618,25 @@ readonly TESTS=(
   test_update_refuses_to_retire_a_seat_a_claude_file_links_to
   test_update_refuses_a_record_a_claude_file_links_to
   test_uninstall_compares_a_seat_with_a_region_byte_for_byte
+  test_rule_flag_installs_a_template_rule
+  test_rule_flag_refuses_an_unknown_rule_before_any_write
+  test_rule_flag_refuses_a_path
+  test_rule_flag_requires_one_value
+  test_picker_offers_template_and_user_rules
+  test_picker_lists_only_missing_rules
+  test_yes_on_a_terminal_shows_no_picker
+  test_update_adds_a_named_rule_and_commits_it
+  test_update_never_overwrites_a_rule
+  test_update_import_rules_writes_a_user_rule
+  test_rule_flag_is_refused_with_uninstall
+  test_update_refuses_an_aliased_rules_guide_before_any_write
+  test_update_refuses_an_unwritable_rules_directory_before_any_write
+  test_unreadable_import_is_refused_before_any_write
+  test_template_without_the_rules_guide_is_refused_before_any_write
+  test_update_with_a_template_without_the_rules_guide_changes_nothing
+  test_update_refuses_a_dangling_alias_to_an_absent_rules_directory
+  test_a_template_rule_fills_the_destination_of_an_unreadable_user_rule
+  test_the_guide_fills_the_destination_of_an_unreadable_user_readme
 )
 
 #######################################

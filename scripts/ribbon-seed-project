@@ -3,7 +3,7 @@
 # Ribbon Protocol, committed for every collaborator and agent.
 #
 # Usage: scripts/ribbon-seed-project [--ribbon-home DIR] [--yes]
-#     [--import-rules F]... <project-repo-path>
+#     [--rule NAME]... [--import-rules F]... <project-repo-path>
 #
 # Seeds missing project docs and rules, writes a separate full-install
 # record, renders the protocol's block of a full install into the project's
@@ -12,9 +12,12 @@
 # as "Seed the Ribbon Protocol, ribbon N".
 #
 # An already-seeded project that predates rules/ gets a rules-only amendment
-# instead of a refusal. With --import-rules F (repeatable), copies F from
-# ~/.claude/rules into the project's rules/ so every engineer gets the user's
-# conventions; in a terminal the script offers a multi-select picker.
+# instead of a refusal. A coding rule installs only when picked in a terminal
+# or named by a flag: --rule NAME (repeatable) writes the template's
+# protocol/rules/NAME_rule.md as the project's rules/NAME.md, and
+# --import-rules F (repeatable) copies F from ~/.claude/rules into the
+# project's rules/ so every engineer gets the user's conventions; in a
+# terminal the script offers a multi-select picker over both.
 #
 # --ribbon-home DIR points at the template checkout; it defaults to the
 # repository containing this script, so a clone at ~/ribbon-protocol needs
@@ -40,8 +43,8 @@ readonly SEED_STAMP_PATTERN='Seeded from the Ribbon Protocol, ribbon [0-9]+\.'
 RIBBON_HOME=''
 PROJECT_REPO=''
 COMMIT_NOTE=''
-IMPORT_NOTE=''
 IMPORT_RULES=()
+TEMPLATE_RULES=()
 AMEND=0
 ASSUME_YES=0
 UNINSTALL=0
@@ -63,7 +66,10 @@ AGENTS_BLOCK_KIND=''
 AGENTS_BLOCK_DIGEST=''
 DOC_SEEDS=()
 SELECTED_RULES=()
+SELECTED_TEMPLATE_RULES=()
 PLANNED_RULE_PATHS=()
+RULES_SUMMARY=''
+RULES_KEPT=0
 SEAT_PATHS=()
 SEAT_FILES=()
 SEAT_RENDERS=()
@@ -94,19 +100,22 @@ die() {
 usage() {
   cat <<'EOF'
 Usage:
-  scripts/ribbon-seed-project [--ribbon-home DIR] [--yes] [--import-rules F]... \
-      <project-repo-path>
-  scripts/ribbon-seed-project --update [--ribbon-home DIR] [--yes] <project-repo-path>
+  scripts/ribbon-seed-project [--ribbon-home DIR] [--yes] [--rule NAME]... \
+      [--import-rules F]... <project-repo-path>
+  scripts/ribbon-seed-project --update [--ribbon-home DIR] [--yes] \
+      [--rule NAME]... [--import-rules F]... <project-repo-path>
   scripts/ribbon-seed-project --uninstall [--remove-ribbon] [--yes] <project-repo-path>
 
 The full install: seeds a project repository with the Ribbon Protocol and
 commits it for every collaborator. A project seeded before rules/ existed
-gets a rules-only amendment instead of a refusal.
+gets a rules-only amendment instead of a refusal. A coding rule installs
+only when picked in a terminal or named by a flag.
 
 Options:
   --ribbon-home DIR  The template checkout. Default: the repository that
                      contains this script (~/ribbon-protocol when cloned
                      there).
+  --rule NAME        Write protocol/rules/NAME_rule.md as rules/NAME.md (repeatable).
   --import-rules F   Copy F from ~/.claude/rules into the project's rules/.
                      One file name per occurrence; repeat the flag for more.
                      Unknown names and paths containing / fail the run before
@@ -170,6 +179,13 @@ parse_args() {
         [[ $# -gt 0 && -n "$1" && "$1" != --* ]] \
           || die "--import-rules takes exactly one file name (repeat the flag for more)"
         IMPORT_RULES+=("$1")
+        shift
+        ;;
+      --rule)
+        shift
+        [[ $# -gt 0 && -n "$1" && "$1" != --* ]] \
+          || die "--rule takes exactly one rule name (repeat the flag for more)"
+        TEMPLATE_RULES+=("$1")
         shift
         ;;
       -h|--help) usage; exit 0 ;;
@@ -364,7 +380,8 @@ validate_existing_project_paths() {
 #######################################
 resolve_repo() {
   [[ -n "${PROJECT_REPO}" ]] || { usage; die "missing <project-repo-path>"; }
-  [[ -d "${RIBBON_HOME}/docs" && -d "${RIBBON_HOME}/rules" \
+  [[ -d "${RIBBON_HOME}/docs" && -d "${RIBBON_HOME}/protocol/rules" \
+    && -f "${RIBBON_HOME}/protocol/rules/README.md" && -r "${RIBBON_HOME}/protocol/rules/README.md" \
     && -f "${RIBBON_HOME}/protocol/project-structure.md" \
     && -x "${RIBBON_HOME}/scripts/ribbon-render-protocol" ]] \
     || die "template not found under ${RIBBON_HOME} (point --ribbon-home at the template repo)"
@@ -807,29 +824,70 @@ PY
 }
 
 #######################################
-# Copy the template's rules/ themes into the project repository, merging
-# into an existing rules/ directory and never overwriting project themes.
+# The template's coding rules: every protocol/rules/<name>_rule.md regular
+# file whose <name> matches [a-z0-9]+(-[a-z0-9]+)*, in byte order of <name>.
 # Globals:
-#   RIBBON_HOME, PROJECT_REPO, WRITTEN_PATHS (appended)
+#   RIBBON_HOME
+# Outputs:
+#   One rule name per line on STDOUT.
 #######################################
-visit_rule_seeds() {
-  local visit="$1" f rel
-  for f in "${RIBBON_HOME}/rules"/*.md; do
-    [[ -e "${f}" ]] || continue
-    rel="rules/${f##*/}"
-    path_present "${PROJECT_REPO}/${rel}" && continue
-    "${visit}" "${rel}"
-  done
+list_template_rules() {
+  local f name
+  for f in "${RIBBON_HOME}/protocol/rules/"*_rule.md; do
+    [[ -f "${f}" ]] || continue
+    name="${f##*/}"
+    name="${name%_rule.md}"
+    [[ "${name}" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || continue
+    printf '%s\n' "${name}"
+  done | LC_ALL=C sort
 }
 
-copy_rule_seed() {
-  cp "${RIBBON_HOME}/$1" "${PROJECT_REPO}/$1"
-  WRITTEN_PATHS+=("$1")
-}
-
-seed_rules() {
+#######################################
+# Write the coding rules this run installs: the rules guide when the project
+# has no rules/README.md, then each selected template rule and user rule
+# whose destination is absent. A selected rule whose destination exists is
+# kept as it is, never overwritten, and counted as kept. Builds the summary
+# line's text: what was written, in the order written, then the kept count.
+# Globals:
+#   RIBBON_HOME, PROJECT_REPO, HOME, SELECTED_TEMPLATE_RULES, SELECTED_RULES,
+#   WRITTEN_PATHS (appended), RULES_SUMMARY (set), RULES_KEPT (set)
+#######################################
+write_selected_rules() {
   mkdir -p "${PROJECT_REPO}/rules"
-  visit_rule_seeds copy_rule_seed
+  local -a written=()
+  local name f kept=0
+  if ! path_present "${PROJECT_REPO}/rules/README.md"; then
+    cp "${RIBBON_HOME}/protocol/rules/README.md" "${PROJECT_REPO}/rules/README.md"
+    WRITTEN_PATHS+=("rules/README.md")
+    written+=("rules/README.md")
+  fi
+  for name in ${SELECTED_TEMPLATE_RULES[@]+"${SELECTED_TEMPLATE_RULES[@]}"}; do
+    if path_present "${PROJECT_REPO}/rules/${name}.md"; then
+      kept=$((kept + 1))
+      continue
+    fi
+    cp "${RIBBON_HOME}/protocol/rules/${name}_rule.md" "${PROJECT_REPO}/rules/${name}.md"
+    WRITTEN_PATHS+=("rules/${name}.md")
+    written+=("rules/${name}.md")
+  done
+  for f in ${SELECTED_RULES[@]+"${SELECTED_RULES[@]}"}; do
+    if path_present "${PROJECT_REPO}/rules/${f}"; then
+      kept=$((kept + 1))
+      continue
+    fi
+    cp "${HOME}/.claude/rules/${f}" "${PROJECT_REPO}/rules/${f}"
+    WRITTEN_PATHS+=("rules/${f}")
+    written+=("rules/${f}")
+  done
+  RULES_SUMMARY='nothing written'
+  if [[ "${#written[@]}" -gt 0 ]]; then
+    RULES_SUMMARY="wrote $(printf '%s, ' "${written[@]}")"
+    RULES_SUMMARY="${RULES_SUMMARY%, }"
+  fi
+  RULES_KEPT="${kept}"
+  if (( kept > 0 )); then
+    RULES_SUMMARY+="; kept ${kept} existing"
+  fi
 }
 
 #######################################
@@ -1042,21 +1100,23 @@ prepare_block_seat_pointers() {
 }
 
 #######################################
-# The rule files the run will write: the missing template themes and the
-# imported user rules not already present.
+# The rule files the run will write: the rules guide when the project has
+# none, and the selected template and user rules whose destination is absent.
 # Globals:
-#   RIBBON_HOME, PROJECT_REPO, SELECTED_RULES, PLANNED_RULE_PATHS (set)
+#   PROJECT_REPO, SELECTED_TEMPLATE_RULES, SELECTED_RULES,
+#   PLANNED_RULE_PATHS (set)
 #######################################
 collect_planned_rule_paths() {
   PLANNED_RULE_PATHS=()
-  local f rel
-  for f in "${RIBBON_HOME}/rules"/*.md; do
-    [[ -e "${f}" ]] || continue
-    rel="rules/${f##*/}"
-    path_present "${PROJECT_REPO}/${rel}" && continue
-    PLANNED_RULE_PATHS+=("${rel}")
+  local name f
+  if ! path_present "${PROJECT_REPO}/rules/README.md"; then
+    PLANNED_RULE_PATHS+=("rules/README.md")
+  fi
+  for name in ${SELECTED_TEMPLATE_RULES[@]+"${SELECTED_TEMPLATE_RULES[@]}"}; do
+    path_present "${PROJECT_REPO}/rules/${name}.md" && continue
+    PLANNED_RULE_PATHS+=("rules/${name}.md")
   done
-  for f in "${SELECTED_RULES[@]}"; do
+  for f in ${SELECTED_RULES[@]+"${SELECTED_RULES[@]}"}; do
     path_present "${PROJECT_REPO}/rules/${f}" && continue
     PLANNED_RULE_PATHS+=("rules/${f}")
   done
@@ -1210,7 +1270,7 @@ print_summary() {
 Seeded the Ribbon Protocol (${version}) into ${PROJECT_REPO}:
 
   docs/           missing homes, schemas, templates and field guide added
-  rules/          missing coding conventions added; existing paths kept
+  rules/          ${RULES_SUMMARY}
   seed record     ${SEED_RECORD}
   uninstall proof ${INSTALL_RECEIPT}
   AGENTS.md       the rules that bind every seat (${START_MARK} .. ${END_MARK})
@@ -1224,59 +1284,121 @@ EOF
 }
 
 #######################################
-# Offer the user's machine-global rules (~/.claude/rules) as project themes so
-# every engineer gets them. With --import-rules, copies exactly those files.
-# In a terminal, shows a multi-select prompt. Otherwise prints a note and
-# imports nothing. Existing project themes are never overwritten.
+# Every source this run will actually copy is readable, checked once the
+# selection is final and before any write (Q3.8). "Will actually copy"
+# follows the writer's order: the guide first — when rules/README.md is
+# absent, its destination is already filled — then the selected template
+# rules, then the selected user rules; a destination that is present, or
+# that an earlier copy of this run fills, is kept and its source is never
+# read.
 # Globals:
-#   HOME, PROJECT_REPO, IMPORT_RULES, IMPORT_NOTE (set)
+#   RIBBON_HOME, PROJECT_REPO, HOME, SELECTED_TEMPLATE_RULES, SELECTED_RULES
 #######################################
-prepare_user_rule_imports() {
-  local rules_dir="${HOME}/.claude/rules"
-  local -a candidates=()
-  local f
-  if [[ -d "${rules_dir}" ]]; then
-    for f in "${rules_dir}"/*.md; do
-      [[ -f "${f}" ]] && candidates+=("$(basename "${f}")")
+validate_rule_source_readability() {
+  local name f destination filled_destination seen
+  local -a filled=()
+  if ! path_present "${PROJECT_REPO}/rules/README.md"; then
+    filled+=("rules/README.md")
+  fi
+  for name in ${SELECTED_TEMPLATE_RULES[@]+"${SELECTED_TEMPLATE_RULES[@]}"}; do
+    destination="rules/${name}.md"
+    path_present "${PROJECT_REPO}/${destination}" && continue
+    seen=0
+    for filled_destination in ${filled[@]+"${filled[@]}"}; do
+      [[ "${filled_destination}" == "${destination}" ]] && seen=1
     done
-  fi
-  IMPORT_NOTE=''
-
-  if [[ "${#IMPORT_RULES[@]}" -gt 0 ]]; then
-    SELECTED_RULES=("${IMPORT_RULES[@]}")
-  elif [[ "${#candidates[@]}" -eq 0 ]]; then
-    return 0
-  elif [[ -t 0 ]]; then
-    pick_rules "${candidates[@]}"
-    SELECTED_RULES=("${PICKED[@]}")
-  else
-    printf 'note: %d rule file(s) in %s not imported (not interactive); re-run in a terminal or pass --import-rules\n' \
-      "${#candidates[@]}" "${rules_dir}" >&2
-    return 0
-  fi
-
-  for f in "${SELECTED_RULES[@]}"; do
-    [[ -f "${rules_dir}/${f}" ]] || die "--import-rules file not found: ${rules_dir}/${f}"
-    path_present "${PROJECT_REPO}/rules/${f}" || validate_instruction_destination "rules/${f}"
+    (( seen == 0 )) || continue
+    [[ -r "${RIBBON_HOME}/protocol/rules/${name}_rule.md" ]] \
+      || die "cannot read coding rule: ${RIBBON_HOME}/protocol/rules/${name}_rule.md"
+    filled+=("${destination}")
+  done
+  for f in ${SELECTED_RULES[@]+"${SELECTED_RULES[@]}"}; do
+    destination="rules/${f}"
+    path_present "${PROJECT_REPO}/${destination}" && continue
+    seen=0
+    for filled_destination in ${filled[@]+"${filled[@]}"}; do
+      [[ "${filled_destination}" == "${destination}" ]] && seen=1
+    done
+    (( seen == 0 )) || continue
+    [[ -r "${HOME}/.claude/rules/${f}" ]] \
+      || die "cannot read coding rule: ${HOME}/.claude/rules/${f}"
+    filled+=("${destination}")
   done
 }
 
-import_user_rules() {
-  [[ "${#SELECTED_RULES[@]}" -gt 0 ]] || return 0
-  local rules_dir="${HOME}/.claude/rules" f imported=0 kept=0
-  for f in "${SELECTED_RULES[@]}"; do
-    if path_present "${PROJECT_REPO}/rules/${f}"; then
-      kept=$((kept + 1))
-      continue
+#######################################
+# The coding rules this run installs (Q3). With --rule or --import-rules,
+# the selection is exactly the flags' rules and no picker runs. Otherwise,
+# on a terminal without --yes, the picker offers every template rule and
+# every user rule whose destination the project lacks. Otherwise the
+# selection is empty, with a note when there were candidates. Every --rule
+# name, every selected destination and every source this run will copy is
+# checked before any write.
+# Globals:
+#   RIBBON_HOME, PROJECT_REPO, HOME, TEMPLATE_RULES, IMPORT_RULES,
+#   ASSUME_YES, SELECTED_TEMPLATE_RULES (set), SELECTED_RULES (set)
+#######################################
+select_rules() {
+  local -a template_names=() candidates=()
+  local name f picked list known t
+  mapfile -t template_names < <(list_template_rules)
+
+  for name in ${TEMPLATE_RULES[@]+"${TEMPLATE_RULES[@]}"}; do
+    [[ "${name}" != */* ]] || die "--rule takes rule names, not paths: ${name}"
+    known=0
+    for t in ${template_names[@]+"${template_names[@]}"}; do
+      [[ "${t}" == "${name}" ]] && known=1
+    done
+    if (( known == 0 )); then
+      list="$(printf '%s, ' ${template_names[@]+"${template_names[@]}"})"
+      die "--rule: no such template rule: ${name} (one of: ${list%, })"
     fi
-    cp "${rules_dir}/${f}" "${PROJECT_REPO}/rules/${f}"
-    WRITTEN_PATHS+=("rules/${f}")
-    imported=$((imported + 1))
   done
-  IMPORT_NOTE="imported ${imported} user rule file(s) from ${rules_dir}"
-  if (( kept > 0 )); then
-    IMPORT_NOTE+=" (${kept} already present, kept as-is)"
+
+  for name in ${template_names[@]+"${template_names[@]}"}; do
+    path_present "${PROJECT_REPO}/rules/${name}.md" && continue
+    candidates+=("${name}  (Ribbon Protocol)")
+  done
+  local rules_dir="${HOME}/.claude/rules"
+  if [[ -d "${rules_dir}" ]]; then
+    for f in "${rules_dir}"/*.md; do
+      [[ -f "${f}" ]] || continue
+      f="$(basename "${f}")"
+      path_present "${PROJECT_REPO}/rules/${f}" && continue
+      candidates+=("${f}  (~/.claude/rules)")
+    done
   fi
+
+  SELECTED_TEMPLATE_RULES=()
+  SELECTED_RULES=()
+  if [[ "${#TEMPLATE_RULES[@]}" -gt 0 || "${#IMPORT_RULES[@]}" -gt 0 ]]; then
+    SELECTED_TEMPLATE_RULES=(${TEMPLATE_RULES[@]+"${TEMPLATE_RULES[@]}"})
+    SELECTED_RULES=(${IMPORT_RULES[@]+"${IMPORT_RULES[@]}"})
+  elif [[ "${#candidates[@]}" -eq 0 ]]; then
+    return 0
+  elif [[ -t 0 && "${ASSUME_YES}" -eq 0 ]]; then
+    pick_rules "${candidates[@]}"
+    for picked in ${PICKED[@]+"${PICKED[@]}"}; do
+      case "${picked}" in
+        *'  (Ribbon Protocol)') SELECTED_TEMPLATE_RULES+=("${picked%"  (Ribbon Protocol)"}") ;;
+        *'  (~/.claude/rules)') SELECTED_RULES+=("${picked%"  (~/.claude/rules)"}") ;;
+      esac
+    done
+  else
+    printf 'note: %d coding rule(s) not installed (not interactive): run in a terminal, or pass --rule NAME or --import-rules FILE\n' \
+      "${#candidates[@]}" >&2
+    return 0
+  fi
+
+  for name in ${SELECTED_TEMPLATE_RULES[@]+"${SELECTED_TEMPLATE_RULES[@]}"}; do
+    path_present "${PROJECT_REPO}/rules/${name}.md" \
+      || validate_instruction_destination "rules/${name}.md"
+  done
+  for f in ${SELECTED_RULES[@]+"${SELECTED_RULES[@]}"}; do
+    [[ -f "${rules_dir}/${f}" ]] || die "--import-rules file not found: ${rules_dir}/${f}"
+    path_present "${PROJECT_REPO}/rules/${f}" || validate_instruction_destination "rules/${f}"
+  done
+  validate_rule_source_readability
 }
 
 #######################################
@@ -1292,7 +1414,7 @@ pick_rules() {
   local -a picked=() options=("$@")
   local input tok opt p mark
   while true; do
-    printf '\nImport coding rules from ~/.claude/rules so every engineer gets them?\n' >&2
+    printf '\nChoose the coding rules to write into rules/ (only those the project lacks are listed):\n' >&2
     local i=1
     for opt in "${options[@]}"; do
       mark=' '
@@ -1369,19 +1491,14 @@ commit_amend() {
 #######################################
 # Print the amendment summary.
 # Globals:
-#   PROJECT_REPO, COMMIT_NOTE, IMPORT_NOTE
+#   PROJECT_REPO, COMMIT_NOTE, RULES_SUMMARY
 #######################################
 print_amend_summary() {
-  local import_line=''
-  if [[ -n "${IMPORT_NOTE}" ]]; then
-    import_line="  user rules:      ${IMPORT_NOTE}
-"
-  fi
   cat <<EOF
 Added Ribbon coding rules to the already-seeded project ${PROJECT_REPO}:
 
-  rules/          coding conventions, one theme per file
-${import_line}  git:            ${COMMIT_NOTE}
+  rules/          ${RULES_SUMMARY}
+  git:            ${COMMIT_NOTE}
 
 Next: run --update on any standalone instances of this project.
 EOF
@@ -1458,7 +1575,8 @@ old_install_belt_rows() {
 #######################################
 resolve_update_repo() {
   [[ -n "${PROJECT_REPO}" ]] || { usage; die "missing <project-repo-path>"; }
-  [[ -d "${RIBBON_HOME}/docs" && -d "${RIBBON_HOME}/rules" \
+  [[ -d "${RIBBON_HOME}/docs" && -d "${RIBBON_HOME}/protocol/rules" \
+    && -f "${RIBBON_HOME}/protocol/rules/README.md" && -r "${RIBBON_HOME}/protocol/rules/README.md" \
     && -f "${RIBBON_HOME}/protocol/project-structure.md" \
     && -x "${RIBBON_HOME}/scripts/ribbon-render-protocol" ]] \
     || die "template not found under ${RIBBON_HOME} (point --ribbon-home at the template repo)"
@@ -2010,14 +2128,19 @@ commit_update() {
 }
 
 #######################################
-# Print the update summary.
+# Print the update summary. The rules line follows Q6: after the .ribbon/
+# line in the full summary, and on the 'Nothing to update' path when a
+# selected rule was kept (a kept rule is never written, so it is no change).
 # Globals:
 #   PROJECT_REPO, SEED_VERSION, UPDATED_SEATS, REMOVED_SEAT_COUNT,
-#   COMMIT_NOTE, UPDATE_CHANGED
+#   COMMIT_NOTE, UPDATE_CHANGED, RULES_SUMMARY, RULES_KEPT
 #######################################
 print_update_summary() {
   if (( UPDATE_CHANGED == 0 )); then
     printf 'Nothing to update: %s already holds the current rendering.\n' "${PROJECT_REPO}"
+    if (( RULES_KEPT > 0 )); then
+      printf '  rules/          %s\n' "${RULES_SUMMARY}"
+    fi
     return 0
   fi
   cat <<EOF
@@ -2025,6 +2148,7 @@ Updated the Ribbon Protocol (${SEED_VERSION}) in ${PROJECT_REPO}:
 
   AGENTS.md       the block rendered again; the roster and the gate kept
   .ribbon/        ${UPDATED_SEATS} seat files written, ${REMOVED_SEAT_COUNT} removed
+  rules/          ${RULES_SUMMARY}
   git:            ${COMMIT_NOTE}
 EOF
 }
@@ -2052,6 +2176,18 @@ update_full_install() {
       die "no full install in ${PROJECT_REPO}; install it first"
       ;;
   esac
+  validate_import_rules
+  if ! path_present "${PROJECT_REPO}/rules"; then
+    validate_instruction_destination rules
+  fi
+  if ! path_present "${PROJECT_REPO}/rules/README.md"; then
+    validate_instruction_destination rules/README.md
+  fi
+  select_rules
+  collect_planned_rule_paths
+  if [[ "${#PLANNED_RULE_PATHS[@]}" -gt 0 ]]; then
+    validate_project_directory rules
+  fi
   prepare_render_dir
   read_update_receipt
   prepare_update_agents_md
@@ -2066,13 +2202,18 @@ update_full_install() {
   validate_update_instruction_aliases
   validate_update_destinations
   prepare_write_paths "${SEAT_FILES[@]}" "${REMOVED_SEAT_PATHS[@]}" \
-    "AGENTS.md" "${SEED_RECORD}" "${INSTALL_RECEIPT}"
+    "AGENTS.md" "${SEED_RECORD}" "${INSTALL_RECEIPT}" "${PLANNED_RULE_PATHS[@]}"
   build_update_record
   build_update_receipt
   write_update_seat_files
   write_update_agents_md
   remove_update_seats
   write_update_records
+  write_selected_rules
+  if [[ "${#WRITTEN_PATHS[@]}" -gt 0 ]]; then
+    UPDATED_PATHS+=("${WRITTEN_PATHS[@]}")
+    UPDATE_CHANGED=1
+  fi
   if (( UPDATE_CHANGED == 1 )); then
     commit_update
   fi
@@ -2090,10 +2231,10 @@ main() {
   if (( UPDATE == 1 )); then
     (( UNINSTALL == 0 )) || die "--update cannot be used with --uninstall"
     (( REMOVE_RIBBON == 0 )) || die "--update cannot be used with --remove-ribbon"
-    (( ${#IMPORT_RULES[@]} == 0 )) || die "--update cannot be used with --import-rules"
   fi
   if (( UNINSTALL == 1 )); then
     [[ "${#IMPORT_RULES[@]}" -eq 0 ]] || die "--import-rules cannot be used with --uninstall"
+    [[ "${#TEMPLATE_RULES[@]}" -eq 0 ]] || die "--rule cannot be used with --uninstall"
     uninstall_full_install
     return
   fi
@@ -2121,8 +2262,10 @@ main() {
   if ! path_present "${PROJECT_REPO}/rules"; then
     validate_instruction_destination rules
   fi
-  visit_rule_seeds validate_instruction_destination
-  prepare_user_rule_imports
+  if ! path_present "${PROJECT_REPO}/rules/README.md"; then
+    validate_instruction_destination rules/README.md
+  fi
+  select_rules
   collect_planned_rule_paths
   if (( AMEND == 0 )); then
     prepare_write_paths "${DOC_SEEDS[@]}" "${SEAT_FILES[@]}" "AGENTS.md" \
@@ -2131,8 +2274,7 @@ main() {
     prepare_write_paths "${PLANNED_RULE_PATHS[@]}"
   fi
   if (( AMEND == 1 )); then
-    seed_rules
-    import_user_rules
+    write_selected_rules
     [[ "${#WRITTEN_PATHS[@]}" -gt 0 ]] \
       || die "every Ribbon theme is already present in ${PROJECT_REPO}; nothing to amend"
     commit_amend
@@ -2141,8 +2283,7 @@ main() {
     return
   fi
   seed_docs
-  seed_rules
-  import_user_rules
+  write_selected_rules
   write_seat_files
   write_agents_block
   write_seed_record
