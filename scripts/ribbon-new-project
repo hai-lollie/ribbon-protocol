@@ -442,7 +442,8 @@ in_a_git_work_tree() {
 # instance destination that is absent or identical; the first entry that
 # fails names the refusal. Then the removal's writability, an empty rules/
 # included. In a git work tree the entries HEAD holds are noted for the
-# commit, and every entry HEAD or the index holds for the staging; when
+# commit, and every entry the index holds for the staging (one that HEAD
+# holds and the index no longer does has its removal staged already); when
 # HEAD holds one a commit identity must be set. An empty rules/ plans no
 # entry. Nothing here writes.
 # Globals:
@@ -500,7 +501,7 @@ plan_the_move() {
     if (( holds_head == 1 )); then
       MOVING_RULE_ENTRIES_TO_COMMIT+=("${entry}")
     fi
-    if (( holds_head == 1 || holds_index == 1 )); then
+    if (( holds_index == 1 )); then
       MOVING_RULE_ENTRIES_TO_UNSTAGE+=("${entry}")
     fi
   done
@@ -1426,7 +1427,8 @@ copy_rule_file() {
 # R5.4): every entry is copied, every copy is compared with its source,
 # and only then are the entries and the empty rules/ removed; a copy that
 # differs stops the run before any removal. In a git work tree the removal
-# of the entries HEAD or the index holds is staged, so the index keeps
+# of the entries the index holds is staged (one that HEAD holds and the
+# index no longer does has its removal staged already), so the index keeps
 # nothing the move removed, and exactly the entries HEAD holds are
 # committed: an untracked or only-staged entry moves without a commit. A
 # Git that refuses the add or the commit does not stop the run: every file
@@ -1460,13 +1462,14 @@ move_the_rules() {
   RULES_MOVE_NOTE='not a git repository, nothing committed'
   in_a_git_work_tree || return 0
   RULES_MOVE_NOTE='nothing to commit (untracked files)'
-  (( ${#MOVING_RULE_ENTRIES_TO_UNSTAGE[@]} > 0 )) || return 0
-  for entry in "${MOVING_RULE_ENTRIES_TO_UNSTAGE[@]}"; do
-    unstage_specs+=(":(literal)rules/${entry}")
-  done
-  if ! git -C "${PROJECT_REPO}" add -- "${unstage_specs[@]}"; then
-    RULES_MOVE_NOTE="${failure_note}"
-    return 0
+  if (( ${#MOVING_RULE_ENTRIES_TO_UNSTAGE[@]} > 0 )); then
+    for entry in "${MOVING_RULE_ENTRIES_TO_UNSTAGE[@]}"; do
+      unstage_specs+=(":(literal)rules/${entry}")
+    done
+    if ! git -C "${PROJECT_REPO}" add -- "${unstage_specs[@]}"; then
+      RULES_MOVE_NOTE="${failure_note}"
+      return 0
+    fi
   fi
   (( ${#MOVING_RULE_ENTRIES_TO_COMMIT[@]} > 0 )) || return 0
   version="$(head -1 "${RIBBON_HOME}/VERSION")"
