@@ -21,8 +21,9 @@ written, how a language is used idiomatically, how evidence is produced.
 | `xunit-patterns.md` | the xUnit test patterns: four phases, fixtures, doubles, smells, a refactor checklist |
 | `<language>.md` | per-language idioms (for example `clojure.md`), added by the project |
 
-The Ribbon Protocol's installers offer its own themes (`testing`, `xunit-patterns`, more later)
-beside the user's rules from `~/.claude/rules`; a project gets only the themes someone picks.
+The Ribbon Protocol's installers offer its own themes (`testing`,
+`xunit-patterns`, more later) beside the user's rules from `~/.claude/rules`;
+a project gets only the themes someone picks.
 
 ## Adding a theme
 
@@ -47,5 +48,5 @@ which is what keeps contexts small.
 
 To retire a theme, `rm` its file and remove its name from the cards that
 referenced it; `--update` installs a deleted theme again only when someone
-picks or names it. Keep themes
-small; a theme that needs a table of contents is two themes.
+picks or names it. Keep themes small; a theme that needs a table of contents
+is two themes.
