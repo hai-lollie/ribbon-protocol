@@ -5,6 +5,8 @@
 target-version = "py39"
 line-length = 88
 extend-include = ["scripts/ribbon-render-protocol"]
+# Markdown is prose here: ruff 0.17 formats the code blocks of *.md files by default.
+extend-exclude = ["*.md"]
 
 [tool.ruff.lint]
 extend-select = ["E", "W", "B", "C90", "N", "UP", "SIM", "RET", "ANN", "D"]
