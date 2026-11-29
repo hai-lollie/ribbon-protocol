@@ -426,26 +426,33 @@ collect_existing_project_docs_and_rules() {
 
 #######################################
 # Succeed when the project is inside a git work tree, where the removal
-# of tracked rules is committed.
+# of tracked rules is committed. A bare repository answers 'false' with
+# exit 0, and is no work tree (R6.4).
 # Globals:
 #   PROJECT_REPO
 #######################################
 in_a_git_work_tree() {
-  git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree >/dev/null 2>&1
+  local inside
+  inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2>/dev/null)" || return 1
+  [[ "${inside}" == true ]]
 }
 
 #######################################
 # Plan the move of the project's rules/ into the instance, before any
-# write and before the first question (R3, R4). The entries are listed in
+# write and before the first question (R3, R4). A name that holds a line
+# break is refused before the listing is read. The entries are listed in
 # byte order and each is checked in that order: a regular file on its own,
-# no other hard link, readable, no instruction file links to it, and an
-# instance destination that is absent or identical; the first entry that
-# fails names the refusal. Then the removal's writability, an empty rules/
-# included. In a git work tree the entries HEAD holds are noted for the
-# commit, and every entry the index holds for the staging (one that HEAD
-# holds and the index no longer does has its removal staged already); when
-# HEAD holds one a commit identity must be set. An empty rules/ plans no
-# entry. Nothing here writes.
+# no other hard link, readable, no instruction file links to it, an
+# instance destination that is absent, or a plain regular file with one
+# hard link and identical bytes; then, in a git work tree, the exact paths
+# Git knows: no path under the entry in the index or in HEAD, no
+# assume-unchanged or skip-worktree mark. The first entry that fails names
+# the refusal. Then the removal's writability, an empty rules/ included. In
+# a git work tree the entries HEAD holds as a blob are noted for the
+# commit, and every entry the index holds exactly for the staging (one that
+# HEAD holds and the index no longer does has its removal staged already);
+# when HEAD holds one a commit identity must be set. An empty rules/ plans
+# no entry. Nothing here writes.
 # Globals:
 #   PROJECT_REPO, INSTANCE, RENDER_WORK_DIR, MOVING_RULE_ENTRIES (set),
 #   MOVING_RULE_ENTRIES_TO_COMMIT (set), MOVING_RULE_ENTRIES_TO_UNSTAGE (set)
@@ -457,11 +464,24 @@ plan_the_move() {
   local rules="${PROJECT_REPO}/rules"
   [[ -d "${rules}" ]] || return 0
   local listing="${RENDER_WORK_DIR}/moving-rules"
+  # A name that holds a line break cannot travel through the line listing
+  # below, so the entries are read once, unsplit, before it (R6.2).
+  find "${rules}" -mindepth 1 -maxdepth 1 -print0 > "${listing}.unsplit"
+  local entry instruction resolved_entry destination record tag path
+  while IFS= read -r -d '' path; do
+    case "${path##*/}" in
+      *$'\n'*) die 'cannot move a rules/ entry whose name holds a line break: rename it first' ;;
+    esac
+  done < "${listing}.unsplit"
   # The listing goes to a file, never through a process substitution: a
   # find that fails stops the run here, by its own exit status.
   find "${rules}" -mindepth 1 -maxdepth 1 > "${listing}"
   LC_ALL=C sort -o "${listing}.ordered" "${listing}"
-  local entry instruction resolved_entry
+  local git_work_tree=0
+  if in_a_git_work_tree; then
+    git_work_tree=1
+  fi
+  local -a index_paths=() tree_paths=()
   while IFS= read -r entry; do
     entry="${entry#"${rules}/"}"
     MOVING_RULE_ENTRIES+=("${entry}")
@@ -477,34 +497,48 @@ plan_the_move() {
       [[ "$(canonical_path "${PROJECT_REPO}/${instruction}")" != "${resolved_entry}" ]] \
         || die "cannot move rules/${entry}: ${instruction} links to it"
     done
-    if path_present "${INSTANCE}/rules/${entry}"; then
-      cmp -s "${rules}/${entry}" "${INSTANCE}/rules/${entry}" \
-        || die "cannot move rules/${entry}: ${INSTANCE}/rules/${entry} exists and differs"
+    destination="${INSTANCE}/rules/${entry}"
+    if path_present "${destination}"; then
+      # cmp reads only a plain regular file: a symlink, a FIFO or a
+      # directory would read another file's bytes, or block (R6.3).
+      [[ -f "${destination}" && ! -L "${destination}" ]] \
+        || die "cannot move rules/${entry}: ${destination} is not a regular file"
+      [[ -z "$(find "${destination}" -maxdepth 0 -links +1 -print -quit)" ]] \
+        || die "cannot move rules/${entry}: ${destination} has other hard links"
+      cmp -s "${rules}/${entry}" "${destination}" \
+        || die "cannot move rules/${entry}: ${destination} exists and differs"
     fi
+    (( git_work_tree == 1 )) || continue
+    index_paths=()
+    tree_paths=()
+    while IFS= read -r -d '' path; do
+      index_paths+=("${path}")
+    done < <(git -C "${PROJECT_REPO}" ls-files -z -- ":(literal)rules/${entry}" 2>/dev/null)
+    while IFS= read -r -d '' path; do
+      tree_paths+=("${path}")
+    done < <(git -C "${PROJECT_REPO}" ls-tree -r -z --name-only HEAD \
+      -- ":(literal)rules/${entry}" 2>/dev/null)
+    for path in ${index_paths[@]+"${index_paths[@]}"} ${tree_paths[@]+"${tree_paths[@]}"}; do
+      [[ "${path}" == "rules/${entry}" ]] \
+        || die "cannot move rules/${entry}: Git holds other paths under rules/${entry}"
+    done
+    if (( ${#index_paths[@]} == 1 )) && [[ "${index_paths[0]}" == "rules/${entry}" ]]; then
+      MOVING_RULE_ENTRIES_TO_UNSTAGE+=("${entry}")
+    fi
+    if [[ "$(git -C "${PROJECT_REPO}" cat-file -t "HEAD:./rules/${entry}" 2>/dev/null)" == blob ]]; then
+      MOVING_RULE_ENTRIES_TO_COMMIT+=("${entry}")
+    fi
+    while IFS= read -r -d '' record; do
+      tag="${record:0:1}"
+      case "${tag}" in
+        [a-z]|S) die "cannot move rules/${entry}: Git marks it assume-unchanged or skip-worktree" ;;
+      esac
+    done < <(git -C "${PROJECT_REPO}" ls-files -v -z -- ":(literal)rules/${entry}" 2>/dev/null)
   done < "${listing}.ordered"
-  local path
   for path in "${rules}" "${PROJECT_REPO}"; do
     [[ -w "${path}" && -x "${path}" ]] || die "not writable: ${path}"
   done
   (( ${#MOVING_RULE_ENTRIES[@]} > 0 )) || return 0
-  in_a_git_work_tree || return 0
-  local holds_head holds_index
-  for entry in "${MOVING_RULE_ENTRIES[@]}"; do
-    holds_head=0
-    holds_index=0
-    if git -C "${PROJECT_REPO}" cat-file -e "HEAD:./rules/${entry}" >/dev/null 2>&1; then
-      holds_head=1
-    fi
-    if git -C "${PROJECT_REPO}" ls-files --error-unmatch -- ":(literal)rules/${entry}" >/dev/null 2>&1; then
-      holds_index=1
-    fi
-    if (( holds_head == 1 )); then
-      MOVING_RULE_ENTRIES_TO_COMMIT+=("${entry}")
-    fi
-    if (( holds_index == 1 )); then
-      MOVING_RULE_ENTRIES_TO_UNSTAGE+=("${entry}")
-    fi
-  done
   if (( ${#MOVING_RULE_ENTRIES_TO_COMMIT[@]} > 0 )) \
     && ! git -C "${PROJECT_REPO}" var GIT_COMMITTER_IDENT >/dev/null 2>&1; then
     die "cannot commit the move: set git user.name and user.email"
@@ -794,8 +828,25 @@ validate_instance_refresh_destination() {
   fi
 }
 
+#######################################
+# On --update, refuse an instruction file that resolves inside the
+# instance's rules/ before anything is written: the run would write its
+# block or pointer through the link into a coding rule (R6.1). Then compare
+# the instance destinations this run refreshes.
+#######################################
 validate_update_instruction_aliases() {
   (( UPDATE == 1 )) || return 0
+  local name instruction resolved_instruction resolved_rules
+  resolved_rules="$(canonical_path "${INSTANCE}/rules")"
+  for name in AGENTS.md AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
+    instruction="${PROJECT_REPO}/${name}"
+    [[ -L "${instruction}" ]] || continue
+    resolved_instruction="$(canonical_path "${instruction}")"
+    if [[ "${resolved_instruction}" == "${resolved_rules}" \
+        || "${resolved_instruction}" == "${resolved_rules}"/* ]]; then
+      die "${name} resolves inside ${INSTANCE}/rules; refusing to write through it"
+    fi
+  done
   local directory
   for directory in "${INSTANCE}/docs" "${INSTANCE}/docs/tasks" \
       "${INSTANCE}/docs/llm-context" "${INSTANCE}/docs/llm-context/history"; do

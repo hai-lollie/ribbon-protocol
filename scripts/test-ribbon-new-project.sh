@@ -244,6 +244,33 @@ PY
 }
 
 #######################################
+# Run a command with no stdin and no terminal, printing its stderr on
+# stdout; the command gets at most the given seconds, so a regression that
+# blocks (for example on a FIFO) fails the test instead of hanging the
+# suite. On timeout the helper exits 124.
+# Arguments:
+#   The bound in seconds, then the command and its arguments.
+#######################################
+run_bounded() {
+  local seconds="$1"
+  shift
+  python3 - "${seconds}" "$@" <<'PY'
+import subprocess
+import sys
+
+seconds, command = float(sys.argv[1]), sys.argv[2:]
+try:
+    process = subprocess.run(command, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                             timeout=seconds)
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+sys.stdout.buffer.write(process.stderr)
+sys.exit(process.returncode)
+PY
+}
+
+#######################################
 # A ribbon 1 standalone install, made by hand: an AGENTS.local.md with a
 # ribbon 1 block (belt marks, no gate), the pointer line in AGENTS.md,
 # the ribbon 1 hook, and an instance with a live plan.
@@ -2466,6 +2493,7 @@ test_picker_lists_only_missing_rules() {
     > "${SANDBOX}/stderr" || return 1
 
   grep -Fxq '  [ ] 1) xunit-patterns  (Ribbon Protocol)' "${SANDBOX}/stderr" || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
   ! grep -Fq 'testing  (Ribbon Protocol)' "${SANDBOX}/stderr"
 }
 
@@ -2480,6 +2508,7 @@ test_yes_on_a_terminal_shows_no_picker() {
   ! grep -Fq 'Choose the coding rules' "${SANDBOX}/stderr" || return 1
   grep -Fxq 'note: 2 coding rule(s) not installed (not interactive): run in a terminal, or pass --rule NAME or --import-rules FILE' \
     "${SANDBOX}/stderr" || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
   [[ ! -e "${instance}/rules/testing.md" ]]
 }
 
@@ -2493,6 +2522,7 @@ test_update_adds_a_named_rule() {
 
   cmp -s "${RIBBON_HOME}/protocol/rules/xunit-patterns_rule.md" \
     "${instance}/rules/xunit-patterns.md" || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
   grep -Fxq '  rules:           wrote rules/xunit-patterns.md' "${SANDBOX}/summary"
 }
 
@@ -2505,6 +2535,7 @@ test_update_never_overwrites_a_rule() {
   install example-project --update --rule testing > "${SANDBOX}/summary" 2>&1 || return 1
 
   grep -Fxq '# edited in the instance' "${instance}/rules/testing.md" || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
   grep -Fxq '  rules:           nothing written; kept 1 existing' "${SANDBOX}/summary"
 }
 
@@ -2773,7 +2804,8 @@ test_an_aliased_destination_is_reported_before_an_unreadable_source() {
   chmod 644 "${HOME}/.claude/rules/locked.md"
 
   [[ "${rc}" == 1 ]] || return 1
-  grep -Fq 'would overwrite CLAUDE.md' "${SANDBOX}/stderr" || return 1
+  grep -Fxq "ribbon-new-project: CLAUDE.md resolves inside ${instance}/rules; refusing to write through it" \
+    "${SANDBOX}/stderr" || return 1
   ! grep -Fq 'cannot read coding rule' "${SANDBOX}/stderr" || return 1
   cmp -s "${SANDBOX}/before" "${repo}/AGENTS.local.md"
 }
@@ -3002,7 +3034,8 @@ test_update_refuses_an_instance_rule_that_an_instruction_file_aliases() {
     > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
 
   [[ "${rc}" == 1 ]] || return 1
-  grep -Fq 'would overwrite CLAUDE.md' "${SANDBOX}/stderr" || return 1
+  grep -Fxq "ribbon-new-project: CLAUDE.md resolves inside ${instance}/rules; refusing to write through it" \
+    "${SANDBOX}/stderr" || return 1
   [[ ! -e "${instance}/rules/testing.md" ]] || return 1
   cmp -s "${SANDBOX}/before" "${repo}/AGENTS.local.md"
 }
@@ -3260,7 +3293,7 @@ test_move_refuses_an_instruction_link_to_its_instance_destination() {
   install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
 
   [[ "${rc}" == 1 ]] || return 1
-  grep -Fxq "ribbon-new-project: ${instance}/rules/house.md would overwrite CLAUDE.md; refusing to continue" \
+  grep -Fxq "ribbon-new-project: CLAUDE.md resolves inside ${instance}/rules; refusing to write through it" \
     "${SANDBOX}/stderr" || return 1
   [[ ! -e "${instance}/rules/house.md" ]] || return 1
   cmp -s "${SANDBOX}/house.md" "${repo}/rules/house.md" || return 1
@@ -3331,6 +3364,271 @@ test_force_stops_when_the_instance_cannot_be_listed() {
   grep -Fxq "ribbon-new-project: cannot list ${instance} for --force" "${SANDBOX}/stderr" || return 1
   cmp -s "${SANDBOX}/before-readme" "${instance}/docs/README.md" || return 1
   cmp -s "${SANDBOX}/before-rules-readme" "${instance}/rules/README.md"
+}
+
+test_update_refuses_a_block_written_through_a_link_into_the_instance_rules() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  printf '# Custom conventions\n' > "${instance}/rules/AGENTS.local.md"
+  cp "${instance}/rules/AGENTS.local.md" "${SANDBOX}/rule-before"
+  cp "${repo}/AGENTS.md" "${SANDBOX}/project-agents.md"
+  mv "${repo}/AGENTS.local.md" "${SANDBOX}/project-agents-local.md"
+  ln -s "${instance}/rules/AGENTS.local.md" "${repo}/AGENTS.local.md"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: AGENTS.local.md resolves inside ${instance}/rules; refusing to write through it" \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/rule-before" "${instance}/rules/AGENTS.local.md" || return 1
+  [[ -L "${repo}/AGENTS.local.md" ]] || return 1
+  [[ "$(readlink "${repo}/AGENTS.local.md")" == "${instance}/rules/AGENTS.local.md" ]] || return 1
+  cmp -s "${SANDBOX}/project-agents.md" "${repo}/AGENTS.md"
+}
+
+test_update_refuses_a_pointer_written_through_a_link_into_the_instance_rules() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  printf '# Custom conventions\n' > "${instance}/rules/AGENTS.md"
+  cp "${instance}/rules/AGENTS.md" "${SANDBOX}/rule-before"
+  cp "${repo}/AGENTS.local.md" "${SANDBOX}/before-block"
+  mv "${repo}/AGENTS.md" "${SANDBOX}/project-agents.md"
+  ln -s "${instance}/rules/AGENTS.md" "${repo}/AGENTS.md"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: AGENTS.md resolves inside ${instance}/rules; refusing to write through it" \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/rule-before" "${instance}/rules/AGENTS.md" || return 1
+  [[ -L "${repo}/AGENTS.md" ]] || return 1
+  [[ "$(readlink "${repo}/AGENTS.md")" == "${instance}/rules/AGENTS.md" ]] || return 1
+  cmp -s "${SANDBOX}/before-block" "${repo}/AGENTS.local.md"
+}
+
+test_move_refuses_a_name_with_a_line_break() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/"$'B\nsection.md'
+
+  install example-project "${repo}" --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: cannot move a rules/ entry whose name holds a line break: rename it first' \
+    "${SANDBOX}/stderr" || return 1
+  grep -Fxq '# house conventions' "${repo}/rules/"$'B\nsection.md' || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+test_move_refuses_a_symlinked_instance_destination() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  cp "${repo}/AGENTS.local.md" "${SANDBOX}/before-block"
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/B.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/house.md"
+  ln -s "${repo}/rules/B.md" "${instance}/rules/B.md"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: cannot move rules/B.md: ${instance}/rules/B.md is not a regular file" \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/house.md" "${repo}/rules/B.md" || return 1
+  [[ -L "${instance}/rules/B.md" ]] || return 1
+  [[ "$(readlink "${instance}/rules/B.md")" == "${repo}/rules/B.md" ]] || return 1
+  cmp -s "${SANDBOX}/before-block" "${repo}/AGENTS.local.md"
+}
+
+test_move_refuses_a_fifo_instance_destination() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  cp "${repo}/AGENTS.local.md" "${SANDBOX}/before-block"
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/B.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/house.md"
+  mkfifo "${instance}/rules/B.md" || return 1
+
+  run_bounded 30 "${INSTALLER}" --projects "${PROJECTS}" --update --yes example-project "${repo}" \
+    > "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: cannot move rules/B.md: ${instance}/rules/B.md is not a regular file" \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/house.md" "${repo}/rules/B.md" || return 1
+  [[ -p "${instance}/rules/B.md" ]] || return 1
+  cmp -s "${SANDBOX}/before-block" "${repo}/AGENTS.local.md"
+}
+
+test_move_refuses_a_hard_linked_instance_destination() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  cp "${repo}/AGENTS.local.md" "${SANDBOX}/before-block"
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/B.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/house.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/outside-house.md"
+  ln "${SANDBOX}/outside-house.md" "${instance}/rules/B.md"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: cannot move rules/B.md: ${instance}/rules/B.md has other hard links" \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/house.md" "${repo}/rules/B.md" || return 1
+  cmp -s "${SANDBOX}/house.md" "${SANDBOX}/outside-house.md" || return 1
+  [[ "${SANDBOX}/outside-house.md" -ef "${instance}/rules/B.md" ]] || return 1
+  cmp -s "${SANDBOX}/before-block" "${repo}/AGENTS.local.md"
+}
+
+test_move_refuses_a_path_git_holds_under_an_entry() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0 head_before index_before
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules/topic"
+  printf '# nested topic rule\n' > "${repo}/rules/topic/nested.md"
+  git -C "${repo}" add rules/topic/nested.md || return 1
+  git -C "${repo}" commit -q -m 'Add the nested topic rule' || return 1
+  head_before="$(git -C "${repo}" rev-parse HEAD)"
+  index_before="$(git -C "${repo}" ls-files -s)"
+  mv "${repo}/rules/topic" "${SANDBOX}/topic-aside"
+  printf '# topic as one file\n' > "${repo}/rules/topic"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: cannot move rules/topic: Git holds other paths under rules/topic' \
+    "${SANDBOX}/stderr" || return 1
+  [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head_before}" ]] || return 1
+  [[ "$(git -C "${repo}" ls-files -s)" == "${index_before}" ]] || return 1
+  grep -Fxq '# topic as one file' "${repo}/rules/topic"
+}
+
+test_move_refuses_a_path_only_the_index_holds_under_an_entry() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0 head_before index_before
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  printf 'first commit\n' > "${repo}/notes.txt"
+  git -C "${repo}" add notes.txt || return 1
+  git -C "${repo}" commit -q -m 'First' || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules/topic"
+  printf '# nested topic rule\n' > "${repo}/rules/topic/nested.md"
+  git -C "${repo}" add rules/topic/nested.md || return 1
+  head_before="$(git -C "${repo}" rev-parse HEAD)"
+  index_before="$(git -C "${repo}" ls-files -s)"
+  mv "${repo}/rules/topic" "${SANDBOX}/topic-aside"
+  printf '# topic as one file\n' > "${repo}/rules/topic"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: cannot move rules/topic: Git holds other paths under rules/topic' \
+    "${SANDBOX}/stderr" || return 1
+  [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head_before}" ]] || return 1
+  [[ "$(git -C "${repo}" ls-files -s)" == "${index_before}" ]] || return 1
+  grep -Fxq '# topic as one file' "${repo}/rules/topic"
+}
+
+test_move_refuses_an_assume_unchanged_rule() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0 index_before tags_before
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/B.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/house.md"
+  git -C "${repo}" add rules/B.md || return 1
+  git -C "${repo}" update-index --assume-unchanged -- rules/B.md || return 1
+  index_before="$(git -C "${repo}" ls-files -s)"
+  tags_before="$(git -C "${repo}" ls-files -v -- rules)"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: cannot move rules/B.md: Git marks it assume-unchanged or skip-worktree' \
+    "${SANDBOX}/stderr" || return 1
+  [[ "$(git -C "${repo}" ls-files -s)" == "${index_before}" ]] || return 1
+  [[ "$(git -C "${repo}" ls-files -v -- rules)" == "${tags_before}" ]] || return 1
+  cmp -s "${SANDBOX}/house.md" "${repo}/rules/B.md"
+}
+
+test_move_refuses_a_skip_worktree_rule() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0 head_before index_before
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/B.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/house.md"
+  git -C "${repo}" add rules/B.md || return 1
+  git -C "${repo}" commit -q -m 'Add the house rule' || return 1
+  git -C "${repo}" update-index --skip-worktree -- rules/B.md || return 1
+  head_before="$(git -C "${repo}" rev-parse HEAD)"
+  index_before="$(git -C "${repo}" ls-files -s)"
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: cannot move rules/B.md: Git marks it assume-unchanged or skip-worktree' \
+    "${SANDBOX}/stderr" || return 1
+  [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head_before}" ]] || return 1
+  [[ "$(git -C "${repo}" ls-files -s)" == "${index_before}" ]] || return 1
+  cmp -s "${SANDBOX}/house.md" "${repo}/rules/B.md"
+}
+
+test_a_bare_repository_is_no_work_tree_for_the_move() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  git init -q --bare "${repo}" || return 1
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
+
+  install example-project "${repo}" --yes > "${SANDBOX}/summary" 2>&1 || return 1
+
+  cmp -s "${SANDBOX}/house.md" "${instance}/rules/house.md" || return 1
+  [[ ! -e "${repo}/rules" ]] || return 1
+  grep -A1 '^  rules:' "${SANDBOX}/summary" \
+    | grep -Fxq "  moved rules:     1 file(s) from the project into ${instance}/rules; not a git repository, nothing committed"
+}
+
+test_move_of_a_staged_rule_needs_no_identity() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" add AGENTS.md || return 1
+  git -C "${repo}" -c user.name=test -c user.email=test@example.com \
+    commit -qm 'First' || return 1
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
+  git -C "${repo}" add rules/house.md || return 1
+
+  GIT_CONFIG_NOSYSTEM=1 install example-project "${repo}" --update --yes \
+    > "${SANDBOX}/summary" 2>&1 || rc=$?
+
+  [[ "${rc}" == 0 ]] || return 1
+  cmp -s "${SANDBOX}/house.md" "${instance}/rules/house.md" || return 1
+  [[ -z "$(git -C "${repo}" ls-files -- rules)" ]] || return 1
+  grep -Fxq "  moved rules:     1 file(s) from the project into ${instance}/rules; nothing to commit (untracked files)" \
+    "${SANDBOX}/summary"
 }
 
 readonly TESTS=(
@@ -3521,6 +3819,18 @@ readonly TESTS=(
   test_move_refuses_an_unwritable_instance_rules_directory_before_any_write
   test_a_copy_that_differs_stops_the_move_before_any_removal
   test_force_stops_when_the_instance_cannot_be_listed
+  test_update_refuses_a_block_written_through_a_link_into_the_instance_rules
+  test_update_refuses_a_pointer_written_through_a_link_into_the_instance_rules
+  test_move_refuses_a_name_with_a_line_break
+  test_move_refuses_a_symlinked_instance_destination
+  test_move_refuses_a_fifo_instance_destination
+  test_move_refuses_a_hard_linked_instance_destination
+  test_move_refuses_a_path_git_holds_under_an_entry
+  test_move_refuses_a_path_only_the_index_holds_under_an_entry
+  test_move_refuses_an_assume_unchanged_rule
+  test_move_refuses_a_skip_worktree_rule
+  test_a_bare_repository_is_no_work_tree_for_the_move
+  test_move_of_a_staged_rule_needs_no_identity
 )
 
 #######################################
