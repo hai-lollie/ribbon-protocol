@@ -135,10 +135,9 @@ ribbon-protocol/
 ├── VERSION                                    "ribbon N"
 ├── pyproject.toml                             ruff's settings for the repository's Python
 ├── requirements-dev.txt                       the pinned development checks: pytest and ruff
-├── Ribbon-Protocol-Multi-LLM-FieldGuide.pdf   the reference guide, October 2026, working edition 1.0
 └── docs/                                      copied into a full install; a standalone install copies docs/tasks/ and docs/llm-context/ into its instance
     ├── README.md                              the homes: who writes where, who reads what
-    ├── field-guide.md                         the PDF as text, for a model without PDF tooling
+    ├── field-guide.md                         the long-form guide, October 2026, working edition 1.0
     ├── adrs/                                  README.md and _template.md: one ADR per design problem
     ├── diagrams/                              README.md: <adr-id>-<name>.mmd, mermaid first
     ├── tasks/                                 README.md, _template.plan.yaml, _template.task.yaml, _template.acceptance.yaml
@@ -423,10 +422,10 @@ full-installed project still merges later `docs/` template changes by hand.
 
 ## The reference guide
 
-`Ribbon-Protocol-Multi-LLM-FieldGuide.pdf` at the root is the historical reference edition.
-`docs/field-guide.md` is its text, page for page, so a model can read it without PDF tooling.
-Neither includes later protocol amendments such as the security-engineer checkpoint; current
-`AGENTS.md`, schemas and templates govern, with the Herdr overlay governing Herdr orchestration.
+`docs/field-guide.md` is the long-form guide, the historical reference edition (October 2026,
+working edition 1.0). It does not include later protocol amendments such as the security-engineer
+checkpoint; current `AGENTS.md`, schemas and templates govern, with the Herdr overlay governing
+Herdr orchestration.
 The guide is a reusable engineering framework, not a claim that any model will follow every
 instruction. Verify current model capabilities, pricing and provider terms when you
 implement routing. Organisational security policy always overrides personal workflows.

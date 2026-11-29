@@ -1,5 +1,4 @@
-> Text transcription of `Ribbon-Protocol-Multi-LLM-FieldGuide.pdf` at the repository root, October 2026, working edition 1.0.
-> The PDF is the reference; this file exists so a model without PDF tooling can read it.
+> The long-form field guide, October 2026, working edition 1.0: the historical reference edition, without the protocol's later amendments.
 > Model names in the role matrix are candidate assignments from the authors' discussion, not quality rankings.
 
 # Ribbon Protocol
