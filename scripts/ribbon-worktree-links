@@ -29,6 +29,12 @@
 # own .git. After git init --separate-git-dir Git names the Git folder
 # instead: no main checkout is named, and the layout is not supported. The
 # script then says so on stderr and exits 1, before any link.
+#
+# The main checkout itself is told apart by Git's own folders: there the
+# repository's Git folder is its common folder too, so cd -P enters them as one
+# folder. In a linked worktree the first path must name that same common
+# folder; a path whose final newline Git's list lost names another repository,
+# or none, and is refused before any link.
 
 set -e
 unset CDPATH
@@ -47,7 +53,37 @@ if [ ! -e "$main/.git" ] && [ ! -L "$main/.git" ]; then
     'a checkout whose Git folder lies outside it is not supported' >&2
   exit 1
 fi
-[ "$top" = "$main" ] && exit 0
+# The main checkout is the work tree whose repository's Git folder is its
+# common folder too: there cd -P enters them as one folder. In a linked
+# worktree the first is a folder of the second. Every byte kept, as for the
+# root.
+git_dir=$(git rev-parse --git-dir && printf x)
+git_dir=${git_dir%?x}
+git_dir=$(cd -P "$git_dir" && pwd -P && printf x)
+git_dir=${git_dir%?x}
+common_dir=$(git rev-parse --git-common-dir && printf x)
+common_dir=${common_dir%?x}
+common_dir=$(cd -P "$common_dir" && pwd -P && printf x)
+common_dir=${common_dir%?x}
+[ "$git_dir" = "$common_dir" ] && exit 0
+
+# In a linked worktree the first path must be a checkout of the same
+# repository: Git run there must name that same common folder. A path whose
+# final newline Git's list lost names another repository, or none, and is
+# refused before any link.
+first_common=$(cd -P "$main" 2>/dev/null && git rev-parse --git-common-dir 2>/dev/null \
+  && printf x) || first_common=
+first_common=${first_common%?x}
+if [ -n "$first_common" ]; then
+  first_common=$(cd -P "$main" 2>/dev/null && cd -P "$first_common" 2>/dev/null \
+    && pwd -P && printf x) || first_common=
+  first_common=${first_common%?x}
+fi
+if [ -z "$first_common" ] || [ "$first_common" != "$common_dir" ]; then
+  printf 'ribbon-worktree-links: Git names a main checkout of another repository here (%s); %s\n' \
+    "$main" 'a main checkout whose path holds a newline is not supported' >&2
+  exit 1
+fi
 root=$(cd -P "$top" && pwd -P && printf x)
 root=${root%?x}
 

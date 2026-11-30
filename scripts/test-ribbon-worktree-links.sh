@@ -22,6 +22,7 @@ SANDBOX=''
 PROJECTS=''
 PROJ=''
 WT=''
+CHECKOUT_LF=''
 
 #######################################
 # Record a test result (TAP, one line per test).
@@ -128,6 +129,33 @@ worktree_with_own_file() {
   gitc switch -q main || return 1
   WT="${path}"
   gitc worktree add -q "${WT}" "$1"
+}
+
+#######################################
+# Put two repositories beside each other in the sandbox: the first a checkout
+# whose root is 'checkout' plus a newline, the second an ordinary 'checkout'
+# that alone holds AGENTS.local.md. Git's list drops the newline and names the
+# ordinary repository, whose file then reads as the other checkout's.
+# Globals:
+#   SANDBOX, CHECKOUT_LF (set)
+#######################################
+newline_main_checkout_beside_another_repository() {
+  CHECKOUT_LF="${SANDBOX}/checkout"$'\n'
+  local other="${SANDBOX}/checkout"
+  mkdir "${CHECKOUT_LF}" "${other}" || return 1
+  git -C "${CHECKOUT_LF}" init -q -b main || return 1
+  printf '# checkout with a newline\n' > "${CHECKOUT_LF}/AGENTS.md" || return 1
+  git -C "${CHECKOUT_LF}" -c user.name='Ribbon Test' \
+    -c user.email='ribbon@test.invalid' add AGENTS.md || return 1
+  git -C "${CHECKOUT_LF}" -c user.name='Ribbon Test' \
+    -c user.email='ribbon@test.invalid' commit -q -m root || return 1
+  git -C "${other}" init -q -b main || return 1
+  printf '# checkout\n' > "${other}/AGENTS.md" || return 1
+  printf 'different repository\n' > "${other}/AGENTS.local.md" || return 1
+  git -C "${other}" -c user.name='Ribbon Test' \
+    -c user.email='ribbon@test.invalid' add AGENTS.md || return 1
+  git -C "${other}" -c user.name='Ribbon Test' \
+    -c user.email='ribbon@test.invalid' commit -q -m root || return 1
 }
 
 test_install_writes_managed_hook() {
@@ -819,6 +847,101 @@ test_link_worktree_passes_on_the_refusal_where_git_names_no_main_checkout() {
   cmp -s "${SANDBOX}/err" "${SANDBOX}/expected"
 }
 
+test_link_worktree_finds_its_script_through_a_logical_path() {
+  new_sandbox
+  printf '# agents local\n' > "${PROJ}/AGENTS.local.md"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b logical "${WT}" || return 1
+  # The two scripts sit in physical/scripts; logical/hop leads to a child of
+  # physical, so logical/hop/../scripts is physical/scripts to the kernel and
+  # logical/scripts to a logical cd. The invoked executable is the same file.
+  mkdir -p "${SANDBOX}/physical/scripts" "${SANDBOX}/physical/child" \
+    "${SANDBOX}/logical/scripts" || return 1
+  cp "${SCRIPT_DIR}/ribbon-link-worktree" "${SCRIPT_DIR}/ribbon-worktree-links" \
+    "${SANDBOX}/physical/scripts/" || return 1
+  ln -s ../physical/child "${SANDBOX}/logical/hop" || return 1
+  local rc
+  rc=0
+  "${SANDBOX}/logical/hop/../scripts/ribbon-link-worktree" "${WT}" || rc=$?
+  [[ ${rc} -eq 0 ]] || return 1
+  assert_linked AGENTS.local.md
+}
+
+test_link_worktree_finds_its_script_in_a_folder_whose_name_ends_with_newlines() {
+  new_sandbox
+  printf '# agents local\n' > "${PROJ}/AGENTS.local.md"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b tools-newlines "${WT}" || return 1
+  # The command and the script sit in a folder named tools plus two newlines.
+  local tools="${SANDBOX}/tools"$'\n\n'
+  mkdir "${tools}" || return 1
+  cp "${SCRIPT_DIR}/ribbon-link-worktree" "${SCRIPT_DIR}/ribbon-worktree-links" \
+    "${tools}/" || return 1
+  local rc
+  rc=0
+  "${tools}/ribbon-link-worktree" "${WT}" || rc=$?
+  [[ ${rc} -eq 0 ]] || return 1
+  assert_linked AGENTS.local.md
+}
+
+test_script_does_nothing_in_a_main_checkout_whose_path_ends_with_a_newline() {
+  new_sandbox
+  newline_main_checkout_beside_another_repository || return 1
+  local rc
+  rc=0
+  (cd "${CHECKOUT_LF}" && "${SCRIPT_DIR}/ribbon-worktree-links") || rc=$?
+  [[ ${rc} -eq 0 ]] || return 1
+  [[ ! -e "${CHECKOUT_LF}/AGENTS.local.md" && ! -L "${CHECKOUT_LF}/AGENTS.local.md" ]]
+}
+
+test_link_worktree_says_main_checkout_where_its_path_ends_with_a_newline() {
+  new_sandbox
+  newline_main_checkout_beside_another_repository || return 1
+  local out rc
+  rc=0
+  out=$("${SCRIPT_DIR}/ribbon-link-worktree" "${CHECKOUT_LF}") || rc=$?
+  [[ ${rc} -eq 0 ]] || return 1
+  [[ "${out}" = "${CHECKOUT_LF}: main checkout, nothing to link" ]] || return 1
+  [[ ! -e "${CHECKOUT_LF}/AGENTS.local.md" && ! -L "${CHECKOUT_LF}/AGENTS.local.md" ]]
+}
+
+test_script_refuses_a_main_checkout_of_another_repository() {
+  new_sandbox
+  newline_main_checkout_beside_another_repository || return 1
+  WT="${SANDBOX}/wt"
+  git -C "${CHECKOUT_LF}" -c user.name='Ribbon Test' \
+    -c user.email='ribbon@test.invalid' worktree add -q -b linked "${WT}" || return 1
+  local out rc
+  rc=0
+  out=$(cd "${WT}" && "${SCRIPT_DIR}/ribbon-worktree-links" 2>"${SANDBOX}/err") \
+    || rc=$?
+  [[ ${rc} -eq 1 ]] || return 1
+  [[ -z "${out}" ]] || return 1
+  printf '%s %s\n' \
+    "ribbon-worktree-links: Git names a main checkout of another repository here (${SANDBOX}/checkout);" \
+    'a main checkout whose path holds a newline is not supported' > "${SANDBOX}/expected"
+  cmp -s "${SANDBOX}/err" "${SANDBOX}/expected" || return 1
+  [[ ! -e "${WT}/AGENTS.local.md" && ! -L "${WT}/AGENTS.local.md" ]]
+}
+
+test_link_worktree_passes_on_the_refusal_of_another_repositorys_main_checkout() {
+  new_sandbox
+  newline_main_checkout_beside_another_repository || return 1
+  WT="${SANDBOX}/wt"
+  git -C "${CHECKOUT_LF}" -c user.name='Ribbon Test' \
+    -c user.email='ribbon@test.invalid' worktree add -q -b linked "${WT}" || return 1
+  local out rc
+  rc=0
+  out=$("${SCRIPT_DIR}/ribbon-link-worktree" "${WT}" 2>"${SANDBOX}/err") || rc=$?
+  [[ ${rc} -eq 1 ]] || return 1
+  # K3's line on stderr, and no success line.
+  [[ -z "${out}" ]] || return 1
+  printf '%s %s\n' \
+    "ribbon-worktree-links: Git names a main checkout of another repository here (${SANDBOX}/checkout);" \
+    'a main checkout whose path holds a newline is not supported' > "${SANDBOX}/expected"
+  cmp -s "${SANDBOX}/err" "${SANDBOX}/expected"
+}
+
 TESTS=(
   test_install_writes_managed_hook
   test_worktree_gets_links_to_local_files
@@ -865,6 +988,12 @@ TESTS=(
   test_link_worktree_links_the_worktree_its_path_names_physically
   test_script_refuses_a_checkout_whose_git_folder_lies_outside_it
   test_link_worktree_passes_on_the_refusal_where_git_names_no_main_checkout
+  test_link_worktree_finds_its_script_through_a_logical_path
+  test_link_worktree_finds_its_script_in_a_folder_whose_name_ends_with_newlines
+  test_script_does_nothing_in_a_main_checkout_whose_path_ends_with_a_newline
+  test_link_worktree_says_main_checkout_where_its_path_ends_with_a_newline
+  test_script_refuses_a_main_checkout_of_another_repository
+  test_link_worktree_passes_on_the_refusal_of_another_repositorys_main_checkout
 )
 
 main() {
