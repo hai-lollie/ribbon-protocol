@@ -11,9 +11,12 @@ SEEDER="${SCRIPT_DIR}/ribbon-seed-project"
 START_MARK='<!-- ribbon:full-install:start -->'
 END_MARK='<!-- ribbon:full-install:end -->'
 STANDALONE_MARK='<!-- ribbon:standalone:start -->'
-# The summary line of the temporary directory, as the contract words it.
+# The summary lines of the temporary directory, as the contract words them.
 TEMPORARY_DIRECTORY_LINE="  .ribbon/tmp/    the architect's and the coders' scratch, ignored by Git; kept by --uninstall"
-readonly SCRIPT_DIR RIBBON_HOME SEEDER START_MARK END_MARK STANDALONE_MARK TEMPORARY_DIRECTORY_LINE
+TEMPORARY_DIRECTORY_UNIGNORED_LINE="  .ribbon/tmp/    the architect's and the coders' scratch; Git may not ignore it: its .gitignore is not Ribbon's; kept by --uninstall"
+TEMPORARY_DIRECTORY_NOT_MADE_LINE="  .ribbon/tmp/    not made: this is a linked worktree, and the temporary directory is the main checkout's"
+readonly SCRIPT_DIR RIBBON_HOME SEEDER START_MARK END_MARK STANDALONE_MARK \
+  TEMPORARY_DIRECTORY_LINE TEMPORARY_DIRECTORY_UNIGNORED_LINE TEMPORARY_DIRECTORY_NOT_MADE_LINE
 
 PASS=0
 FAIL=0
@@ -2793,6 +2796,95 @@ test_seed_into_a_repository_without_a_commit_prints_no_git_error() {
     && ! grep -q '^fatal:' "${SANDBOX}/output"
 }
 
+test_seed_in_a_linked_worktree_makes_no_temporary_directory() {
+  new_repo
+  local repo="${SANDBOX}/example-project" linked="${SANDBOX}/linked-checkout"
+  git -C "${repo}" worktree add -q -b linked-branch "${linked}"
+
+  seed "${linked}" </dev/null > "${SANDBOX}/output" 2>&1 || return 1
+
+  [[ ! -e "${linked}/.ribbon/tmp" && ! -L "${linked}/.ribbon/tmp" ]] \
+    && [[ ! -e "${repo}/.ribbon" && ! -L "${repo}/.ribbon" ]] \
+    && [[ "$(line_after '  .ribbon/        ' "${SANDBOX}/output")" == "${TEMPORARY_DIRECTORY_NOT_MADE_LINE}" ]]
+}
+
+test_update_in_a_linked_worktree_leaves_the_temporary_directory_alone() {
+  new_repo
+  local repo="${SANDBOX}/example-project" linked="${SANDBOX}/linked-checkout" template="${SANDBOX}/template"
+  copy_template "${template}"
+  printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
+  git -C "${repo}" worktree add -q -b linked-branch "${linked}"
+  seed "${linked}" </dev/null >/dev/null 2>&1 || return 1
+  printf 'the linked checkout keeps its own tmp entry\n' > "${linked}/.ribbon/tmp"
+  cp "${linked}/.ribbon/tmp" "${SANDBOX}/tmp-expected"
+
+  seed --update --ribbon-home "${template}" "${linked}" </dev/null > "${SANDBOX}/output" 2>&1 || return 1
+
+  cmp -s "${SANDBOX}/tmp-expected" "${linked}/.ribbon/tmp" \
+    && [[ "$(line_after '  .ribbon/        ' "${SANDBOX}/output")" == "${TEMPORARY_DIRECTORY_NOT_MADE_LINE}" ]]
+}
+
+test_update_summary_says_a_kept_gitignore_may_not_ignore() {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
+  copy_template "${template}"
+  printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  printf 'keep\n' > "${repo}/.ribbon/tmp/.gitignore"
+
+  seed --update --ribbon-home "${template}" "${repo}" </dev/null > "${SANDBOX}/output" 2>&1 || return 1
+
+  grep -Fxq "${TEMPORARY_DIRECTORY_UNIGNORED_LINE}" "${SANDBOX}/output" \
+    && ! grep -qF 'ignored by Git' "${SANDBOX}/output"
+}
+
+test_seed_summary_says_a_fifo_gitignore_may_not_ignore() {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  mkdir -p "${repo}/.ribbon/tmp"
+  mkfifo "${repo}/.ribbon/tmp/.gitignore"
+
+  seed "${repo}" </dev/null > "${SANDBOX}/output" 2>&1 || return 1
+
+  [[ -p "${repo}/.ribbon/tmp/.gitignore" ]] \
+    && grep -Fxq "${TEMPORARY_DIRECTORY_UNIGNORED_LINE}" "${SANDBOX}/output" \
+    && ! grep -qF 'ignored by Git' "${SANDBOX}/output"
+}
+
+test_seed_refuses_a_dangling_instruction_link_to_the_temporary_gitignore() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0 head
+  head="$(git -C "${repo}" rev-parse HEAD)"
+  ln -s '.ribbon/tmp/.gitignore' "${repo}/CLAUDE.md"
+
+  seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+
+  [[ "${rc}" == 1 ]] \
+    && grep -Fq 'ribbon-seed-project: .ribbon/tmp/.gitignore aliases CLAUDE.md; refusing to write it' "${SANDBOX}/error" \
+    && [[ ! -e "${repo}/.ribbon" && ! -L "${repo}/.ribbon" ]] \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]] \
+    && [[ -L "${repo}/CLAUDE.md" && ! -e "${repo}/CLAUDE.md" ]]
+}
+
+test_update_refuses_a_dangling_instruction_link_to_a_missing_temporary_directory() {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" rc=0 head
+  copy_template "${template}"
+  printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  head="$(git -C "${repo}" rev-parse HEAD)"
+  cp "${repo}/AGENTS.md" "${SANDBOX}/agents-expected"
+  rm -rf "${repo}/.ribbon/tmp"
+  ln -s '.ribbon/tmp' "${repo}/CLAUDE.md"
+
+  seed --update --ribbon-home "${template}" "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+
+  [[ "${rc}" == 1 ]] \
+    && grep -Fq 'ribbon-seed-project: .ribbon/tmp aliases CLAUDE.md; refusing to write it' "${SANDBOX}/error" \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]] \
+    && cmp -s "${SANDBOX}/agents-expected" "${repo}/AGENTS.md"
+}
+
 readonly TESTS=(
   test_seeder_exists
   test_seeds_docs
@@ -2949,6 +3041,12 @@ readonly TESTS=(
   test_amendment_creates_no_temporary_directory
   test_seed_over_an_uncommitted_uninstall_commits_nothing
   test_seed_into_a_repository_without_a_commit_prints_no_git_error
+  test_seed_in_a_linked_worktree_makes_no_temporary_directory
+  test_update_in_a_linked_worktree_leaves_the_temporary_directory_alone
+  test_update_summary_says_a_kept_gitignore_may_not_ignore
+  test_seed_summary_says_a_fifo_gitignore_may_not_ignore
+  test_seed_refuses_a_dangling_instruction_link_to_the_temporary_gitignore
+  test_update_refuses_a_dangling_instruction_link_to_a_missing_temporary_directory
 )
 
 #######################################

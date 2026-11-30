@@ -8,10 +8,12 @@
 # Seeds missing project docs and rules, writes a separate full-install
 # record, renders the protocol's block of a full install into the project's
 # AGENTS.md (or creates one), writes each seat's own file under
-# .ribbon/protocol/, and makes .ribbon/tmp/, the architect's and the coders'
-# scratch: ignored by Git through its own .gitignore, never committed, kept
-# by --uninstall. Leaves Claude instruction files untouched and commits
-# as "Seed the Ribbon Protocol, ribbon N".
+# .ribbon/protocol/, and, in the main checkout of a repository, makes
+# .ribbon/tmp/, the architect's and the coders' scratch: ignored by Git
+# through its own .gitignore, never committed, kept by --uninstall. A linked
+# worktree makes none: the temporary directory is the main checkout's.
+# Leaves Claude instruction files untouched and commits as "Seed the Ribbon
+# Protocol, ribbon N".
 #
 # An already-seeded project that predates rules/ gets a rules-only amendment
 # instead of a refusal. A coding rule installs only when picked in a terminal
@@ -40,8 +42,10 @@ readonly END_MARK='<!-- ribbon:full-install:end -->'
 readonly SEED_RECORD='docs/.ribbon-full-install'
 readonly INSTALL_RECEIPT='docs/.ribbon-full-install-receipt'
 readonly SEED_STAMP_PATTERN='Seeded from the Ribbon Protocol, ribbon [0-9]+\.'
-# The temporary directory's line in the summaries, as the contract words it.
+# The temporary directory's lines in the summaries, as the contract words them.
 readonly TEMPORARY_DIRECTORY_LINE="  .ribbon/tmp/    the architect's and the coders' scratch, ignored by Git; kept by --uninstall"
+readonly TEMPORARY_DIRECTORY_UNIGNORED_LINE="  .ribbon/tmp/    the architect's and the coders' scratch; Git may not ignore it: its .gitignore is not Ribbon's; kept by --uninstall"
+readonly TEMPORARY_DIRECTORY_NOT_MADE_LINE="  .ribbon/tmp/    not made: this is a linked worktree, and the temporary directory is the main checkout's"
 
 # State set by parse_args and consumed by the pipeline below.
 RIBBON_HOME=''
@@ -1172,23 +1176,49 @@ prepare_write_paths() {
 }
 
 #######################################
-# Validate the temporary directory's two paths before any write. An entry at
-# .ribbon/tmp that is not a real directory is refused. The .gitignore is to
-# be written only when nothing is there; then the directory that takes it,
-# or the nearest one that exists when .ribbon/tmp is to be made, must be
-# writable and searchable. Neither path goes through prepare_write_paths:
-# Git is meant to ignore them.
+# Holds when the project is a linked worktree: a Git work tree whose
+# `git rev-parse --git-dir` and `--git-common-dir`, each entered with cd -P
+# and read with pwd -P, name two folders. The temporary directory is the main
+# checkout's, so a linked worktree neither makes, checks nor writes one.
+# Globals:
+#   PROJECT_REPO
+#######################################
+is_linked_worktree() {
+  local git_dir common_dir
+  git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 1
+  git_dir="$(git -C "${PROJECT_REPO}" rev-parse --git-dir 2>/dev/null)" || return 1
+  common_dir="$(git -C "${PROJECT_REPO}" rev-parse --git-common-dir 2>/dev/null)" || return 1
+  git_dir="$(cd "${PROJECT_REPO}" && cd -P -- "${git_dir}" && pwd -P)" || return 1
+  common_dir="$(cd "${PROJECT_REPO}" && cd -P -- "${common_dir}" && pwd -P)" || return 1
+  [[ "${git_dir}" != "${common_dir}" ]]
+}
+
+#######################################
+# Validate the temporary directory's two paths before any write. A linked
+# worktree is left alone: it makes, checks and writes neither path. An entry
+# at .ribbon/tmp that is not a real directory is refused. A missing path goes
+# through validate_instruction_destination, as every other planned write does.
+# The .gitignore is to be written only when nothing is there; then the
+# directory that takes it, or the nearest one that exists when .ribbon/tmp is
+# to be made, must be writable and searchable. Neither path goes through
+# prepare_write_paths: Git is meant to ignore them.
 # Globals:
 #   PROJECT_REPO
 #######################################
 prepare_temporary_directory() {
   local temporary="${PROJECT_REPO}/.ribbon/tmp"
+  if is_linked_worktree; then
+    return 0
+  fi
   if path_present "${temporary}"; then
     [[ -d "${temporary}" && ! -L "${temporary}" ]] || die "unsafe destination: .ribbon/tmp"
+  else
+    validate_instruction_destination '.ribbon/tmp'
   fi
   if path_present "${temporary}/.gitignore"; then
     return 0
   fi
+  validate_instruction_destination '.ribbon/tmp/.gitignore'
   while [[ ! -d "${temporary}" ]]; do
     temporary="${temporary%/*}"
   done
@@ -1266,29 +1296,111 @@ write_seat_files() {
 # Make <project>/.ribbon and .ribbon/tmp when nothing is there, then write
 # .ribbon/tmp/.gitignore, '*' and a newline, by exclusive creation and only
 # when nothing is there: an entry of any kind, a link included, is left as it
-# is, also one that appears between the check and the creation. The mode,
-# 0644, is the umask's to lower. Both paths stay out of WRITTEN_PATHS: the
-# uninstall keeps them.
+# is, also one that appears between the check and the creation. The project
+# root is opened once, then each folder O_DIRECTORY|O_NOFOLLOW relative to its
+# parent's descriptor, and the file O_CREAT|O_EXCL|O_NOFOLLOW relative to
+# tmp's, so no write passes through a link at any component: a folder that is
+# a link or not a directory at that moment ends the run with the
+# unsafe-destination message, and the file is not written. The mode, 0644, is
+# the umask's to lower. A linked worktree makes none. Both paths stay out of
+# WRITTEN_PATHS: the uninstall keeps them.
 # Globals:
 #   PROJECT_REPO
 #######################################
 write_temporary_directory() {
-  local temporary="${PROJECT_REPO}/.ribbon/tmp"
-  path_present "${temporary%/*}" || mkdir "${temporary%/*}"
-  path_present "${temporary}" || mkdir "${temporary}"
-  python3 - "${temporary}/.gitignore" <<'PY'
+  if is_linked_worktree; then
+    return 0
+  fi
+  python3 - "${PROJECT_REPO}" <<'PY'
+import errno
 import os
 import sys
 
-target = sys.argv[1]
+def refuse(message):
+    raise SystemExit(f"ribbon-seed-project: {message}")
+
+def enter(parent, name):
+    """Make `name` under `parent` when nothing holds it, then open it as a real
+    directory, bound to the parent's descriptor."""
+    try:
+        os.mkdir(name, dir_fd=parent)
+    except FileExistsError:
+        pass
+    try:
+        return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    except OSError as error:
+        if error.errno in (errno.ELOOP, errno.ENOTDIR):
+            refuse("unsafe destination: .ribbon/tmp")
+        raise
+
+root = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
 try:
-    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
-except FileExistsError:
-    pass
-else:
-    with os.fdopen(fd, "wb") as stream:
-        stream.write(b"*\n")
+    ribbon = enter(root, ".ribbon")
+finally:
+    os.close(root)
+try:
+    temporary = enter(ribbon, "tmp")
+finally:
+    os.close(ribbon)
+try:
+    try:
+        stream = os.fdopen(
+            os.open(".gitignore", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                     0o644, dir_fd=temporary), "wb")
+    except FileExistsError:
+        pass
+    else:
+        with stream:
+            stream.write(b"*\n")
+finally:
+    os.close(temporary)
 PY
+}
+
+#######################################
+# Holds when .ribbon/tmp/.gitignore is Ribbon's own marker: a regular file,
+# not a link, whose bytes are exactly '*' and a newline. Only a regular file is
+# opened (O_NOFOLLOW|O_NONBLOCK, checked again by fstat), so a FIFO never
+# blocks it, and no Git runs.
+# Globals:
+#   PROJECT_REPO
+#######################################
+ribbon_owns_the_temporary_gitignore() {
+  python3 - "${PROJECT_REPO}/.ribbon/tmp/.gitignore" <<'PY'
+import os
+import stat
+import sys
+
+try:
+    stream = os.fdopen(
+        os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb")
+except OSError:
+    raise SystemExit(1)
+with stream:
+    if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+        raise SystemExit(1)
+    raise SystemExit(0 if stream.read() == b"*\n" else 1)
+PY
+}
+
+#######################################
+# Print the temporary directory's summary line: not made, in a linked
+# worktree, whose directory is the main checkout's; ignored by Git, only when
+# the marker is Ribbon's own; the honest line for any other entry.
+# Globals:
+#   TEMPORARY_DIRECTORY_LINE, TEMPORARY_DIRECTORY_UNIGNORED_LINE,
+#   TEMPORARY_DIRECTORY_NOT_MADE_LINE
+# Outputs:
+#   The line on STDOUT.
+#######################################
+temporary_directory_line() {
+  if is_linked_worktree; then
+    printf '%s\n' "${TEMPORARY_DIRECTORY_NOT_MADE_LINE}"
+  elif ribbon_owns_the_temporary_gitignore; then
+    printf '%s\n' "${TEMPORARY_DIRECTORY_LINE}"
+  else
+    printf '%s\n' "${TEMPORARY_DIRECTORY_UNIGNORED_LINE}"
+  fi
 }
 
 #######################################
@@ -1358,7 +1470,7 @@ Seeded the Ribbon Protocol (${version}) into ${PROJECT_REPO}:
   uninstall proof ${INSTALL_RECEIPT}
   AGENTS.md       the rules that bind every seat (${START_MARK} .. ${END_MARK})
   .ribbon/        each seat's files under .ribbon/protocol/ (${#SEAT_FILES[@]} files)
-${TEMPORARY_DIRECTORY_LINE}
+$(temporary_directory_line)
   Claude files   left unchanged
   git:            ${COMMIT_NOTE}
 
@@ -2220,12 +2332,12 @@ commit_update() {
 # Globals:
 #   PROJECT_REPO, SEED_VERSION, UPDATED_SEATS, REMOVED_SEAT_COUNT,
 #   COMMIT_NOTE, UPDATE_CHANGED, RULES_SUMMARY, RULES_KEPT,
-#   TEMPORARY_DIRECTORY_LINE
+#   temporary_directory_line (the line's own globals)
 #######################################
 print_update_summary() {
   if (( UPDATE_CHANGED == 0 )); then
     printf 'Nothing to update: %s already holds the current rendering.\n' "${PROJECT_REPO}"
-    printf '%s\n' "${TEMPORARY_DIRECTORY_LINE}"
+    temporary_directory_line
     if (( RULES_KEPT > 0 )); then
       printf '  rules/          %s\n' "${RULES_SUMMARY}"
     fi
@@ -2236,7 +2348,7 @@ Updated the Ribbon Protocol (${SEED_VERSION}) in ${PROJECT_REPO}:
 
   AGENTS.md       the block rendered again; the roster and the gate kept
   .ribbon/        ${UPDATED_SEATS} seat files written, ${REMOVED_SEAT_COUNT} removed
-${TEMPORARY_DIRECTORY_LINE}
+$(temporary_directory_line)
   rules/          ${RULES_SUMMARY}
   git:            ${COMMIT_NOTE}
 EOF
