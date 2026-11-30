@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Tests for the worktree links of scripts/ribbon-new-project, and for
-# scripts/ribbon-worktree-links and scripts/ribbon-link-worktree, which the
-# last tests run directly: one function per test, run in order by main. Each
+# Tests for the worktree links of scripts/ribbon-new-project, a hook in the
+# repository's own Git config, and for scripts/ribbon-worktree-links and
+# scripts/ribbon-link-worktree, which the last tests run directly: one
+# function per test, run in order by main. Each
 # test builds its own throwaway sandbox with a real git repository (the
 # non-git test excepted) and its own projects dir; the real template repo
 # provides the seeds. The git environment is pinned so no user or system
@@ -13,7 +14,7 @@ export GIT_CONFIG_NOSYSTEM=1
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALLER="${SCRIPT_DIR}/ribbon-new-project"
-HOOK_TEMPLATE="${SCRIPT_DIR}/standalone-post-checkout"
+HOOK_TEMPLATE="${SCRIPT_DIR}/ribbon-worktree-links"
 readonly SCRIPT_DIR INSTALLER HOOK_TEMPLATE
 
 PASS=0
@@ -86,6 +87,15 @@ install() {
 }
 
 #######################################
+# Run the installer's uninstall against the sandbox projects dir.
+# Arguments:
+#   Remaining installer arguments.
+#######################################
+uninstall() {
+  "${INSTALLER}" --projects "${PROJECTS}" --uninstall "$@"
+}
+
+#######################################
 # Assert every named local file is a symlink in the worktree to its
 # absolute main-checkout path.
 # Arguments:
@@ -123,10 +133,15 @@ worktree_with_own_file() {
 test_install_writes_managed_hook() {
   new_sandbox
   install example-project "${PROJ}" >/dev/null 2>&1 || return 1
-  local hook="${PROJ}/.git/hooks/post-checkout"
-  [[ -f "${hook}" ]] || return 1
-  [[ -x "${hook}" ]] || return 1
-  cmp -s "${hook}" "${HOOK_TEMPLATE}"
+  local copy="${PROJ}/.git/ribbon/worktree-links"
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.event)" = post-checkout ]] \
+    || return 1
+  # The single quotes are the point: the hook's command is literal.
+  # shellcheck disable=SC2016
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.command)" \
+    = 'sh "$(git rev-parse --git-common-dir)/ribbon/worktree-links"' ]] || return 1
+  cmp -s "${copy}" "${HOOK_TEMPLATE}" || return 1
+  [[ ! -e "${PROJ}/.git/hooks/post-checkout" ]]
 }
 
 test_worktree_gets_links_to_local_files() {
@@ -225,49 +240,63 @@ test_hook_leaves_existing_link_alone() {
 
 test_foreign_hook_left_unchanged_and_reported() {
   new_sandbox
+  local hook="${PROJ}/.git/hooks/post-checkout"
   mkdir -p "${PROJ}/.git/hooks"
-  printf '#!/bin/sh\n# some other tool owns this hook\nexit 0\n' \
-    > "${PROJ}/.git/hooks/post-checkout"
-  cp "${PROJ}/.git/hooks/post-checkout" "${SANDBOX}/foreign-hook-copy"
+  printf '#!/bin/sh\n# some other tool owns this hook\nexit 0\n' > "${hook}"
+  chmod 0700 "${hook}"
+  cp "${hook}" "${SANDBOX}/foreign-hook-copy"
   install example-project "${PROJ}" > "${SANDBOX}/summary.txt" 2>&1 || return 1
-  cmp -s "${PROJ}/.git/hooks/post-checkout" "${SANDBOX}/foreign-hook-copy" \
+  cmp -s "${hook}" "${SANDBOX}/foreign-hook-copy" || return 1
+  [[ "$(stat -c %a "${hook}")" = 700 ]] || return 1
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.event)" = post-checkout ]] \
     || return 1
-  [[ ! -x "${PROJ}/.git/hooks/post-checkout" ]] || return 1
-  grep -q 'existing post-checkout hook left unchanged' "${SANDBOX}/summary.txt"
+  printf '# claude\n' > "${PROJ}/CLAUDE.md"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b foreign "${WT}" || return 1
+  assert_linked AGENTS.local.md CLAUDE.md || return 1
+  grep -Fq "  worktrees:       a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree" \
+    "${SANDBOX}/summary.txt"
 }
 
 test_update_refreshes_managed_hook() {
   new_sandbox
   install example-project "${PROJ}" >/dev/null 2>&1 || return 1
-  local hook="${PROJ}/.git/hooks/post-checkout"
-  printf '# tampered line\n' >> "${hook}"
+  local copy="${PROJ}/.git/ribbon/worktree-links"
+  printf '# tampered line\n' >> "${copy}"
   install --update example-project > "${SANDBOX}/summary.txt" 2>&1 || return 1
-  cmp -s "${hook}" "${HOOK_TEMPLATE}" || return 1
-  [[ -x "${hook}" ]] || return 1
-  grep -q 'post-checkout hook refreshed' "${SANDBOX}/summary.txt"
+  cmp -s "${copy}" "${HOOK_TEMPLATE}" || return 1
+  grep -Fq "  worktrees:       a hook in this repository's Git config links" \
+    "${SANDBOX}/summary.txt"
 }
 
 test_update_installs_missing_hook() {
   new_sandbox
   install example-project "${PROJ}" >/dev/null 2>&1 || return 1
-  local hook="${PROJ}/.git/hooks/post-checkout"
-  rm "${hook}"
-  install --update example-project > "${SANDBOX}/summary.txt" 2>&1 || return 1
-  [[ -f "${hook}" ]] || return 1
-  [[ -x "${hook}" ]] || return 1
-  cmp -s "${hook}" "${HOOK_TEMPLATE}"
+  local copy="${PROJ}/.git/ribbon/worktree-links"
+  gitc config --local --remove-section hook.ribbon-worktree-links || return 1
+  rm "${copy}" || return 1
+  install --update example-project >/dev/null 2>&1 || return 1
+  cmp -s "${copy}" "${HOOK_TEMPLATE}" || return 1
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.event)" = post-checkout ]] \
+    || return 1
+  # The single quotes are the point: the hook's command is literal.
+  # shellcheck disable=SC2016
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.command)" \
+    = 'sh "$(git rev-parse --git-common-dir)/ribbon/worktree-links"' ]]
 }
 
 test_update_reports_unwritable_managed_hook() {
   new_sandbox
   install example-project "${PROJ}" >/dev/null 2>&1 || return 1
-  local hook="${PROJ}/.git/hooks/post-checkout"
-  cp "${hook}" "${SANDBOX}/readonly-hook-copy"
-  chmod 0555 "${hook}"
-  install --update example-project > "${SANDBOX}/summary.txt" 2>&1 || return 1
-  cmp -s "${hook}" "${SANDBOX}/readonly-hook-copy" || return 1
-  grep -q 'could not be written' "${SANDBOX}/summary.txt" || return 1
-  chmod 0755 "${hook}"
+  local copy="${PROJ}/.git/ribbon/worktree-links" rc=0
+  cp "${copy}" "${SANDBOX}/copy.before"
+  chmod 0555 "${PROJ}/.git/ribbon"
+  install --update example-project > "${SANDBOX}/summary.txt" 2>&1 || rc=$?
+  chmod 0755 "${PROJ}/.git/ribbon"
+  [[ ${rc} -eq 0 ]] || return 1
+  cmp -s "${copy}" "${SANDBOX}/copy.before" || return 1
+  grep -Fq 'worktree hook could not be written — left as is' \
+    "${SANDBOX}/summary.txt"
 }
 
 test_non_git_project_installs_without_hook() {
@@ -286,11 +315,23 @@ test_non_git_project_installs_without_hook() {
 
 test_custom_hooks_path_left_alone() {
   new_sandbox
-  gitc config core.hooksPath "${SANDBOX}/custom-hooks" || return 1
+  local repo_hooks="${PROJ}/project-hooks"
+  mkdir -p "${repo_hooks}" || return 1
+  printf '#!/bin/sh\n# the repository own hook\nexit 0\n' \
+    > "${repo_hooks}/post-checkout"
+  chmod 0700 "${repo_hooks}/post-checkout"
+  cp "${repo_hooks}/post-checkout" "${SANDBOX}/repo-hook.before"
+  gitc config core.hooksPath "${repo_hooks}" || return 1
   install example-project "${PROJ}" > "${SANDBOX}/summary.txt" 2>&1 || return 1
-  [[ ! -e "${SANDBOX}/custom-hooks" ]] || return 1
-  [[ ! -e "${PROJ}/.git/hooks/post-checkout" ]] || return 1
-  grep -q 'core.hooksPath' "${SANDBOX}/summary.txt"
+  cmp -s "${repo_hooks}/post-checkout" "${SANDBOX}/repo-hook.before" || return 1
+  [[ "$(stat -c %a "${repo_hooks}/post-checkout")" = 700 ]] || return 1
+  [[ "$(ls -A "${repo_hooks}")" = post-checkout ]] || return 1
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.event)" = post-checkout ]] \
+    || return 1
+  printf '# claude\n' > "${PROJ}/CLAUDE.md"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b custom-path "${WT}" || return 1
+  assert_linked AGENTS.local.md CLAUDE.md
 }
 
 test_subdirectory_project_gets_no_hook() {
@@ -497,6 +538,250 @@ test_script_links_a_relative_link_out_of_the_checkout_by_its_absolute_path() {
   [[ "$(cat "${WT}/CLAUDE.local.md")" = '# my personal claude' ]]
 }
 
+#######################################
+# #21's shape: another tool owns core.hooksPath, in a read-only folder that
+# holds its own post-checkout. The config hook runs in the new worktree
+# anyway, and that folder is not written to or changed.
+# Globals:
+#   SANDBOX, PROJ, WT (set)
+#######################################
+test_a_managed_read_only_hooks_path_still_gets_worktree_links() {
+  new_sandbox
+  local tool_hooks="${SANDBOX}/tool-hooks" global="${SANDBOX}/global-config" mode
+  mkdir -p "${tool_hooks}" || return 1
+  printf '#!/bin/sh\n# the other tool owns this folder\nprintf "ran\\n" >> "%s/tool-ran"\n' \
+    "${SANDBOX}" > "${tool_hooks}/post-checkout"
+  chmod 0755 "${tool_hooks}/post-checkout"
+  cp "${tool_hooks}/post-checkout" "${SANDBOX}/tool-hook.before"
+  chmod 0555 "${tool_hooks}"
+  printf '[core]\n\thooksPath = %s\n' "${tool_hooks}" > "${global}"
+  printf '# claude\n' > "${PROJ}/CLAUDE.md"
+  printf '# claude local\n' > "${PROJ}/CLAUDE.local.md"
+  GIT_CONFIG_GLOBAL="${global}" "${INSTALLER}" --projects "${PROJECTS}" \
+    example-project "${PROJ}" >/dev/null 2>&1 || return 1
+  WT="${SANDBOX}/wt"
+  local rc=0
+  GIT_CONFIG_GLOBAL="${global}" git -C "${PROJ}" worktree add -q -b managed "${WT}" \
+    || rc=$?
+  mode="$(stat -c %a "${tool_hooks}/post-checkout")"
+  chmod 0755 "${tool_hooks}"
+  [[ ${rc} -eq 0 ]] || return 1
+  assert_linked AGENTS.local.md CLAUDE.md CLAUDE.local.md || return 1
+  [[ -f "${SANDBOX}/tool-ran" ]] || return 1
+  cmp -s "${tool_hooks}/post-checkout" "${SANDBOX}/tool-hook.before" || return 1
+  [[ "${mode}" = 755 ]]
+}
+
+#######################################
+# Ribbon's ribbon 2 worktree hook, as an older install left it in the hooks
+# folder, is one of the bytes the installer knows: the install removes it.
+# Globals:
+#   PROJ
+#######################################
+test_install_removes_ribbon_2s_old_hook_file() {
+  new_sandbox
+  local hook="${PROJ}/.git/hooks/post-checkout"
+  mkdir -p "${PROJ}/.git/hooks" || return 1
+  cat > "${hook}" <<'EOF'
+#!/bin/sh
+# ribbon:standalone:post-checkout
+# Links this machine's untracked Ribbon Protocol files into each linked worktree.
+# Installed and refreshed by ribbon-new-project; it is never committed.
+
+main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+top=$(git rev-parse --show-toplevel)
+[ "$top" = "$main" ] && exit 0
+
+for f in AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
+  if [ -e "$main/$f" ] && [ ! -e "$top/$f" ] && [ ! -L "$top/$f" ]; then
+    ln -s "$main/$f" "$top/$f"
+  fi
+done
+exit 0
+EOF
+  [[ "$(sha256sum "${hook}" | cut -d' ' -f1)" \
+    = 74821b0b6d525fa382265d29c6558075d38ed1924e83df1b2844d57c24c4fbf2 ]] \
+    || return 1
+  install example-project "${PROJ}" >/dev/null 2>&1 || return 1
+  [[ ! -e "${hook}" ]] || return 1
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.event)" = post-checkout ]]
+}
+
+#######################################
+# Ribbon's ribbon 1 worktree hook, which also linked herdr-config.md, is the
+# other version the installer knows: the install removes it.
+# Globals:
+#   PROJ
+#######################################
+test_install_removes_ribbon_1s_old_hook_file() {
+  new_sandbox
+  local hook="${PROJ}/.git/hooks/post-checkout"
+  mkdir -p "${PROJ}/.git/hooks" || return 1
+  cat > "${hook}" <<'EOF'
+#!/bin/sh
+# ribbon:standalone:post-checkout
+# Links this machine's untracked Ribbon Protocol files into each linked worktree.
+# Installed and refreshed by ribbon-new-project; it is never committed.
+
+main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+top=$(git rev-parse --show-toplevel)
+[ "$top" = "$main" ] && exit 0
+
+for f in AGENTS.local.md herdr-config.md CLAUDE.md CLAUDE.local.md; do
+  if [ -e "$main/$f" ] && [ ! -e "$top/$f" ] && [ ! -L "$top/$f" ]; then
+    ln -s "$main/$f" "$top/$f"
+  fi
+done
+exit 0
+EOF
+  [[ "$(sha256sum "${hook}" | cut -d' ' -f1)" \
+    = 40beefad9e13ccb8fe45b05609a22aa03d1271ebf72d84bc3e5004bbab20eb68 ]] \
+    || return 1
+  install example-project "${PROJ}" >/dev/null 2>&1 || return 1
+  [[ ! -e "${hook}" ]] || return 1
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.event)" = post-checkout ]]
+}
+
+#######################################
+# Uninstall removes the hook section, the script copy and its ribbon/
+# folder, and its preview listed each of them.
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_uninstall_removes_the_worktree_hook() {
+  new_sandbox
+  install example-project "${PROJ}" >/dev/null 2>&1 || return 1
+  uninstall example-project --remove-ribbon --yes > "${SANDBOX}/stdout" 2>&1 \
+    || return 1
+  grep -Fxq "  ${PROJ}/.git/config (hook.ribbon-worktree-links section)" \
+    "${SANDBOX}/stdout" || return 1
+  grep -Fxq "  ${PROJ}/.git/ribbon/worktree-links" "${SANDBOX}/stdout" || return 1
+  grep -Fxq "  ${PROJ}/.git/ribbon (empty folder)" "${SANDBOX}/stdout" || return 1
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  [[ ! -e "${PROJ}/.git/ribbon" ]]
+}
+
+#######################################
+# Two repositories: one holds Ribbon's old hook file, which uninstall
+# removes, the other another tool's, which it leaves and names.
+# Globals:
+#   SANDBOX, PROJECTS, PROJ
+#######################################
+test_uninstall_removes_an_old_hook_file_and_keeps_a_foreign_one() {
+  new_sandbox
+  local hook="${PROJ}/.git/hooks/post-checkout"
+  mkdir -p "${PROJ}/.git/hooks" || return 1
+  install example-project "${PROJ}" >/dev/null 2>&1 || return 1
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.event)" = post-checkout ]] \
+    || return 1
+  # The old file appears after the install, as an older install left it: an
+  # install would retire it (C2), so only the uninstall can meet it here.
+  cat > "${hook}" <<'EOF'
+#!/bin/sh
+# ribbon:standalone:post-checkout
+# Links this machine's untracked Ribbon Protocol files into each linked worktree.
+# Installed and refreshed by ribbon-new-project; it is never committed.
+
+main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+top=$(git rev-parse --show-toplevel)
+[ "$top" = "$main" ] && exit 0
+
+for f in AGENTS.local.md herdr-config.md CLAUDE.md CLAUDE.local.md; do
+  if [ -e "$main/$f" ] && [ ! -e "$top/$f" ] && [ ! -L "$top/$f" ]; then
+    ln -s "$main/$f" "$top/$f"
+  fi
+done
+exit 0
+EOF
+  [[ "$(sha256sum "${hook}" | cut -d' ' -f1)" \
+    = 40beefad9e13ccb8fe45b05609a22aa03d1271ebf72d84bc3e5004bbab20eb68 ]] \
+    || return 1
+  uninstall example-project --remove-ribbon --yes > "${SANDBOX}/stdout" 2>&1 \
+    || return 1
+  [[ ! -e "${hook}" ]] || return 1
+  sed -n '/^Would remove Ribbon-owned blocks, lines and files:$/,/^Left in place:$/p' \
+    "${SANDBOX}/stdout" | grep -Fxq "  ${hook}" || return 1
+
+  local other="${SANDBOX}/repos/other-project"
+  mkdir -p "${other}" || return 1
+  printf '# other-project AGENTS\n' > "${other}/AGENTS.md"
+  git -C "${other}" init -q -b main || return 1
+  printf '#!/bin/sh\n# another tool owns this hook\nexit 0\n' \
+    > "${other}/.git/hooks/post-checkout"
+  install other-project "${other}" >/dev/null 2>&1 || return 1
+  [[ "$(git -C "${other}" config --local --get hook.ribbon-worktree-links.event)" \
+    = post-checkout ]] || return 1
+  uninstall other-project --remove-ribbon --yes > "${SANDBOX}/other-stdout" 2>&1 \
+    || return 1
+  grep -Fq "${other}/.git/hooks/post-checkout (not Ribbon's hook)" \
+    "${SANDBOX}/other-stdout" || return 1
+  printf '#!/bin/sh\n# another tool owns this hook\nexit 0\n' \
+    | cmp -s - "${other}/.git/hooks/post-checkout"
+}
+
+#######################################
+# A file of the user's in the ribbon/ folder is not Ribbon's: it stays, and
+# only the script copy goes.
+# Globals:
+#   PROJ
+#######################################
+test_uninstall_keeps_a_ribbon_folder_that_holds_other_files() {
+  new_sandbox
+  install example-project "${PROJ}" >/dev/null 2>&1 || return 1
+  printf 'mine\n' > "${PROJ}/.git/ribbon/notes.md" || return 1
+  uninstall example-project --remove-ribbon --yes >/dev/null 2>&1 || return 1
+  printf 'mine\n' | cmp -s - "${PROJ}/.git/ribbon/notes.md" || return 1
+  [[ ! -e "${PROJ}/.git/ribbon/worktree-links" ]]
+}
+
+#######################################
+# An old hook file of Ribbon's own bytes in a hooks folder the user cannot
+# write into: the install leaves it, goes on, and says so in one line, with
+# no traceback; the config hook is in place all the same (H4.1).
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_install_notes_an_old_hook_file_it_cannot_remove() {
+  new_sandbox
+  local hook="${PROJ}/.git/hooks/post-checkout" rc=0
+  mkdir -p "${PROJ}/.git/hooks" || return 1
+  cat > "${hook}" <<'EOF'
+#!/bin/sh
+# ribbon:standalone:post-checkout
+# Links this machine's untracked Ribbon Protocol files into each linked worktree.
+# Installed and refreshed by ribbon-new-project; it is never committed.
+
+main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+top=$(git rev-parse --show-toplevel)
+[ "$top" = "$main" ] && exit 0
+
+for f in AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
+  if [ -e "$main/$f" ] && [ ! -e "$top/$f" ] && [ ! -L "$top/$f" ]; then
+    ln -s "$main/$f" "$top/$f"
+  fi
+done
+exit 0
+EOF
+  [[ "$(sha256sum "${hook}" | cut -d' ' -f1)" \
+    = 74821b0b6d525fa382265d29c6558075d38ed1924e83df1b2844d57c24c4fbf2 ]] \
+    || return 1
+  cp "${hook}" "${SANDBOX}/hook.before"
+  chmod a-w "${PROJ}/.git/hooks"
+  install example-project "${PROJ}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" \
+    || rc=$?
+  chmod u+w "${PROJ}/.git/hooks"
+  [[ ${rc} -eq 0 ]] || return 1
+  cmp -s "${hook}" "${SANDBOX}/hook.before" || return 1
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.event)" = post-checkout ]] \
+    || return 1
+  grep -Fxq "  worktrees:       a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree" \
+    "${SANDBOX}/stdout" || return 1
+  [[ "$(grep -cxF "note: Ribbon's old worktree hook could not be removed — left as is: ${hook}" \
+    "${SANDBOX}/stderr")" = 1 ]] || return 1
+  ! grep -q 'Traceback' "${SANDBOX}/stderr"
+}
+
 TESTS=(
   test_install_writes_managed_hook
   test_worktree_gets_links_to_local_files
@@ -525,6 +810,13 @@ TESTS=(
   test_link_worktree_keeps_the_status_of_a_link_it_cannot_make
   test_link_worktree_links_nothing_in_the_main_checkout
   test_script_links_a_relative_link_out_of_the_checkout_by_its_absolute_path
+  test_a_managed_read_only_hooks_path_still_gets_worktree_links
+  test_install_removes_ribbon_2s_old_hook_file
+  test_install_removes_ribbon_1s_old_hook_file
+  test_uninstall_removes_the_worktree_hook
+  test_uninstall_removes_an_old_hook_file_and_keeps_a_foreign_one
+  test_uninstall_keeps_a_ribbon_folder_that_holds_other_files
+  test_install_notes_an_old_hook_file_it_cannot_remove
 )
 
 main() {
