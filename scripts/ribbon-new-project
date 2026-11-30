@@ -2142,10 +2142,12 @@ git_lists_the_project_first() {
 # Locate the worktree hook, read only: the script copy in the repository's
 # own Git folder, and the hooks-folder hook of an older install at
 # <git-common-dir>/hooks/post-checkout, the one place Ribbon's old
-# installers ever wrote (revision 6, item 3). A project that is no Git work
-# tree, or not the main one, has no place for it, and WORKTREE_REASON says
-# why. The install and the uninstall both read this locator, so the
-# uninstall finds Ribbon's own whatever its layout (item 4).
+# installers ever wrote (revision 6, item 3), looked for only when that
+# folder is a real directory and not a link to a shared one (revision 8,
+# item 3). A project that is no Git work tree, or not the main one, has no
+# place for it, and WORKTREE_REASON says why. The install and the uninstall
+# both read this locator, so the uninstall finds Ribbon's own whatever its
+# layout (item 4).
 # Globals:
 #   PROJECT_REPO, WORKTREE_SCRIPT, WORKTREE_OLD_HOOK, WORKTREE_REASON (set)
 #######################################
@@ -2158,7 +2160,11 @@ locate_worktree_hook() {
     --git-common-dir 2>/dev/null)" || return 1
   WORKTREE_REASON=''
   WORKTREE_SCRIPT="${common_dir}/ribbon/worktree-links"
-  WORKTREE_OLD_HOOK="${common_dir}/hooks/post-checkout"
+  # A hooks folder that is a link names a shared folder, never Ribbon's own:
+  # no old file is looked for through it.
+  if [[ -d "${common_dir}/hooks" && ! -L "${common_dir}/hooks" ]]; then
+    WORKTREE_OLD_HOOK="${common_dir}/hooks/post-checkout"
+  fi
   return 0
 }
 
@@ -2371,20 +2377,33 @@ def bound_parent(name):
     finally:
         os.close(fd)
 
+def entry_state_in(fd, leaf):
+    """(stat, bytes) of a regular file at leaf in the open folder fd, by
+    snapshot's rule: (None, b"") when absent, (None, None) when it is not a
+    regular file. No link is followed."""
+    try:
+        before = os.stat(leaf, dir_fd=fd, follow_symlinks=False)
+        if not stat.S_ISREG(before.st_mode):
+            return None, None
+        with os.fdopen(os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd),
+                       "rb") as stream:
+            current = os.fstat(stream.fileno())
+            if (current.st_dev, current.st_ino) != (before.st_dev, before.st_ino):
+                raise OSError(f"path changed during uninstall: {leaf}")
+            return before, stream.read()
+    except FileNotFoundError:
+        return None, b""
+    except OSError as error:
+        if error.errno in (errno.ELOOP, errno.ENOTDIR):
+            return None, None
+        raise
+
 def snapshot(name):
     """(stat, bytes) of a regular file; (None, b"") when absent;
     (None, None) when it is not a regular file. No link is followed."""
     try:
         with bound_parent(name) as (fd, leaf):
-            before = os.stat(leaf, dir_fd=fd, follow_symlinks=False)
-            if not stat.S_ISREG(before.st_mode):
-                return None, None
-            with os.fdopen(os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd),
-                           "rb") as stream:
-                current = os.fstat(stream.fileno())
-                if (current.st_dev, current.st_ino) != (before.st_dev, before.st_ino):
-                    raise OSError(f"path changed during uninstall: {name}")
-                return before, stream.read()
+            return entry_state_in(fd, leaf)
     except FileNotFoundError:
         return None, b""
     except OSError as error:
@@ -2415,24 +2434,23 @@ def worktree_hook_section_present():
 def entry_state(name):
     """(stat, bytes) of a regular file at a path under the project repo or
     at an absolute path git resolved, by snapshot's rule: (None, b"") when
-    absent, (None, None) when it is not a regular file, no link followed."""
+    absent, (None, None) when it is not a regular file, no link followed at
+    any component."""
     if not os.path.isabs(name):
         return snapshot(name)
     try:
-        before = os.lstat(name)
-        if not stat.S_ISREG(before.st_mode):
-            return None, None
-        with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
-            current = os.fstat(stream.fileno())
-            if (current.st_dev, current.st_ino) != (before.st_dev, before.st_ino):
-                raise OSError(f"path changed during uninstall: {name}")
-            return before, stream.read()
+        fd = os.open(os.path.dirname(name),
+                     os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except FileNotFoundError:
         return None, b""
     except OSError as error:
         if error.errno in (errno.ELOOP, errno.ENOTDIR):
             return None, None
         raise
+    try:
+        return entry_state_in(fd, os.path.basename(name))
+    finally:
+        os.close(fd)
 
 def real_directory(name):
     """Whether name is a directory by lstat, not a link to one, as rmdir
@@ -2441,6 +2459,40 @@ def real_directory(name):
         return stat.S_ISDIR(os.lstat(name).st_mode)
     except FileNotFoundError:
         return False
+
+def folder_unchanged(folder_path, folder_stat, allowed=None):
+    """Whether folder_path is still the real directory whose lstat the plan
+    recorded, and, when allowed names the entries a plan leaves for now,
+    holds no name but those."""
+    if not real_directory(folder_path):
+        return False
+    if not same_file(folder_stat, os.lstat(folder_path)):
+        return False
+    return allowed is None or not set(os.listdir(folder_path)) - allowed
+
+def unlink_in_its_folder(entry):
+    """Unlink an absolute-path entry through a descriptor of its folder,
+    opened without following a link. The copy's folder is the ribbon/ folder
+    the plan recorded, and its device and inode must still be that
+    directory's: nothing is removed through a link at any component
+    (revision 8, item 6, extended after A2-9 and A2-10)."""
+    folder = os.path.dirname(entry["name"])
+    leaf = os.path.basename(entry["name"])
+    try:
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        refuse(f"path changed since preview: {entry['label']}; nothing removed")
+    try:
+        if entry.get("folder") is not None and not same_file(
+                entry["folder"], os.fstat(fd)):
+            refuse(f"path changed since preview: {entry['label']}; nothing removed")
+        now, current = entry_state_in(fd, leaf)
+        if (now is None or not same_file(entry["original"], now)
+                or current != entry["content"]):
+            refuse(f"path changed since preview: {entry['label']}; nothing removed")
+        os.unlink(leaf, dir_fd=fd)
+    finally:
+        os.close(fd)
 
 def replace_file(fd, leaf, replacement, mode):
     temporary = ".ribbon-uninstall-" + secrets.token_hex(12)
@@ -2563,12 +2615,16 @@ def uninstall():
         # The copy and the folder are planned only under a real folder, by
         # lstat: anything else there, a link to a folder included, is named
         # and left, and nothing is removed through it (revision 7, item 6).
+        # The folder's own lstat goes on both entries, so the re-check and
+        # the removals are bound to that very directory (revision 8, item 6,
+        # extended after A2-9).
         if ribbon_dir and real_directory(ribbon_dir):
+            folder_stat = os.lstat(ribbon_dir)
             copy_stat, copy_content = entry_state(copy)
             if copy_stat is not None:
                 plan.append({"action": "unlink", "label": copy, "name": copy,
                              "path": copy, "original": copy_stat,
-                             "content": copy_content})
+                             "content": copy_content, "folder": folder_stat})
             entries = set(os.listdir(ribbon_dir))
             if copy_stat is not None:
                 entries.discard(os.path.basename(copy))
@@ -2577,7 +2633,7 @@ def uninstall():
             else:
                 plan.append({"action": "rmdir",
                              "label": f"{ribbon_dir} (empty folder)",
-                             "path": ribbon_dir})
+                             "path": ribbon_dir, "original": folder_stat})
         elif ribbon_dir and os.path.lexists(ribbon_dir):
             left.append(f"{ribbon_dir} (not a real folder; left as is)")
 
@@ -2640,6 +2696,22 @@ def uninstall():
                 entry["action"] == "replace"
                 and not os.access(entry["path"], os.W_OK)):
             refuse(f"permission denied: {entry['label']}; nothing removed")
+    # The ribbon/ folder the plan removes from is re-checked with its other
+    # entries: still the directory the plan saw, and, when it goes, holding
+    # nothing but the copy the plan removes (revision 8, item 6, extended
+    # after A2-9).
+    removable = ({os.path.basename(copy)}
+                 if any(entry.get("folder") is not None for entry in plan) else set())
+    for entry in plan:
+        if entry["action"] == "rmdir":
+            unchanged = folder_unchanged(entry["path"], entry["original"], removable)
+        elif entry.get("folder") is not None:
+            unchanged = folder_unchanged(os.path.dirname(entry["name"]),
+                                         entry["folder"])
+        else:
+            continue
+        if not unchanged:
+            refuse(f"path changed since preview: {entry['label']}; nothing removed")
     for entry in plan:
         if entry["action"] in ("section", "rmdir"):
             continue
@@ -2658,15 +2730,26 @@ def uninstall():
                        "nothing more removed")
             continue
         if entry["action"] == "rmdir":
-            os.rmdir(entry["path"])
+            parent = os.path.dirname(entry["path"])
+            leaf = os.path.basename(entry["path"])
+            try:
+                parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+            except OSError:
+                refuse(f"path changed since preview: {entry['label']}; nothing removed")
+            try:
+                now = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
+                if not stat.S_ISDIR(now.st_mode) or not same_file(
+                        entry["original"], now):
+                    refuse(f"path changed since preview: {entry['label']}; nothing removed")
+                os.rmdir(leaf, dir_fd=parent_fd)
+            except FileNotFoundError:
+                refuse(f"path changed since preview: {entry['label']}; nothing removed")
+            finally:
+                os.close(parent_fd)
             continue
         name = entry["name"]
         if os.path.isabs(name):
-            now, current = entry_state(name)
-            if (now is None or not same_file(entry["original"], now)
-                    or current != entry["content"]):
-                refuse(f"path changed since preview: {entry['label']}; nothing removed")
-            os.unlink(name)
+            unlink_in_its_folder(entry)
             continue
         with bound_parent(name) as (fd, leaf):
             now, current = snapshot(name)

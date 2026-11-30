@@ -227,6 +227,50 @@ assert_shared_hooks_folder_untouched() {
   [[ ! -e "${PROJ}/.git/hooks/post-checkout" ]]
 }
 
+#######################################
+# Give the sandbox a sitecustomize stand-in for the uninstall's confirmation
+# prompt: sys.stdin looks like a terminal, and input() answers yes after it
+# has done what the test needs while the prompt is open. RIBBON_TEST_ANSWER
+# says which: "note" makes <RIBBON_TEST_COMMON>/ribbon/notes.md, "link" moves
+# that folder aside and puts a link to it in its place.
+# Globals:
+#   SANDBOX (set)
+#######################################
+prompt_fixture() {
+  mkdir "${SANDBOX}/python" || return 1
+  cat > "${SANDBOX}/python/sitecustomize.py" <<'PY'
+import builtins
+import os
+import sys
+from pathlib import Path
+
+
+class Terminal:
+    """A stdin that reads as a terminal to the uninstall's own check."""
+
+    def isatty(self):
+        return True
+
+    def flush(self):
+        pass
+
+
+def answer_yes(prompt=""):
+    """Do what the prompt was too early for, then answer as a person would."""
+    folder = Path(os.environ["RIBBON_TEST_COMMON"]) / "ribbon"
+    if os.environ["RIBBON_TEST_ANSWER"] == "note":
+        (folder / "notes.md").write_text("made while the prompt was open\n")
+    else:
+        folder.rename(folder.with_name("ribbon-away"))
+        folder.symlink_to("ribbon-away")
+    return "y"
+
+
+sys.stdin = Terminal()
+builtins.input = answer_yes
+PY
+}
+
 test_install_writes_managed_hook() {
   new_sandbox
   install example-project "${PROJ}" >/dev/null 2>&1 || return 1
@@ -1483,6 +1527,119 @@ test_uninstall_goes_on_past_a_held_lock_when_no_section_is_planned() {
   [[ ! -e "${PROJ}/.git/ribbon" ]]
 }
 
+#######################################
+# .git/hooks is a link to a shared folder holding ribbon 2's bytes: the
+# install retires nothing through the link and exits 0, and the shared file
+# keeps its bytes and its mode (CH1, revision 8 item 3).
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_install_leaves_an_old_hook_in_a_linked_hooks_folder() {
+  new_sandbox
+  local shared="${PROJ}/.git/shared hooks" hook mode
+  mkdir -p "${shared}" || return 1
+  hook="${shared}/post-checkout"
+  write_ribbon_2s_hook "${hook}" || return 1
+  chmod 0755 "${hook}" || return 1
+  cp -p "${hook}" "${SANDBOX}/shared.before" || return 1
+  mode="$(stat -c %a "${hook}")" || return 1
+  rm -rf "${PROJ}/.git/hooks" || return 1
+  ln -s 'shared hooks' "${PROJ}/.git/hooks" || return 1
+  install example-project "${PROJ}" >/dev/null 2>&1 || return 1
+  # Deleting the install would leave the shared file alone too: its own keys
+  # are what proves the run happened (testing_rule.md, hard rule 1's flag).
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.event)" = post-checkout ]] \
+    || return 1
+  cmp -s "${SANDBOX}/shared.before" "${hook}" || return 1
+  [[ "$(stat -c %a "${hook}")" = "${mode}" ]]
+}
+
+#######################################
+# An install, then .git/hooks replaced by a link to a shared folder holding
+# ribbon 2's bytes: the uninstall exits 0 and leaves the shared file byte for
+# byte as it was (CH1, revision 8 item 3).
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_uninstall_leaves_an_old_hook_in_a_linked_hooks_folder() {
+  new_sandbox
+  install example-project "${PROJ}" >/dev/null 2>&1 || return 1
+  local shared="${PROJ}/.git/shared hooks" hook
+  mkdir -p "${shared}" || return 1
+  hook="${shared}/post-checkout"
+  write_ribbon_2s_hook "${hook}" || return 1
+  chmod 0755 "${hook}" || return 1
+  cp -p "${hook}" "${SANDBOX}/shared.before" || return 1
+  rm -rf "${PROJ}/.git/hooks" || return 1
+  ln -s 'shared hooks' "${PROJ}/.git/hooks" || return 1
+  uninstall example-project --remove-ribbon --yes >/dev/null 2>&1 || return 1
+  # The section's removal is the applied run's own effect: without it the
+  # shared file would be alone whatever the run did (hard rule 1's flag).
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  cmp -s "${SANDBOX}/shared.before" "${hook}"
+}
+
+#######################################
+# A file made in the ribbon/ folder while the confirmation prompt is open:
+# the re-check refuses the folder with its entries, exit 1, and the section,
+# the two instruction files, the copy and the new file are as they were
+# (CH2, revision 8 item 6).
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_uninstall_removes_nothing_when_the_ribbon_folder_gains_a_file_at_the_prompt() {
+  new_sandbox
+  install example-project "${PROJ}" >/dev/null 2>&1 || return 1
+  local folder="${PROJ}/.git/ribbon" rc=0
+  cp -p "${folder}/worktree-links" "${SANDBOX}/copy.before" || return 1
+  cp -p "${PROJ}/AGENTS.local.md" "${SANDBOX}/local.before" || return 1
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before" || return 1
+  prompt_fixture || return 1
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_COMMON="${PROJ}/.git" RIBBON_TEST_ANSWER=note \
+    uninstall example-project --remove-ribbon \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+  [[ ${rc} -eq 1 ]] || return 1
+  # The prompt's own last character is not a newline, so the refusal follows
+  # it on the same text line: the line's whole text is asserted here.
+  grep -Fq "ribbon-new-project: path changed since preview: ${folder} (empty folder); nothing removed" \
+    "${SANDBOX}/stderr" || return 1
+  gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 || return 1
+  cmp -s "${SANDBOX}/local.before" "${PROJ}/AGENTS.local.md" || return 1
+  cmp -s "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md" || return 1
+  cmp -s "${SANDBOX}/copy.before" "${folder}/worktree-links" || return 1
+  [[ -f "${folder}/notes.md" ]]
+}
+
+#######################################
+# The ribbon/ folder holds a user's file besides the copy, so only the copy
+# is planned; the stand-in moves the folder aside and puts a link to it in
+# its place at the prompt: the re-check refuses, exit 1, and the copy, the
+# section, the block and the pointer are as they were (A2-9, revision 8 item
+# 6 extended).
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_uninstall_removes_nothing_when_the_ribbon_folder_becomes_a_link_at_the_prompt() {
+  new_sandbox
+  install example-project "${PROJ}" >/dev/null 2>&1 || return 1
+  local folder="${PROJ}/.git/ribbon" moved="${PROJ}/.git/ribbon-away" rc=0
+  printf 'mine\n' > "${folder}/notes.md" || return 1
+  cp -p "${folder}/worktree-links" "${SANDBOX}/copy.before" || return 1
+  cp -p "${PROJ}/AGENTS.local.md" "${SANDBOX}/local.before" || return 1
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before" || return 1
+  prompt_fixture || return 1
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_COMMON="${PROJ}/.git" RIBBON_TEST_ANSWER=link \
+    uninstall example-project --remove-ribbon \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+  [[ ${rc} -eq 1 ]] || return 1
+  grep -Fq 'ribbon-new-project: path changed since preview: ' "${SANDBOX}/stderr" || return 1
+  gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 || return 1
+  cmp -s "${SANDBOX}/local.before" "${PROJ}/AGENTS.local.md" || return 1
+  cmp -s "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md" || return 1
+  cmp -s "${SANDBOX}/copy.before" "${moved}/worktree-links"
+}
+
 TESTS=(
   test_install_writes_managed_hook
   test_worktree_gets_links_to_local_files
@@ -1548,6 +1705,10 @@ TESTS=(
   test_uninstall_leaves_a_ribbon_folder_that_is_a_link
   test_uninstall_leaves_the_copy_in_a_ribbon_folder_that_is_a_link
   test_uninstall_goes_on_past_a_held_lock_when_no_section_is_planned
+  test_install_leaves_an_old_hook_in_a_linked_hooks_folder
+  test_uninstall_leaves_an_old_hook_in_a_linked_hooks_folder
+  test_uninstall_removes_nothing_when_the_ribbon_folder_gains_a_file_at_the_prompt
+  test_uninstall_removes_nothing_when_the_ribbon_folder_becomes_a_link_at_the_prompt
 )
 
 main() {
