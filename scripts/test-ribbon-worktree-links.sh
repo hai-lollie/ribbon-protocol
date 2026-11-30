@@ -23,6 +23,8 @@ SANDBOX=''
 PROJECTS=''
 PROJ=''
 WT=''
+SHARED_HOOKS=''
+SHARED_GLOBAL=''
 
 #######################################
 # Record a test result (TAP, one line per test).
@@ -128,6 +130,91 @@ worktree_with_own_file() {
   gitc switch -q main || return 1
   WT="${SANDBOX}/wt"
   gitc worktree add -q "${WT}" "$1"
+}
+
+#######################################
+# Write ribbon 2's worktree hook, the bytes an older install left in a hooks
+# folder, and check them against the digest the installer knows, so a
+# drifted literal fails here and not in the assertion it stands behind.
+# Arguments:
+#   Where to write it.
+#######################################
+write_ribbon_2s_hook() {
+  cat > "$1" <<'EOF'
+#!/bin/sh
+# ribbon:standalone:post-checkout
+# Links this machine's untracked Ribbon Protocol files into each linked worktree.
+# Installed and refreshed by ribbon-new-project; it is never committed.
+
+main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+top=$(git rev-parse --show-toplevel)
+[ "$top" = "$main" ] && exit 0
+
+for f in AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
+  if [ -e "$main/$f" ] && [ ! -e "$top/$f" ] && [ ! -L "$top/$f" ]; then
+    ln -s "$main/$f" "$top/$f"
+  fi
+done
+exit 0
+EOF
+  [[ "$(sha256sum "$1" | cut -d' ' -f1)" \
+    = 74821b0b6d525fa382265d29c6558075d38ed1924e83df1b2844d57c24c4fbf2 ]]
+}
+
+#######################################
+# Give the sandbox a hooks folder outside every repository that a global
+# core.hooksPath makes the shared hooks folder of this machine, holding
+# ribbon 2's bytes as an older install left them, and point
+# GIT_CONFIG_GLOBAL at that configuration. shared.before is the copy the
+# assertions compare against, its mode included.
+# Globals:
+#   SANDBOX, SHARED_HOOKS, SHARED_GLOBAL (set)
+#######################################
+shared_hooks_folder() {
+  SHARED_HOOKS="${SANDBOX}/shared-hooks"
+  SHARED_GLOBAL="${SANDBOX}/global-config"
+  mkdir -p "${SHARED_HOOKS}" || return 1
+  write_ribbon_2s_hook "${SHARED_HOOKS}/post-checkout" || return 1
+  chmod 0755 "${SHARED_HOOKS}/post-checkout"
+  cp -p "${SHARED_HOOKS}/post-checkout" "${SANDBOX}/shared.before" || return 1
+  printf '[core]\n\thooksPath = %s\n' "${SHARED_HOOKS}" > "${SHARED_GLOBAL}"
+}
+
+#######################################
+# Run one install mode with the shared hooks folder in place, ribbon 2's
+# bytes in .git/hooks as an older install left them.
+# Arguments:
+#   The mode: install, force or update.
+# Globals:
+#   SHARED_GLOBAL, PROJECTS, PROJ
+#######################################
+install_with_a_shared_hooks_folder() {
+  mkdir -p "${PROJ}/.git/hooks" || return 1
+  write_ribbon_2s_hook "${PROJ}/.git/hooks/post-checkout" || return 1
+  # The shared folder, not the repository's own, is the hooks folder of this
+  # machine: every run below reads that configuration, as a user's Git would.
+  case "$1" in
+    install) GIT_CONFIG_GLOBAL="${SHARED_GLOBAL}" "${INSTALLER}" \
+      --projects "${PROJECTS}" example-project "${PROJ}" ;;
+    force) GIT_CONFIG_GLOBAL="${SHARED_GLOBAL}" "${INSTALLER}" \
+      --projects "${PROJECTS}" --force example-project "${PROJ}" ;;
+    update) GIT_CONFIG_GLOBAL="${SHARED_GLOBAL}" "${INSTALLER}" \
+      --projects "${PROJECTS}" --update example-project ;;
+  esac
+}
+
+#######################################
+# Assert the shared hooks folder is as it was, byte for byte with the mode,
+# and that the repository's own .git/hooks copy of Ribbon's bytes is gone.
+# Arguments:
+#   The mode the shared file has.
+# Globals:
+#   SANDBOX, SHARED_HOOKS, PROJ
+#######################################
+assert_shared_hooks_folder_untouched() {
+  cmp -s "${SHARED_HOOKS}/post-checkout" "${SANDBOX}/shared.before" || return 1
+  [[ "$(stat -c %a "${SHARED_HOOKS}/post-checkout")" = "$1" ]] || return 1
+  [[ ! -e "${PROJ}/.git/hooks/post-checkout" ]]
 }
 
 test_install_writes_managed_hook() {
@@ -341,6 +428,9 @@ test_subdirectory_project_gets_no_hook() {
   install example-project "${PROJ}/subdir" > "${SANDBOX}/summary.txt" 2>&1 \
     || return 1
   [[ ! -e "${PROJ}/.git/hooks/post-checkout" ]] || return 1
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  [[ ! -e "${PROJ}/.git/ribbon/worktree-links" ]] || return 1
   grep -q "not the repository's main worktree" "${SANDBOX}/summary.txt"
 }
 
@@ -352,6 +442,9 @@ test_linked_worktree_project_gets_no_hook() {
   install example-project "${SANDBOX}/example-wt" > "${SANDBOX}/summary.txt" \
     2>&1 || return 1
   [[ ! -e "${PROJ}/.git/hooks/post-checkout" ]] || return 1
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  [[ ! -e "${PROJ}/.git/ribbon/worktree-links" ]] || return 1
   grep -q "not the repository's main worktree" "${SANDBOX}/summary.txt"
 }
 
@@ -940,6 +1033,209 @@ EOF
   ! grep -q 'Traceback' "${SANDBOX}/stderr"
 }
 
+#######################################
+# A shared global hooks folder holds ribbon 2's bytes, and so does the
+# repository's own .git/hooks: the install, --force and --update retire the
+# repository's own file and leave the shared one byte for byte with its
+# mode, because Ribbon's old installers wrote .git/hooks only (A2-1,
+# answer 7).
+# Globals:
+#   SANDBOX, SHARED_HOOKS, PROJ
+#######################################
+test_install_leaves_a_shared_hooks_folder_alone() {
+  new_sandbox
+  shared_hooks_folder || return 1
+  local mode step
+  mode="$(stat -c %a "${SANDBOX}/shared.before")" || return 1
+  for step in install force update; do
+    install_with_a_shared_hooks_folder "${step}" >/dev/null 2>&1 || return 1
+    assert_shared_hooks_folder_untouched "${mode}" || return 1
+  done
+}
+
+#######################################
+# The uninstall meets that shared folder too: it keeps the file byte for
+# byte, and its preview does not name it, since it is not where Ribbon's
+# old installers wrote (A2-1, answer 7).
+# Globals:
+#   SANDBOX, SHARED_HOOKS, SHARED_GLOBAL, PROJECTS
+#######################################
+test_uninstall_leaves_a_shared_hooks_folder_alone() {
+  new_sandbox
+  shared_hooks_folder || return 1
+  install_with_a_shared_hooks_folder install >/dev/null 2>&1 || return 1
+  GIT_CONFIG_GLOBAL="${SHARED_GLOBAL}" "${INSTALLER}" --projects "${PROJECTS}" \
+    --uninstall example-project > "${SANDBOX}/preview" 2>&1 || return 1
+  GIT_CONFIG_GLOBAL="${SHARED_GLOBAL}" "${INSTALLER}" --projects "${PROJECTS}" \
+    --uninstall --remove-ribbon --yes example-project >/dev/null 2>&1 || return 1
+  cmp -s "${SHARED_HOOKS}/post-checkout" "${SANDBOX}/shared.before" || return 1
+  ! grep -Fq "${SHARED_HOOKS}/post-checkout" "${SANDBOX}/preview"
+}
+
+#######################################
+# A held .git/config.lock stops the uninstall before anything is removed:
+# exit 1, one line saying so, and the two instruction files, the config,
+# the copy and the folder as they were (A2-2).
+# Globals:
+#   SANDBOX, PROJECTS, PROJ
+#######################################
+test_uninstall_removes_nothing_while_the_local_config_is_locked() {
+  new_sandbox
+  install example-project "${PROJ}" >/dev/null 2>&1 || return 1
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before" || return 1
+  cp -p "${PROJ}/AGENTS.local.md" "${SANDBOX}/local.before" || return 1
+  cp -p "${PROJ}/.git/config" "${SANDBOX}/config.before" || return 1
+  cp -p "${PROJ}/.git/ribbon/worktree-links" "${SANDBOX}/copy.before" || return 1
+  : > "${PROJ}/.git/config.lock"
+  local rc=0
+  uninstall example-project --remove-ribbon --yes \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+  [[ ${rc} -eq 1 ]] || return 1
+  grep -Fxq "ribbon-new-project: the local Git config is locked (${PROJ}/.git/config.lock exists); nothing removed" \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md" || return 1
+  cmp -s "${SANDBOX}/local.before" "${PROJ}/AGENTS.local.md" || return 1
+  cmp -s "${SANDBOX}/config.before" "${PROJ}/.git/config" || return 1
+  cmp -s "${SANDBOX}/copy.before" "${PROJ}/.git/ribbon/worktree-links" || return 1
+  [[ -d "${PROJ}/.git/ribbon" ]]
+}
+
+#######################################
+# An install, then the copy removed by hand: the folder holds nothing, so
+# the preview names it and the applied uninstall removes it (A2-3).
+# Globals:
+#   SANDBOX, PROJECTS, PROJ
+#######################################
+test_uninstall_removes_an_empty_ribbon_folder() {
+  new_sandbox
+  install example-project "${PROJ}" >/dev/null 2>&1 || return 1
+  rm "${PROJ}/.git/ribbon/worktree-links" || return 1
+  uninstall example-project > "${SANDBOX}/preview" 2>&1 || return 1
+  grep -Fxq "  ${PROJ}/.git/ribbon (empty folder)" "${SANDBOX}/preview" || return 1
+  uninstall example-project --remove-ribbon --yes >/dev/null 2>&1 || return 1
+  [[ ! -e "${PROJ}/.git/ribbon" ]]
+}
+
+#######################################
+# A directory at the copy's path is not the copy: the folder is not planned,
+# the uninstall still finishes (exit 0), keeps the folder and the directory,
+# and names the folder under "Left in place:"; the block and the pointer
+# line go (A2-3).
+# Globals:
+#   SANDBOX, PROJECTS, PROJ
+#######################################
+test_uninstall_keeps_a_ribbon_folder_whose_copy_is_not_a_file() {
+  new_sandbox
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before" || return 1
+  install example-project "${PROJ}" >/dev/null 2>&1 || return 1
+  rm "${PROJ}/.git/ribbon/worktree-links" || return 1
+  mkdir "${PROJ}/.git/ribbon/worktree-links" || return 1
+  uninstall example-project --remove-ribbon --yes > "${SANDBOX}/stdout" 2>&1 \
+    || return 1
+  [[ -d "${PROJ}/.git/ribbon/worktree-links" ]] || return 1
+  sed -n '/^Left in place:$/,$p' "${SANDBOX}/stdout" \
+    | grep -Fxq "  ${PROJ}/.git/ribbon (holds other files)" || return 1
+  [[ ! -e "${PROJ}/AGENTS.local.md" ]] || return 1
+  cmp -s "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
+}
+
+#######################################
+# A checkout whose Git folder lies outside it is not supported: the install
+# writes no key and no copy, and the summary says so (A2-4, answer 8). The
+# fixture is the layout Git names the Git folder in place of a worktree: the
+# first "worktree" line of the porcelain list is that folder, not the
+# checkout.
+# Globals:
+#   SANDBOX, PROJECTS, PROJ
+#######################################
+test_install_skips_a_checkout_whose_git_folder_lies_outside_it() {
+  cleanup
+  SANDBOX="$(mktemp -d)"
+  mkdir -p "${SANDBOX}/ribbon-projects" "${SANDBOX}/repos/example-project"
+  printf '# example-project AGENTS\n' > "${SANDBOX}/repos/example-project/AGENTS.md"
+  PROJECTS="${SANDBOX}/ribbon-projects"
+  PROJ="${SANDBOX}/repos/example-project"
+  WT=''
+  local git_dir="${SANDBOX}/git metadata"
+  git -C "${PROJ}" init -q -b main --separate-git-dir "${git_dir}" || return 1
+  gitc add AGENTS.md || return 1
+  gitc commit -q -m 'root' || return 1
+  install example-project "${PROJ}" > "${SANDBOX}/summary.txt" 2>&1 || return 1
+  [[ ! -e "${git_dir}/ribbon/worktree-links" ]] || return 1
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  grep -Fxq "  worktrees:       this checkout's Git folder lies outside it (git init --separate-git-dir) — worktree hook not installed" \
+    "${SANDBOX}/summary.txt"
+}
+
+#######################################
+# An ordinary install, then the Git folder moved outside the checkout: the
+# uninstall still knows the project is the main worktree, so it previews and
+# removes the section and the copy where they moved (A2-4, item 4).
+# Globals:
+#   SANDBOX, PROJECTS, PROJ
+#######################################
+test_uninstall_removes_the_hook_after_the_git_folder_moved_out() {
+  new_sandbox
+  install example-project "${PROJ}" >/dev/null 2>&1 || return 1
+  local git_dir="${SANDBOX}/git metadata"
+  git -C "${PROJ}" init -q --separate-git-dir "${git_dir}" || return 1
+  uninstall example-project > "${SANDBOX}/preview" 2>&1 || return 1
+  grep -Fxq "  ${git_dir}/config (hook.ribbon-worktree-links section)" \
+    "${SANDBOX}/preview" || return 1
+  grep -Fxq "  ${git_dir}/ribbon/worktree-links" "${SANDBOX}/preview" || return 1
+  uninstall example-project --remove-ribbon --yes >/dev/null 2>&1 || return 1
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  [[ ! -e "${git_dir}/ribbon" ]]
+}
+
+#######################################
+# A bare repository is no work tree, so no project of it can have the hook:
+# the install writes no ribbon/ folder and no key, and the summary says so
+# (A2-5, revision 6 item 1).
+# Globals:
+#   SANDBOX, PROJECTS, PROJ
+#######################################
+test_install_writes_no_hook_into_a_bare_repository() {
+  cleanup
+  SANDBOX="$(mktemp -d)"
+  mkdir -p "${SANDBOX}/ribbon-projects" "${SANDBOX}/bare"
+  printf '# bare AGENTS\n' > "${SANDBOX}/bare/AGENTS.md"
+  PROJECTS="${SANDBOX}/ribbon-projects"
+  PROJ="${SANDBOX}/bare"
+  WT=''
+  git -C "${PROJ}" init -q --bare -b main || return 1
+  install bare "${PROJ}" > "${SANDBOX}/summary.txt" 2>&1 || return 1
+  [[ ! -e "${PROJ}/ribbon" ]] || return 1
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  grep -Fxq "  worktrees:       no git work tree — worktree hook not installed" \
+    "${SANDBOX}/summary.txt"
+}
+
+#######################################
+# An install leaves the keys it finds, so a refresh must write them again: a
+# pre-commit event and another command by hand, then --update, and both read
+# their own values (A2's T1).
+# Globals:
+#   SANDBOX, PROJECTS, PROJ
+#######################################
+test_update_restores_stale_hook_keys() {
+  new_sandbox
+  install example-project "${PROJ}" >/dev/null 2>&1 || return 1
+  gitc config --local hook.ribbon-worktree-links.event pre-commit || return 1
+  gitc config --local hook.ribbon-worktree-links.command 'sh /somewhere/else' \
+    || return 1
+  install --update example-project >/dev/null 2>&1 || return 1
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.event)" \
+    = post-checkout ]] || return 1
+  # The single quotes are the point: the hook's command is literal.
+  # shellcheck disable=SC2016
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.command)" \
+    = 'sh "$(git rev-parse --git-common-dir)/ribbon/worktree-links"' ]]
+}
+
 TESTS=(
   test_install_writes_managed_hook
   test_worktree_gets_links_to_local_files
@@ -985,6 +1281,15 @@ TESTS=(
   test_uninstall_removes_an_old_hook_file_and_keeps_a_foreign_one
   test_uninstall_keeps_a_ribbon_folder_that_holds_other_files
   test_install_notes_an_old_hook_file_it_cannot_remove
+  test_install_leaves_a_shared_hooks_folder_alone
+  test_uninstall_leaves_a_shared_hooks_folder_alone
+  test_uninstall_removes_nothing_while_the_local_config_is_locked
+  test_uninstall_removes_an_empty_ribbon_folder
+  test_uninstall_keeps_a_ribbon_folder_whose_copy_is_not_a_file
+  test_install_skips_a_checkout_whose_git_folder_lies_outside_it
+  test_uninstall_removes_the_hook_after_the_git_folder_moved_out
+  test_install_writes_no_hook_into_a_bare_repository
+  test_update_restores_stale_hook_keys
 )
 
 main() {

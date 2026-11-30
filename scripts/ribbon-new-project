@@ -211,8 +211,11 @@ picked in a terminal or named by --rule or --import-rules; with neither, only th
 rules guide (rules/README.md) installs. A project's existing rules/ moves into the
 instance, all or nothing; in a Git work tree, the removal of the files Git has
 committed is committed, and a commit that Git refuses is left to you.
---uninstall removes the block, the pointer line and Ribbon's own hook from the
-project; it keeps the instance.
+In a Git project, the default mode, --force and --update need git 2.56.1 or
+newer, and set a hook in the repository's own Git config that links the local
+files into each new worktree. --uninstall previews the removal of the block,
+the pointer line and that hook (its config section, its script copy, and an old
+Ribbon hook file in .git/hooks); --remove-ribbon applies it. The instance stays.
 
 Options:
   --projects DIR     Where per-project instances live. Required; the script
@@ -2088,47 +2091,95 @@ pick_rules() {
 }
 
 #######################################
+# Say whether the project is its repository's main worktree: a Git work
+# tree whose top level is the project, and whose Git folder and common Git
+# folder are the same one, compared physically (revision 6, item 1). A bare
+# repository fails the first test, a subdirectory the second, a linked
+# worktree the third, and WORKTREE_REASON says why not, ready for the
+# summary.
+# Globals:
+#   PROJECT_REPO, WORKTREE_REASON (set)
+#######################################
+is_the_main_worktree() {
+  WORKTREE_REASON='no git repository — '
+  local inside top git_dir common_dir
+  inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2>/dev/null)" \
+    || return 1
+  if [[ "${inside}" != true ]]; then
+    WORKTREE_REASON='no git work tree — '
+    return 1
+  fi
+  WORKTREE_REASON="not the repository's main worktree — "
+  top="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute \
+    --show-toplevel 2>/dev/null)" || return 1
+  [[ "$(canonical_path "${top}")" == "$(canonical_path "${PROJECT_REPO}")" ]] \
+    || return 1
+  git_dir="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute \
+    --git-dir 2>/dev/null)" || return 1
+  common_dir="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute \
+    --git-common-dir 2>/dev/null)" || return 1
+  [[ "$(canonical_path "${git_dir}")" == "$(canonical_path "${common_dir}")" ]]
+}
+
+#######################################
+# Say whether Git names the project as its first worktree: the path the link
+# script reads as the main checkout. A checkout whose Git folder lies
+# outside it (git init --separate-git-dir) gets that Git folder named
+# instead, and a hook written there would link nothing (K2, answer 8).
+# Globals:
+#   PROJECT_REPO
+#######################################
+git_lists_the_project_first() {
+  local listing first
+  listing="$(git -C "${PROJECT_REPO}" worktree list --porcelain 2>/dev/null)" \
+    || return 1
+  first="$(printf '%s\n' "${listing}" | sed -n '1s/^worktree //p')"
+  [[ -n "${first}" \
+    && "$(canonical_path "${first}")" == "$(canonical_path "${PROJECT_REPO}")" ]]
+}
+
+#######################################
 # Locate the worktree hook, read only: the script copy in the repository's
-# own Git folder and the hooks-folder hook of an older install. A project
-# outside Git, a subdirectory of its repository and a linked worktree have
-# no place for it, and WORKTREE_REASON says why.
+# own Git folder, and the hooks-folder hook of an older install at
+# <git-common-dir>/hooks/post-checkout, the one place Ribbon's old
+# installers ever wrote (revision 6, item 3). A project that is no Git work
+# tree, or not the main one, has no place for it, and WORKTREE_REASON says
+# why. The install and the uninstall both read this locator, so the
+# uninstall finds Ribbon's own whatever its layout (item 4).
 # Globals:
 #   PROJECT_REPO, WORKTREE_SCRIPT, WORKTREE_OLD_HOOK, WORKTREE_REASON (set)
 #######################################
 locate_worktree_hook() {
   WORKTREE_SCRIPT=''
   WORKTREE_OLD_HOOK=''
-  WORKTREE_REASON='no git repository — '
-  local worktrees main_checkout hooks_dir common_dir
-  worktrees="$(git -C "${PROJECT_REPO}" worktree list --porcelain 2>/dev/null)" \
-    || return 1
-  main_checkout="$(printf '%s\n' "${worktrees}" | sed -n '1s/^worktree //p')"
-  if [[ "${main_checkout}" != "${PROJECT_REPO}" ]]; then
-    WORKTREE_REASON="not the repository's main worktree — "
-    return 1
-  fi
-  WORKTREE_REASON='git hooks location cannot be resolved — '
-  hooks_dir="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute --git-path hooks 2>/dev/null)" \
-    || return 1
-  common_dir="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
-    || return 1
-  [[ -n "${hooks_dir}" && -n "${common_dir}" ]] || return 1
+  is_the_main_worktree || return 1
+  local common_dir
+  common_dir="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute \
+    --git-common-dir 2>/dev/null)" || return 1
   WORKTREE_REASON=''
   WORKTREE_SCRIPT="${common_dir}/ribbon/worktree-links"
-  WORKTREE_OLD_HOOK="${hooks_dir}/post-checkout"
+  WORKTREE_OLD_HOOK="${common_dir}/hooks/post-checkout"
   return 0
 }
 
 #######################################
 # Pick the worktree hook's destinations without writing anything. The hook
 # lives in the repository's local Git config, so a hooks folder another
-# tool owns plays no part.
+# tool owns plays no part. A main worktree Git does not list first gets no
+# hook, no copy and no old file retired either, since nothing would replace
+# it, and the summary says why (revision 6, item 2).
 # Globals:
 #   PROJECT_REPO, WORKTREE_NOTE, WORKTREE_SCRIPT, WORKTREE_OLD_HOOK (set)
 #######################################
 prepare_worktree_hook() {
   if ! locate_worktree_hook; then
     WORKTREE_NOTE="${WORKTREE_REASON}worktree hook not installed"
+    return 0
+  fi
+  if ! git_lists_the_project_first; then
+    WORKTREE_NOTE="this checkout's Git folder lies outside it (git init --separate-git-dir) — worktree hook not installed"
+    WORKTREE_SCRIPT=''
+    WORKTREE_OLD_HOOK=''
     return 0
   fi
   WORKTREE_NOTE="a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree"
@@ -2506,11 +2557,16 @@ def uninstall():
             plan.append({"action": "unlink", "label": copy, "name": copy,
                          "path": copy, "original": copy_stat,
                          "content": copy_content})
-        if (ribbon_dir and os.path.isdir(ribbon_dir)
-                and set(os.listdir(ribbon_dir)) == {os.path.basename(copy)}):
-            plan.append({"action": "rmdir",
-                         "label": f"{ribbon_dir} (empty folder)",
-                         "path": ribbon_dir})
+        if ribbon_dir and os.path.isdir(ribbon_dir):
+            entries = set(os.listdir(ribbon_dir))
+            if copy_stat is not None:
+                entries.discard(os.path.basename(copy))
+            if entries:
+                left.append(f"{ribbon_dir} (holds other files)")
+            else:
+                plan.append({"action": "rmdir",
+                             "label": f"{ribbon_dir} (empty folder)",
+                             "path": ribbon_dir})
 
     if hook_path:
         hook_stat, hook_content = entry_state(hook_path)
@@ -2542,6 +2598,17 @@ def uninstall():
             print("Uninstall declined; nothing removed.")
             return
 
+    # A held lock is refused here, before anything is removed: the section is
+    # the only item that writes the local config, and a failure at it would
+    # leave the instructions rewritten and the section in place (revision 6,
+    # item 5).
+    for entry in plan:
+        if entry["action"] == "section":
+            lock_path = entry["path"] + ".lock"
+            if os.path.lexists(lock_path):
+                refuse(f"the local Git config is locked ({lock_path} exists); "
+                       "nothing removed")
+            break
     for entry in plan:
         if entry["action"] == "section":
             directory = os.path.dirname(entry["path"]) or root
@@ -2567,7 +2634,9 @@ def uninstall():
         if (now is None or not same_file(entry["original"], now)
                 or current != entry["content"]):
             refuse(f"path changed since preview: {entry['label']}; nothing removed")
-    for entry in plan:
+    # The config section goes first, before any file is rewritten or removed,
+    # so a failure there leaves every file as it was (revision 6, item 5).
+    for entry in sorted(plan, key=lambda item: item["action"] != "section"):
         if entry["action"] == "section":
             if not worktree_hook_section_present():
                 refuse(f"path changed since preview: {entry['label']}; nothing removed")

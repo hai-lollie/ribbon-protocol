@@ -158,8 +158,8 @@ project to `~/ribbon-protocol`, unpack a per-project instance to `~/ribbon-proje
 and commit only the final artifacts — `docs/adrs/` and `docs/diagrams/` — to the project;
 the coding rules live in the instance too. See "Standalone: Ribbon for me" below.
 
-**Requirements.** Both installers need bash 4.4 or newer, GNU `realpath`, python3, and,
-in a Git project, git 2.56.1 or newer. Start them from any shell, zsh included: their first
+**Requirements.** Both installers need bash 4.4 or newer, GNU `realpath` and python3; in a
+Git project, the standalone installer also needs git 2.56.1 or newer. Start them from any shell, zsh included: their first
 line runs them under bash. On macOS, `/bin/bash` is 3.2, `realpath` is BSD's and the git of
 Xcode's Command Line Tools is older; python3 comes with those tools. Install the other three
 once:
@@ -285,17 +285,21 @@ each file lives, and which seat files each seat reads; and a one-line pointer in
 `AGENTS.md` so agents find that block. `AGENTS.local.md` is personal to your machine:
 add it to the project's `.gitignore`.
 
-Every `git worktree` you add gets symlinks to this machine's untracked Ribbon files
-(`AGENTS.local.md`, `CLAUDE.md`, `CLAUDE.local.md`) through a hook the installer sets in the
-repository's own Git config (`hook.ribbon-worktree-links`). It runs even when another tool
-owns `core.hooksPath`, and it never touches a hooks folder: an older install's Ribbon hook in
-`.git/hooks` is removed on the next run, and any other hook there is left alone. A relative
-link such as `CLAUDE.md -> AGENTS.md` stays relative when its target is inside the worktree,
-so it reads the worktree's own `AGENTS.md`; any other is linked to the main checkout's file.
-A worktree added with `--no-checkout` gets its links from the hook when a `git checkout` or
-`git switch` fills it. One filled another way, such as `git reset --hard`, or added before
-the install, gets them from `scripts/ribbon-link-worktree <path>`, run once its files are
-there. The linked files belong in the project's `.gitignore`.
+Each `git worktree` you add gets symlinks to this machine's untracked Ribbon files
+(`AGENTS.local.md`, `CLAUDE.md`, `CLAUDE.local.md`, each that the main checkout has and the
+worktree lacks) through a hook the installer sets in the repository's own Git config
+(`hook.ribbon-worktree-links`), when it installs from the main checkout. The hook runs even
+when another tool owns `core.hooksPath`, and nothing is written into any hooks folder: an
+older install's Ribbon hook in `.git/hooks` is removed on the next run, any other file there
+is left alone, and a custom or shared hooks folder is never touched. A checkout whose Git
+folder lies outside it (`git init --separate-git-dir`) gets no hook, and the summary says so.
+A relative link such as `CLAUDE.md -> AGENTS.md` stays relative when its target is inside the
+worktree, so it reads the worktree's own `AGENTS.md`; any other is linked to the main
+checkout's file. A worktree added with `--no-checkout` gets its links from the hook when
+`git checkout`, `git switch` or `git restore --source=HEAD` fills it. One filled by
+`git reset --hard`, or added before the install, gets them from
+`scripts/ribbon-link-worktree <path>`, run once its files are there. The linked files belong
+in the project's `.gitignore`.
 
 This project uses `AGENTS.md`. If you use Claude Code, connect its instruction
 files yourself once per project — either as symlinks in this direction:
