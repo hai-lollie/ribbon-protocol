@@ -14,7 +14,14 @@
 
 # An exported CDPATH would send a relative path to another directory and
 # print that directory. The command enters the directory it was named.
+# Git can hand this command an exported GIT_DIR, GIT_WORK_TREE or
+# GIT_COMMON_DIR: it exports a linked worktree's GIT_DIR to the hooks and
+# the aliases it runs there, and what they start keeps it. Git would then
+# answer for that worktree's repository, not for the worktree this command
+# is given, here and in the script this command runs. The command is aimed
+# at the path it was given.
 unset CDPATH
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
 
 if [ $# -ne 1 ]; then
   printf '%s\n' 'ribbon-link-worktree: usage: ribbon-link-worktree <worktree-path>' >&2

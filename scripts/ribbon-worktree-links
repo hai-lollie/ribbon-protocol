@@ -71,11 +71,19 @@ common_dir=${common_dir%?x}
 # repository: Git run there must name that same common folder. A path whose
 # final newline Git's list lost names another repository, or none, and is
 # refused before any link.
-first_common=$(cd -P "$main" 2>/dev/null && git rev-parse --git-common-dir 2>/dev/null \
+# In a linked worktree Git exports the worktree's GIT_DIR to the hook or
+# the alias that runs this script. With it, Git answers for this worktree
+# wherever it runs: each subshell below unsets GIT_DIR, GIT_WORK_TREE and
+# GIT_COMMON_DIR before it asks the first path. Nothing else in this script
+# unsets them: its own commands run in this worktree, and what was exported
+# names it.
+first_common=$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR \
+  && cd -P "$main" 2>/dev/null && git rev-parse --git-common-dir 2>/dev/null \
   && printf x) || first_common=
 first_common=${first_common%?x}
 if [ -n "$first_common" ]; then
-  first_common=$(cd -P "$main" 2>/dev/null && cd -P "$first_common" 2>/dev/null \
+  first_common=$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR \
+    && cd -P "$main" 2>/dev/null && cd -P "$first_common" 2>/dev/null \
     && pwd -P && printf x) || first_common=
   first_common=${first_common%?x}
 fi

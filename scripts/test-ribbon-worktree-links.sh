@@ -1858,6 +1858,59 @@ test_install_leaves_a_shared_old_hook_when_the_hooks_folder_becomes_a_link_at_th
   [[ "$(stat -c %a "${hook}")" = "${mode}" ]]
 }
 
+test_script_refuses_another_repositorys_main_checkout_under_an_exported_git_dir() {
+  new_sandbox
+  newline_main_checkout_beside_another_repository || return 1
+  WT="${SANDBOX}/wt"
+  git -C "${CHECKOUT_LF}" -c user.name='Ribbon Test' \
+    -c user.email='ribbon@test.invalid' worktree add -q -b linked "${WT}" || return 1
+  # A checkout or a switch in the worktree runs the hook with the worktree's
+  # GIT_DIR exported. Git then answers for this worktree wherever it runs, so
+  # the first path must be asked without what was exported.
+  local out rc
+  rc=0
+  out=$(cd "${WT}" && GIT_DIR="${CHECKOUT_LF}/.git/worktrees/wt" \
+    GIT_WORK_TREE="${WT}" "${SCRIPT_DIR}/ribbon-worktree-links" 2>"${SANDBOX}/err") \
+    || rc=$?
+  [[ ${rc} -eq 1 ]] || return 1
+  [[ -z "${out}" ]] || return 1
+  printf '%s %s\n' \
+    "ribbon-worktree-links: Git names a main checkout of another repository here (${SANDBOX}/checkout);" \
+    'a main checkout whose path holds a newline is not supported' > "${SANDBOX}/expected"
+  cmp -s "${SANDBOX}/err" "${SANDBOX}/expected" || return 1
+  [[ ! -e "${WT}/AGENTS.local.md" && ! -L "${WT}/AGENTS.local.md" ]]
+}
+
+test_link_worktree_links_the_named_worktree_under_another_git_dir() {
+  new_sandbox
+  # Two repositories, a and b, each holding an AGENTS.local.md that Git
+  # ignores; b has a linked worktree, the one the command is given.
+  local a="${SANDBOX}/a" b="${SANDBOX}/b" wtb="${SANDBOX}/wtB" repo
+  for repo in "${a}" "${b}"; do
+    mkdir "${repo}" || return 1
+    git -C "${repo}" init -q -b main || return 1
+    printf '# agents\n' > "${repo}/AGENTS.md" || return 1
+    printf 'AGENTS.local.md\n' > "${repo}/.git/info/exclude" || return 1
+    printf '# agents local\n' > "${repo}/AGENTS.local.md" || return 1
+    git -C "${repo}" add AGENTS.md || return 1
+    git -C "${repo}" -c user.name='Ribbon Test' \
+      -c user.email='ribbon@test.invalid' commit -q -m root || return 1
+  done
+  git -C "${b}" -c user.name='Ribbon Test' \
+    -c user.email='ribbon@test.invalid' worktree add -q -b linked "${wtb}" || return 1
+  # No hook is in place, so only the command can link the worktree.
+  [[ ! -e "${wtb}/AGENTS.local.md" ]] || return 1
+  # The caller's environment holds the GIT_DIR of another repository, a, as a
+  # Git command can export it to what it starts.
+  local out rc
+  rc=0
+  out=$(GIT_DIR="${a}/.git" "${SCRIPT_DIR}/ribbon-link-worktree" "${wtb}") || rc=$?
+  [[ ${rc} -eq 0 ]] || return 1
+  [[ "${out}" = "${wtb}: worktree links ensured" ]] || return 1
+  [[ -L "${wtb}/AGENTS.local.md" ]] || return 1
+  [[ "$(readlink "${wtb}/AGENTS.local.md")" = "${b}/AGENTS.local.md" ]]
+}
+
 TESTS=(
   test_install_writes_managed_hook
   test_worktree_gets_links_to_local_files
@@ -1934,6 +1987,8 @@ TESTS=(
   test_script_refuses_a_main_checkout_of_another_repository
   test_link_worktree_passes_on_the_refusal_of_another_repositorys_main_checkout
   test_install_leaves_a_shared_old_hook_when_the_hooks_folder_becomes_a_link_at_the_prompt
+  test_script_refuses_another_repositorys_main_checkout_under_an_exported_git_dir
+  test_link_worktree_links_the_named_worktree_under_another_git_dir
 )
 
 main() {
