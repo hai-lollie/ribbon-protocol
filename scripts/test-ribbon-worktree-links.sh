@@ -538,6 +538,164 @@ test_script_links_a_relative_link_out_of_the_checkout_by_its_absolute_path() {
   [[ "$(cat "${WT}/CLAUDE.local.md")" = '# my personal claude' ]]
 }
 
+test_script_links_a_relative_link_through_a_linked_directory_and_parent_by_its_absolute_path() {
+  new_sandbox
+  # The main checkout's CLAUDE.md goes through jump, a link to a folder
+  # outside the repository, and back up to the note beside it. Entering
+  # jump and going up lands in the main checkout; the kernel follows the
+  # link first, so the note is the one outside the repository.
+  mkdir -p "${SANDBOX}/repos/outside/child" || return 1
+  printf '# the note outside the repository\n' \
+    > "${SANDBOX}/repos/outside/note"
+  ln -s ../outside/child "${PROJ}/jump" || return 1
+  ln -s jump/../note "${PROJ}/CLAUDE.md" || return 1
+  WT="${SANDBOX}/worktrees/deep/wt"
+  gitc worktree add -q -b through-a-link "${WT}" || return 1
+  (cd "${WT}" && "${SCRIPT_DIR}/ribbon-worktree-links") || return 1
+  assert_linked CLAUDE.md || return 1
+  [[ "$(cat "${WT}/CLAUDE.md")" = '# the note outside the repository' ]]
+}
+
+test_script_links_a_relative_link_to_a_file_untracked_in_the_main_checkout_by_its_absolute_path() {
+  new_sandbox
+  # The main checkout's CLAUDE.md leads to a note that no commit holds, so
+  # a worktree does not have it.
+  mkdir -p "${PROJ}/notes" || return 1
+  printf '# the untracked note\n' > "${PROJ}/notes/note"
+  ln -s notes/note "${PROJ}/CLAUDE.md" || return 1
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b untracked "${WT}" || return 1
+  (cd "${WT}" && "${SCRIPT_DIR}/ribbon-worktree-links") || return 1
+  assert_linked CLAUDE.md || return 1
+  [[ "$(cat "${WT}/CLAUDE.md")" = '# the untracked note' ]]
+}
+
+test_script_links_a_relative_link_that_comes_back_into_the_checkout_by_its_absolute_path() {
+  new_sandbox
+  # The main checkout's CLAUDE.md leaves the checkout and comes back in by
+  # the checkout's own folder name. Inside the main checkout it resolves;
+  # from a worktree elsewhere, the same path names another folder.
+  ln -s "../${PROJ##*/}/AGENTS.md" "${PROJ}/CLAUDE.md" || return 1
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b back-in "${WT}" || return 1
+  (cd "${WT}" && "${SCRIPT_DIR}/ribbon-worktree-links") || return 1
+  assert_linked CLAUDE.md || return 1
+  [[ "$(cat "${WT}/CLAUDE.md")" = '# example-project AGENTS' ]]
+}
+
+test_script_links_a_link_the_main_checkout_cannot_resolve_when_the_worktree_can() {
+  new_sandbox
+  # The main checkout's CLAUDE.md leads to a file that only the worktree's
+  # branch commits: the main checkout cannot resolve it, the worktree can.
+  worktree_with_own_file branch-only worktree-only.md \
+    '# claude of the branch only' || return 1
+  ln -s worktree-only.md "${PROJ}/CLAUDE.md" || return 1
+  (cd "${WT}" && "${SCRIPT_DIR}/ribbon-worktree-links") || return 1
+  [[ "$(readlink "${WT}/CLAUDE.md")" = worktree-only.md ]] || return 1
+  [[ "$(cat "${WT}/CLAUDE.md")" = '# claude of the branch only' ]]
+}
+
+test_script_links_a_link_that_resolves_nowhere_by_its_absolute_path() {
+  new_sandbox
+  # The main checkout's CLAUDE.md leads to a file that neither checkout has.
+  ln -s nowhere.md "${PROJ}/CLAUDE.md" || return 1
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b nowhere "${WT}" || return 1
+  (cd "${WT}" && "${SCRIPT_DIR}/ribbon-worktree-links") || return 1
+  assert_linked CLAUDE.md
+}
+
+test_script_keeps_a_target_that_starts_with_a_dash() {
+  new_sandbox
+  # The main checkout's CLAUDE.md leads to a committed file whose name
+  # starts with a dash, which ln alone would read as an option of its own.
+  printf '# the dash notes\n' > "${PROJ}/-notes"
+  gitc add -- -notes
+  gitc commit -q -m 'track -notes' || return 1
+  ln -s -- -notes "${PROJ}/CLAUDE.md" || return 1
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b dash "${WT}" || return 1
+  (cd "${WT}" && "${SCRIPT_DIR}/ribbon-worktree-links") || return 1
+  [[ "$(readlink "${WT}/CLAUDE.md")" = '-notes' ]] || return 1
+  [[ "$(cat "${WT}/CLAUDE.md")" = '# the dash notes' ]]
+}
+
+test_script_keeps_a_target_that_ends_with_a_newline() {
+  new_sandbox
+  # The main checkout's CLAUDE.md leads to a committed file whose name ends
+  # with a newline, which command substitution would drop.
+  local name=$'notes\n'
+  printf '# the notes behind a newline\n' > "${PROJ}/${name}"
+  gitc add -- "${name}"
+  gitc commit -q -m 'track a name that ends with a newline' || return 1
+  ln -s -- "${name}" "${PROJ}/CLAUDE.md" || return 1
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b newline "${WT}" || return 1
+  (cd "${WT}" && "${SCRIPT_DIR}/ribbon-worktree-links") || return 1
+  # Byte for byte: readlink names the file's name, its newline, and then
+  # readlink's own.
+  readlink "${WT}/CLAUDE.md" > "${SANDBOX}/target" || return 1
+  printf '%s\n' "${name}" > "${SANDBOX}/expected"
+  cmp -s "${SANDBOX}/target" "${SANDBOX}/expected" || return 1
+  [[ "$(cat "${WT}/CLAUDE.md")" = '# the notes behind a newline' ]]
+}
+
+test_script_leaves_a_dangling_link_the_worktree_already_has() {
+  new_sandbox
+  printf '# claude\n' > "${PROJ}/CLAUDE.md"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b own-dangling-link "${WT}" || return 1
+  # The worktree's own CLAUDE.md is a link to a file that is gone: -e does
+  # not see it, only -L does.
+  ln -s gone.md "${WT}/CLAUDE.md" || return 1
+  (cd "${WT}" && "${SCRIPT_DIR}/ribbon-worktree-links") || return 1
+  [[ "$(readlink "${WT}/CLAUDE.md")" = gone.md ]]
+}
+
+test_link_worktree_runs_from_a_relative_path() {
+  new_sandbox
+  printf '# agents local\n' > "${PROJ}/AGENTS.local.md"
+  printf '# claude\n' > "${PROJ}/CLAUDE.md"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b relative-path "${WT}" || return 1
+  # No hook is in place, so only the command can link the worktree.
+  [[ ! -e "${WT}/AGENTS.local.md" ]] || return 1
+  # The command is named by a relative path, from the repository's root,
+  # which is not the worktree: it enters the worktree before it runs the
+  # script that sits beside it.
+  local out rc
+  rc=0
+  out=$(cd "${SCRIPT_DIR}/.." \
+    && scripts/ribbon-link-worktree "${WT}") || rc=$?
+  [[ ${rc} -eq 0 ]] || return 1
+  [[ "${out}" = "${WT}: worktree links ensured" ]] || return 1
+  assert_linked AGENTS.local.md CLAUDE.md
+}
+
+test_script_links_a_relative_link_whose_folder_lies_outside_the_worktree_by_its_absolute_path() {
+  new_sandbox
+  # The worktree's branch holds jump too, a link to a folder outside the
+  # worktree: taken from the worktree's root, jump/../note exists, and the
+  # kernel finds the note outside the worktree. Entering jump and going up
+  # lands in the worktree's root instead.
+  mkdir -p "${SANDBOX}/repos/outside/child" || return 1
+  printf '# the note outside the repository\n' \
+    > "${SANDBOX}/repos/outside/note"
+  gitc switch -q -c with-jump || return 1
+  ln -s ../outside/child "${PROJ}/jump" || return 1
+  gitc add jump || return 1
+  gitc commit -q -m 'the branch holds jump' || return 1
+  gitc switch -q main || return 1
+  ln -s ../outside/child "${PROJ}/jump" || return 1
+  ln -s jump/../note "${PROJ}/CLAUDE.md" || return 1
+  # A worktree beside the main checkout, where ../outside is one folder.
+  WT="${SANDBOX}/repos/wt"
+  gitc worktree add -q "${WT}" with-jump || return 1
+  (cd "${WT}" && "${SCRIPT_DIR}/ribbon-worktree-links") || return 1
+  assert_linked CLAUDE.md || return 1
+  [[ "$(cat "${WT}/CLAUDE.md")" = '# the note outside the repository' ]]
+}
+
 #######################################
 # #21's shape: another tool owns core.hooksPath, in a read-only folder that
 # holds its own post-checkout. The config hook runs in the new worktree
@@ -810,6 +968,16 @@ TESTS=(
   test_link_worktree_keeps_the_status_of_a_link_it_cannot_make
   test_link_worktree_links_nothing_in_the_main_checkout
   test_script_links_a_relative_link_out_of_the_checkout_by_its_absolute_path
+  test_script_links_a_relative_link_through_a_linked_directory_and_parent_by_its_absolute_path
+  test_script_links_a_relative_link_to_a_file_untracked_in_the_main_checkout_by_its_absolute_path
+  test_script_links_a_relative_link_that_comes_back_into_the_checkout_by_its_absolute_path
+  test_script_links_a_link_the_main_checkout_cannot_resolve_when_the_worktree_can
+  test_script_links_a_link_that_resolves_nowhere_by_its_absolute_path
+  test_script_keeps_a_target_that_starts_with_a_dash
+  test_script_keeps_a_target_that_ends_with_a_newline
+  test_script_leaves_a_dangling_link_the_worktree_already_has
+  test_link_worktree_runs_from_a_relative_path
+  test_script_links_a_relative_link_whose_folder_lies_outside_the_worktree_by_its_absolute_path
   test_a_managed_read_only_hooks_path_still_gets_worktree_links
   test_install_removes_ribbon_2s_old_hook_file
   test_install_removes_ribbon_1s_old_hook_file

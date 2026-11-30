@@ -5,14 +5,23 @@
 # worktree, where a post-checkout hook starts, and does nothing in the main
 # checkout. ribbon-link-worktree runs it for a worktree that no hook reached.
 #
-# A file or a link the worktree already has is left as it is. A link of the
-# main checkout whose target is relative and resolves inside the main
-# checkout is made again with that target, so that it resolves inside the
-# worktree: CLAUDE.md -> AGENTS.md then reads the worktree's own AGENTS.md.
-# Any other file is linked to by its absolute path in the main checkout, a
-# link that leads out of the main checkout included, so that it resolves as
-# the main checkout's does. The first link that cannot be made ends the
-# script with the status and the message of ln.
+# Eligible is each of the three files that the main checkout has, as a file
+# or as a link (a link that resolves nowhere included), and that the
+# worktree lacks, as a file or as a link. A file or a link the worktree
+# already has is left as it is.
+#
+# Where the link will live decides its target: the worktree, never the main
+# checkout. A link of the main checkout whose target is relative is made
+# again with that target only when, taken from the worktree's root, the
+# target exists and lies inside the worktree: its folder, entered with
+# cd -P, which follows each link before any .., is the worktree's root or
+# below it. CLAUDE.md -> AGENTS.md so reads the worktree's own AGENTS.md.
+# In every other case the link is absolute, to the main checkout's file, so
+# that it reads what the main checkout's file reads.
+#
+# The target is copied byte for byte: one that starts with a dash, or ends
+# with a newline, is kept as it is. The first link that cannot be made ends
+# the script with the status and the message of ln.
 
 set -e
 unset CDPATH
@@ -20,32 +29,38 @@ unset CDPATH
 main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 top=$(git rev-parse --show-toplevel)
 [ "$top" = "$main" ] && exit 0
+root=$(cd -P "$top" && pwd -P)
 
 for f in AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
-  if [ -e "$main/$f" ] && [ ! -e "$top/$f" ] && [ ! -L "$top/$f" ]; then
+  if { [ -e "$main/$f" ] || [ -L "$main/$f" ]; } \
+    && [ ! -e "$top/$f" ] && [ ! -L "$top/$f" ]; then
     target=$main/$f
     if [ -L "$main/$f" ]; then
-      link=$(readlink "$main/$f")
+      # readlink ends with a newline, and command substitution drops every
+      # trailing newline. The x keeps the target's; ${link%?x} then takes
+      # readlink's newline and the x, and no byte of the target.
+      link=$(readlink "$main/$f" && printf x)
+      link=${link%?x}
       case $link in
         /*) ;;
         *)
-          # A relative target is made again with that target only when it
-          # resolves inside the main checkout: one that leads out of it would
-          # dangle in a worktree at another depth. The directory the target
-          # names, followed through its links, must be the main checkout or
-          # below it.
+          # Taken from the worktree's root: the folder the target names,
+          # entered with cd -P, must be the worktree's root or below it, and
+          # the target must exist there. The main checkout does not decide.
           case $link in
             */*) directory=${link%/*} ;;
             *) directory=. ;;
           esac
-          resolved=$(cd "$main/$directory" 2>/dev/null && pwd -P) || resolved=
+          resolved=$(cd -P "$top/$directory" 2>/dev/null && pwd -P) || resolved=
           case $resolved in
-            "$main"|"$main"/*) target=$link ;;
+            "$root"|"$root"/*)
+              if [ -e "$top/$link" ]; then target=$link; fi
+              ;;
           esac
           ;;
       esac
     fi
-    ln -s "$target" "$top/$f"
+    ln -s -- "$target" "$top/$f"
   fi
 done
 exit 0
