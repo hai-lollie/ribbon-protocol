@@ -354,8 +354,9 @@ validate_projects_dir() {
   PROJECTS_DIR="$(canonical_path "${PROJECTS_DIR}")"
 }
 
+# -L first: a link is known as one without consulting its target.
 path_present() {
-  [[ -e "$1" || -L "$1" ]]
+  [[ -L "$1" || -e "$1" ]]
 }
 
 #######################################
@@ -880,7 +881,8 @@ validate_instance_refresh_destination() {
 # On --update, refuse an instruction file that resolves inside the
 # instance's rules/ before anything is written: the run would write its
 # block or pointer through the link into a coding rule (R6.1). Then compare
-# the instance destinations this run refreshes.
+# the instance destinations this run refreshes, and the temporary directory
+# when nothing is there and the run creates it.
 #######################################
 validate_update_instruction_aliases() {
   (( UPDATE == 1 )) || return 0
@@ -900,6 +902,7 @@ validate_update_instruction_aliases() {
       "${INSTANCE}/docs/llm-context" "${INSTANCE}/docs/llm-context/history"; do
     [[ -d "${directory}" ]] || validate_refresh_destination "${directory}"
   done
+  path_present "${INSTANCE}/tmp" || validate_refresh_destination "${INSTANCE}/tmp"
   validate_instance_refresh_destination "${INSTANCE}/docs/README.md"
   validate_instance_refresh_destination "${INSTANCE}/project-repo"
   visit_instance_template_refreshes validate_instance_refresh_destination

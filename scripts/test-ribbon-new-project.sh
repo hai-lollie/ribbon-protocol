@@ -4212,6 +4212,22 @@ test_usage_says_force_keeps_rules_and_tmp() {
   grep -Fxq "  # rebuild from scratch (discards the instance's working files, keeps its rules/ and tmp/)" "${usage}"
 }
 
+test_update_refuses_a_temporary_directory_a_dangling_project_link_points_to() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  install example-project "${repo}" >/dev/null 2>&1 || return 1
+  rm -rf "${instance}/tmp"
+  mkdir "${repo}/docs"
+  ln -s "${instance}/tmp" "${repo}/docs/README.md"
+
+  install example-project --update --yes >/dev/null 2> "${SANDBOX}/error" || rc=$?
+
+  [[ "${rc}" == 1 && ! -e "${instance}/tmp" && ! -L "${instance}/tmp" ]] \
+    && [[ -L "${repo}/docs/README.md" && ! -e "${repo}/docs/README.md" ]] \
+    && grep -Fxq "ribbon-new-project: ${instance}/tmp would change existing project path: docs/README.md" \
+    "${SANDBOX}/error"
+}
+
 readonly TESTS=(
   test_installer_exists
   test_creates_layout
@@ -4436,6 +4452,7 @@ readonly TESTS=(
   test_force_keeps_the_temporary_directory_and_what_it_holds
   test_uninstall_keeps_the_temporary_directory
   test_usage_says_force_keeps_rules_and_tmp
+  test_update_refuses_a_temporary_directory_a_dangling_project_link_points_to
 )
 
 #######################################
