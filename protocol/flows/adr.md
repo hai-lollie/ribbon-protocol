@@ -109,11 +109,11 @@ engineer's pointers, and searches the project, its references and, when the harn
 organisation's policy allow it, the internet, under the rules of "Security".
 
 To try a proposed change before the ADR holds it, the architect writes an experiment card and
-runs it itself, only under `/tmp` or `~/tmp`. Before the run, the card names the finding, the
-change it tries and the result that confirms or refutes it; after the run, the command, its exit
-code, its output's path and the result. The card lives in the run's report, under the architect's
-response. An experiment changes nothing in the project and is not production evidence: the
-plan's cards still implement the change and prove it.
+runs it itself, only in the project's temporary directory, under `<adr-id>/`. Before the run, the
+card names the finding, the change it tries and the result that confirms or refutes it; after the
+run, the command, its exit code, its output's path and the result. The card lives in the run's
+report, under the architect's response. An experiment changes nothing else in the project and is
+not production evidence: the plan's cards still implement the change and prove it.
 
 The architect may revise the current ADR, or write a separate focused ADR when the extent of the
 changes justifies another design decision. The ADR under review links the new ADR; the new ADR

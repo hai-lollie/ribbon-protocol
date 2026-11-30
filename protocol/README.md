@@ -25,6 +25,7 @@ fresh temporary file, so that a failed rendering leaves the old one in place:
 | `guidance/file-removal.md` | who may remove files |
 | `guidance/security.md` | approved providers only |
 | `guidance/branches.md` | the branches, and who changes them |
+| `guidance/tmpdir.md` | the temporary directory: what goes there, who writes and who removes |
 | `flows/adr.md` | the loop's design steps and the security design review |
 | `flows/implementation.md` | when the loop stops, its build steps, the decision budget, a plan and its cards, the coder's seven steps |
 | `flows/trusted-verifier.md` | the trusted verifier and its gate |

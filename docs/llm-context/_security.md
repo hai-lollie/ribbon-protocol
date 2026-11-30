@@ -112,13 +112,13 @@ needed when the total is 0>
 ### Experiment card <adr-id>-experiment-01
 
 Repeat for each experiment, for example numbered across runs. The architect writes the first
-four lines before the run, runs it itself only under `/tmp` or `~/tmp`, and changes nothing in
-the project.
+four lines before the run, runs it itself only in the project's temporary directory, under
+`<adr-id>/`, and changes nothing else in the project.
 
 - Finding: <adr-id>-sec-NN
 - Change it tries: <the change>
 - Confirms when: <the observable result, written before the run>
 - Refutes when: <the observable result, written before the run>
-- Scratch root and command: <the `/tmp` or `~/tmp` folder; the exact command>
+- Folder and command: <the folder in the project's temporary directory; the exact command>
 - Exit code and output: <the exit code; the output's evidence path>
 - Result: <confirms | refutes | inconclusive; what the output shows; not production evidence>

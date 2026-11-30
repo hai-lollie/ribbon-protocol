@@ -24,6 +24,12 @@ stay in full; every older one is its header line and three lines under 200 chara
 together, `What:`, `Why:` and `Now:`, compressed by the commit that appends the eleventh.
 A plan names the entries that bind it under `decisions`, and the coder reads those only.
 
+The temporary directory, `.ribbon/tmp/` at the root of the main checkout (`tmp/` in a standalone
+install's instance), is the architect's and the coders' scratch: spikes, proofs of concept,
+probes, scratch copies, temporary lists and notes, one subdirectory per plan, never a file that
+has a home above. Git ignores it through its own `.gitignore`, and only the architect and the
+senior architect remove its files.
+
 `field-guide.md` is the long-form guide. An architect new to
 the protocol reads the Ribbon block, its seat files, this file, and then the field guide. An
 architect inside Herdr also reads its seat file, the Herdr overlay, before execution. That is

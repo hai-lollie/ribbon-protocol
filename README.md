@@ -69,9 +69,10 @@ ADR nor commits it. This is design review, not permission to run attacks or load
 
 The architect answers every question itself, without asking the senior architect what it means or
 where to look: it follows the pointers, searches, and tries a proposed change with its own
-experiment card under `/tmp` or `~/tmp`. It records a disposition for every finding and has the
-final say on what to solve: each response solves every `critical` and `security incident` finding
-that it can and at least 51 percent of the findings other than nitpicks and escalated ones. It
+experiment card in the project's temporary directory. It records a disposition for every finding
+and has the final say on what to solve: each response solves every `critical` and `security
+incident` finding that it can and at least 51 percent of the findings other than nitpicks and
+escalated ones. It
 decides whether to revise the current ADR or, when the extent of the changes justifies a separate
 design decision, create a focused ADR linked from the original, with a link back. That ADR passes
 the same security checkpoint, within the same three runs. The architect commits the reconciled
@@ -118,7 +119,8 @@ ribbon-protocol/
 │   ├── agent-handler.svg                      handler and agents: one pane, one mind
 │   └── ribbon-protocol-flow.png               overview image embedded above
 ├── AGENTS.md                                  the whole protocol in one file, rendered from protocol/: the belt, memory, file removal,
-│                                              security, the homes, the two flows, the gate, the branches and each seat's part
+│                                              security, the homes, the two flows, the gate, the branches, the temporary directory
+│                                              and each seat's part
 ├── protocol/                                  the protocol pieces, one file per rule: an install renders its block and seat files from
 │                                              them; README.md says what each holds and how to render it; rules/ holds the coding
 │                                              rules an install offers a project
@@ -193,8 +195,10 @@ The script also appends a marked block to the project's `AGENTS.md` (creating on
 none exists): the rules that bind every seat, rendered from `protocol/`. It writes each
 seat's own files under `.ribbon/protocol/` and names them in the block, so every agent
 reads only its seat's rules. In a Git repository it commits the installer-written files
-as one `Seed the Ribbon Protocol, ribbon N` commit. It refuses to re-seed, a project with
-a standalone install, and an `AGENTS.md` that already holds a Ribbon block; a project
+as one `Seed the Ribbon Protocol, ribbon N` commit. It also creates `.ribbon/tmp/`, the
+temporary directory that the architect and the coders share for spikes, probes and notes: its
+own `.gitignore` keeps it out of Git, and nothing in it is committed. It refuses to re-seed, a
+project with a standalone install, and an `AGENTS.md` that already holds a Ribbon block; a project
 that predates `rules/` gets a rules-only amendment instead. When a new `ribbon N`
 appears, `--update` renders the block and the seat files again (see "Versioning").
 Point `--ribbon-home` at the template when it does not live at `~/ribbon-protocol`.
@@ -226,9 +230,11 @@ No uninstall command stages or commits changes. If a permission error occurs,
 the command stops and reports the affected path and any paths already processed.
 
 The uninstall also removes the seat files under `.ribbon/protocol/` and the directories
-it empties. A filled roster and gate do not stop it from removing the block; any other
-edit inside the block keeps the block in place, named in the report. It removes an older
-(ribbon 1) full install as well, which is the way to ribbon 2: uninstall, then seed.
+it empties. It keeps `.ribbon/tmp/` with what it holds, so `.ribbon/` stays, and a later seed
+accepts a `.ribbon/` that holds only `tmp/`. A filled roster and gate do not stop it from removing
+the block; any other edit inside the block keeps the block in place, named in the report. It
+removes an older (ribbon 1) full install as well, which is the way to ribbon 2: uninstall, then
+seed.
 A block that the project changed, a filled ribbon 1 belt included, and a seat file that
 it edited stay in place and are named in the report: remove them by hand, then seed.
 It never elevates privileges or recursively deletes directories.
@@ -268,14 +274,15 @@ mkdir -p ~/ribbon-projects
 # kept); live plans, cards and reports stay. The repo path is read from the instance.
 ~/ribbon-protocol/scripts/ribbon-new-project --update my-project --projects ~/ribbon-projects
 
-# rebuild an instance from scratch (discards its working files, keeps its rules/)
+# rebuild an instance from scratch (discards its working files, keeps its rules/ and tmp/)
 ~/ribbon-protocol/scripts/ribbon-new-project --force --projects ~/ribbon-projects my-project ~/dev/my-project
 ```
 
 Both scripts print their full usage with `-h`.
 
-It unpacks `~/ribbon-projects/my-project/` holding `docs/tasks/`, `docs/llm-context/` and
-each seat's files under `.ribbon/protocol/`, seeded from this template, records the seed
+It unpacks `~/ribbon-projects/my-project/` holding `docs/tasks/`, `docs/llm-context/`, `tmp/`
+(the temporary directory that the architect and the coders share) and each seat's files under
+`.ribbon/protocol/`, seeded from this template, records the seed
 version, and links the instance to the project repo. The coding rules you choose live in
 the instance's `rules/` (see "Coding rules"). Into the project it writes two small
 things: `AGENTS.local.md` — a marked block with the rules that bind every seat, where
@@ -311,7 +318,7 @@ you relocate an instance or the template checkout, run `--update` from the new p
 linked instance directories or refresh targets, and planned writes that would
 also change project docs, rules, or instruction files through links. Before
 `--force` rebuilds the old instance, it rejects symlinks in project docs, rules or
-instructions that depend on the instance; the rebuild keeps the instance's `rules/`.
+instructions that depend on the instance; the rebuild keeps the instance's `rules/` and `tmp/`.
 `--update` never touches live plans, cards or reports. These operations affect the
 separate managed instance; they never replace or delete existing project `docs/`
 entries, and a project's `rules/` only moves into the instance (see "Coding rules").
@@ -325,14 +332,14 @@ To take a standalone install out of a project, preview first:
 ```
 
 The second command removes the standalone block, the pointer line and Ribbon's own
-hook after a `[y/N]` (or with `--yes`). It leaves the instance, with its plans and
-reports, and any `herdr-config.md`, and names them; a ribbon 1 `herdr-config.md` is no
+hook after a `[y/N]` (or with `--yes`). It leaves the instance, with its plans,
+reports and `tmp/`, and any `herdr-config.md`, and names them; a ribbon 1 `herdr-config.md` is no
 longer read, since the overlay is the architect's seat file now. It removes an older (ribbon 1)
 install too, which is the way to ribbon 2: uninstall, then run
 `ribbon-new-project --update my-project --projects ~/ribbon-projects` on the instance
 that stays, which writes the new block and seat files and keeps its plans and reports.
 A plain install refuses the existing instance, and `--force` would discard its working files
-(it keeps the instance's `rules/`).
+(it keeps the instance's `rules/` and `tmp/`).
 
 ## Fill the belt 🎗️
 
