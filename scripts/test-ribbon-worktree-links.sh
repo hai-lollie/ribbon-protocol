@@ -51,6 +51,10 @@ trap cleanup EXIT
 #######################################
 # Replace the sandbox with a fresh one: projects dir plus one project repo
 # with a minimal committed AGENTS.md.
+# Arguments:
+#   A folder of the sandbox to hold the repository's Git folder, outside the
+#   checkout, as git init --separate-git-dir makes it; none for the usual
+#   layout.
 # Globals:
 #   SANDBOX, PROJECTS, PROJ, WT (set)
 #######################################
@@ -62,7 +66,11 @@ new_sandbox() {
   PROJECTS="${SANDBOX}/ribbon-projects"
   PROJ="${SANDBOX}/repos/example-project"
   WT=''
-  git -C "${PROJ}" init -q -b main
+  if [ -n "${1-}" ]; then
+    git -C "${PROJ}" init -q -b main --separate-git-dir "${SANDBOX}/$1"
+  else
+    git -C "${PROJ}" init -q -b main
+  fi
   gitc add AGENTS.md
   gitc commit -q -m 'root'
 }
@@ -106,17 +114,19 @@ assert_linked() {
 # file, so that the worktree holds a copy of its own. The main checkout is
 # back on main, as it was, and WT is the new worktree.
 # Arguments:
-#   Branch name, file name, file bytes.
+#   Branch name, file name, file bytes, and the worktree's path when it is not
+#   the sandbox's wt.
 # Globals:
-#   PROJ, WT (set)
+#   PROJ, SANDBOX, WT (set)
 #######################################
 worktree_with_own_file() {
+  local path=${4-"${SANDBOX}/wt"}
   gitc switch -q -c "$1" || return 1
   printf '%s\n' "$3" > "${PROJ}/$2"
   gitc add "$2" || return 1
   gitc commit -q -m "own $2" || return 1
   gitc switch -q main || return 1
-  WT="${SANDBOX}/wt"
+  WT="${path}"
   gitc worktree add -q "${WT}" "$1"
 }
 
@@ -655,6 +665,160 @@ test_script_links_a_relative_link_whose_folder_lies_outside_the_worktree_by_its_
   [[ "$(cat "${WT}/CLAUDE.md")" = '# the note outside the repository' ]]
 }
 
+test_script_links_a_relative_link_whose_folder_ends_with_a_newline_by_its_absolute_path() {
+  new_sandbox
+  # The worktree's branch holds jump, a link to a folder beside the worktree,
+  # named as the worktree with a newline at the end. Taken from the worktree's
+  # root, jump/note exists, and the kernel finds it in that other folder.
+  local name=$'wt\n'
+  mkdir "${SANDBOX}/${name}" || return 1
+  printf '# outside with final LF\n' > "${SANDBOX}/${name}/note"
+  gitc switch -q -c final-newline || return 1
+  ln -s "../${name}" "${PROJ}/jump" || return 1
+  gitc add jump || return 1
+  gitc commit -q -m 'the branch holds jump' || return 1
+  gitc switch -q main || return 1
+  # The main checkout's own jump is a folder inside the checkout, and its
+  # CLAUDE.md leads to the note in it.
+  mkdir "${PROJ}/jump" || return 1
+  printf '# inside checkout\n' > "${PROJ}/jump/note"
+  ln -s jump/note "${PROJ}/CLAUDE.md" || return 1
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q "${WT}" final-newline || return 1
+  (cd "${WT}" && "${SCRIPT_DIR}/ribbon-worktree-links") || return 1
+  assert_linked CLAUDE.md || return 1
+  [[ "$(cat "${WT}/CLAUDE.md")" = '# inside checkout' ]]
+}
+
+test_script_links_a_worktree_whose_root_ends_with_a_newline() {
+  new_sandbox
+  # The worktree's root is named wt plus a newline. A command substitution
+  # would drop that newline, and so name a path that is not the worktree's.
+  local name=$'wt\n'
+  worktree_with_own_file newline-root AGENTS.md \
+    '# AGENTS.md of the newline-root branch' "${SANDBOX}/${name}" || return 1
+  ln -s AGENTS.md "${PROJ}/CLAUDE.md" || return 1
+  (cd "${WT}" && "${SCRIPT_DIR}/ribbon-worktree-links") || return 1
+  [[ "$(readlink "${WT}/CLAUDE.md")" = AGENTS.md ]] || return 1
+  [[ "$(cat "${WT}/CLAUDE.md")" = '# AGENTS.md of the newline-root branch' ]]
+}
+
+test_link_worktree_links_a_worktree_whose_root_ends_with_a_newline() {
+  new_sandbox
+  printf '# agents local\n' > "${PROJ}/AGENTS.local.md"
+  printf '# claude\n' > "${PROJ}/CLAUDE.md"
+  # The worktree's root is named wt plus a newline.
+  local name=$'wt\n'
+  WT="${SANDBOX}/${name}"
+  gitc worktree add -q -b newline-root "${WT}" || return 1
+  local out rc
+  rc=0
+  out=$("${SCRIPT_DIR}/ribbon-link-worktree" "${WT}") || rc=$?
+  [[ ${rc} -eq 0 ]] || return 1
+  # The success line names the root as it is, its newline kept.
+  [[ "${out}" = "${WT}: worktree links ensured" ]] || return 1
+  assert_linked AGENTS.local.md CLAUDE.md
+}
+
+test_script_keeps_a_link_to_an_alias_the_worktree_holds_while_it_resolves_nowhere() {
+  new_sandbox
+  # The worktree's branch commits alias, a link to later, which no commit
+  # holds: in the worktree, alias is a link that resolves nowhere.
+  gitc switch -q -c alias || return 1
+  ln -s later "${PROJ}/alias" || return 1
+  gitc add alias || return 1
+  gitc commit -q -m 'the branch holds alias' || return 1
+  gitc switch -q main || return 1
+  # The main checkout's CLAUDE.md leads to alias, a file of its own.
+  printf '# main alias\n' > "${PROJ}/alias"
+  ln -s alias "${PROJ}/CLAUDE.md" || return 1
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q "${WT}" alias || return 1
+  (cd "${WT}" && "${SCRIPT_DIR}/ribbon-worktree-links") || return 1
+  [[ "$(readlink "${WT}/CLAUDE.md")" = alias ]] || return 1
+  # The link is the worktree's own: once later is made there, it reads later.
+  printf '# later, made in the worktree\n' > "${WT}/later"
+  [[ "$(cat "${WT}/CLAUDE.md")" = '# later, made in the worktree' ]]
+}
+
+test_script_leaves_a_folder_of_a_name_unlinked() {
+  new_sandbox
+  # The main checkout holds a folder named CLAUDE.md: not a file, not a link.
+  # Its AGENTS.local.md is a file, which the worktree does get: so the script
+  # ran, and passed the folder by.
+  mkdir "${PROJ}/CLAUDE.md" || return 1
+  printf '# agents local\n' > "${PROJ}/AGENTS.local.md"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b folder "${WT}" || return 1
+  (cd "${WT}" && "${SCRIPT_DIR}/ribbon-worktree-links") || return 1
+  assert_linked AGENTS.local.md || return 1
+  [[ ! -e "${WT}/CLAUDE.md" && ! -L "${WT}/CLAUDE.md" ]]
+}
+
+test_link_worktree_links_the_worktree_its_path_names_physically() {
+  new_sandbox
+  printf '# agents local\n' > "${PROJ}/AGENTS.local.md"
+  printf '# claude\n' > "${PROJ}/CLAUDE.md"
+  # Two worktrees of the repository, and a link in other/ to a folder beside
+  # it. other/jump/../wt, entered the way the kernel enters it, is outside/wt;
+  # entered logically, it is other/wt.
+  mkdir -p "${SANDBOX}/outside/child" "${SANDBOX}/other" || return 1
+  gitc worktree add -q -b outside "${SANDBOX}/outside/wt" || return 1
+  gitc worktree add -q -b beside "${SANDBOX}/other/wt" || return 1
+  ln -s ../outside/child "${SANDBOX}/other/jump" || return 1
+  local out rc
+  rc=0
+  out=$("${SCRIPT_DIR}/ribbon-link-worktree" "${SANDBOX}/other/jump/../wt") \
+    || rc=$?
+  [[ ${rc} -eq 0 ]] || return 1
+  # The success line names outside/wt, and the links are there.
+  WT="${SANDBOX}/outside/wt"
+  [[ "${out}" = "${WT}: worktree links ensured" ]] || return 1
+  assert_linked AGENTS.local.md CLAUDE.md || return 1
+  # other/wt, which the path names only when it is entered logically, gets none.
+  WT="${SANDBOX}/other/wt"
+  [[ ! -e "${WT}/AGENTS.local.md" && ! -L "${WT}/AGENTS.local.md" ]] || return 1
+  [[ ! -e "${WT}/CLAUDE.md" && ! -L "${WT}/CLAUDE.md" ]]
+}
+
+test_script_refuses_a_checkout_whose_git_folder_lies_outside_it() {
+  new_sandbox 'git metadata'
+  # The checkout keeps its Git folder outside itself: its .git is a file, and
+  # Git names that folder first, in place of the main checkout.
+  printf '# claude\n' > "${PROJ}/CLAUDE.md"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b outside "${WT}" || return 1
+  local out rc
+  rc=0
+  out=$(cd "${WT}" && "${SCRIPT_DIR}/ribbon-worktree-links" 2>"${SANDBOX}/err") \
+    || rc=$?
+  [[ ${rc} -eq 1 ]] || return 1
+  # Nothing on stdout, and exactly the one line on stderr, naming the folder.
+  [[ -z "${out}" ]] || return 1
+  printf '%s %s\n' \
+    "ribbon-worktree-links: Git names no main checkout here (${SANDBOX}/git metadata);" \
+    'a checkout whose Git folder lies outside it is not supported' > "${SANDBOX}/expected"
+  cmp -s "${SANDBOX}/err" "${SANDBOX}/expected" || return 1
+  [[ ! -e "${WT}/CLAUDE.md" && ! -L "${WT}/CLAUDE.md" ]]
+}
+
+test_link_worktree_passes_on_the_refusal_where_git_names_no_main_checkout() {
+  new_sandbox 'git metadata'
+  printf '# claude\n' > "${PROJ}/CLAUDE.md"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b outside "${WT}" || return 1
+  local out rc
+  rc=0
+  out=$("${SCRIPT_DIR}/ribbon-link-worktree" "${WT}" 2>"${SANDBOX}/err") || rc=$?
+  [[ ${rc} -eq 1 ]] || return 1
+  # The script's own line on stderr, and no success line.
+  [[ -z "${out}" ]] || return 1
+  printf '%s %s\n' \
+    "ribbon-worktree-links: Git names no main checkout here (${SANDBOX}/git metadata);" \
+    'a checkout whose Git folder lies outside it is not supported' > "${SANDBOX}/expected"
+  cmp -s "${SANDBOX}/err" "${SANDBOX}/expected"
+}
+
 TESTS=(
   test_install_writes_managed_hook
   test_worktree_gets_links_to_local_files
@@ -693,6 +857,14 @@ TESTS=(
   test_script_leaves_a_dangling_link_the_worktree_already_has
   test_link_worktree_runs_from_a_relative_path
   test_script_links_a_relative_link_whose_folder_lies_outside_the_worktree_by_its_absolute_path
+  test_script_links_a_relative_link_whose_folder_ends_with_a_newline_by_its_absolute_path
+  test_script_links_a_worktree_whose_root_ends_with_a_newline
+  test_link_worktree_links_a_worktree_whose_root_ends_with_a_newline
+  test_script_keeps_a_link_to_an_alias_the_worktree_holds_while_it_resolves_nowhere
+  test_script_leaves_a_folder_of_a_name_unlinked
+  test_link_worktree_links_the_worktree_its_path_names_physically
+  test_script_refuses_a_checkout_whose_git_folder_lies_outside_it
+  test_link_worktree_passes_on_the_refusal_where_git_names_no_main_checkout
 )
 
 main() {

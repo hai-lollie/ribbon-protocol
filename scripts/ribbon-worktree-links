@@ -13,32 +13,50 @@
 # Where the link will live decides its target: the worktree, never the main
 # checkout. A link of the main checkout whose target is relative is made
 # again with that target only when, taken from the worktree's root, the
-# target exists and lies inside the worktree: its folder, entered with
-# cd -P, which follows each link before any .., is the worktree's root or
-# below it. CLAUDE.md -> AGENTS.md so reads the worktree's own AGENTS.md.
+# target names an entry of the worktree, a link that resolves nowhere
+# included, and lies inside the worktree: its folder, entered with cd -P,
+# which follows each link before any .., is the worktree's root or below
+# it. CLAUDE.md -> AGENTS.md so reads the worktree's own AGENTS.md.
 # In every other case the link is absolute, to the main checkout's file, so
 # that it reads what the main checkout's file reads.
 #
 # The target is copied byte for byte: one that starts with a dash, or ends
-# with a newline, is kept as it is. The first link that cannot be made ends
-# the script with the status and the message of ln.
+# with a newline, is kept as it is. The worktree's root, its physical path and
+# the folder the rule enters keep their bytes the same way. The first link
+# that cannot be made ends the script with the status and the message of ln.
+#
+# Git names the main checkout first in its list, and that checkout holds its
+# own .git. After git init --separate-git-dir Git names the Git folder
+# instead: no main checkout is named, and the layout is not supported. The
+# script then says so on stderr and exits 1, before any link.
 
 set -e
 unset CDPATH
 
 main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
-top=$(git rev-parse --show-toplevel)
+# A command ends the path it prints with a newline, and command substitution
+# drops every trailing newline. The x keeps the path's own, if it has one;
+# ${variable%?x}, after each capture, then takes the command's newline and the
+# x, and no byte of the path. The target is read the same way.
+top=$(git rev-parse --show-toplevel && printf x)
+top=${top%?x}
+# Refused after the root is read: outside any repository, git's own message
+# and status end the script first, as before.
+if [ ! -e "$main/.git" ] && [ ! -L "$main/.git" ]; then
+  printf 'ribbon-worktree-links: Git names no main checkout here (%s); %s\n' "$main" \
+    'a checkout whose Git folder lies outside it is not supported' >&2
+  exit 1
+fi
 [ "$top" = "$main" ] && exit 0
-root=$(cd -P "$top" && pwd -P)
+root=$(cd -P "$top" && pwd -P && printf x)
+root=${root%?x}
 
 for f in AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
-  if { [ -e "$main/$f" ] || [ -L "$main/$f" ]; } \
+  # Eligible is a file or a link: a folder of the name is not.
+  if { [ -f "$main/$f" ] || [ -L "$main/$f" ]; } \
     && [ ! -e "$top/$f" ] && [ ! -L "$top/$f" ]; then
     target=$main/$f
     if [ -L "$main/$f" ]; then
-      # readlink ends with a newline, and command substitution drops every
-      # trailing newline. The x keeps the target's; ${link%?x} then takes
-      # readlink's newline and the x, and no byte of the target.
       link=$(readlink "$main/$f" && printf x)
       link=${link%?x}
       case $link in
@@ -51,10 +69,17 @@ for f in AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
             */*) directory=${link%/*} ;;
             *) directory=. ;;
           esac
-          resolved=$(cd -P "$top/$directory" 2>/dev/null && pwd -P) || resolved=
+          resolved=$(cd -P "$top/$directory" 2>/dev/null && pwd -P && printf x) \
+            || resolved=
+          resolved=${resolved%?x}
           case $resolved in
             "$root"|"$root"/*)
-              if [ -e "$top/$link" ]; then target=$link; fi
+              # The target exists when it names an entry the worktree holds, a
+              # link that resolves nowhere included: the link made then reads
+              # what that entry reads, as the worktree's own.
+              if [ -e "$top/$link" ] || [ -L "$top/$link" ]; then
+                target=$link
+              fi
               ;;
           esac
           ;;
