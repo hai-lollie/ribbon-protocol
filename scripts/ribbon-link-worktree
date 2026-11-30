@@ -5,8 +5,9 @@
 # hook. This command runs ribbon-worktree-links, the script that sits beside
 # it, with -e and with the worktree root as the working directory. The link
 # rule lives in that script only; this command holds no copy of it. It never
-# replaces a file or a link that exists. A link that cannot be made ends the
-# script with a failure, and this command exits with that status.
+# replaces a file or a link that exists. A link that cannot be made, or a
+# checkout whose Git folder lies outside it, ends the script with a failure:
+# this command exits with that status, and no line reports success.
 #
 # Usage:
 #   ribbon-link-worktree <worktree-path>
@@ -43,14 +44,22 @@ if [ ! -d "${path}" ]; then
   printf 'ribbon-link-worktree: not a directory: %s\n' "${path}" >&2
   exit 1
 fi
-if ! cd "${path}" 2>/dev/null; then
+# The directory check above is the kernel's: it enters each link of the path
+# before any .., so -P enters the path the same way. A logical cd can land in
+# another worktree, one the path names only while its links are not entered.
+if ! cd -P "${path}" 2>/dev/null; then
   printf 'ribbon-link-worktree: not a directory: %s\n' "${path}" >&2
   exit 1
 fi
-if ! root=$(git rev-parse --show-toplevel 2>/dev/null); then
+# A command ends the root it prints with a newline, and command substitution
+# drops every trailing one. The x keeps the root's own, if it has one;
+# ${root%?x} then takes the command's newline and the x, and no byte of the
+# root.
+if ! root=$(git rev-parse --show-toplevel 2>/dev/null && printf x); then
   printf 'ribbon-link-worktree: not a git worktree: %s\n' "${path}" >&2
   exit 1
 fi
+root=${root%?x}
 
 # Main checkout or linked worktree, told apart the way the script does: the
 # first 'worktree' path of 'git worktree list --porcelain' is the main
