@@ -33,12 +33,16 @@ esac
 path=$1
 
 # The script sits beside this command: the directory part of $0, or the
-# current directory when $0 has no slash. Made absolute before any cd.
+# current directory when $0 has no slash. That folder is entered physically,
+# so that a path through a link and '..' names the folder the kernel puts this
+# command in; made absolute, with every byte kept, a final newline included.
 case $0 in
   */*) beside=${0%/*} ;;
   *) beside=. ;;
 esac
-script=$(cd "${beside}" && pwd)/ribbon-worktree-links
+beside_dir=$(cd -P "${beside}" && pwd -P && printf x) || beside_dir=
+beside_dir=${beside_dir%?x}
+script=${beside_dir}/ribbon-worktree-links
 
 if [ ! -d "${path}" ]; then
   printf 'ribbon-link-worktree: not a directory: %s\n' "${path}" >&2
@@ -61,11 +65,20 @@ if ! root=$(git rev-parse --show-toplevel 2>/dev/null && printf x); then
 fi
 root=${root%?x}
 
-# Main checkout or linked worktree, told apart the way the script does: the
-# first 'worktree' path of 'git worktree list --porcelain' is the main
-# checkout. In the main checkout the script does nothing.
+# Main checkout or linked worktree, told apart by Git's own folders: in the
+# main checkout its repository's Git folder is its common folder too, so cd -P
+# enters them as one folder. The first 'worktree' path of the list must also
+# hold a .git entry of its own. In the main checkout the script does nothing.
 main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
-if [ "${root}" = "${main}" ]; then
+git_dir=$(git rev-parse --git-dir && printf x)
+git_dir=${git_dir%?x}
+git_dir=$(cd -P "${git_dir}" && pwd -P && printf x)
+git_dir=${git_dir%?x}
+common_dir=$(git rev-parse --git-common-dir && printf x)
+common_dir=${common_dir%?x}
+common_dir=$(cd -P "${common_dir}" && pwd -P && printf x)
+common_dir=${common_dir%?x}
+if { [ -e "${main}/.git" ] || [ -L "${main}/.git" ]; } && [ "${git_dir}" = "${common_dir}" ]; then
   printf '%s: main checkout, nothing to link\n' "${root}"
   exit 0
 fi
