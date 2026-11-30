@@ -397,6 +397,8 @@ resolve_repo() {
   [[ -d "${PROJECT_REPO}" ]] || die "project repo not found: ${PROJECT_REPO}"
   [[ -w "${PROJECT_REPO}" && -x "${PROJECT_REPO}" ]] \
     || die "project repo is not writable with your permissions: ${PROJECT_REPO}"
+  [[ -r "${PROJECT_REPO}" ]] \
+    || die "project repo is not readable with your permissions: ${PROJECT_REPO}"
   validate_path_characters 'the project repo path' "${PROJECT_REPO}"
   canonicalize_project_repo "${PROJECT_REPO}"
   validate_project_directory docs
@@ -994,7 +996,8 @@ refuse_standalone_update() {
 # any kind, whose type the run neither tests nor touches: the temporary
 # directory is the main checkout's. A link, a file, an empty directory, any
 # other entry (a hidden one too) and, outside a linked worktree, a tmp that
-# is not a real directory do not hold.
+# is not a real directory do not hold. The entry named exactly tmp must be
+# there: ls alone trims a trailing newline, so another name could read as tmp.
 # Globals:
 #   PROJECT_REPO
 #######################################
@@ -1003,6 +1006,7 @@ ribbon_holds_only_the_temporary_directory() {
   [[ -d "${reserved}" && ! -L "${reserved}" ]] || return 1
   entries="$(ls -A -- "${reserved}" 2>/dev/null)" || return 1
   [[ "${entries}" == 'tmp' ]] || return 1
+  path_present "${reserved}/tmp" || return 1
   is_linked_worktree || [[ -d "${reserved}/tmp" && ! -L "${reserved}/tmp" ]]
 }
 
@@ -1412,7 +1416,7 @@ with stream:
     if not stat.S_ISREG(after_open.st_mode) \
             or (after_open.st_dev, after_open.st_ino) != (before_open.st_dev, before_open.st_ino):
         not_ribbons_marker()
-    raise SystemExit(0 if stream.read() == b"*\n" else 1)
+    raise SystemExit(0 if stream.read(3) == b"*\n" else 1)
 PY
 }
 

@@ -198,10 +198,10 @@ reads only its seat's rules. In a Git repository it commits the installer-writte
 as one `Seed the Ribbon Protocol, ribbon N` commit. In the main checkout, it also creates
 `.ribbon/tmp/`, the temporary directory that the architect and the coders share for spikes,
 probes and notes: its own `.gitignore` keeps it out of Git, and nothing in it is committed. A
-`.gitignore` already there is kept, and the summary then says that Git may not ignore the
-directory; a linked worktree gets none, since the directory is the main checkout's. It refuses
-to re-seed, a project with a standalone install, and an `AGENTS.md` that already holds a Ribbon
-block; a project
+`.gitignore` already there is kept; when it is anything but a file that holds Ribbon's `*`, the
+summary says that Git may not ignore the directory. A linked worktree gets none, since the
+directory is the main checkout's. It refuses to re-seed, a project with a standalone install,
+and an `AGENTS.md` that already holds a Ribbon block; a project
 that predates `rules/` gets a rules-only amendment instead. When a new `ribbon N`
 appears, `--update` renders the block and the seat files again (see "Versioning").
 Point `--ribbon-home` at the template when it does not live at `~/ribbon-protocol`.

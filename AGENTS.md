@@ -538,12 +538,13 @@ a temporary filesystem holds nothing that is not committed before a restart.
 A project has one temporary directory for the work in progress of its LLM agents. In a full
 install it is `.ribbon/tmp/` at the root of the project's main checkout, and Git ignores it
 through its own `.gitignore`, which holds the one line `*`. A `.gitignore` that was there before
-is kept as it is; the installer's summary then says that Git may not ignore the directory. In a
-standalone install it is `tmp/` in the project's instance. The installers create it at install
-and at update, in the main checkout only: a full install aimed at a linked worktree leaves it to
-the main checkout. A standalone `--force` and every uninstall keep it with what it holds. All the
-agents of the project share the one directory, from every worktree: a linked worktree's own
-`.ribbon/tmp/` is not it, and the architect names its absolute path in every coder's briefing.
+is kept as it is; when it is anything but a file that holds that one line, the installer's
+summary says that Git may not ignore the directory. In a standalone install it is `tmp/` in the
+project's instance. The installers create it at install and at update, in the main checkout
+only: a full install aimed at a linked worktree leaves it to the main checkout. A standalone
+`--force` and every uninstall keep it with what it holds. All the agents of the project share
+the one directory, from every worktree: a linked worktree's own `.ribbon/tmp/` is not it, and
+the architect names its absolute path in every coder's briefing.
 
 The architect and the coders use it as they would use `/tmp`, for what they need only while the
 work goes on: spikes, proofs of concept, probes, experiment runs, scratch copies, temporary lists

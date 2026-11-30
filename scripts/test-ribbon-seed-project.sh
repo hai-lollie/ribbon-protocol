@@ -2938,6 +2938,60 @@ test_update_keeps_a_marker_in_a_temporary_directory_it_cannot_read() {
     && cmp -s "${SANDBOX}/gitignore-expected" "${repo}/.ribbon/tmp/.gitignore"
 }
 
+test_seed_in_a_linked_worktree_refuses_a_ribbon_whose_only_entry_is_not_named_tmp() {
+  new_repo
+  local repo="${SANDBOX}/example-project" linked="${SANDBOX}/linked-checkout" rc=0
+  local entry head
+  git -C "${repo}" worktree add -q -b linked-branch "${linked}"
+  mkdir "${linked}/.ribbon"
+  entry="${linked}/.ribbon/"$'tmp\n'
+  printf 'a note\n' > "${entry}"
+  cp "${entry}" "${SANDBOX}/entry-expected"
+  head="$(git -C "${linked}" rev-parse HEAD)"
+
+  seed "${linked}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+
+  [[ "${rc}" == 1 ]] \
+    && [[ "$(tail -n 1 "${SANDBOX}/error")" == "ribbon-seed-project: reserved path exists: ${linked}/.ribbon; left untouched" ]] \
+    && [[ "$(git -C "${linked}" rev-parse HEAD)" == "${head}" ]] \
+    && cmp -s "${SANDBOX}/entry-expected" "${entry}"
+}
+
+test_seed_refuses_an_unreadable_project_before_any_write_even_with_a_kept_marker() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0 head index
+  mkdir -p "${repo}/.ribbon/tmp"
+  printf '*\n' > "${repo}/.ribbon/tmp/.gitignore"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+  index="$(sha256sum "${repo}/.git/index")"
+  cp "${repo}/AGENTS.md" "${SANDBOX}/agents-expected"
+  chmod 0300 "${repo}"
+
+  seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+  chmod u+rwx "${repo}"
+
+  [[ "${rc}" == 1 ]] \
+    && [[ "$(tail -n 1 "${SANDBOX}/error")" == "ribbon-seed-project: project repo is not readable with your permissions: ${repo}" ]] \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]] \
+    && cmp -s "${SANDBOX}/agents-expected" "${repo}/AGENTS.md" \
+    && [[ "$(sha256sum "${repo}/.git/index")" == "${index}" ]] \
+    && [[ -z "$(git -C "${repo}" status --porcelain --untracked-files=all 2>/dev/null)" ]]
+}
+
+test_update_summary_says_a_marker_with_more_than_its_line_may_not_ignore() {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
+  copy_template "${template}"
+  printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  printf '*\n!notes\n' > "${repo}/.ribbon/tmp/.gitignore"
+
+  seed --update --ribbon-home "${template}" "${repo}" </dev/null > "${SANDBOX}/output" 2>&1 || return 1
+
+  grep -Fxq "${TEMPORARY_DIRECTORY_UNIGNORED_LINE}" "${SANDBOX}/output" \
+    && ! grep -qF 'ignored by Git' "${SANDBOX}/output"
+}
+
 readonly TESTS=(
   test_seeder_exists
   test_seeds_docs
@@ -3103,6 +3157,9 @@ readonly TESTS=(
   test_seed_in_a_linked_worktree_accepts_a_tmp_of_any_kind
   test_update_refuses_a_temporary_directory_it_cannot_read
   test_update_keeps_a_marker_in_a_temporary_directory_it_cannot_read
+  test_seed_in_a_linked_worktree_refuses_a_ribbon_whose_only_entry_is_not_named_tmp
+  test_seed_refuses_an_unreadable_project_before_any_write_even_with_a_kept_marker
+  test_update_summary_says_a_marker_with_more_than_its_line_may_not_ignore
 )
 
 #######################################
