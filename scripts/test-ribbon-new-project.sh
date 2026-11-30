@@ -286,8 +286,30 @@ PY
 
 #######################################
 # Put a stand-in git in a fresh sandbox directory: it answers --version with
-# the given version and runs the real git for every other call, so the
-# fixture's repository stays real.
+# exactly the given line, whatever that line is, and runs the real git for
+# every other call, so the fixture's repository stays real.
+# Globals:
+#   SANDBOX
+# Arguments:
+#   The line it answers, e.g. 'git version 2.56.0'.
+# Outputs:
+#   The directory holding the stand-in on stdout.
+#######################################
+make_git_stand_in_line() {
+  local line="$1" bin="${SANDBOX}/git-stand-in"
+  mkdir -p "${bin}"
+  # The single quotes are the point: the stand-in is a script, written literally.
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nfor argument in "$@"; do\n  if [[ "${argument}" == --version ]]; then\n    printf "%%s\\n" %q\n    exit 0\n  fi\ndone\nexec %q "$@"\n' \
+    "${line}" "$(command -v git)" > "${bin}/git"
+  chmod +x "${bin}/git"
+  printf '%s\n' "${bin}"
+}
+
+#######################################
+# Put a stand-in git in a fresh sandbox directory: it answers --version with
+# 'git version <version>', the line real Git prints, and runs the real git
+# for every other call, so the fixture's repository stays real.
 # Globals:
 #   SANDBOX
 # Arguments:
@@ -296,14 +318,7 @@ PY
 #   The directory holding the stand-in on stdout.
 #######################################
 make_git_stand_in() {
-  local version="$1" bin="${SANDBOX}/git-stand-in"
-  mkdir -p "${bin}"
-  # The single quotes are the point: the stand-in is a script, written literally.
-  # shellcheck disable=SC2016
-  printf '#!/usr/bin/env bash\nfor argument in "$@"; do\n  if [[ "${argument}" == --version ]]; then\n    printf "git version %%s\\n" %q\n    exit 0\n  fi\ndone\nexec %q "$@"\n' \
-    "${version}" "$(command -v git)" > "${bin}/git"
-  chmod +x "${bin}/git"
-  printf '%s\n' "${bin}"
+  make_git_stand_in_line "git version $1"
 }
 
 #######################################
@@ -4284,6 +4299,64 @@ test_update_refuses_a_git_older_than_2_56_1() {
   cmp -s "${SANDBOX}/block-before" "${repo}/AGENTS.local.md"
 }
 
+test_refuses_a_git_version_it_cannot_read() {
+  local line repo bin rc
+  for line in '2.56.1' 'git version 2.57garbage' 'git version unknown'; do
+    new_sandbox
+    repo="${SANDBOX}/repos/example-project"
+    make_git_project "${repo}" || return 1
+    bin="$(make_git_stand_in_line "${line}")" || return 1
+    rc=0
+
+    PATH="${bin}:${PATH}" install example-project "${repo}" </dev/null \
+      > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+    [[ "${rc}" == 1 ]] || return 1
+    grep -Fxq "ribbon-new-project: needs git 2.56.1 or newer for its worktree links, not ${line#git version }; on macOS: brew install git" \
+      "${SANDBOX}/stderr" || return 1
+    [[ ! -e "${repo}/AGENTS.local.md" ]] || return 1
+    [[ ! -e "${PROJECTS}/example-project" ]] || return 1
+  done
+}
+
+test_refuses_a_git_older_by_its_minor_or_major_number() {
+  local version repo bin rc
+  for version in 2.55.9 1.99.0; do
+    new_sandbox
+    repo="${SANDBOX}/repos/example-project"
+    make_git_project "${repo}" || return 1
+    bin="$(make_git_stand_in "${version}")" || return 1
+    rc=0
+
+    PATH="${bin}:${PATH}" install example-project "${repo}" </dev/null \
+      > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+    [[ "${rc}" == 1 ]] || return 1
+    grep -Fxq "ribbon-new-project: needs git 2.56.1 or newer for its worktree links, not ${version}; on macOS: brew install git" \
+      "${SANDBOX}/stderr" || return 1
+    [[ ! -e "${repo}/AGENTS.local.md" ]] || return 1
+    [[ ! -e "${PROJECTS}/example-project" ]] || return 1
+  done
+}
+
+test_accepts_a_newer_git_with_a_vendor_suffix() {
+  local version repo bin
+  for version in '2.56.1.windows.1' '2.57.0 (Apple Git-155)'; do
+    new_sandbox
+    repo="${SANDBOX}/repos/example-project"
+    make_git_project "${repo}" || return 1
+    bin="$(make_git_stand_in "${version}")" || return 1
+
+    PATH="${bin}:${PATH}" install example-project "${repo}" </dev/null >/dev/null 2>&1 || {
+      printf 'git %s: the install failed\n' "${version}" >&2
+      return 1
+    }
+
+    [[ -f "${PROJECTS}/example-project/docs/README.md" ]] || return 1
+    [[ -f "${repo}/AGENTS.local.md" ]] || return 1
+  done
+}
+
 readonly TESTS=(
   test_installer_exists
   test_creates_layout
@@ -4505,6 +4578,9 @@ readonly TESTS=(
   test_a_project_outside_git_needs_no_git_version
   test_uninstall_needs_no_git_version
   test_update_refuses_a_git_older_than_2_56_1
+  test_refuses_a_git_version_it_cannot_read
+  test_refuses_a_git_older_by_its_minor_or_major_number
+  test_accepts_a_newer_git_with_a_vendor_suffix
 )
 
 #######################################

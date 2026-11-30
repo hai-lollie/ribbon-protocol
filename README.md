@@ -290,9 +290,12 @@ Every `git worktree` you add gets symlinks to this machine's untracked Ribbon fi
 repository's own Git config (`hook.ribbon-worktree-links`). It runs even when another tool
 owns `core.hooksPath`, and it never touches a hooks folder: an older install's Ribbon hook in
 `.git/hooks` is removed on the next run, and any other hook there is left alone. A relative
-link such as `CLAUDE.md -> AGENTS.md` stays relative, so it reads the worktree's own
-`AGENTS.md`. A worktree added with `--no-checkout` runs no hook: link it with
-`scripts/ribbon-link-worktree <path>`. The linked files belong in the project's `.gitignore`.
+link such as `CLAUDE.md -> AGENTS.md` stays relative when its target is inside the worktree,
+so it reads the worktree's own `AGENTS.md`; any other is linked to the main checkout's file.
+A worktree added with `--no-checkout` gets its links from the hook when a `git checkout` or
+`git switch` fills it. One filled another way, such as `git reset --hard`, or added before
+the install, gets them from `scripts/ribbon-link-worktree <path>`, run once its files are
+there. The linked files belong in the project's `.gitignore`.
 
 This project uses `AGENTS.md`. If you use Claude Code, connect its instruction
 files yourself once per project — either as symlinks in this direction:
