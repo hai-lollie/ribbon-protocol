@@ -1,6 +1,7 @@
 # Ribbon Protocol 🎀
-
 <sub>リボン・プロトコル</sub>
+## soon: ribon.dev (official homepage for Ribbon Protocol)
+<sub>easier to read and search for docs</sub>
 
 Guardrails for a multi-LLM engineering belt: plan with intelligence, implement with
 constraints, verify with evidence. This repository is a project template, a reference
