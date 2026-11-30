@@ -1400,6 +1400,89 @@ test_link_worktree_passes_on_the_refusal_where_git_names_no_main_checkout() {
   cmp -s "${SANDBOX}/err" "${SANDBOX}/expected"
 }
 
+#######################################
+# A ribbon/ folder that is a link to an empty folder elsewhere in the Git
+# folder, the copy set aside: the preview plans no folder, names the link
+# under "Left in place:", and the applied uninstall goes on to the end,
+# the section gone and the link and its empty target as they were (A2-7,
+# revision 7 item 6).
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_uninstall_leaves_a_ribbon_folder_that_is_a_link() {
+  new_sandbox
+  install example-project "${PROJ}" >/dev/null 2>&1 || return 1
+  local folder="${PROJ}/.git/ribbon" target="${PROJ}/.git/empty storage"
+  mv "${folder}/worktree-links" "${SANDBOX}/copy.aside" || return 1
+  mv "${folder}" "${target}" || return 1
+  ln -s 'empty storage' "${folder}" || return 1
+  uninstall example-project > "${SANDBOX}/preview" 2>&1 || return 1
+  sed -n '/^Would remove Ribbon-owned blocks, lines and files:$/,/^Left in place:$/p' \
+    "${SANDBOX}/preview" > "${SANDBOX}/planned" || return 1
+  printf '%s\n' 'Would remove Ribbon-owned blocks, lines and files:' '  AGENTS.local.md' \
+    '  AGENTS.md (Ribbon pointer line only)' \
+    "  ${PROJ}/.git/config (hook.ribbon-worktree-links section)" 'Left in place:' \
+    > "${SANDBOX}/expected" || return 1
+  cmp -s "${SANDBOX}/expected" "${SANDBOX}/planned" || return 1
+  sed -n '/^Left in place:$/,$p' "${SANDBOX}/preview" \
+    | grep -Fxq "  ${folder} (not a real folder; left as is)" || return 1
+  uninstall example-project --remove-ribbon --yes >/dev/null 2>&1 || return 1
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  [[ -L "${folder}" && "$(readlink "${folder}")" = 'empty storage' ]] || return 1
+  [[ -d "${target}" && -z "$(ls -A "${target}")" ]]
+}
+
+#######################################
+# A ribbon/ folder that is a link to a folder elsewhere in the Git folder,
+# holding Ribbon's copy: the applied uninstall goes on to the end (exit
+# 0, the section gone), and the copy and the link are as they were.
+# Nothing is removed through the link (A2-7, revision 7 item 6).
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_uninstall_leaves_the_copy_in_a_ribbon_folder_that_is_a_link() {
+  new_sandbox
+  install example-project "${PROJ}" >/dev/null 2>&1 || return 1
+  local folder="${PROJ}/.git/ribbon" target="${PROJ}/.git/moved ribbon"
+  cp -p "${folder}/worktree-links" "${SANDBOX}/copy.before" || return 1
+  mv "${folder}" "${target}" || return 1
+  ln -s 'moved ribbon' "${folder}" || return 1
+  uninstall example-project --remove-ribbon --yes >/dev/null 2>&1 || return 1
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  [[ -L "${folder}" && "$(readlink "${folder}")" = 'moved ribbon' ]] || return 1
+  cmp -s "${SANDBOX}/copy.before" "${target}/worktree-links" || return 1
+  [[ "$(stat -c %a "${SANDBOX}/copy.before")" = "$(stat -c %a "${target}/worktree-links")" ]]
+}
+
+#######################################
+# The hook's section removed from the local config by hand, the copy left
+# in place and .git/config.lock held: this uninstall writes no config, so
+# it goes on past the lock. Exit 0, "Standalone removal complete", the
+# config's and the lock's bytes as they were, and the pointer, the block,
+# the copy and the folder removed (A2-8, revision 7 item 5).
+# Globals:
+#   SANDBOX, PROJECTS, PROJ
+#######################################
+test_uninstall_goes_on_past_a_held_lock_when_no_section_is_planned() {
+  new_sandbox
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before" || return 1
+  install example-project "${PROJ}" >/dev/null 2>&1 || return 1
+  gitc config --local --remove-section hook.ribbon-worktree-links || return 1
+  printf 'held by another process\n' > "${PROJ}/.git/config.lock" || return 1
+  cp -p "${PROJ}/.git/config" "${SANDBOX}/config.before" || return 1
+  cp -p "${PROJ}/.git/config.lock" "${SANDBOX}/lock.before" || return 1
+  uninstall example-project --remove-ribbon --yes > "${SANDBOX}/stdout" 2>&1 \
+    || return 1
+  grep -Fq 'Standalone removal complete' "${SANDBOX}/stdout" || return 1
+  cmp -s "${SANDBOX}/config.before" "${PROJ}/.git/config" || return 1
+  cmp -s "${SANDBOX}/lock.before" "${PROJ}/.git/config.lock" || return 1
+  cmp -s "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md" || return 1
+  [[ ! -e "${PROJ}/AGENTS.local.md" ]] || return 1
+  [[ ! -e "${PROJ}/.git/ribbon" ]]
+}
+
 TESTS=(
   test_install_writes_managed_hook
   test_worktree_gets_links_to_local_files
@@ -1462,6 +1545,9 @@ TESTS=(
   test_link_worktree_links_the_worktree_its_path_names_physically
   test_script_refuses_a_checkout_whose_git_folder_lies_outside_it
   test_link_worktree_passes_on_the_refusal_where_git_names_no_main_checkout
+  test_uninstall_leaves_a_ribbon_folder_that_is_a_link
+  test_uninstall_leaves_the_copy_in_a_ribbon_folder_that_is_a_link
+  test_uninstall_goes_on_past_a_held_lock_when_no_section_is_planned
 )
 
 main() {

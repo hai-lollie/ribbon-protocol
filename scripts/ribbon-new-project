@@ -2434,6 +2434,14 @@ def entry_state(name):
             return None, None
         raise
 
+def real_directory(name):
+    """Whether name is a directory by lstat, not a link to one, as rmdir
+    needs: False when anything else is there and when nothing is."""
+    try:
+        return stat.S_ISDIR(os.lstat(name).st_mode)
+    except FileNotFoundError:
+        return False
+
 def replace_file(fd, leaf, replacement, mode):
     temporary = ".ribbon-uninstall-" + secrets.token_hex(12)
     temp_fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600,
@@ -2552,12 +2560,15 @@ def uninstall():
             plan.append({"action": "section",
                          "label": f"{config} ({SECTION} section)",
                          "path": config})
-        copy_stat, copy_content = entry_state(copy)
-        if copy_stat is not None:
-            plan.append({"action": "unlink", "label": copy, "name": copy,
-                         "path": copy, "original": copy_stat,
-                         "content": copy_content})
-        if ribbon_dir and os.path.isdir(ribbon_dir):
+        # The copy and the folder are planned only under a real folder, by
+        # lstat: anything else there, a link to a folder included, is named
+        # and left, and nothing is removed through it (revision 7, item 6).
+        if ribbon_dir and real_directory(ribbon_dir):
+            copy_stat, copy_content = entry_state(copy)
+            if copy_stat is not None:
+                plan.append({"action": "unlink", "label": copy, "name": copy,
+                             "path": copy, "original": copy_stat,
+                             "content": copy_content})
             entries = set(os.listdir(ribbon_dir))
             if copy_stat is not None:
                 entries.discard(os.path.basename(copy))
@@ -2567,6 +2578,8 @@ def uninstall():
                 plan.append({"action": "rmdir",
                              "label": f"{ribbon_dir} (empty folder)",
                              "path": ribbon_dir})
+        elif ribbon_dir and os.path.lexists(ribbon_dir):
+            left.append(f"{ribbon_dir} (not a real folder; left as is)")
 
     if hook_path:
         hook_stat, hook_content = entry_state(hook_path)
