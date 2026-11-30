@@ -445,6 +445,38 @@ in_a_git_work_tree() {
 }
 
 #######################################
+# Refuse a Git older than 2.56.1 when the project is a Git work tree: the
+# worktree links come from a hook in the repository's own Git config, which
+# needs it (H1). The first three version numbers compare as numbers, so
+# 2.100 is newer than 2.56, and a missing one counts as 0; a version that
+# cannot be read is refused the same way. A project outside Git is never
+# checked, and --uninstall never reaches this function. Runs before any
+# write and any question.
+# Globals:
+#   PROJECT_REPO
+#######################################
+refuse_an_old_git() {
+  in_a_git_work_tree || return 0
+  local output version major minor patch
+  output="$(git --version 2>/dev/null)" || output=''
+  version="${output#git version }"
+  if [[ "${version}" =~ ^([0-9]+)(\.([0-9]+))?(\.([0-9]+))? ]]; then
+    major="${BASH_REMATCH[1]}"
+    minor="${BASH_REMATCH[3]:-0}"
+    patch="${BASH_REMATCH[5]:-0}"
+  else
+    major=0
+    minor=0
+    patch=0
+  fi
+  if (( 10#${major} < 2 \
+      || (10#${major} == 2 && 10#${minor} < 56) \
+      || (10#${major} == 2 && 10#${minor} == 56 && 10#${patch} < 1) )); then
+    die "needs git 2.56.1 or newer for its worktree links, not ${version}; on macOS: brew install git"
+  fi
+}
+
+#######################################
 # Write one Git listing that plans the move to a file of the run, and
 # succeed only when Git's own exit status says the listing succeeded
 # (R7.4). The caller reads the list from that file, never through a
@@ -2490,6 +2522,7 @@ main() {
   validate_template
   validate_rule_names
   resolve_repo
+  refuse_an_old_git
   refuse_full_install
   validate_project_rules_directory
   validate_instance_write_directories

@@ -145,6 +145,20 @@ new_sandbox() {
 }
 
 #######################################
+# Make the sandbox project a Git repository with one commit.
+# Arguments:
+#   The project repo path.
+#######################################
+make_git_project() {
+  local repo="$1"
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  git -C "${repo}" add AGENTS.md || return 1
+  git -C "${repo}" commit -qm init
+}
+
+#######################################
 # Run the installer against the sandbox projects dir.
 # Arguments:
 #   Remaining installer arguments.
@@ -268,6 +282,28 @@ except subprocess.TimeoutExpired:
 sys.stdout.buffer.write(process.stderr)
 sys.exit(process.returncode)
 PY
+}
+
+#######################################
+# Put a stand-in git in a fresh sandbox directory: it answers --version with
+# the given version and runs the real git for every other call, so the
+# fixture's repository stays real.
+# Globals:
+#   SANDBOX
+# Arguments:
+#   The version it answers, e.g. 2.56.0.
+# Outputs:
+#   The directory holding the stand-in on stdout.
+#######################################
+make_git_stand_in() {
+  local version="$1" bin="${SANDBOX}/git-stand-in"
+  mkdir -p "${bin}"
+  # The single quotes are the point: the stand-in is a script, written literally.
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nfor argument in "$@"; do\n  if [[ "${argument}" == --version ]]; then\n    printf "git version %%s\\n" %q\n    exit 0\n  fi\ndone\nexec %q "$@"\n' \
+    "${version}" "$(command -v git)" > "${bin}/git"
+  chmod +x "${bin}/git"
+  printf '%s\n' "${bin}"
 }
 
 #######################################
@@ -4118,6 +4154,84 @@ EOF
   grep -Fxq "rmdir: failed to remove '${repo}/rules': Permission denied" "${SANDBOX}/summary"
 }
 
+test_refuses_a_git_older_than_2_56_1_in_a_work_tree() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" bin rc=0
+  make_git_project "${repo}" || return 1
+  cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
+  bin="$(make_git_stand_in 2.56.0)" || return 1
+
+  PATH="${bin}:${PATH}" install example-project "${repo}" </dev/null \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: needs git 2.56.1 or newer for its worktree links, not 2.56.0; on macOS: brew install git' \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/agents-before" "${repo}/AGENTS.md" || return 1
+  [[ ! -e "${repo}/AGENTS.local.md" ]] || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+test_accepts_git_2_56_1_and_newer() {
+  local version repo bin
+  for version in 2.56.1 2.100.0; do
+    new_sandbox
+    repo="${SANDBOX}/repos/example-project"
+    make_git_project "${repo}" || return 1
+    bin="$(make_git_stand_in "${version}")" || return 1
+
+    PATH="${bin}:${PATH}" install example-project "${repo}" </dev/null >/dev/null 2>&1 || {
+      printf 'git %s: the install failed\n' "${version}" >&2
+      return 1
+    }
+
+    [[ -f "${PROJECTS}/example-project/docs/README.md" && -f "${repo}/AGENTS.local.md" ]] || return 1
+  done
+}
+
+test_a_project_outside_git_needs_no_git_version() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" bin
+  bin="$(make_git_stand_in 2.56.0)" || return 1
+
+  PATH="${bin}:${PATH}" install example-project "${repo}" </dev/null >/dev/null 2>&1 || return 1
+
+  [[ -f "${PROJECTS}/example-project/docs/README.md" && -f "${repo}/AGENTS.local.md" ]]
+}
+
+test_uninstall_needs_no_git_version() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" bin rc=0
+  make_git_project "${repo}" || return 1
+  install example-project "${repo}" --yes >/dev/null 2>&1 || return 1
+  bin="$(make_git_stand_in 2.56.0)" || return 1
+
+  PATH="${bin}:${PATH}" uninstall example-project > "${SANDBOX}/preview" 2>&1 || rc=$?
+
+  [[ "${rc}" == 0 ]] || return 1
+  grep -Fq 'Dry run only; use --uninstall --remove-ribbon to apply.' "${SANDBOX}/preview"
+}
+
+test_update_refuses_a_git_older_than_2_56_1() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" bin rc=0
+  make_git_project "${repo}" || return 1
+  install example-project "${repo}" --yes >/dev/null 2>&1 || return 1
+  (cd "${instance}" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "${SANDBOX}/instance-before"
+  cp "${repo}/AGENTS.local.md" "${SANDBOX}/block-before"
+  bin="$(make_git_stand_in 2.56.0)" || return 1
+
+  PATH="${bin}:${PATH}" install example-project --update --yes \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: needs git 2.56.1 or newer for its worktree links, not 2.56.0; on macOS: brew install git' \
+    "${SANDBOX}/stderr" || return 1
+  (cd "${instance}" && find . -type f -print0 | sort -z | xargs -0 sha256sum) \
+    | cmp -s "${SANDBOX}/instance-before" - || return 1
+  cmp -s "${SANDBOX}/block-before" "${repo}/AGENTS.local.md"
+}
+
 readonly TESTS=(
   test_installer_exists
   test_creates_layout
@@ -4334,6 +4448,11 @@ readonly TESTS=(
   test_a_staged_rule_moves_with_an_unborn_head
   test_a_failed_copy_leaves_no_instance_rules_directory
   test_a_rules_directory_that_cannot_be_removed_finishes_and_names_it
+  test_refuses_a_git_older_than_2_56_1_in_a_work_tree
+  test_accepts_git_2_56_1_and_newer
+  test_a_project_outside_git_needs_no_git_version
+  test_uninstall_needs_no_git_version
+  test_update_refuses_a_git_older_than_2_56_1
 )
 
 #######################################
