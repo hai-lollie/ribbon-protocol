@@ -273,6 +273,69 @@ PY
 }
 
 #######################################
+# Run a command on a pseudo-terminal and do what the test needs while its
+# confirmation question is open: stderr is read until it holds the question,
+# then the hooks folder is moved aside, a link to the shared folder takes its
+# place, and the answer 'y' goes in. The exit code is the command's, and its
+# stderr is printed on stdout. The command runs in its own session and gets
+# at most 60 seconds for the question and 60 for the rest; on timeout its
+# whole process group is killed, and the helper exits 124.
+# Arguments:
+#   The hooks folder to move aside, the shared folder to link in its place,
+#   then the command and its arguments.
+#######################################
+run_a_command_swapping_the_hooks_at_the_prompt() {
+  local hooks="$1" shared="$2"
+  shift 2
+  python3 - "${hooks}" "${shared}" "$@" <<'PY'
+import os
+import pty
+import select
+import signal
+import subprocess
+import sys
+
+hooks, shared, command = sys.argv[1], sys.argv[2], sys.argv[3:]
+question = b"Proceed? [y/N] "
+master, slave = pty.openpty()
+process = subprocess.Popen(command, stdin=slave,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                           start_new_session=True)
+os.close(slave)
+
+
+def stop(code, seen, rest=b""):
+    os.close(master)
+    sys.stdout.buffer.write(seen + rest)
+    sys.exit(code)
+
+
+seen = b""
+while question not in seen:
+    ready, _, _ = select.select([process.stderr.fileno()], [], [], 60)
+    if not ready:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        stop(124, seen)
+    chunk = os.read(process.stderr.fileno(), 4096)
+    if not chunk:
+        _, rest = process.communicate()
+        stop(process.returncode, seen, rest)
+    seen += chunk
+os.rename(hooks, hooks + ".away")
+os.symlink(shared, hooks)
+os.write(master, b"y\n")
+try:
+    _, rest = process.communicate(timeout=60)
+except subprocess.TimeoutExpired:
+    os.killpg(process.pid, signal.SIGKILL)
+    _, rest = process.communicate()
+    stop(124, seen, rest)
+stop(process.returncode, seen, rest)
+PY
+}
+
+#######################################
 # Put two repositories beside each other in the sandbox: the first a checkout
 # whose root is 'checkout' plus a newline, the second an ordinary 'checkout'
 # that alone holds AGENTS.local.md. Git's list drops the newline and names the
@@ -1763,6 +1826,38 @@ test_link_worktree_passes_on_the_refusal_of_another_repositorys_main_checkout() 
   cmp -s "${SANDBOX}/err" "${SANDBOX}/expected"
 }
 
+#######################################
+# The install's confirmation question is open when .git/hooks is moved aside
+# and a link to a shared folder holding ribbon 2's bytes takes its place: the
+# install exits 0 and retires nothing through the link, the shared file byte
+# for byte as it was, with its mode (revision 8, item 3 extended).
+# Globals:
+#   SANDBOX, PROJECTS, PROJ
+#######################################
+test_install_leaves_a_shared_old_hook_when_the_hooks_folder_becomes_a_link_at_the_prompt() {
+  new_sandbox
+  local shared="${PROJ}/.git/shared hooks" hook mode rc=0
+  mkdir -p "${shared}" || return 1
+  hook="${shared}/post-checkout"
+  write_ribbon_2s_hook "${hook}" || return 1
+  chmod 0755 "${hook}" || return 1
+  cp -p "${hook}" "${SANDBOX}/shared.before" || return 1
+  mode="$(stat -c %a "${hook}")" || return 1
+  # The locator sees Ribbon's own real hooks folder before the question.
+  [[ -d "${PROJ}/.git/hooks" && ! -L "${PROJ}/.git/hooks" ]] || return 1
+  run_a_command_swapping_the_hooks_at_the_prompt "${PROJ}/.git/hooks" "${shared}" \
+    "${INSTALLER}" --projects "${PROJECTS}" --rule testing \
+    example-project "${PROJ}" > "${SANDBOX}/stderr" || rc=$?
+  [[ ${rc} -eq 0 ]] || return 1
+  # Removing the exercise would leave the shared file alone too: the keys the
+  # install wrote are what proves the run happened (testing_rule.md, hard
+  # rule 1's flag).
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.event)" = post-checkout ]] \
+    || return 1
+  cmp -s "${SANDBOX}/shared.before" "${hook}" || return 1
+  [[ "$(stat -c %a "${hook}")" = "${mode}" ]]
+}
+
 TESTS=(
   test_install_writes_managed_hook
   test_worktree_gets_links_to_local_files
@@ -1838,6 +1933,7 @@ TESTS=(
   test_link_worktree_says_main_checkout_where_its_path_ends_with_a_newline
   test_script_refuses_a_main_checkout_of_another_repository
   test_link_worktree_passes_on_the_refusal_of_another_repositorys_main_checkout
+  test_install_leaves_a_shared_old_hook_when_the_hooks_folder_becomes_a_link_at_the_prompt
 )
 
 main() {

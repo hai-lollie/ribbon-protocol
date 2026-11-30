@@ -2144,16 +2144,21 @@ git_lists_the_project_first() {
 # <git-common-dir>/hooks/post-checkout, the one place Ribbon's old
 # installers ever wrote (revision 6, item 3), looked for only when that
 # folder is a real directory and not a link to a shared one (revision 8,
-# item 3). A project that is no Git work tree, or not the main one, has no
-# place for it, and WORKTREE_REASON says why. The install and the uninstall
-# both read this locator, so the uninstall finds Ribbon's own whatever its
-# layout (item 4).
+# item 3), with that folder's lstat identity recorded beside it (revision 8,
+# item 3 extended). A project that is no Git work tree, or not the main one,
+# has no place for it, and WORKTREE_REASON says why. The install and the
+# uninstall both read this locator, so the uninstall finds Ribbon's own
+# whatever its layout (item 4).
 # Globals:
-#   PROJECT_REPO, WORKTREE_SCRIPT, WORKTREE_OLD_HOOK, WORKTREE_REASON (set)
+#   PROJECT_REPO, WORKTREE_SCRIPT, WORKTREE_OLD_HOOK, WORKTREE_HOOKS_DIR,
+#   WORKTREE_HOOKS_DEV, WORKTREE_HOOKS_INO, WORKTREE_REASON (set)
 #######################################
 locate_worktree_hook() {
   WORKTREE_SCRIPT=''
   WORKTREE_OLD_HOOK=''
+  WORKTREE_HOOKS_DIR=''
+  WORKTREE_HOOKS_DEV=''
+  WORKTREE_HOOKS_INO=''
   is_the_main_worktree || return 1
   local common_dir
   common_dir="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute \
@@ -2161,9 +2166,24 @@ locate_worktree_hook() {
   WORKTREE_REASON=''
   WORKTREE_SCRIPT="${common_dir}/ribbon/worktree-links"
   # A hooks folder that is a link names a shared folder, never Ribbon's own:
-  # no old file is looked for through it.
+  # no old file is looked for through it. A real one's lstat identity is
+  # recorded now, so the removal after the confirmation is bound to this very
+  # folder, wherever the path leads then (revision 8, item 3 extended). An
+  # identity that cannot be read leaves the compare failing: nothing removed.
   if [[ -d "${common_dir}/hooks" && ! -L "${common_dir}/hooks" ]]; then
     WORKTREE_OLD_HOOK="${common_dir}/hooks/post-checkout"
+    WORKTREE_HOOKS_DIR="${common_dir}/hooks"
+    local hooks_identity=''
+    hooks_identity="$(python3 - "${WORKTREE_HOOKS_DIR}" <<'PY'
+import os
+import sys
+
+info = os.lstat(sys.argv[1])
+print(info.st_dev, info.st_ino)
+PY
+)" || hooks_identity=''
+    WORKTREE_HOOKS_DEV="${hooks_identity% *}"
+    WORKTREE_HOOKS_INO="${hooks_identity#* }"
   fi
   return 0
 }
@@ -2186,6 +2206,9 @@ prepare_worktree_hook() {
     WORKTREE_NOTE="this checkout's Git folder lies outside it (git init --separate-git-dir) — worktree hook not installed"
     WORKTREE_SCRIPT=''
     WORKTREE_OLD_HOOK=''
+    WORKTREE_HOOKS_DIR=''
+    WORKTREE_HOOKS_DEV=''
+    WORKTREE_HOOKS_INO=''
     return 0
   fi
   WORKTREE_NOTE="a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree"
@@ -2236,28 +2259,44 @@ write_worktree_hook_keys() {
 
 #######################################
 # Remove the hooks-folder post-checkout hook of Ribbon's own two versions,
-# by the SHA-256 of its bytes. A file that cannot be read is not proven
+# by the SHA-256 of its bytes, relative to a descriptor of the hooks folder
+# whose lstat identity the locator recorded. A folder that is gone, is a
+# link or has another identity is left untouched, and nothing is printed
+# (revision 8, item 3 extended). A file that cannot be read is not proven
 # Ribbon's: it is left, as any other file, with nothing printed. One of
 # Ribbon's that cannot be removed is left too, and one note line says so;
-# the config hook is in place either way (H4.1). No link is followed.
+# the config hook is in place either way (H4.1). No link is followed at any
+# component.
 # Globals:
-#   WORKTREE_OLD_HOOK, OLD_WORKTREE_HOOK_DIGEST_RIBBON1,
+#   WORKTREE_OLD_HOOK, WORKTREE_HOOKS_DIR, WORKTREE_HOOKS_DEV,
+#   WORKTREE_HOOKS_INO, OLD_WORKTREE_HOOK_DIGEST_RIBBON1,
 #   OLD_WORKTREE_HOOK_DIGEST_RIBBON2
 #######################################
 remove_ribbon_old_hook() {
-  python3 - "${WORKTREE_OLD_HOOK}" "${OLD_WORKTREE_HOOK_DIGEST_RIBBON1}" \
+  python3 - "${WORKTREE_OLD_HOOK}" "${WORKTREE_HOOKS_DIR}" \
+    "${WORKTREE_HOOKS_DEV}" "${WORKTREE_HOOKS_INO}" \
+    "${OLD_WORKTREE_HOOK_DIGEST_RIBBON1}" \
     "${OLD_WORKTREE_HOOK_DIGEST_RIBBON2}" <<'PY'
 import hashlib
 import os
 import stat
 import sys
 
-path, *known = sys.argv[1:]
+path, folder, device, inode, *known = sys.argv[1:]
 try:
-    info = os.lstat(path)
+    folder_fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+except OSError:
+    sys.exit(0)
+try:
+    current = os.fstat(folder_fd)
+    if (str(current.st_dev), str(current.st_ino)) != (device, inode):
+        sys.exit(0)
+    info = os.stat("post-checkout", dir_fd=folder_fd, follow_symlinks=False)
     if not stat.S_ISREG(info.st_mode):
         sys.exit(0)
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+    with os.fdopen(os.open("post-checkout",
+                           os.O_RDONLY | os.O_NOFOLLOW,
+                           dir_fd=folder_fd), "rb") as stream:
         current = os.fstat(stream.fileno())
         if (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino):
             sys.exit(0)
@@ -2267,12 +2306,14 @@ except OSError:
 if digest not in known:
     sys.exit(0)
 try:
-    os.unlink(path)
+    os.unlink("post-checkout", dir_fd=folder_fd)
 except FileNotFoundError:
     sys.exit(0)
 except OSError:
     print("note: Ribbon's old worktree hook could not be removed — "
           f"left as is: {path}", file=sys.stderr)
+finally:
+    os.close(folder_fd)
 PY
 }
 
