@@ -11,7 +11,9 @@ SEEDER="${SCRIPT_DIR}/ribbon-seed-project"
 START_MARK='<!-- ribbon:full-install:start -->'
 END_MARK='<!-- ribbon:full-install:end -->'
 STANDALONE_MARK='<!-- ribbon:standalone:start -->'
-readonly SCRIPT_DIR RIBBON_HOME SEEDER START_MARK END_MARK STANDALONE_MARK
+# The summary line of the temporary directory, as the contract words it.
+TEMPORARY_DIRECTORY_LINE="  .ribbon/tmp/    the architect's and the coders' scratch, ignored by Git; kept by --uninstall"
+readonly SCRIPT_DIR RIBBON_HOME SEEDER START_MARK END_MARK STANDALONE_MARK TEMPORARY_DIRECTORY_LINE
 
 PASS=0
 FAIL=0
@@ -271,6 +273,34 @@ extract_block() {
     inside { print }
     $0 == end_mark { inside = 0 }
   ' "$1"
+}
+
+#######################################
+# The line that follows the first line of a file that starts with the given
+# text. It is the line itself when nothing follows it, and nothing when no
+# line of the file starts with the text.
+# Arguments:
+#   The start of the line, the file.
+# Outputs:
+#   That line on STDOUT.
+#######################################
+line_after() {
+  grep -A1 -F -- "$1" "$2" | tail -n 1
+}
+
+#######################################
+# Holds when <project>/.ribbon holds only the temporary directory that an
+# uninstall keeps: a real directory tmp whose only entry is a regular
+# .gitignore of '*' and a newline.
+# Arguments:
+#   The project.
+#######################################
+only_the_temporary_directory_remains() {
+  local ribbon="$1/.ribbon" temporary="$1/.ribbon/tmp"
+  [[ -d "${ribbon}" && ! -L "${ribbon}" && "$(ls -A "${ribbon}")" == 'tmp' ]] \
+    && [[ -d "${temporary}" && ! -L "${temporary}" && "$(ls -A "${temporary}")" == '.gitignore' ]] \
+    && [[ -f "${temporary}/.gitignore" && ! -L "${temporary}/.gitignore" ]] \
+    && printf '*\n' | cmp -s - "${temporary}/.gitignore"
 }
 
 test_seeder_exists() {
@@ -1290,7 +1320,8 @@ test_uninstall_removes_the_block_with_a_filled_roster_and_gate() {
   seed --uninstall --remove-ribbon --yes "${repo}" </dev/null >/dev/null 2>&1 || return 1
 
   cmp -s "${SANDBOX}/agents-before" "${repo}/AGENTS.md" \
-    && [[ ! -e "${repo}/.ribbon" && ! -e "${repo}/docs/.ribbon-full-install-receipt" ]]
+    && only_the_temporary_directory_remains "${repo}" \
+    && [[ ! -e "${repo}/docs/.ribbon-full-install-receipt" ]]
 }
 
 test_uninstall_removes_an_agents_md_that_the_install_created() {
@@ -1303,7 +1334,7 @@ test_uninstall_removes_an_agents_md_that_the_install_created() {
 
   seed --uninstall --remove-ribbon --yes "${repo}" </dev/null >/dev/null 2>&1 || return 1
 
-  [[ ! -e "${repo}/AGENTS.md" && ! -e "${repo}/.ribbon" ]]
+  [[ ! -e "${repo}/AGENTS.md" ]] && only_the_temporary_directory_remains "${repo}"
 }
 
 test_uninstall_keeps_an_edited_seat_file_and_removes_the_rest() {
@@ -1600,7 +1631,7 @@ test_update_then_uninstall_removes_everything() {
   seed --uninstall --remove-ribbon --yes "${repo}" </dev/null >/dev/null 2>&1 || return 1
 
   cmp -s "${SANDBOX}/agents-before" "${repo}/AGENTS.md" \
-    && [[ ! -e "${repo}/.ribbon" ]]
+    && only_the_temporary_directory_remains "${repo}"
 }
 
 test_update_import_rules_checks_the_file_before_any_write() {
@@ -1694,7 +1725,8 @@ test_end_mark_gets_its_own_line() {
 
   grep -Fxq "${END_MARK}" "${repo}/AGENTS.md" || return 1
   seed --uninstall --remove-ribbon --yes "${repo}" </dev/null >/dev/null 2>&1 || return 1
-  cmp -s "${SANDBOX}/agents-before" "${repo}/AGENTS.md" && [[ ! -e "${repo}/.ribbon" ]]
+  cmp -s "${SANDBOX}/agents-before" "${repo}/AGENTS.md" \
+    && only_the_temporary_directory_remains "${repo}"
 }
 
 test_uninstall_names_a_crlf_converted_block_as_changed() {
@@ -1718,7 +1750,7 @@ PY
   cmp -s "${SANDBOX}/agents-before" "${repo}/AGENTS.md" \
     && grep -Fq 'Review changed files manually' "${SANDBOX}/output" \
     && grep -Fxq '  AGENTS.md' "${SANDBOX}/output" \
-    && [[ ! -e "${repo}/.ribbon" ]]
+    && only_the_temporary_directory_remains "${repo}"
 }
 
 test_refuses_a_block_that_names_a_missing_seat_file() {
@@ -1767,7 +1799,7 @@ test_uninstall_keeps_the_receipt_until_its_directories_are_gone() {
     && [[ -f "${repo}/docs/.ribbon-full-install-receipt" ]] || return 1
 
   seed --uninstall --remove-ribbon --yes "${repo}" </dev/null >/dev/null 2>&1 || return 1
-  [[ ! -e "${repo}/.ribbon" ]]
+  only_the_temporary_directory_remains "${repo}"
 }
 
 test_update_refuses_a_block_that_names_a_dropped_seat() {
@@ -2498,6 +2530,269 @@ test_the_guide_fills_the_destination_of_an_unreadable_user_readme() {
     && grep -Fxq '  rules/          wrote rules/README.md; kept 1 existing' "${SANDBOX}/output"
 }
 
+test_seed_creates_a_temporary_directory_that_git_ignores() {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+
+  [[ -d "${repo}/.ribbon/tmp" && ! -L "${repo}/.ribbon/tmp" ]] \
+    && printf '*\n' | cmp -s - "${repo}/.ribbon/tmp/.gitignore" \
+    && [[ -z "$(git -C "${repo}" status --porcelain --untracked-files=all)" ]] \
+    && git -C "${repo}" show --name-only --format= HEAD > "${SANDBOX}/committed" \
+    && ! grep -qF -- '.ribbon/tmp' "${SANDBOX}/committed" \
+    && ! grep -aqF -- '.ribbon/tmp' "${repo}/docs/.ribbon-full-install" \
+      "${repo}/docs/.ribbon-full-install-receipt"
+}
+
+test_seed_summary_names_the_temporary_directory() {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+
+  seed "${repo}" </dev/null > "${SANDBOX}/output" 2>&1 || return 1
+
+  [[ "$(line_after '  .ribbon/        ' "${SANDBOX}/output")" == "${TEMPORARY_DIRECTORY_LINE}" ]]
+}
+
+test_uninstall_keeps_the_temporary_directory() {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/.ribbon/tmp/plan-x"
+  printf 'a plan note\n' > "${repo}/.ribbon/tmp/plan-x/note"
+  cp "${repo}/.ribbon/tmp/plan-x/note" "${SANDBOX}/note-expected"
+
+  seed --uninstall --remove-ribbon --yes "${repo}" </dev/null >/dev/null 2>&1 || return 1
+
+  cmp -s "${SANDBOX}/note-expected" "${repo}/.ribbon/tmp/plan-x/note" \
+    && [[ ! -e "${repo}/.ribbon/protocol" && ! -L "${repo}/.ribbon/protocol" ]]
+}
+
+test_seed_accepts_a_ribbon_folder_that_holds_only_tmp() {
+  new_repo
+  local repo="${SANDBOX}/example-project" path installed count=0
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/.ribbon/tmp/plan-x"
+  printf 'a plan note\n' > "${repo}/.ribbon/tmp/plan-x/note"
+  cp "${repo}/.ribbon/tmp/plan-x/note" "${SANDBOX}/note-expected"
+  seed --uninstall --remove-ribbon --yes "${repo}" </dev/null >/dev/null 2>&1 || return 1
+
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+
+  cmp -s "${SANDBOX}/note-expected" "${repo}/.ribbon/tmp/plan-x/note" || return 1
+  printf '*\n' | cmp -s - "${repo}/.ribbon/tmp/.gitignore" || return 1
+  while IFS=$'\t' read -r path installed; do
+    [[ -n "${path}" ]] || continue
+    render_protocol "${path}" | cmp -s - "${repo}/.ribbon/protocol/${installed}" || return 1
+    count=$((count + 1))
+  done < <(seat_plan)
+  (( count > 0 ))
+}
+
+test_seed_refuses_a_ribbon_folder_that_holds_more_than_tmp() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0 head
+  mkdir -p "${repo}/.ribbon/tmp"
+  printf 'notes\n' > "${repo}/.ribbon/notes"
+  cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+
+  seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+
+  [[ "${rc}" == 1 && ! -e "${repo}/docs" ]] \
+    && [[ "$(cat "${SANDBOX}/error")" == "ribbon-seed-project: reserved path exists: ${repo}/.ribbon; left untouched" ]] \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]] \
+    && cmp -s "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
+}
+
+test_seed_refuses_a_ribbon_folder_whose_tmp_is_a_link() {
+  new_repo
+  local repo="${SANDBOX}/example-project" outside="${SANDBOX}/outside" rc=0
+  mkdir "${outside}" "${repo}/.ribbon"
+  ln -s "${outside}" "${repo}/.ribbon/tmp"
+
+  seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+
+  [[ "${rc}" == 1 && ! -e "${repo}/docs" ]] \
+    && [[ "$(cat "${SANDBOX}/error")" == "ribbon-seed-project: reserved path exists: ${repo}/.ribbon; left untouched" ]] \
+    && [[ -L "${repo}/.ribbon/tmp" && "$(readlink "${repo}/.ribbon/tmp")" == "${outside}" ]] \
+    && [[ -z "$(ls -A "${outside}")" ]]
+}
+
+test_update_creates_a_missing_temporary_directory() {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  rm -rf "${repo}/.ribbon/tmp"
+
+  seed --update "${repo}" </dev/null >/dev/null 2>&1 || return 1
+
+  [[ -d "${repo}/.ribbon/tmp" && ! -L "${repo}/.ribbon/tmp" ]] \
+    && printf '*\n' | cmp -s - "${repo}/.ribbon/tmp/.gitignore" \
+    && [[ -z "$(git -C "${repo}" status --porcelain --untracked-files=all)" ]]
+}
+
+test_update_keeps_the_temporary_directory_and_its_gitignore() {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/.ribbon/tmp/plan-x"
+  printf 'keep\n' > "${repo}/.ribbon/tmp/.gitignore"
+  printf 'a plan note\n' > "${repo}/.ribbon/tmp/plan-x/note"
+  cp "${repo}/.ribbon/tmp/.gitignore" "${SANDBOX}/gitignore-expected"
+  cp "${repo}/.ribbon/tmp/plan-x/note" "${SANDBOX}/note-expected"
+
+  seed --update "${repo}" </dev/null >/dev/null 2>&1 || return 1
+
+  cmp -s "${SANDBOX}/gitignore-expected" "${repo}/.ribbon/tmp/.gitignore" \
+    && cmp -s "${SANDBOX}/note-expected" "${repo}/.ribbon/tmp/plan-x/note"
+}
+
+test_update_refuses_a_temporary_directory_that_is_a_link() {
+  new_repo
+  local repo="${SANDBOX}/example-project" outside="${SANDBOX}/outside" template="${SANDBOX}/template"
+  local rc=0 head
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  cp "${repo}/AGENTS.md" "${SANDBOX}/agents-seeded"
+  copy_template "${template}"
+  printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+  rm -rf "${repo}/.ribbon/tmp"
+  mkdir "${outside}"
+  ln -s "${outside}" "${repo}/.ribbon/tmp"
+
+  seed --update --ribbon-home "${template}" "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+
+  [[ "${rc}" == 1 ]] \
+    && [[ "$(tail -n 1 "${SANDBOX}/error")" == 'ribbon-seed-project: unsafe destination: .ribbon/tmp' ]] \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]] \
+    && cmp -s "${SANDBOX}/agents-seeded" "${repo}/AGENTS.md" \
+    && [[ -z "$(ls -A "${outside}")" ]]
+}
+
+test_update_refuses_a_temporary_directory_that_is_a_file() {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" rc=0 head
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  copy_template "${template}"
+  printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+  rm -rf "${repo}/.ribbon/tmp"
+  printf 'not a directory\n' > "${repo}/.ribbon/tmp"
+
+  seed --update --ribbon-home "${template}" "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+
+  [[ "${rc}" == 1 ]] \
+    && [[ "$(tail -n 1 "${SANDBOX}/error")" == 'ribbon-seed-project: unsafe destination: .ribbon/tmp' ]] \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
+}
+
+test_update_leaves_a_gitignore_link_in_the_temporary_directory() {
+  new_repo
+  local repo="${SANDBOX}/example-project" outside="${SANDBOX}/outside-gitignore"
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  mkdir -p "${repo}/.ribbon/tmp"
+  rm -f "${repo}/.ribbon/tmp/.gitignore"
+  printf 'outside\n' > "${outside}"
+  cp "${outside}" "${SANDBOX}/outside-expected"
+  ln -s "${outside}" "${repo}/.ribbon/tmp/.gitignore"
+
+  seed --update "${repo}" </dev/null >/dev/null 2>&1 || return 1
+
+  [[ -L "${repo}/.ribbon/tmp/.gitignore" \
+      && "$(readlink "${repo}/.ribbon/tmp/.gitignore")" == "${outside}" ]] \
+    && cmp -s "${SANDBOX}/outside-expected" "${outside}"
+}
+
+test_update_refuses_an_unwritable_temporary_directory() {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" rc=0 head
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  copy_template "${template}"
+  printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+  mkdir -p "${repo}/.ribbon/tmp"
+  rm -f "${repo}/.ribbon/tmp/.gitignore"
+  chmod 0555 "${repo}/.ribbon/tmp"
+
+  seed --update --ribbon-home "${template}" "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+  chmod u+w "${repo}/.ribbon/tmp"
+
+  [[ "${rc}" == 1 ]] \
+    && [[ "$(tail -n 1 "${SANDBOX}/error")" == "ribbon-seed-project: not writable: ${repo}/.ribbon/tmp" ]] \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
+}
+
+test_update_summary_names_the_temporary_directory() {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
+  copy_template "${template}"
+  printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+
+  seed --update --ribbon-home "${template}" "${repo}" </dev/null > "${SANDBOX}/output" 2>&1 || return 1
+
+  [[ "$(line_after '  .ribbon/        ' "${SANDBOX}/output")" == "${TEMPORARY_DIRECTORY_LINE}" ]]
+}
+
+test_nothing_to_update_names_the_temporary_directory() {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  seed --rule testing "${repo}" </dev/null >/dev/null 2>&1 || return 1
+
+  seed --update --rule testing "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  seed --update --rule testing "${repo}" </dev/null > "${SANDBOX}/output" 2>&1 || return 1
+
+  [[ "$(line_after "Nothing to update: ${repo} already holds the current rendering." \
+      "${SANDBOX}/output")" == "${TEMPORARY_DIRECTORY_LINE}" ]] \
+    && [[ "$(line_after "${TEMPORARY_DIRECTORY_LINE}" "${SANDBOX}/output")" == '  rules/'* ]]
+}
+
+test_amendment_creates_no_temporary_directory() {
+  new_repo
+  mkdir -p "${SANDBOX}/example-project/docs"
+  printf 'Seeded from the Ribbon Protocol, ribbon 1.\n' > "${SANDBOX}/example-project/docs/README.md"
+  printf '# rules\n<!-- ribbon:full-install:start -->\nprotocol text\n<!-- ribbon:full-install:end -->\n' \
+    > "${SANDBOX}/example-project/AGENTS.md"
+  printf 'unrelated\n' > "${SANDBOX}/example-project/app.js"
+  git -C "${SANDBOX}/example-project" add app.js
+
+  seed "${SANDBOX}/example-project" >/dev/null 2>&1
+
+  [[ -f "${SANDBOX}/example-project/rules/README.md" ]] \
+    && [[ ! -e "${SANDBOX}/example-project/.ribbon/tmp" \
+      && ! -L "${SANDBOX}/example-project/.ribbon/tmp" ]]
+}
+
+test_seed_over_an_uncommitted_uninstall_commits_nothing() {
+  new_repo
+  local repo="${SANDBOX}/example-project" seeded
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  seeded="$(git -C "${repo}" rev-parse HEAD)"
+  seed --uninstall --remove-ribbon --yes "${repo}" </dev/null >/dev/null 2>&1 || return 1
+
+  seed "${repo}" </dev/null > "${SANDBOX}/output" 2>&1 || return 1
+
+  grep -Fxq '  git:            nothing to commit, the files match HEAD' "${SANDBOX}/output" \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${seeded}" ]] \
+    && [[ -z "$(git -C "${repo}" status --short)" ]]
+}
+
+test_seed_into_a_repository_without_a_commit_prints_no_git_error() {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  rm -rf "${repo}/.git"
+  git -C "${repo}" init -q
+  git -C "${repo}" config user.email test@example.com
+  git -C "${repo}" config user.name test
+
+  seed "${repo}" </dev/null > "${SANDBOX}/output" 2>&1 || return 1
+
+  [[ "$(git -C "${repo}" log --oneline | wc -l)" == 1 ]] \
+    && [[ "$(git -C "${repo}" show -s --format=%s HEAD)" == "Seed the Ribbon Protocol, $(template_version)" ]] \
+    && ! grep -q '^fatal:' "${SANDBOX}/output"
+}
+
 readonly TESTS=(
   test_seeder_exists
   test_seeds_docs
@@ -2637,6 +2932,23 @@ readonly TESTS=(
   test_update_refuses_a_dangling_alias_to_an_absent_rules_directory
   test_a_template_rule_fills_the_destination_of_an_unreadable_user_rule
   test_the_guide_fills_the_destination_of_an_unreadable_user_readme
+  test_seed_creates_a_temporary_directory_that_git_ignores
+  test_seed_summary_names_the_temporary_directory
+  test_uninstall_keeps_the_temporary_directory
+  test_seed_accepts_a_ribbon_folder_that_holds_only_tmp
+  test_seed_refuses_a_ribbon_folder_that_holds_more_than_tmp
+  test_seed_refuses_a_ribbon_folder_whose_tmp_is_a_link
+  test_update_creates_a_missing_temporary_directory
+  test_update_keeps_the_temporary_directory_and_its_gitignore
+  test_update_refuses_a_temporary_directory_that_is_a_link
+  test_update_refuses_a_temporary_directory_that_is_a_file
+  test_update_leaves_a_gitignore_link_in_the_temporary_directory
+  test_update_refuses_an_unwritable_temporary_directory
+  test_update_summary_names_the_temporary_directory
+  test_nothing_to_update_names_the_temporary_directory
+  test_amendment_creates_no_temporary_directory
+  test_seed_over_an_uncommitted_uninstall_commits_nothing
+  test_seed_into_a_repository_without_a_commit_prints_no_git_error
 )
 
 #######################################
