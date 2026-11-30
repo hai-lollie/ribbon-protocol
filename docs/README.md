@@ -27,8 +27,8 @@ A plan names the entries that bind it under `decisions`, and the coder reads tho
 The temporary directory, `.ribbon/tmp/` at the root of the main checkout (`tmp/` in a standalone
 install's instance), is the architect's and the coders' scratch: spikes, proofs of concept,
 probes, scratch copies, temporary lists and notes, one subdirectory per plan, never a file that
-has a home above. Git ignores it through its own `.gitignore`, and only the architect and the
-senior architect remove its files.
+has a home above. Git ignores it through its own `.gitignore`, unless another was there before,
+and only the architect and the senior architect remove its files.
 
 `field-guide.md` is the long-form guide. An architect new to
 the protocol reads the Ribbon block, its seat files, this file, and then the field guide. An

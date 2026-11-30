@@ -136,7 +136,7 @@ protocol wherever the two differ.
 | `docs/tasks/` | the architect | `<plan-id>.plan.yaml` and its cards `<story-id>-NN.yaml`; a story larger than one review is phase plans, `<story-id>-pN.plan.yaml` |
 | the decision log (`CHANGELOG.md`) | the architect | one entry per decision or regroup; the newest ten in full, every older one three lines under 200 characters (`What:`, `Why:`, `Now:`), compressed by the commit that appends the eleventh |
 | `docs/llm-context/` | the architect, the security engineer, the coders, the reviewer | `<adr-id>-security-r<N>.md` by the security engineer, with the architect's appended response; `<task-id>-report.md` per card; `<task-id>-<slug>.md` on a block or a question; `<plan-id>-handoff.md`, five lines, rewritten each session; `<plan-id>-done.md`, the coder's five of "Done" at the plan's last card; `<plan-id>-review.md` by the reviewer; `<plan-id>-orchestration.md` by a Herdr architect |
-| `.ribbon/tmp/` of the main checkout | the architect, the coders | the temporary directory: spikes, proofs of concept, probes, scratch copies, temporary lists and notes, each under `<plan-id>/`, never a file that has a home here; Git ignores it, and only the architect and the senior architect remove its files ("The temporary directory") |
+| `.ribbon/tmp/` of the main checkout | the architect, the coders | the temporary directory: spikes, proofs of concept, probes, scratch copies, temporary lists and notes, each under `<plan-id>/`, never a file that has a home here; Git ignores it through its own `.gitignore` unless another was there before, and only the architect and the senior architect remove its files ("The temporary directory") |
 | `rules/` | the project — conventions are decisions; the senior architect approves | coding conventions, one file per theme: `testing.md` is universal test-craft, `<language>.md` holds per-language idioms; a card names its themes in `context.read_first`, the coder reads them before the first edit, the reviewer checks adherence |
 
 Ids are lowercase everywhere; a YAML line is at most 150 characters, folded with `>-`. A
@@ -537,11 +537,13 @@ a temporary filesystem holds nothing that is not committed before a restart.
 
 A project has one temporary directory for the work in progress of its LLM agents. In a full
 install it is `.ribbon/tmp/` at the root of the project's main checkout, and Git ignores it
-through its own `.gitignore`, which holds the one line `*`. In a standalone install it is `tmp/`
-in the project's instance. The installers create it at install and at update, and a standalone
-`--force` and every uninstall keep it with what it holds. All the agents of the project share
-the one directory, from every worktree: a linked worktree's own `.ribbon/tmp/` is not it, and the
-architect names its absolute path in every coder's briefing.
+through its own `.gitignore`, which holds the one line `*`. A `.gitignore` that was there before
+is kept as it is; the installer's summary then says that Git may not ignore the directory. In a
+standalone install it is `tmp/` in the project's instance. The installers create it at install
+and at update, in the main checkout only: a full install aimed at a linked worktree leaves it to
+the main checkout. A standalone `--force` and every uninstall keep it with what it holds. All the
+agents of the project share the one directory, from every worktree: a linked worktree's own
+`.ribbon/tmp/` is not it, and the architect names its absolute path in every coder's briefing.
 
 The architect and the coders use it as they would use `/tmp`, for what they need only while the
 work goes on: spikes, proofs of concept, probes, experiment runs, scratch copies, temporary lists

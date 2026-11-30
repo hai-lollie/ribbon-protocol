@@ -2885,6 +2885,59 @@ test_update_refuses_a_dangling_instruction_link_to_a_missing_temporary_directory
     && cmp -s "${SANDBOX}/agents-expected" "${repo}/AGENTS.md"
 }
 
+test_seed_in_a_linked_worktree_accepts_a_tmp_of_any_kind() {
+  new_repo
+  local repo="${SANDBOX}/example-project" linked="${SANDBOX}/linked-checkout"
+  git -C "${repo}" worktree add -q -b linked-branch "${linked}"
+  mkdir "${linked}/.ribbon"
+  mkfifo "${linked}/.ribbon/tmp"
+
+  seed "${linked}" </dev/null > "${SANDBOX}/output" 2>&1 || return 1
+
+  [[ -p "${linked}/.ribbon/tmp" ]] \
+    && [[ "$(line_after '  .ribbon/        ' "${SANDBOX}/output")" == "${TEMPORARY_DIRECTORY_NOT_MADE_LINE}" ]]
+}
+
+test_update_refuses_a_temporary_directory_it_cannot_read() {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" rc=0 head
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  copy_template "${template}"
+  printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
+  rm "${repo}/.ribbon/tmp/.gitignore"
+  chmod 0300 "${repo}/.ribbon/tmp"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+  cp "${repo}/AGENTS.md" "${SANDBOX}/agents-expected"
+  cp "${repo}/docs/.ribbon-full-install-receipt" "${SANDBOX}/receipt-expected"
+
+  seed --update --ribbon-home "${template}" "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/error" || rc=$?
+  chmod u+rwx "${repo}/.ribbon/tmp"
+
+  [[ "${rc}" == 1 ]] \
+    && [[ "$(tail -n 1 "${SANDBOX}/error")" == "ribbon-seed-project: not readable: ${repo}/.ribbon/tmp" ]] \
+    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]] \
+    && cmp -s "${SANDBOX}/agents-expected" "${repo}/AGENTS.md" \
+    && cmp -s "${SANDBOX}/receipt-expected" "${repo}/docs/.ribbon-full-install-receipt" \
+    && [[ -z "$(git -C "${repo}" status --porcelain --untracked-files=all 2>/dev/null)" ]]
+}
+
+test_update_keeps_a_marker_in_a_temporary_directory_it_cannot_read() {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" rc=0
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  copy_template "${template}"
+  printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
+  cp "${repo}/.ribbon/tmp/.gitignore" "${SANDBOX}/gitignore-expected"
+  chmod 0100 "${repo}/.ribbon/tmp"
+
+  seed --update --ribbon-home "${template}" "${repo}" </dev/null >/dev/null 2>&1 || rc=$?
+  chmod u+rwx "${repo}/.ribbon/tmp"
+
+  [[ "${rc}" == 0 ]] \
+    && [[ "$(git -C "${repo}" show -s --format=%s HEAD)" == "Update the Ribbon Protocol, $(template_version)" ]] \
+    && cmp -s "${SANDBOX}/gitignore-expected" "${repo}/.ribbon/tmp/.gitignore"
+}
+
 readonly TESTS=(
   test_seeder_exists
   test_seeds_docs
@@ -3047,6 +3100,9 @@ readonly TESTS=(
   test_seed_summary_says_a_fifo_gitignore_may_not_ignore
   test_seed_refuses_a_dangling_instruction_link_to_the_temporary_gitignore
   test_update_refuses_a_dangling_instruction_link_to_a_missing_temporary_directory
+  test_seed_in_a_linked_worktree_accepts_a_tmp_of_any_kind
+  test_update_refuses_a_temporary_directory_it_cannot_read
+  test_update_keeps_a_marker_in_a_temporary_directory_it_cannot_read
 )
 
 #######################################

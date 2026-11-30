@@ -208,8 +208,9 @@ parse_args() {
     || die "unexpected extra arguments: ${positional[*]:1}"
 }
 
+# -L first: a link is known as one without consulting its target.
 path_present() {
-  [[ -e "$1" || -L "$1" ]]
+  [[ -L "$1" || -e "$1" ]]
 }
 
 #######################################
@@ -988,9 +989,12 @@ refuse_standalone_update() {
 
 #######################################
 # Hold when <project>/.ribbon is what an uninstall leaves behind: a real
-# directory whose only entry is a real directory tmp. A link, a file, an
-# empty directory, any other entry (a hidden one too) and a tmp that is not
-# a real directory do not hold.
+# directory whose only entry is named tmp. In the main checkout, and outside
+# Git, tmp must be a real directory. In a linked worktree it is an entry of
+# any kind, whose type the run neither tests nor touches: the temporary
+# directory is the main checkout's. A link, a file, an empty directory, any
+# other entry (a hidden one too) and, outside a linked worktree, a tmp that
+# is not a real directory do not hold.
 # Globals:
 #   PROJECT_REPO
 #######################################
@@ -998,13 +1002,15 @@ ribbon_holds_only_the_temporary_directory() {
   local reserved="${PROJECT_REPO}/.ribbon" entries
   [[ -d "${reserved}" && ! -L "${reserved}" ]] || return 1
   entries="$(ls -A -- "${reserved}" 2>/dev/null)" || return 1
-  [[ "${entries}" == 'tmp' && -d "${reserved}/tmp" && ! -L "${reserved}/tmp" ]]
+  [[ "${entries}" == 'tmp' ]] || return 1
+  is_linked_worktree || [[ -d "${reserved}/tmp" && ! -L "${reserved}/tmp" ]]
 }
 
 #######################################
 # Refuse a project that already holds .ribbon, as anything, a link included.
-# The one .ribbon that passes is what an uninstall leaves, a real directory
-# holding only a real tmp: the install keeps it and goes on.
+# The one .ribbon that passes is what an uninstall leaves behind, a real
+# directory holding only tmp, of the kind its rule above accepts: the
+# install keeps it and goes on.
 # Globals:
 #   PROJECT_REPO
 #######################################
@@ -1198,15 +1204,18 @@ is_linked_worktree() {
 # worktree is left alone: it makes, checks and writes neither path. An entry
 # at .ribbon/tmp that is not a real directory is refused. A missing path goes
 # through validate_instruction_destination, as every other planned write does.
-# The .gitignore is to be written only when nothing is there; then the
-# directory that takes it, or the nearest one that exists when .ribbon/tmp is
-# to be made, must be writable and searchable. Neither path goes through
-# prepare_write_paths: Git is meant to ignore them.
+# The .gitignore is to be written only when nothing is there, and then the
+# writer opens the project root, .ribbon and .ribbon/tmp, each one that
+# exists: each must be readable and searchable, and the first that exists of
+# .ribbon/tmp, .ribbon and the project root, where the writer makes an entry,
+# must be writable too. With a .gitignore of any kind there, the writer opens
+# nothing and no permission is asked of these folders. Neither path goes
+# through prepare_write_paths: Git is meant to ignore them.
 # Globals:
 #   PROJECT_REPO
 #######################################
 prepare_temporary_directory() {
-  local temporary="${PROJECT_REPO}/.ribbon/tmp"
+  local temporary="${PROJECT_REPO}/.ribbon/tmp" folder
   if is_linked_worktree; then
     return 0
   fi
@@ -1219,10 +1228,14 @@ prepare_temporary_directory() {
     return 0
   fi
   validate_instruction_destination '.ribbon/tmp/.gitignore'
+  for folder in "${PROJECT_REPO}" "${PROJECT_REPO}/.ribbon" "${temporary}"; do
+    path_present "${folder}" || continue
+    [[ -r "${folder}" && -x "${folder}" ]] || die "not readable: ${folder}"
+  done
   while [[ ! -d "${temporary}" ]]; do
     temporary="${temporary%/*}"
   done
-  [[ -w "${temporary}" && -x "${temporary}" ]] || die "not writable: ${temporary}"
+  [[ -w "${temporary}" ]] || die "not writable: ${temporary}"
 }
 
 #######################################
@@ -1296,19 +1309,26 @@ write_seat_files() {
 # Make <project>/.ribbon and .ribbon/tmp when nothing is there, then write
 # .ribbon/tmp/.gitignore, '*' and a newline, by exclusive creation and only
 # when nothing is there: an entry of any kind, a link included, is left as it
-# is, also one that appears between the check and the creation. The project
-# root is opened once, then each folder O_DIRECTORY|O_NOFOLLOW relative to its
-# parent's descriptor, and the file O_CREAT|O_EXCL|O_NOFOLLOW relative to
-# tmp's, so no write passes through a link at any component: a folder that is
-# a link or not a directory at that moment ends the run with the
-# unsafe-destination message, and the file is not written. The mode, 0644, is
-# the umask's to lower. A linked worktree makes none. Both paths stay out of
-# WRITTEN_PATHS: the uninstall keeps them.
+# is, also one that appears between the check and the creation. With an entry
+# already there and .ribbon/tmp a real directory, the writer opens no folder,
+# so none needs a permission. The project root is opened once, then each
+# folder O_DIRECTORY|O_NOFOLLOW relative to its parent's descriptor, and the
+# file O_CREAT|O_EXCL|O_NOFOLLOW relative to tmp's, so no write passes
+# through a link at any component: a folder that is a link or not a directory
+# at that moment ends the run with the unsafe-destination message, and the
+# file is not written. The mode, 0644, is the umask's to lower. A linked
+# worktree makes none. Both paths stay out of WRITTEN_PATHS: the uninstall
+# keeps them.
 # Globals:
 #   PROJECT_REPO
 #######################################
 write_temporary_directory() {
+  local temporary="${PROJECT_REPO}/.ribbon/tmp"
   if is_linked_worktree; then
+    return 0
+  fi
+  if [[ -d "${temporary}" && ! -L "${temporary}" ]] \
+    && path_present "${temporary}/.gitignore"; then
     return 0
   fi
   python3 - "${PROJECT_REPO}" <<'PY'
@@ -1359,9 +1379,10 @@ PY
 
 #######################################
 # Holds when .ribbon/tmp/.gitignore is Ribbon's own marker: a regular file,
-# not a link, whose bytes are exactly '*' and a newline. Only a regular file is
-# opened (O_NOFOLLOW|O_NONBLOCK, checked again by fstat), so a FIFO never
-# blocks it, and no Git runs.
+# not a link, whose bytes are exactly '*' and a newline. Only a regular file
+# is opened: lstat says so first, and fstat on the open descriptor says so
+# again, with lstat's device and inode, before a byte is read. So a FIFO, a
+# device or a link is never opened, and no Git runs.
 # Globals:
 #   PROJECT_REPO
 #######################################
@@ -1371,14 +1392,26 @@ import os
 import stat
 import sys
 
+def not_ribbons_marker():
+    """End with 1: the entry is not Ribbon's own marker."""
+    raise SystemExit(1)
+
+try:
+    before_open = os.lstat(sys.argv[1])
+except OSError:
+    not_ribbons_marker()
+if not stat.S_ISREG(before_open.st_mode):
+    not_ribbons_marker()
 try:
     stream = os.fdopen(
         os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb")
 except OSError:
-    raise SystemExit(1)
+    not_ribbons_marker()
 with stream:
-    if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-        raise SystemExit(1)
+    after_open = os.fstat(stream.fileno())
+    if not stat.S_ISREG(after_open.st_mode) \
+            or (after_open.st_dev, after_open.st_ino) != (before_open.st_dev, before_open.st_ino):
+        not_ribbons_marker()
     raise SystemExit(0 if stream.read() == b"*\n" else 1)
 PY
 }
