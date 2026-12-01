@@ -87,6 +87,11 @@ SEAT_LIST_FILE=''
 SEED_VERSION=''
 EXISTING_PROJECT_DOCS_AND_RULES=()
 GNU_REALPATH=''
+# The worktree hook, as the last seed or --update planned it (H3): why the
+# project has no place for it, where its copy goes, and the summary's note.
+WORKTREE_REASON=''
+WORKTREE_SCRIPT=''
+WORKTREE_NOTE=''
 
 #######################################
 # Print an error message to STDERR and exit.
@@ -118,6 +123,10 @@ The full install: seeds a project repository with the Ribbon Protocol and
 commits it for every collaborator. A project seeded before rules/ existed
 gets a rules-only amendment instead of a refusal. A coding rule installs
 only when picked in a terminal or named by a flag.
+
+In a Git project, a seed and --update need git 2.56.1 or newer, and set a
+hook in the repository's own Git config that links the local files into
+each new worktree.
 
 Options:
   --ribbon-home DIR  The template checkout. Default: the repository that
@@ -394,6 +403,8 @@ resolve_repo() {
     && -f "${RIBBON_HOME}/protocol/project-structure.md" \
     && -x "${RIBBON_HOME}/scripts/ribbon-render-protocol" ]] \
     || die "template not found under ${RIBBON_HOME} (point --ribbon-home at the template repo)"
+  [[ -f "${RIBBON_HOME}/scripts/ribbon-worktree-links" ]] \
+    || die "template not found: ${RIBBON_HOME}/scripts/ribbon-worktree-links (point --ribbon-home at the template repo)"
   [[ -d "${PROJECT_REPO}" ]] || die "project repo not found: ${PROJECT_REPO}"
   [[ -w "${PROJECT_REPO}" && -x "${PROJECT_REPO}" ]] \
     || die "project repo is not writable with your permissions: ${PROJECT_REPO}"
@@ -499,6 +510,158 @@ refuse_an_old_git() {
       || (10#${major} == 2 && 10#${minor} == 56 && 10#${patch} < 1) )); then
     die "needs git 2.56.1 or newer for its worktree links, not ${version}; on macOS: brew install git"
   fi
+}
+
+#######################################
+# Compare planned destinations by identity, or by resolved path for a
+# dangling symlink that a new file would populate.
+#######################################
+validate_refresh_destination() {
+  local destination="$1" name instruction resolved_destination resolved_instruction
+  validate_existing_project_paths "${destination}"
+  for name in AGENTS.md AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
+    instruction="${PROJECT_REPO}/${name}"
+    if [[ "${destination}" -ef "${instruction}" ]]; then
+      die "${destination} would overwrite ${name}; refusing to continue"
+    fi
+    # A link to a not-yet-existing destination has no inode to compare.
+    if [[ -L "${instruction}" && ! -e "${instruction}" ]]; then
+      resolved_destination="$(canonical_path "${destination}")"
+      resolved_instruction="$(canonical_path "${instruction}")"
+      if [[ "${resolved_instruction}" == "${resolved_destination}" ]]; then
+        die "${destination} would overwrite ${name}; refusing to continue"
+      fi
+    fi
+  done
+}
+
+#######################################
+# Say whether the project is its repository's main worktree: a Git work
+# tree whose top level is the project, and whose Git folder and common Git
+# folder are the same one, compared physically (revision 6, item 1). A bare
+# repository fails the first test, a subdirectory the second, a linked
+# worktree the third, and WORKTREE_REASON says why not, ready for the
+# summary.
+# Globals:
+#   PROJECT_REPO, WORKTREE_REASON (set)
+#######################################
+is_the_main_worktree() {
+  WORKTREE_REASON='no git repository — '
+  local inside top git_dir common_dir
+  inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2>/dev/null)" \
+    || return 1
+  if [[ "${inside}" != true ]]; then
+    WORKTREE_REASON='no git work tree — '
+    return 1
+  fi
+  WORKTREE_REASON="not the repository's main worktree — "
+  top="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute \
+    --show-toplevel 2>/dev/null)" || return 1
+  [[ "$(canonical_path "${top}")" == "$(canonical_path "${PROJECT_REPO}")" ]] \
+    || return 1
+  git_dir="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute \
+    --git-dir 2>/dev/null)" || return 1
+  common_dir="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute \
+    --git-common-dir 2>/dev/null)" || return 1
+  [[ "$(canonical_path "${git_dir}")" == "$(canonical_path "${common_dir}")" ]]
+}
+
+#######################################
+# Say whether Git names the project as its first worktree: the path the link
+# script reads as the main checkout. A checkout whose Git folder lies
+# outside it (git init --separate-git-dir) gets that Git folder named
+# instead, and a hook written there would link nothing (K2, answer 8).
+# Globals:
+#   PROJECT_REPO
+#######################################
+git_lists_the_project_first() {
+  local listing first
+  listing="$(git -C "${PROJECT_REPO}" worktree list --porcelain 2>/dev/null)" \
+    || return 1
+  first="$(printf '%s\n' "${listing}" | sed -n '1s/^worktree //p')"
+  [[ -n "${first}" \
+    && "$(canonical_path "${first}")" == "$(canonical_path "${PROJECT_REPO}")" ]]
+}
+
+#######################################
+# Locate the worktree hook, read only: the script copy in the repository's
+# own Git folder. A project that is no Git work tree, or not the main one,
+# has no place for it, and WORKTREE_REASON says why. The install and the
+# uninstall both read this locator, so the uninstall finds Ribbon's own
+# whatever its layout (item 4).
+# Globals:
+#   PROJECT_REPO, WORKTREE_SCRIPT, WORKTREE_REASON (set)
+#######################################
+locate_worktree_hook() {
+  WORKTREE_SCRIPT=''
+  is_the_main_worktree || return 1
+  local common_dir
+  common_dir="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute \
+    --git-common-dir 2>/dev/null)" || return 1
+  WORKTREE_REASON=''
+  WORKTREE_SCRIPT="${common_dir}/ribbon/worktree-links"
+  return 0
+}
+
+#######################################
+# Pick the worktree hook's destinations without writing anything. The hook
+# lives in the repository's local Git config, so a hooks folder another
+# tool owns plays no part. A main worktree Git does not list first gets no
+# hook and no copy, since nothing would replace it, and the summary says
+# why (revision 6, item 2).
+# Globals:
+#   PROJECT_REPO, WORKTREE_NOTE, WORKTREE_SCRIPT (set)
+#######################################
+prepare_worktree_hook() {
+  if ! locate_worktree_hook; then
+    WORKTREE_NOTE="${WORKTREE_REASON}worktree hook not installed"
+    return 0
+  fi
+  if ! git_lists_the_project_first; then
+    WORKTREE_NOTE="this checkout's Git folder lies outside it (git init --separate-git-dir) — worktree hook not installed"
+    WORKTREE_SCRIPT=''
+    return 0
+  fi
+  WORKTREE_NOTE="a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree"
+  validate_refresh_destination "${WORKTREE_SCRIPT}"
+}
+
+#######################################
+# Write the worktree hook: the script copy through a temporary file (#27),
+# then the two keys in the repository's local config. A write that fails is
+# reported and does not stop the run.
+# Globals:
+#   PROJECT_REPO, RIBBON_HOME, WORKTREE_NOTE, WORKTREE_SCRIPT
+#######################################
+wire_worktree_links() {
+  [[ -n "${WORKTREE_SCRIPT}" ]] || return 0
+  local hook_dir="${WORKTREE_SCRIPT%/*}"
+  if [[ ! -d "${hook_dir}" ]] && ! mkdir -p "${hook_dir}"; then
+    WORKTREE_NOTE='worktree hook could not be written — left as is'
+    return 0
+  fi
+  if ! write_update_file "${RIBBON_HOME}/scripts/ribbon-worktree-links" \
+      "${WORKTREE_SCRIPT}" 2>/dev/null \
+      || ! write_worktree_hook_keys; then
+    WORKTREE_NOTE='worktree hook could not be written — left as is'
+    return 0
+  fi
+}
+
+#######################################
+# Set the two local keys of the hook: the event and the command, which runs
+# the copy from the repository's common Git folder in the new worktree.
+# Globals:
+#   PROJECT_REPO
+#######################################
+write_worktree_hook_keys() {
+  # Git runs the command, not this script: the value is written literally.
+  # shellcheck disable=SC2016
+  git -C "${PROJECT_REPO}" config --local \
+      hook.ribbon-worktree-links.event post-checkout 2>/dev/null \
+    && git -C "${PROJECT_REPO}" config --local \
+      hook.ribbon-worktree-links.command \
+      'sh "$(git rev-parse --git-common-dir)/ribbon/worktree-links"' 2>/dev/null
 }
 
 #######################################
@@ -1545,9 +1708,11 @@ commit_seed() {
 }
 
 #######################################
-# Print a summary of what happened.
+# Print a summary of what happened. The worktrees line follows the
+# temporary directory's line (HB2.4).
 # Globals:
-#   PROJECT_REPO, COMMIT_NOTE, START_MARK, END_MARK, RIBBON_HOME
+#   PROJECT_REPO, COMMIT_NOTE, START_MARK, END_MARK, RIBBON_HOME,
+#   WORKTREE_NOTE
 #######################################
 print_summary() {
   local version
@@ -1562,6 +1727,7 @@ Seeded the Ribbon Protocol (${version}) into ${PROJECT_REPO}:
   AGENTS.md       the rules that bind every seat (${START_MARK} .. ${END_MARK})
   .ribbon/        each seat's files under .ribbon/protocol/ (${#SEAT_FILES[@]} files)
 $(temporary_directory_line)
+  worktrees:      ${WORKTREE_NOTE}
   Claude files   left unchanged
   git:            ${COMMIT_NOTE}
 
@@ -1867,6 +2033,8 @@ resolve_update_repo() {
     && -f "${RIBBON_HOME}/protocol/project-structure.md" \
     && -x "${RIBBON_HOME}/scripts/ribbon-render-protocol" ]] \
     || die "template not found under ${RIBBON_HOME} (point --ribbon-home at the template repo)"
+  [[ -f "${RIBBON_HOME}/scripts/ribbon-worktree-links" ]] \
+    || die "template not found: ${RIBBON_HOME}/scripts/ribbon-worktree-links (point --ribbon-home at the template repo)"
   [[ -d "${PROJECT_REPO}" ]] || die "project repo not found: ${PROJECT_REPO}"
   [[ -w "${PROJECT_REPO}" && -x "${PROJECT_REPO}" ]] \
     || die "project repo is not writable with your permissions: ${PROJECT_REPO}"
@@ -2417,18 +2585,20 @@ commit_update() {
 #######################################
 # Print the update summary. The temporary directory's line comes right after
 # the .ribbon/ line of the full summary, and right after the first line of
-# 'Nothing to update'. The rules line follows Q6: after that, in the full
-# summary, and on the 'Nothing to update' path when a selected rule was kept
-# (a kept rule is never written, so it is no change).
+# 'Nothing to update'; the worktrees line follows it in both (HB2.4). The
+# rules line follows Q6: after the worktrees line, in the full summary, and
+# on the 'Nothing to update' path when a selected rule was kept (a kept rule
+# is never written, so it is no change).
 # Globals:
 #   PROJECT_REPO, SEED_VERSION, UPDATED_SEATS, REMOVED_SEAT_COUNT,
-#   COMMIT_NOTE, UPDATE_CHANGED, RULES_SUMMARY, RULES_KEPT,
+#   COMMIT_NOTE, UPDATE_CHANGED, RULES_SUMMARY, RULES_KEPT, WORKTREE_NOTE,
 #   temporary_directory_line (the line's own globals)
 #######################################
 print_update_summary() {
   if (( UPDATE_CHANGED == 0 )); then
     printf 'Nothing to update: %s already holds the current rendering.\n' "${PROJECT_REPO}"
     temporary_directory_line
+    printf '  worktrees:      %s\n' "${WORKTREE_NOTE}"
     if (( RULES_KEPT > 0 )); then
       printf '  rules/          %s\n' "${RULES_SUMMARY}"
     fi
@@ -2440,6 +2610,7 @@ Updated the Ribbon Protocol (${SEED_VERSION}) in ${PROJECT_REPO}:
   AGENTS.md       the block rendered again; the roster and the gate kept
   .ribbon/        ${UPDATED_SEATS} seat files written, ${REMOVED_SEAT_COUNT} removed
 $(temporary_directory_line)
+  worktrees:      ${WORKTREE_NOTE}
   rules/          ${RULES_SUMMARY}
   git:            ${COMMIT_NOTE}
 EOF
@@ -2497,6 +2668,7 @@ update_full_install() {
   prepare_write_paths "${SEAT_FILES[@]}" "${REMOVED_SEAT_PATHS[@]}" \
     "AGENTS.md" "${SEED_RECORD}" "${INSTALL_RECEIPT}" "${PLANNED_RULE_PATHS[@]}"
   prepare_temporary_directory
+  prepare_worktree_hook
   build_update_record
   build_update_receipt
   write_update_seat_files
@@ -2505,6 +2677,7 @@ update_full_install() {
   write_update_records
   write_selected_rules
   write_temporary_directory
+  wire_worktree_links
   if [[ "${#WRITTEN_PATHS[@]}" -gt 0 ]]; then
     UPDATED_PATHS+=("${WRITTEN_PATHS[@]}")
     UPDATE_CHANGED=1
@@ -2554,6 +2727,7 @@ main() {
     prepare_block_seat_pointers
     prepare_doc_seeds
     prepare_seed_record
+    prepare_worktree_hook
   fi
   if ! path_present "${PROJECT_REPO}/rules"; then
     validate_instruction_destination rules
@@ -2586,6 +2760,7 @@ main() {
   write_agents_block
   write_seed_record
   write_install_receipt
+  wire_worktree_links
   commit_seed
   print_summary
   warn_unlinked_claude_files

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests for the worktree links of scripts/ribbon-new-project, a hook in the
-# repository's own Git config, and for scripts/ribbon-worktree-links and
-# scripts/ribbon-link-worktree, which the last tests run directly: one
+# repository's own Git config; for the full installer's hook of the same
+# keys (scripts/ribbon-seed-project); and for scripts/ribbon-worktree-links
+# and scripts/ribbon-link-worktree, which some tests run directly: one
 # function per test, run in order by main. Each
 # test builds its own throwaway sandbox with a real git repository (the
 # non-git test excepted) and its own projects dir; the real template repo
@@ -14,8 +15,18 @@ export GIT_CONFIG_NOSYSTEM=1
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INSTALLER="${SCRIPT_DIR}/ribbon-new-project"
+FULL_INSTALLER="${SCRIPT_DIR}/ribbon-seed-project"
 HOOK_TEMPLATE="${SCRIPT_DIR}/ribbon-worktree-links"
-readonly SCRIPT_DIR INSTALLER HOOK_TEMPLATE
+# The full installer's worktrees lines, as the contract words them (HB2.4):
+# two spaces, the label, six spaces, then the standalone's note.
+WORKTREES_INSTALLED_LINE="  worktrees:      a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree"
+WORKTREES_NO_GIT_LINE="  worktrees:      no git repository — worktree hook not installed"
+WORKTREES_NOT_MAIN_LINE="  worktrees:      not the repository's main worktree — worktree hook not installed"
+WORKTREES_GIT_FOLDER_OUTSIDE_LINE="  worktrees:      this checkout's Git folder lies outside it (git init --separate-git-dir) — worktree hook not installed"
+WORKTREES_UNWRITABLE_LINE="  worktrees:      worktree hook could not be written — left as is"
+readonly SCRIPT_DIR INSTALLER FULL_INSTALLER HOOK_TEMPLATE WORKTREES_INSTALLED_LINE \
+  WORKTREES_NO_GIT_LINE WORKTREES_NOT_MAIN_LINE WORKTREES_GIT_FOLDER_OUTSIDE_LINE \
+  WORKTREES_UNWRITABLE_LINE
 
 PASS=0
 FAIL=0
@@ -95,6 +106,30 @@ gitc() {
 #######################################
 install() {
   "${INSTALLER}" --projects "${PROJECTS}" "$@"
+}
+
+#######################################
+# Run the full installer (ribbon-seed-project) against a sandbox project.
+# Its --yes keeps both its confirmation and its rule picker from waiting
+# for a terminal, whatever runs the suite. The commit identity is pinned
+# for the commits the full install makes, as gitc pins its own.
+# Arguments:
+#   Remaining installer arguments.
+#######################################
+seed_install() {
+  GIT_AUTHOR_NAME='Ribbon Test' GIT_AUTHOR_EMAIL='ribbon@test.invalid' \
+  GIT_COMMITTER_NAME='Ribbon Test' GIT_COMMITTER_EMAIL='ribbon@test.invalid' \
+    "${FULL_INSTALLER}" --yes "$@"
+}
+
+#######################################
+# Run the full installer's --update against a sandbox project, with the
+# --yes and the commit identity seed_install gives it.
+# Arguments:
+#   Remaining installer arguments.
+#######################################
+seed_update() {
+  seed_install --update "$@"
 }
 
 #######################################
@@ -1911,6 +1946,328 @@ test_link_worktree_links_the_named_worktree_under_another_git_dir() {
   [[ "$(readlink "${wtb}/AGENTS.local.md")" = "${b}/AGENTS.local.md" ]]
 }
 
+#######################################
+# The full installer writes the hook the standalone does, in the main
+# checkout: both keys, the copy byte for byte the template's script, and
+# the installed note right after the temporary directory's line (H3, HB2).
+# Globals:
+#   SANDBOX, PROJ (set)
+#######################################
+test_full_install_writes_the_worktree_hook() {
+  new_sandbox
+  seed_install "${PROJ}" > "${SANDBOX}/summary.txt" 2>&1 || return 1
+  local copy="${PROJ}/.git/ribbon/worktree-links"
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.event)" = post-checkout ]] \
+    || return 1
+  # The single quotes are the point: the hook's command is literal.
+  # shellcheck disable=SC2016
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.command)" \
+    = 'sh "$(git rev-parse --git-common-dir)/ribbon/worktree-links"' ]] || return 1
+  cmp -s "${copy}" "${HOOK_TEMPLATE}" || return 1
+  # The line after the temporary directory's, as the contract places it.
+  [[ "$(grep -A1 -F -- '  .ribbon/tmp/' "${SANDBOX}/summary.txt" | tail -n 1)" \
+    = "${WORKTREES_INSTALLED_LINE}" ]]
+}
+
+#######################################
+# A worktree Git adds after a full seed gets a link to the main checkout's
+# ignored AGENTS.local.md: the hook runs from the config (H3).
+# Globals:
+#   SANDBOX, PROJ, WT (set)
+#######################################
+test_full_install_worktree_gets_links_to_local_files() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  printf 'AGENTS.local.md\n' > "${PROJ}/.gitignore"
+  printf '# agents local\n' > "${PROJ}/AGENTS.local.md"
+  gitc add .gitignore
+  gitc commit -q -m 'ignore AGENTS.local.md' || return 1
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b links "${WT}" || return 1
+  assert_linked AGENTS.local.md
+}
+
+#######################################
+# After a full seed, a rewritten copy and an unset key: --update restores
+# the copy and both keys, prints the installed note and, nothing else
+# having changed, makes no commit (H3.2).
+# Globals:
+#   SANDBOX, PROJ (set)
+#######################################
+test_full_update_restores_the_worktree_hook() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  local copy="${PROJ}/.git/ribbon/worktree-links" head
+  printf '# tampered line\n' >> "${copy}"
+  gitc config --local --unset hook.ribbon-worktree-links.event || return 1
+  head="$(gitc rev-parse HEAD)"
+  seed_update "${PROJ}" > "${SANDBOX}/summary.txt" 2>&1 || return 1
+  cmp -s "${copy}" "${HOOK_TEMPLATE}" || return 1
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.event)" = post-checkout ]] \
+    || return 1
+  # The single quotes are the point: the hook's command is literal.
+  # shellcheck disable=SC2016
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.command)" \
+    = 'sh "$(git rev-parse --git-common-dir)/ribbon/worktree-links"' ]] || return 1
+  grep -Fxq "${WORKTREES_INSTALLED_LINE}" "${SANDBOX}/summary.txt" || return 1
+  [[ "$(gitc rev-parse HEAD)" = "${head}" ]]
+}
+
+#######################################
+# After a full seed, the section and the copy removed: --update installs
+# the hook again, the copy and both keys (H3.2).
+# Globals:
+#   SANDBOX, PROJ (set)
+#######################################
+test_full_update_installs_a_missing_worktree_hook() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  local copy="${PROJ}/.git/ribbon/worktree-links"
+  gitc config --local --remove-section hook.ribbon-worktree-links || return 1
+  rm "${copy}" || return 1
+  seed_update "${PROJ}" >/dev/null 2>&1 || return 1
+  cmp -s "${copy}" "${HOOK_TEMPLATE}" || return 1
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.event)" = post-checkout ]] \
+    || return 1
+  # The single quotes are the point: the hook's command is literal.
+  # shellcheck disable=SC2016
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.command)" \
+    = 'sh "$(git rev-parse --git-common-dir)/ribbon/worktree-links"' ]]
+}
+
+#######################################
+# A ribbon folder in the repository's Git folder that cannot be written:
+# --update ends well, leaves the copy as it was and says the hook could not
+# be written. The mode is given back, whatever the assertions find.
+# Globals:
+#   SANDBOX, PROJ (set)
+#######################################
+test_full_update_reports_an_unwritable_worktree_hook() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  local copy="${PROJ}/.git/ribbon/worktree-links" rc=0
+  cp "${copy}" "${SANDBOX}/copy.before"
+  chmod 0555 "${PROJ}/.git/ribbon"
+  seed_update "${PROJ}" > "${SANDBOX}/summary.txt" 2>&1 || rc=$?
+  chmod 0755 "${PROJ}/.git/ribbon"
+  [[ ${rc} -eq 0 ]] || return 1
+  cmp -s "${copy}" "${SANDBOX}/copy.before" || return 1
+  grep -Fxq "${WORKTREES_UNWRITABLE_LINE}" "${SANDBOX}/summary.txt"
+}
+
+#######################################
+# A project outside Git gets the full install and no hook: no Git folder at
+# all, so no copy, and the no-git note on the worktrees line (revision 6).
+# Globals:
+#   SANDBOX, PROJ (set)
+#######################################
+test_full_install_outside_git_gets_no_worktree_hook() {
+  cleanup
+  SANDBOX="$(mktemp -d)"
+  mkdir -p "${SANDBOX}/repos/example-project"
+  printf '# example-project AGENTS\n' > "${SANDBOX}/repos/example-project/AGENTS.md"
+  PROJ="${SANDBOX}/repos/example-project"
+  WT=''
+  seed_install "${PROJ}" > "${SANDBOX}/summary.txt" 2>&1 || return 1
+  [[ -f "${PROJ}/docs/README.md" ]] || return 1
+  [[ ! -e "${PROJ}/.git" ]] || return 1
+  grep -Fxq "${WORKTREES_NO_GIT_LINE}" "${SANDBOX}/summary.txt"
+}
+
+#######################################
+# A project in a subdirectory of a Git work tree is not the repository's
+# main worktree: no section and no copy, and the summary says so (revision
+# 6, item 1).
+# Globals:
+#   SANDBOX, PROJ (set)
+#######################################
+test_full_install_in_a_subdirectory_gets_no_worktree_hook() {
+  new_sandbox
+  local sub="${PROJ}/subdir"
+  mkdir -p "${sub}"
+  printf '# subdir AGENTS\n' > "${sub}/AGENTS.md"
+  seed_install "${sub}" > "${SANDBOX}/summary.txt" 2>&1 || return 1
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  [[ ! -e "${PROJ}/.git/ribbon/worktree-links" ]] || return 1
+  grep -Fxq "${WORKTREES_NOT_MAIN_LINE}" "${SANDBOX}/summary.txt"
+}
+
+#######################################
+# A project in a linked worktree is not the repository's main worktree: no
+# section and no copy, and the summary says so (revision 6, item 1).
+# Globals:
+#   SANDBOX, PROJ (set)
+#######################################
+test_full_install_in_a_linked_worktree_gets_no_worktree_hook() {
+  new_sandbox
+  WT="${SANDBOX}/example-wt"
+  gitc worktree add -q -b wt-main "${WT}" || return 1
+  WT=''
+  seed_install "${SANDBOX}/example-wt" > "${SANDBOX}/summary.txt" 2>&1 || return 1
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  [[ ! -e "${PROJ}/.git/ribbon/worktree-links" ]] || return 1
+  grep -Fxq "${WORKTREES_NOT_MAIN_LINE}" "${SANDBOX}/summary.txt"
+}
+
+#######################################
+# A checkout whose Git folder lies outside it is not supported: the full
+# install writes no key and no copy, and the summary says so (revision 6,
+# item 2).
+# Globals:
+#   SANDBOX, PROJ (set)
+#######################################
+test_full_install_skips_a_checkout_whose_git_folder_lies_outside_it() {
+  new_sandbox git
+  local git_dir="${SANDBOX}/git"
+  seed_install "${PROJ}" > "${SANDBOX}/summary.txt" 2>&1 || return 1
+  [[ ! -e "${git_dir}/ribbon/worktree-links" ]] || return 1
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  grep -Fxq "${WORKTREES_GIT_FOLDER_OUTSIDE_LINE}" "${SANDBOX}/summary.txt"
+}
+
+#######################################
+# #21's shape for the full install: another tool owns core.hooksPath, in a
+# read-only folder that holds its own post-checkout. The keys and the copy
+# are written all the same, in the repository's own Git config and Git
+# folder, and that folder is not written to or changed (H3.1). The mode is
+# given back, whatever the assertions find.
+# Globals:
+#   SANDBOX, PROJ (set)
+#######################################
+test_full_install_with_a_managed_read_only_hooks_path_gets_the_worktree_hook() {
+  new_sandbox
+  local tool_hooks="${SANDBOX}/tool-hooks" global="${SANDBOX}/global-config" mode rc=0
+  mkdir -p "${tool_hooks}" || return 1
+  printf '#!/bin/sh\n# the other tool owns this folder\nexit 0\n' > "${tool_hooks}/post-checkout"
+  chmod 0755 "${tool_hooks}/post-checkout"
+  cp "${tool_hooks}/post-checkout" "${SANDBOX}/tool-hook.before"
+  chmod 0555 "${tool_hooks}"
+  printf '[core]\n\thooksPath = %s\n' "${tool_hooks}" > "${global}"
+  GIT_CONFIG_GLOBAL="${global}" seed_install "${PROJ}" > "${SANDBOX}/summary.txt" 2>&1 \
+    || rc=$?
+  mode="$(stat -c %a "${tool_hooks}/post-checkout")"
+  chmod 0755 "${tool_hooks}"
+  [[ ${rc} -eq 0 ]] || return 1
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.event)" = post-checkout ]] \
+    || return 1
+  # The single quotes are the point: the hook's command is literal.
+  # shellcheck disable=SC2016
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.command)" \
+    = 'sh "$(git rev-parse --git-common-dir)/ribbon/worktree-links"' ]] || return 1
+  cmp -s "${PROJ}/.git/ribbon/worktree-links" "${HOOK_TEMPLATE}" || return 1
+  cmp -s "${tool_hooks}/post-checkout" "${SANDBOX}/tool-hook.before" || return 1
+  [[ "${mode}" = 755 ]] || return 1
+  [[ "$(ls -A "${tool_hooks}")" = post-checkout ]]
+}
+
+#######################################
+# The copy's path, in the repository's Git folder, a hard link to the
+# project's untracked CLAUDE.md, as the standalone's twin has it: the seed
+# refuses before any write, and the link, the file, the project and the
+# commit are as they were.
+# Globals:
+#   SANDBOX, PROJ (set)
+#######################################
+test_full_install_refuses_a_hook_copy_that_would_overwrite_an_instruction_file() {
+  new_sandbox
+  local copy="${PROJ}/.git/ribbon/worktree-links" rc=0 head
+  printf '# claude\n' > "${PROJ}/CLAUDE.md"
+  mkdir -p "${PROJ}/.git/ribbon" || return 1
+  ln "${PROJ}/CLAUDE.md" "${copy}" || return 1
+  cp "${PROJ}/CLAUDE.md" "${SANDBOX}/claude.before"
+  head="$(gitc rev-parse HEAD)"
+  seed_install "${PROJ}" >/dev/null 2> "${SANDBOX}/error" || rc=$?
+  [[ ${rc} -eq 1 ]] || return 1
+  grep -Fxq "ribbon-seed-project: ${copy} would overwrite CLAUDE.md; refusing to continue" \
+    "${SANDBOX}/error" || return 1
+  cmp -s "${PROJ}/CLAUDE.md" "${SANDBOX}/claude.before" || return 1
+  [[ "$(stat -c %h "${copy}")" -eq 2 ]] || return 1
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  [[ ! -e "${PROJ}/docs" && ! -e "${PROJ}/rules" && ! -e "${PROJ}/.ribbon" ]] || return 1
+  [[ "$(gitc rev-parse HEAD)" = "${head}" ]]
+}
+
+#######################################
+# The template without scripts/ribbon-worktree-links: the seed refuses with
+# its own line before any write, whatever else the template holds (HB2.2).
+# Globals:
+#   SANDBOX, PROJ (set)
+#######################################
+test_full_install_refuses_a_template_without_the_worktree_script() {
+  new_sandbox
+  local home template="${SANDBOX}/template" rc=0 head
+  home="$(dirname "${SCRIPT_DIR}")"
+  mkdir -p "${template}/scripts" || return 1
+  cp -R "${home}/docs" "${home}/protocol" "${template}/" || return 1
+  cp "${home}/scripts/ribbon-render-protocol" "${template}/scripts/" || return 1
+  cp "${home}/VERSION" "${template}/" || return 1
+  [[ ! -e "${template}/scripts/ribbon-worktree-links" ]] || return 1
+  head="$(gitc rev-parse HEAD)"
+  seed_install --ribbon-home "${template}" "${PROJ}" >/dev/null 2> "${SANDBOX}/error" || rc=$?
+  [[ ${rc} -eq 1 ]] || return 1
+  grep -Fxq "ribbon-seed-project: template not found: ${template}/scripts/ribbon-worktree-links (point --ribbon-home at the template repo)" \
+    "${SANDBOX}/error" || return 1
+  [[ ! -e "${PROJ}/docs" && ! -e "${PROJ}/rules" && ! -e "${PROJ}/.ribbon" ]] || return 1
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  [[ "$(gitc rev-parse HEAD)" = "${head}" ]]
+}
+
+#######################################
+# After a full seed, a template without scripts/ribbon-worktree-links:
+# --update refuses with its own line before any write, and the receipt, the
+# seat files, the Git config and the commit are as they were (HB2.2).
+# Globals:
+#   SANDBOX, PROJ (set)
+#######################################
+test_full_update_refuses_a_template_without_the_worktree_script() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  local home template="${SANDBOX}/template" rc=0 head
+  home="$(dirname "${SCRIPT_DIR}")"
+  mkdir -p "${template}/scripts" || return 1
+  cp -R "${home}/docs" "${home}/protocol" "${template}/" || return 1
+  cp "${home}/scripts/ribbon-render-protocol" "${template}/scripts/" || return 1
+  cp "${home}/VERSION" "${template}/" || return 1
+  [[ ! -e "${template}/scripts/ribbon-worktree-links" ]] || return 1
+  cp "${PROJ}/docs/.ribbon-full-install-receipt" "${SANDBOX}/receipt.before" || return 1
+  cp -R "${PROJ}/.ribbon/protocol" "${SANDBOX}/seats.before" || return 1
+  cp "${PROJ}/.git/config" "${SANDBOX}/config.before" || return 1
+  head="$(gitc rev-parse HEAD)"
+  seed_update --ribbon-home "${template}" "${PROJ}" >/dev/null 2> "${SANDBOX}/error" || rc=$?
+  [[ ${rc} -eq 1 ]] || return 1
+  grep -Fxq "ribbon-seed-project: template not found: ${template}/scripts/ribbon-worktree-links (point --ribbon-home at the template repo)" \
+    "${SANDBOX}/error" || return 1
+  cmp -s "${PROJ}/docs/.ribbon-full-install-receipt" "${SANDBOX}/receipt.before" || return 1
+  diff -r "${PROJ}/.ribbon/protocol" "${SANDBOX}/seats.before" >/dev/null || return 1
+  cmp -s "${PROJ}/.git/config" "${SANDBOX}/config.before" || return 1
+  [[ "$(gitc rev-parse HEAD)" = "${head}" ]]
+}
+
+#######################################
+# A rules-only amendment writes no hook: no section, no copy and no
+# worktrees line; an older install gets its hook from --update (HB2.3).
+# Globals:
+#   SANDBOX, PROJ (set)
+#######################################
+test_full_amendment_writes_no_worktree_hook() {
+  new_sandbox
+  mkdir -p "${PROJ}/docs"
+  printf 'Seeded from the Ribbon Protocol, ribbon 1.\n' > "${PROJ}/docs/README.md"
+  printf '# rules\n<!-- ribbon:full-install:start -->\nprotocol text\n<!-- ribbon:full-install:end -->\n' \
+    > "${PROJ}/AGENTS.md"
+  seed_install --rule testing "${PROJ}" > "${SANDBOX}/summary.txt" 2>&1 || return 1
+  grep -Fq 'Added Ribbon coding rules' "${SANDBOX}/summary.txt" || return 1
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  [[ ! -e "${PROJ}/.git/ribbon/worktree-links" ]] || return 1
+  ! grep -q 'worktrees' "${SANDBOX}/summary.txt"
+}
+
 TESTS=(
   test_install_writes_managed_hook
   test_worktree_gets_links_to_local_files
@@ -1989,6 +2346,20 @@ TESTS=(
   test_install_leaves_a_shared_old_hook_when_the_hooks_folder_becomes_a_link_at_the_prompt
   test_script_refuses_another_repositorys_main_checkout_under_an_exported_git_dir
   test_link_worktree_links_the_named_worktree_under_another_git_dir
+  test_full_install_writes_the_worktree_hook
+  test_full_install_worktree_gets_links_to_local_files
+  test_full_update_restores_the_worktree_hook
+  test_full_update_installs_a_missing_worktree_hook
+  test_full_update_reports_an_unwritable_worktree_hook
+  test_full_install_outside_git_gets_no_worktree_hook
+  test_full_install_in_a_subdirectory_gets_no_worktree_hook
+  test_full_install_in_a_linked_worktree_gets_no_worktree_hook
+  test_full_install_skips_a_checkout_whose_git_folder_lies_outside_it
+  test_full_install_with_a_managed_read_only_hooks_path_gets_the_worktree_hook
+  test_full_install_refuses_a_hook_copy_that_would_overwrite_an_instruction_file
+  test_full_install_refuses_a_template_without_the_worktree_script
+  test_full_update_refuses_a_template_without_the_worktree_script
+  test_full_amendment_writes_no_worktree_hook
 )
 
 main() {

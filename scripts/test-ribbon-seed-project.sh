@@ -208,7 +208,8 @@ copy_template() {
   local target="$1"
   mkdir -p "${target}/scripts"
   cp -R "${RIBBON_HOME}/docs" "${RIBBON_HOME}/protocol" "${target}/"
-  cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${target}/scripts/"
+  cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${RIBBON_HOME}/scripts/ribbon-worktree-links" \
+    "${target}/scripts/"
   cp "${RIBBON_HOME}/VERSION" "${target}/"
 }
 
@@ -780,7 +781,8 @@ test_seed_record_is_generated_not_copied_from_the_source() {
   mkdir "${template}"
   cp -R "${RIBBON_HOME}/docs" "${RIBBON_HOME}/protocol" "${template}/"
   mkdir "${template}/scripts"
-  cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${template}/scripts/"
+  cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${RIBBON_HOME}/scripts/ribbon-worktree-links" \
+    "${template}/scripts/"
   cp "${RIBBON_HOME}/VERSION" "${template}/"
   printf 'Seeded from the Ribbon Protocol, ribbon 999.\n' > "${template}/docs/.ribbon-full-install"
 
@@ -2785,7 +2787,9 @@ test_nothing_to_update_names_the_temporary_directory() {
 
   [[ "$(line_after "Nothing to update: ${repo} already holds the current rendering." \
       "${SANDBOX}/output")" == "${TEMPORARY_DIRECTORY_LINE}" ]] \
-    && [[ "$(line_after "${TEMPORARY_DIRECTORY_LINE}" "${SANDBOX}/output")" == '  rules/'* ]]
+    && [[ "$(line_after "${TEMPORARY_DIRECTORY_LINE}" "${SANDBOX}/output")" \
+      == "  worktrees:      a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree" ]] \
+    && [[ "$(line_after '  worktrees:' "${SANDBOX}/output")" == '  rules/'* ]]
 }
 
 test_amendment_creates_no_temporary_directory() {
