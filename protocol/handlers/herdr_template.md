@@ -177,8 +177,9 @@ Everything else is read-only or inaccessible. In particular, no agent may:
 - change LLM configuration, agent configuration or skills;
 - create or configure skills or MCP servers;
 - edit another card's files, the plan, acceptance file or another agent's evidence;
-- push, deploy, release or perform another remote mutation without specific senior-architect
-  approval.
+- deploy or release without specific senior-architect approval, or push or perform another
+  remote mutation without it, other than what AFK mode allows ("When the senior architect is
+  away").
 
 Disposable validation spikes are written only by the architect or a coder, and only in the
 project's temporary directory, under the subdirectory of their work. A spike is not production
