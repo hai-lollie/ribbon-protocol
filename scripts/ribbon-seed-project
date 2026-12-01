@@ -1155,6 +1155,21 @@ def uninstall():
                     replacement is not None and not os.access(path, os.W_OK)):
                 report_changed(changed)
                 refuse(f"permission denied: {name}; nothing removed")
+        # The hook's entries get the standalone's permission pass, in the
+        # plan's order: an entry that could not be removed or changed refuses
+        # before anything is. The copy and the folder go after the receipt's
+        # files, so a failure at either would leave them removed (revision 6,
+        # item 5).
+        for entry in hook_plan:
+            directory = os.path.dirname(entry["path"])
+            accessible = os.access(directory, os.W_OK | os.X_OK)
+            if entry["action"] == "section":
+                accessible = accessible and os.access(entry["path"], os.W_OK)
+            elif entry["action"] == "rmdir":
+                accessible = accessible and os.access(entry["path"], os.W_OK | os.X_OK)
+            if not accessible:
+                report_changed(changed)
+                refuse(f"permission denied: {entry['label']}; nothing removed")
         # The ribbon/ folder the plan removes from is re-checked with its other
         # entries: still the directory the plan saw, and, when it goes, holding
         # nothing but the copy the plan removes (revision 8, item 6, extended

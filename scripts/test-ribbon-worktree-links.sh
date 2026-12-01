@@ -2648,6 +2648,104 @@ PY
   cmp -s "${SANDBOX}/expected" "${SANDBOX}/preview"
 }
 
+#######################################
+# A full seed, then the ribbon/ folder read-only: the copy could not be
+# unlinked, so the uninstall refuses before anything is removed, with the
+# copy's label, exit 1, and the section's keys, the copy, docs/README.md
+# and the block are as they were (H5, revision 6 item 5; HB3.4 amended).
+# The mode is given back, whatever the assertions find.
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_full_uninstall_removes_nothing_when_the_ribbon_folder_is_not_writable() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  local copy="${PROJ}/.git/ribbon/worktree-links" mode rc=0
+  cp -p "${copy}" "${SANDBOX}/copy.before" || return 1
+  cp -p "${PROJ}/docs/README.md" "${SANDBOX}/readme.before" || return 1
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before" || return 1
+  mode="$(stat -c %a "${PROJ}/.git/ribbon")" || return 1
+  chmod 0555 "${PROJ}/.git/ribbon"
+
+  seed_uninstall --remove-ribbon --yes "${PROJ}" \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+  chmod "${mode}" "${PROJ}/.git/ribbon"
+
+  [[ ${rc} -eq 1 ]] || return 1
+  grep -Fxq "ribbon-seed-project: permission denied: ${copy}; nothing removed" \
+    "${SANDBOX}/stderr" || return 1
+  gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  cmp -s "${SANDBOX}/copy.before" "${copy}" || return 1
+  cmp -s "${SANDBOX}/readme.before" "${PROJ}/docs/README.md" || return 1
+  cmp -s "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
+}
+
+#######################################
+# A full seed, then the Git folder read-only, the section planned: the
+# section could not be removed, so the uninstall refuses before anything is
+# removed, with the section's label, exit 1, and the section's keys, the
+# copy, docs/README.md and the block are as they were (H5, revision 6 item
+# 5). The mode is given back, whatever the assertions find.
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_full_uninstall_removes_nothing_when_the_git_folder_is_not_writable() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  local copy="${PROJ}/.git/ribbon/worktree-links" mode rc=0
+  cp -p "${copy}" "${SANDBOX}/copy.before" || return 1
+  cp -p "${PROJ}/docs/README.md" "${SANDBOX}/readme.before" || return 1
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before" || return 1
+  mode="$(stat -c %a "${PROJ}/.git")" || return 1
+  chmod 0555 "${PROJ}/.git"
+
+  seed_uninstall --remove-ribbon --yes "${PROJ}" \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+  chmod "${mode}" "${PROJ}/.git"
+
+  [[ ${rc} -eq 1 ]] || return 1
+  grep -Fxq "ribbon-seed-project: permission denied: ${PROJ}/.git/config (hook.ribbon-worktree-links section); nothing removed" \
+    "${SANDBOX}/stderr" || return 1
+  gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  cmp -s "${SANDBOX}/copy.before" "${copy}" || return 1
+  cmp -s "${SANDBOX}/readme.before" "${PROJ}/docs/README.md" || return 1
+  cmp -s "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
+}
+
+#######################################
+# A full seed, then the section's keys removed by hand and the Git folder
+# read-only: the folder could not be removed, so the uninstall refuses
+# before anything is removed, with the folder's label, exit 1, and the
+# copy, docs/README.md and the block are as they were (H5, revision 6 item
+# 5). The mode is given back, whatever the assertions find.
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_full_uninstall_without_a_section_removes_nothing_when_the_git_folder_is_not_writable() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  local copy="${PROJ}/.git/ribbon/worktree-links" mode rc=0
+  gitc config --local --remove-section hook.ribbon-worktree-links || return 1
+  cp -p "${copy}" "${SANDBOX}/copy.before" || return 1
+  cp -p "${PROJ}/docs/README.md" "${SANDBOX}/readme.before" || return 1
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before" || return 1
+  mode="$(stat -c %a "${PROJ}/.git")" || return 1
+  chmod 0555 "${PROJ}/.git"
+
+  seed_uninstall --remove-ribbon --yes "${PROJ}" \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+  chmod "${mode}" "${PROJ}/.git"
+
+  [[ ${rc} -eq 1 ]] || return 1
+  grep -Fxq "ribbon-seed-project: permission denied: ${PROJ}/.git/ribbon (empty folder); nothing removed" \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/copy.before" "${copy}" || return 1
+  cmp -s "${SANDBOX}/readme.before" "${PROJ}/docs/README.md" || return 1
+  cmp -s "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
+}
+
 TESTS=(
   test_install_writes_managed_hook
   test_worktree_gets_links_to_local_files
@@ -2753,6 +2851,9 @@ TESTS=(
   test_full_uninstall_removes_nothing_when_the_ribbon_folder_becomes_a_link_at_the_prompt
   test_full_uninstall_in_a_linked_worktree_plans_no_worktree_hook
   test_full_uninstall_without_a_worktree_hook_previews_as_before
+  test_full_uninstall_removes_nothing_when_the_ribbon_folder_is_not_writable
+  test_full_uninstall_removes_nothing_when_the_git_folder_is_not_writable
+  test_full_uninstall_without_a_section_removes_nothing_when_the_git_folder_is_not_writable
 )
 
 main() {
