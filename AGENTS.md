@@ -621,10 +621,17 @@ While she is AFK, the architect and every agent under its control may change rem
 
 - push the branches of the plans that she validated;
 - open their pull requests, a stacked one on the branch of the plan that it builds on when that
-  plan is not merged yet, and request the reviews that the project uses;
-- for 30 minutes after it opens each pull request, follow its CI, its automated reviews and its
-  team reviews: answer a failure or a finding with a commit on the pull request's branch, and a
-  reply on the pull request's own thread, in public words; then record the pull request's state.
+  plan is not merged yet, and request a review only from a reviewer that the project's pull
+  requests already use, such as its automated reviewer, never from a new person or team;
+- for 30 minutes after each push to a pull request's branch, the push that opens it included,
+  follow its CI, its automated reviews and its team reviews: answer a failure or a finding with a
+  commit on the pull request's branch, and a reply on the pull request's own thread, in public
+  words; then record the pull request's state.
+
+A failure or a finding that arrives after its push's 30 minutes waits for her: the architect
+records it for the return summary, and pushes no commit and posts no reply that answers it before
+she returns. The plan's other commits, such as the cards of its local review cycles, are pushed as
+the first item allows, and each push starts its own 30 minutes.
 
 They never merge, deploy or release, never close or reopen an issue or a pull request, never delete
 a remote branch and never rewrite a pushed branch's history. Every other remote mutation needs the
