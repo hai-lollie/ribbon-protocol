@@ -128,7 +128,8 @@ When the available harness cannot enforce the boundary, the architect still spaw
 under the senior architect's standing approval for every project (2026-11-07), with these
 compensating controls:
 
-1. the briefing names the writable paths, the scratch roots and the forbidden changes below;
+1. the briefing names the writable paths, the project's temporary directory by its absolute
+   path, and the forbidden changes below;
 2. before accepting a card, the architect compares every path the card's commits changed
    (`git diff --name-only <previous card's commit>..<this card's commit>`) and the coder's
    uncommitted and untracked paths with the card's `scope.writable`, its report and its evidence
@@ -158,8 +159,10 @@ The review runs sequentially in that checkout; any other active writer uses an i
 A coder may write only:
 
 1. repository paths approved in its card, including its own report and evidence paths;
-2. `/tmp`;
-3. `~/tmp`.
+2. the project's temporary directory, under its plan's subdirectory ("The temporary
+   directory");
+3. the temporary files that the commands its card names make on their own, where those
+   commands put them.
 
 The architect ensures that the card or its completion contract names every repository artifact the
 coder must write. The sandbox also permits the Git metadata operations needed for approved local
@@ -167,17 +170,19 @@ worktree use, staging and commits, without permitting Git configuration changes 
 Everything else is read-only or inaccessible. In particular, no agent may:
 
 - update system libraries or install system packages;
-- change files outside the project repository, `/tmp` and `~/tmp`, except for memory writes by
-  the architect that the core protocol and applicable rules authorize;
+- change files outside the project repository, the project's temporary directory and the
+  temporary files of the commands that a card names, except for memory writes by the architect
+  that the core protocol and applicable rules authorize;
 - change LLM configuration, agent configuration or skills;
 - create or configure skills or MCP servers;
 - edit another card's files, the plan, acceptance file or another agent's evidence;
 - push, deploy, release or perform another remote mutation without specific senior-architect
   approval.
 
-Disposable validation spikes are written only by the architect herself or a Herdr agent, and only
-under `/tmp` or `~/tmp`. A spike is not production evidence until the card's required verification
-and independent acceptance prove the behavior in the project.
+Disposable validation spikes are written only by the architect or a coder, and only in the
+project's temporary directory, under the subdirectory of their work. A spike is not production
+evidence until the card's required verification and independent acceptance prove the behavior in
+the project.
 
 The core protocol's file-removal rule applies inside every writable root, including scratch
 paths created by a spike. Use existing harness controls to prevent non-architect removal
@@ -290,7 +295,7 @@ The first briefing contains:
 - the acceptance file's path and the names, inputs and expected outputs of its assigned tests;
 - the baseline, targeted checks, gate, whole-suite requirement and evidence destinations;
 - the exclusive ownership set, worktree and card branch when parallel, protected paths, forbidden
-  changes and writable scratch roots;
+  changes and the project's temporary directory by its absolute path;
 - the cumulative repair count and remaining budget, monitoring route and question procedure;
 - the preflight, report and commit requirements, plus handoff and plan completion only for the
   named integration owner;

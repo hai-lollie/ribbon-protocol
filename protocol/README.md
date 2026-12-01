@@ -9,10 +9,10 @@ structure file and the pieces that it includes into one text:
 - `standalone-structure.md` renders the block of a standalone install in `AGENTS.local.md`,
   with `--set PROTOCOL_DIR=<instance>/.ribbon/protocol` and the instance's other paths;
 
-Edit a piece, never a rendering. Then render again, from the repository root, through a
-fresh temporary file, so that a failed rendering leaves the old one in place:
+Edit a piece, never a rendering. Then render again, from the repository root, into
+`AGENTS.md.new` beside it, so that a failed rendering leaves the old one in place:
 
-    tmp="$(mktemp)" && scripts/ribbon-render-protocol whole-structure.md > "$tmp" && cp "$tmp" AGENTS.md
+    scripts/ribbon-render-protocol whole-structure.md > AGENTS.md.new && mv AGENTS.md.new AGENTS.md
 
 `scripts/test_ribbon_render_protocol.py` fails when a rendering differs from its pieces.
 
@@ -25,6 +25,7 @@ fresh temporary file, so that a failed rendering leaves the old one in place:
 | `guidance/file-removal.md` | who may remove files |
 | `guidance/security.md` | approved providers only |
 | `guidance/branches.md` | the branches, and who changes them |
+| `guidance/tmpdir.md` | the temporary directory: what goes there, who writes and who removes |
 | `flows/adr.md` | the loop's design steps and the security design review |
 | `flows/implementation.md` | when the loop stops, its build steps, the decision budget, a plan and its cards, the coder's seven steps |
 | `flows/trusted-verifier.md` | the trusted verifier and its gate |

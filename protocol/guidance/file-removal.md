@@ -6,8 +6,8 @@ architect or the trusted verifier running independently of an agent.
 
 For a non-architect LLM agent, writable access is not permission to delete a file or directory,
 directly or through a command, script, tool or another agent. This includes files it created,
-even scratch under `/tmp` and `~/tmp`, with or without Herdr. Editing an approved file or making
-an explicitly authorized move to an unoccupied path is not file removal.
+even scratch in the project's temporary directory, with or without Herdr. Editing an approved file
+or making an explicitly authorized move to an unoccupied path is not file removal.
 
 Running a command as the plan or the card names it is not file removal either: the baseline,
 the targeted command, the gate, the whole suite, and the boot with its smoke check and its stop.

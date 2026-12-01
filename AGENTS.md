@@ -98,8 +98,8 @@ architect or the trusted verifier running independently of an agent.
 
 For a non-architect LLM agent, writable access is not permission to delete a file or directory,
 directly or through a command, script, tool or another agent. This includes files it created,
-even scratch under `/tmp` and `~/tmp`, with or without Herdr. Editing an approved file or making
-an explicitly authorized move to an unoccupied path is not file removal.
+even scratch in the project's temporary directory, with or without Herdr. Editing an approved file
+or making an explicitly authorized move to an unoccupied path is not file removal.
 
 Running a command as the plan or the card names it is not file removal either: the baseline,
 the targeted command, the gate, the whole suite, and the boot with its smoke check and its stop.
@@ -136,6 +136,7 @@ protocol wherever the two differ.
 | `docs/tasks/` | the architect | `<plan-id>.plan.yaml` and its cards `<story-id>-NN.yaml`; a story larger than one review is phase plans, `<story-id>-pN.plan.yaml` |
 | the decision log (`CHANGELOG.md`) | the architect | one entry per decision or regroup; the newest ten in full, every older one three lines under 200 characters (`What:`, `Why:`, `Now:`), compressed by the commit that appends the eleventh |
 | `docs/llm-context/` | the architect, the security engineer, the coders, the reviewer | `<adr-id>-security-r<N>.md` by the security engineer, with the architect's appended response; `<task-id>-report.md` per card; `<task-id>-<slug>.md` on a block or a question; `<plan-id>-handoff.md`, five lines, rewritten each session; `<plan-id>-done.md`, the coder's five of "Done" at the plan's last card; `<plan-id>-review.md` by the reviewer; `<plan-id>-orchestration.md` by a Herdr architect |
+| `.ribbon/tmp/` of the main checkout | the architect, the coders | the temporary directory: spikes, proofs of concept, probes, scratch copies, temporary lists and notes, each under `<plan-id>/`, never a file that has a home here; Git ignores it through its own `.gitignore` unless another was there before, and only the architect and the senior architect remove its files ("The temporary directory") |
 | `rules/` | the project — conventions are decisions; the senior architect approves | coding conventions, one file per theme: `testing.md` is universal test-craft, `<language>.md` holds per-language idioms; a card names its themes in `context.read_first`, the coder reads them before the first edit, the reviewer checks adherence |
 
 Ids are lowercase everywhere; a YAML line is at most 150 characters, folded with `>-`. A
@@ -266,11 +267,11 @@ engineer's pointers, and searches the project, its references and, when the harn
 organisation's policy allow it, the internet, under the rules of "Security".
 
 To try a proposed change before the ADR holds it, the architect writes an experiment card and
-runs it itself, only under `/tmp` or `~/tmp`. Before the run, the card names the finding, the
-change it tries and the result that confirms or refutes it; after the run, the command, its exit
-code, its output's path and the result. The card lives in the run's report, under the architect's
-response. An experiment changes nothing in the project and is not production evidence: the
-plan's cards still implement the change and prove it.
+runs it itself, only in the project's temporary directory, under `<adr-id>/`. Before the run, the
+card names the finding, the change it tries and the result that confirms or refutes it; after the
+run, the command, its exit code, its output's path and the result. The card lives in the run's
+report, under the architect's response. An experiment changes nothing else in the project and is
+not production evidence: the plan's cards still implement the change and prove it.
 
 The architect may revise the current ADR, or write a separate focused ADR when the extent of the
 changes justifies another design decision. The ADR under review links the new ADR; the new ADR
@@ -435,7 +436,8 @@ coder's decision, written in the report.
    with the tools the root `AGENTS.md` names per language, one file at a time, never with
    a text-munging script; when a required tool fails, the coder stops and says where
    (step 5), and does not fall back to another writer (TODO(belt)). A probe is a command
-   or an evaluation, never a file written into the tree.
+   or an evaluation; a file that it needs goes in the project's temporary directory
+   ("The temporary directory"), never anywhere else in the tree.
 4. **Verify.** The targeted command, the gate, then the whole suite: everything green
    stays green. A new test comes from the acceptance file or the behaviour rows, never
    from the implementation's output. Every command's output goes to a file the report
@@ -530,6 +532,41 @@ short-lived worktree. A worktree lives only while its work is in progress: when 
 the senior architect for review, the architect removes it, and the branch stays a local branch
 in the repository. A change she asks for gets a new worktree from that branch. A worktree under
 a temporary filesystem holds nothing that is not committed before a restart.
+
+## The temporary directory
+
+A project has one temporary directory for the work in progress of its LLM agents. In a full
+install it is `.ribbon/tmp/` at the root of the project's main checkout, and Git ignores it
+through its own `.gitignore`, which holds the one line `*`. A `.gitignore` that was there before
+is kept as it is; when it is anything but a file that holds that one line, the installer's
+summary says that Git may not ignore the directory. In a standalone install it is `tmp/` in the
+project's instance. The installers create it at install and at update, in the main checkout
+only: a full install aimed at a linked worktree leaves it to the main checkout. A standalone
+`--force` and every uninstall keep it with what it holds. All the agents of the project share
+the one directory, from every worktree: a linked worktree's own `.ribbon/tmp/` is not it, and
+the architect names its absolute path in every coder's briefing.
+
+The architect and the coders use it as they would use `/tmp`, for what they need only while the
+work goes on: spikes, proofs of concept, probes, experiment runs, scratch copies, temporary lists
+and notes. Each file goes under the subdirectory of its work: the plan id, the ADR id before a
+plan exists, or the topic of work outside a story (`<plan-id>/`, `<adr-id>/` or `<topic>/`). The
+security engineer and the independent reviewer run no spike and write nothing there.
+
+A file that has a home in "The homes" never goes there: an ADR, a diagram, a plan, a card, an
+acceptance file, the decision log, a coding rule, a report, a note, a handoff, a review, an
+orchestration report or evidence. Nothing there is a record or a proof: a command that proves a
+card writes its output where the card's evidence goes, and what an agent decides goes into its
+report.
+
+No agent writes a file of its own under `/tmp`, `~/tmp` or another temporary directory of the
+machine. The commands that the plan or the card names, such as the baseline, the gate, the
+suites and the boot, keep their own temporary files where they put them; this rule does not move
+`TMPDIR`.
+
+Only the architect and the senior architect remove files there, under "File removal". When a
+plan merges or is abandoned, the architect removes its subdirectory at the plan's clean-up; when
+the senior architect asks, it removes everything that the directory holds. Every other agent
+leaves its files in place and lists them under `Cleanup requests` in its report.
 
 ## The senior architect's seat
 

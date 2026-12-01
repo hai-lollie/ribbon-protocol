@@ -212,7 +212,7 @@ Options:
   --ribbon-home DIR  The template checkout. Default: the repository that
                      contains this script (~/ribbon-protocol when cloned
                      there).
-  --force            Rebuild an existing instance from scratch, keeping its rules/; its other working
+  --force            Rebuild an existing instance from scratch, keeping its rules/ and tmp/; its other working
                      files are discarded. Refused together with --update.
   --update           Refresh an existing instance instead of unpacking;
                      offers the coding rules the instance lacks and never
@@ -235,7 +235,7 @@ Examples:
   # a new "ribbon N" appeared: refresh templates and version
   scripts/ribbon-new-project --update my-app --projects ~/ribbon-projects
 
-  # rebuild from scratch (discards the instance's working files, keeps its rules/)
+  # rebuild from scratch (discards the instance's working files, keeps its rules/ and tmp/)
   scripts/ribbon-new-project --force --projects ~/ribbon-projects my-app ~/dev/my-app
 
   # import your own conventions without the interactive picker
@@ -354,8 +354,9 @@ validate_projects_dir() {
   PROJECTS_DIR="$(canonical_path "${PROJECTS_DIR}")"
 }
 
+# -L first: a link is known as one without consulting its target.
 path_present() {
-  [[ -e "$1" || -L "$1" ]]
+  [[ -L "$1" || -e "$1" ]]
 }
 
 #######################################
@@ -707,17 +708,18 @@ validate_existing_project_paths() {
 #######################################
 # Rebuild the instance from scratch, but only after validation and
 # confirmation — a declined or invalid run must never delete data. The
-# instance's rules/ are the project's conventions, not working files, so
-# they stay as they are; every other entry goes. The entries are listed
-# into a file, never through a process substitution, so find's own exit
-# status is seen before the first removal.
+# instance's rules/ are the project's conventions and its tmp/ is the
+# temporary directory that the architect and the coders share, so both
+# stay as they are; every other entry goes. The entries are listed into a
+# file, never through a process substitution, so find's own exit status is
+# seen before the first removal.
 # Globals:
 #   NEEDS_REBUILD, INSTANCE, RENDER_WORK_DIR
 #######################################
 rebuild_instance() {
   (( NEEDS_REBUILD == 1 )) || return 0
   local listing="${RENDER_WORK_DIR}/instance-entries"
-  if ! find "${INSTANCE}" -mindepth 1 -maxdepth 1 ! -name rules -print0 > "${listing}"; then
+  if ! find "${INSTANCE}" -mindepth 1 -maxdepth 1 ! -name rules ! -name tmp -print0 > "${listing}"; then
     die "cannot list ${INSTANCE} for --force"
   fi
   local entry
@@ -879,7 +881,8 @@ validate_instance_refresh_destination() {
 # On --update, refuse an instruction file that resolves inside the
 # instance's rules/ before anything is written: the run would write its
 # block or pointer through the link into a coding rule (R6.1). Then compare
-# the instance destinations this run refreshes.
+# the instance destinations this run refreshes, and the temporary directory
+# when nothing is there and the run creates it.
 #######################################
 validate_update_instruction_aliases() {
   (( UPDATE == 1 )) || return 0
@@ -899,6 +902,7 @@ validate_update_instruction_aliases() {
       "${INSTANCE}/docs/llm-context" "${INSTANCE}/docs/llm-context/history"; do
     [[ -d "${directory}" ]] || validate_refresh_destination "${directory}"
   done
+  path_present "${INSTANCE}/tmp" || validate_refresh_destination "${INSTANCE}/tmp"
   validate_instance_refresh_destination "${INSTANCE}/docs/README.md"
   validate_instance_refresh_destination "${INSTANCE}/project-repo"
   visit_instance_template_refreshes validate_instance_refresh_destination
@@ -1474,6 +1478,19 @@ unpack_docs() {
     return
   fi
   visit_instance_template_refreshes copy_refreshed_file
+}
+
+#######################################
+# Create the instance's temporary directory when nothing is there, with the
+# run's other instance writes. An entry of any kind is left exactly as it
+# is: not followed, not read, not written. --force keeps tmp/ and the
+# uninstall keeps the whole instance, so this only fills what is missing.
+# Globals:
+#   INSTANCE
+#######################################
+create_temporary_directory() {
+  path_present "${INSTANCE}/tmp" && return 0
+  mkdir "${INSTANCE}/tmp"
 }
 
 #######################################
@@ -2446,6 +2463,7 @@ ${mode} Ribbon Protocol instance for ${PROJECT_NAME}:
 
   instance:        ${INSTANCE}
   working files:   ${INSTANCE}/docs/tasks, ${INSTANCE}/docs/llm-context, ${INSTANCE}/rules
+  temporary dir:   ${INSTANCE}/tmp — the architect's and the coders' scratch; kept by --force and --uninstall
   project repo:    ${PROJECT_REPO}
   artifacts go to: ${PROJECT_REPO}/docs/adrs, ${PROJECT_REPO}/docs/diagrams
   AGENTS.local.md: ${local_note}
@@ -2512,6 +2530,7 @@ main() {
   validate_write_destinations
   rebuild_instance
   unpack_docs
+  create_temporary_directory
   write_instance_readme
   move_the_rules
   write_pointer
