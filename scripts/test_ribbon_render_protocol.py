@@ -897,3 +897,37 @@ def test_every_template_rule_is_a_rule_file():
     assert "README.md" in names
     for name in rule_names:
         assert rule_file.fullmatch(name), name
+
+
+def test_the_temporary_directory_piece_is_read_by_the_architect_and_the_coders_only(
+    render_repository,
+):
+    rendered = render_repository(
+        "--set", "PROTOCOL_DIR=.ribbon/protocol", "project-structure.md"
+    )
+    assert rendered.returncode == 0
+    assert rendered.stderr == b""
+
+    seat_section = rendered.stdout.split(b"## Your seat's files", 1)[1]
+    rows = [line for line in seat_section.splitlines() if line.startswith(b"|")]
+    readers = {
+        row.split(b"|")[1].strip().decode("utf-8")
+        for row in rows
+        if b"`.ribbon/protocol/guidance/tmpdir.md`" in row
+    }
+
+    assert readers == {"the architect", "a general coder", "an entry-level coder"}
+
+
+def test_only_the_temporary_directory_piece_names_the_machine_temporary_directories():
+    history = REPO / "docs" / "llm-context" / "history"
+    holders = []
+    for home in (REPO / "protocol", REPO / "docs"):
+        for path in sorted(home.rglob("*.md")):
+            if history in path.parents:
+                continue
+            text = path.read_text(encoding="utf-8")
+            if "`/tmp`" in text or "`~/tmp`" in text:
+                holders.append(str(path.relative_to(REPO)))
+
+    assert holders == ["protocol/guidance/tmpdir.md"], holders

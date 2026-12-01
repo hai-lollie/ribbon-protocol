@@ -116,7 +116,8 @@ coder's decision, written in the report.
    with the tools the root `AGENTS.md` names per language, one file at a time, never with
    a text-munging script; when a required tool fails, the coder stops and says where
    (step 5), and does not fall back to another writer (TODO(belt)). A probe is a command
-   or an evaluation, never a file written into the tree.
+   or an evaluation; a file that it needs goes in the project's temporary directory
+   ("The temporary directory"), never anywhere else in the tree.
 4. **Verify.** The targeted command, the gate, then the whole suite: everything green
    stays green. A new test comes from the acceptance file or the behaviour rows, never
    from the implementation's output. Every command's output goes to a file the report

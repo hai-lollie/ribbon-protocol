@@ -19,6 +19,7 @@ to this file.
 | Reports, notes, handoff, evidence | `{{INSTANCE}}/docs/llm-context/` |
 | ADRs and diagrams (final artifacts) | `{{PROJECT_REPO}}/docs/adrs/`, `{{PROJECT_REPO}}/docs/diagrams/` |
 | Coding rules, one theme per file | `{{INSTANCE}}/rules/`, kept in the instance, never committed |
+| The temporary directory of the architect and the coders | `{{INSTANCE}}/tmp/`, kept by `--force` and by the uninstall |
 
 ## Rules for every agent
 
@@ -38,9 +39,12 @@ to this file.
   with the work, or moves closed work into `docs/llm-context/history/` with `git mv`, the
   evidence stays in the instance, uncommitted, and closed work moves there with `mv`.
 - The coding-rule themes that a card names live in `{{INSTANCE}}/rules/`.
+- Treat `{{INSTANCE}}/tmp/` as this project's `.ribbon/tmp/`: it is the temporary directory
+  that "The homes" names.
 - Write ADRs and diagrams only under `{{PROJECT_REPO}}/docs/adrs/` and
   `{{PROJECT_REPO}}/docs/diagrams/`, committed on the story's contract branch.
-- Do not create a `docs/tasks/`, `docs/llm-context/` or `rules/` tree in this repository;
+- Do not create a `docs/tasks/`, `docs/llm-context/`, `rules/` or `.ribbon/tmp/` tree in this
+  repository;
   that is what standalone mode means.
 
 The instance was seeded as `{{PROJECT_NAME}}`; its recorded seed version and linked

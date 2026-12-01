@@ -28,6 +28,8 @@ execution; its rules govern orchestration only.
 
 <!-- ribbon:include guidance/branches.md -->
 
+<!-- ribbon:include guidance/tmpdir.md -->
+
 <!-- ribbon:include actors/senior-architect_template.md -->
 
 <!-- ribbon:include actors/architect_template.md -->

@@ -66,7 +66,7 @@ branches one at a time and records the checks after each integration.
 
 | Card or review | Existing sandbox or permission mechanism | Repository/review writes | Local Git metadata operations | Scratch roots | Verified before spawn | Diff check before acceptance |
 |---|---|---|---|---|---|---|
-| <task-id> | <mechanism and configuration identity, or `prompt-only` and why the harness cannot enforce it> | <approved paths> | <worktree, stage, local commit only> | `/tmp`, `~/tmp` | <evidence> | <`git diff --name-only <prev>..<commit>` and the untracked paths: every path inside the approved set, or the stop> |
+| <task-id> | <mechanism and configuration identity, or `prompt-only` and why the harness cannot enforce it> | <approved paths> | <worktree, stage, local commit only> | <the project's temporary directory>/<plan-id>/ | <evidence> | <`git diff --name-only <prev>..<commit>` and the untracked paths: every path inside the approved set, or the stop> |
 
 A prompt-only restriction is not enforcement, so it carries the compensating controls of
 the Herdr overlay: the briefing names the boundary, and every card's changed and untracked paths
@@ -90,8 +90,8 @@ evidence. Monitor reviewers as well as coders.
 |---|---|---|---|---|
 | <agent and report or helper response> | <absolute path> | <reason> | <yes/no> | <kept, deferred or cleanup performed by architect> |
 
-Agents other than the architect leave files in place, even in scratch roots. The architect
-records and decides on the requests; this table does not itself authorize removal.
+Agents other than the architect leave files in place, even in the project's temporary directory.
+The architect records and decides on the requests; this table does not itself authorize removal.
 
 ## Questions and timed-out decisions
 
@@ -118,10 +118,10 @@ to redesign, adapt or choose is an escalation, not a third repair.
 
 | Parent | Research subagent or query | Read-only sources | Findings assessed | Architect decision or spike |
 |---|---|---|---|---|
-| <agent> | <agent/model when available> | <paths, URLs or read-only calls> | <facts and labelled guesses> | <decision, card revision or `/tmp`/`~/tmp` spike> |
+| <agent> | <agent/model when available> | <paths, URLs or read-only calls> | <facts and labelled guesses> | <decision, card revision or a spike in the project's temporary directory> |
 
 Research subagents write no artifacts. Every persistent spike belongs to the architect or a Herdr
-agent and stays under `/tmp` or `~/tmp`.
+agent and stays in the project's temporary directory, under the plan's subdirectory.
 
 ## Review cycles
 
