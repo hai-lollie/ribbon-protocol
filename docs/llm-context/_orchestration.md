@@ -138,7 +138,8 @@ plan to obtain another cycle.
 AFK started: <timestamp and senior-architect message>
 Integration branch and AFK start: <branch>, <hash>
 Integration branch local head: <hash, updated until the senior architect returns>
-Remote mutations during AFK: none
+Remote mutations during AFK: <each push and pull request, its 30-minute follow-up and state, or none>
+Decisions taken in the senior architect's place: <each, with its record, or none>
 Pending trusted-verifier or deployment checks: <list, or none>
 
 | Worktree or contract branch | AFK start/base | Local head | `git status --short`, including untracked work | Integrated or pending |
@@ -156,4 +157,4 @@ git diff <afk-start>..<local-head>           -> <complete diff output path>
 Record equivalent ranges for every unintegrated card branch and any contract commits outside the
 integration branch. The return summary links every timed-out decision, pending remote check and
 worktree status. Uncommitted or untracked work is shown separately, never omitted from a diff
-range. Returning to chat does not itself authorize a push or deployment.
+range. Returning to chat does not itself authorize a merge, a deployment or another remote mutation.

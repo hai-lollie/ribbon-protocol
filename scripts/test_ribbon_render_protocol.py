@@ -931,3 +931,21 @@ def test_only_the_temporary_directory_piece_names_the_machine_temporary_director
                 holders.append(str(path.relative_to(REPO)))
 
     assert holders == ["protocol/guidance/tmpdir.md"], holders
+
+
+def test_the_afk_piece_is_read_by_the_architect_only(render_repository):
+    rendered = render_repository(
+        "--set", "PROTOCOL_DIR=.ribbon/protocol", "project-structure.md"
+    )
+    assert rendered.returncode == 0
+    assert rendered.stderr == b""
+
+    seat_section = rendered.stdout.split(b"## Your seat's files", 1)[1]
+    rows = [line for line in seat_section.splitlines() if line.startswith(b"|")]
+    readers = {
+        row.split(b"|")[1].strip().decode("utf-8")
+        for row in rows
+        if b"`.ribbon/protocol/guidance/senior-architect-afk.md`" in row
+    }
+
+    assert readers == {"the architect"}

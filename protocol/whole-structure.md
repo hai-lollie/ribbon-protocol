@@ -30,6 +30,8 @@ execution; its rules govern orchestration only.
 
 <!-- ribbon:include guidance/tmpdir.md -->
 
+<!-- ribbon:include guidance/senior-architect-afk.md -->
+
 <!-- ribbon:include actors/senior-architect_template.md -->
 
 <!-- ribbon:include actors/architect_template.md -->
