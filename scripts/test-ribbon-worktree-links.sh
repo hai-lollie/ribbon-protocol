@@ -278,7 +278,8 @@ assert_shared_hooks_folder_untouched() {
 # prompt: sys.stdin looks like a terminal, and input() answers yes after it
 # has done what the test needs while the prompt is open. RIBBON_TEST_ANSWER
 # says which: "note" makes <RIBBON_TEST_COMMON>/ribbon/notes.md, "link" moves
-# that folder aside and puts a link to it in its place.
+# that folder aside and puts a link to it in its place, and "receipt" appends
+# one line to the file RIBBON_TEST_RECEIPT names.
 # Globals:
 #   SANDBOX (set)
 #######################################
@@ -303,10 +304,16 @@ class Terminal:
 
 def answer_yes(prompt=""):
     """Do what the prompt was too early for, then answer as a person would."""
-    folder = Path(os.environ["RIBBON_TEST_COMMON"]) / "ribbon"
-    if os.environ["RIBBON_TEST_ANSWER"] == "note":
+    answer = os.environ["RIBBON_TEST_ANSWER"]
+    if answer == "receipt":
+        receipt = Path(os.environ["RIBBON_TEST_RECEIPT"])
+        with receipt.open("a") as stream:
+            stream.write("changed while the prompt was open\n")
+    elif answer == "note":
+        folder = Path(os.environ["RIBBON_TEST_COMMON"]) / "ribbon"
         (folder / "notes.md").write_text("made while the prompt was open\n")
     else:
+        folder = Path(os.environ["RIBBON_TEST_COMMON"]) / "ribbon"
         folder.rename(folder.with_name("ribbon-away"))
         folder.symlink_to("ribbon-away")
     return "y"
@@ -2746,6 +2753,142 @@ test_full_uninstall_without_a_section_removes_nothing_when_the_git_folder_is_not
   cmp -s "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
 }
 
+#######################################
+# The copy's folder is a link to another tool's hooks folder, the shape a
+# managed core.hooksPath leaves, before the seed: the seed writes nothing for
+# the hook, neither the copy nor the keys, and its worktrees line says the
+# folder is not a real one; that folder holds its own file alone and the link
+# is still the link (B1).
+# Globals:
+#   SANDBOX, PROJ (set)
+#######################################
+test_full_install_leaves_the_hook_when_its_ribbon_folder_is_a_link() {
+  new_sandbox
+  local tool_hooks="${SANDBOX}/tool-hooks" global="${SANDBOX}/global-config"
+  local note="  worktrees:      ${PROJ}/.git/ribbon is not a real folder — worktree hook left as is"
+  mkdir -p "${tool_hooks}" || return 1
+  printf '#!/bin/sh\n# the other tool owns this folder\nexit 0\n' > "${tool_hooks}/post-checkout"
+  chmod 0755 "${tool_hooks}/post-checkout"
+  cp -p "${tool_hooks}/post-checkout" "${SANDBOX}/hook.before" || return 1
+  printf '[core]\n\thooksPath = %s\n' "${tool_hooks}" > "${global}"
+  ln -s "${tool_hooks}" "${PROJ}/.git/ribbon" || return 1
+
+  GIT_CONFIG_GLOBAL="${global}" seed_install "${PROJ}" > "${SANDBOX}/summary.txt" 2>&1 \
+    || return 1
+
+  grep -Fxq "${note}" "${SANDBOX}/summary.txt" || return 1
+  cmp -s "${tool_hooks}/post-checkout" "${SANDBOX}/hook.before" || return 1
+  [[ "$(ls -A "${tool_hooks}")" = post-checkout ]] || return 1
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  [[ -L "${PROJ}/.git/ribbon" && "$(readlink "${PROJ}/.git/ribbon")" = "${tool_hooks}" ]]
+}
+
+#######################################
+# After a seed, its ribbon/ folder moved aside and a link to another tool's
+# hooks folder put in its place: --update writes nothing for the hook, and its
+# worktrees line says the folder is not a real one; the tool's folder keeps
+# its own file alone, both keys stay the seed's, and the moved copy is as it
+# was (B1).
+# Globals:
+#   SANDBOX, PROJ (set)
+#######################################
+test_full_update_leaves_the_hook_when_its_ribbon_folder_is_a_link() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  local tool_hooks="${SANDBOX}/tool-hooks" global="${SANDBOX}/global-config"
+  local away="${SANDBOX}/ribbon-away"
+  local note="  worktrees:      ${PROJ}/.git/ribbon is not a real folder — worktree hook left as is"
+  mkdir -p "${tool_hooks}" || return 1
+  printf '#!/bin/sh\n# the other tool owns this folder\nexit 0\n' > "${tool_hooks}/post-checkout"
+  chmod 0755 "${tool_hooks}/post-checkout"
+  cp -p "${tool_hooks}/post-checkout" "${SANDBOX}/hook.before" || return 1
+  printf '[core]\n\thooksPath = %s\n' "${tool_hooks}" > "${global}"
+  mv "${PROJ}/.git/ribbon" "${away}" || return 1
+  ln -s "${tool_hooks}" "${PROJ}/.git/ribbon" || return 1
+
+  GIT_CONFIG_GLOBAL="${global}" seed_update "${PROJ}" > "${SANDBOX}/summary.txt" 2>&1 \
+    || return 1
+
+  grep -Fxq "${note}" "${SANDBOX}/summary.txt" || return 1
+  cmp -s "${tool_hooks}/post-checkout" "${SANDBOX}/hook.before" || return 1
+  [[ "$(ls -A "${tool_hooks}")" = post-checkout ]] || return 1
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.event)" = post-checkout ]] \
+    || return 1
+  # The single quotes are the point: the hook's command is literal.
+  # shellcheck disable=SC2016
+  [[ "$(gitc config --local --get hook.ribbon-worktree-links.command)" \
+    = 'sh "$(git rev-parse --git-common-dir)/ribbon/worktree-links"' ]] || return 1
+  cmp -s "${away}/worktree-links" "${HOOK_TEMPLATE}"
+}
+
+#######################################
+# The receipt gains a line while the confirmation question is open: the
+# re-check after it covers the receipt with the plan's entries, so the
+# uninstall refuses before anything is removed, exit 1, and the section's
+# keys, the copy, docs/README.md and the block are as they were (B4).
+# Globals:
+#   SANDBOX, PROJ, FULL_INSTALLER
+#######################################
+test_full_uninstall_removes_nothing_when_the_receipt_changes_at_the_prompt() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  local copy="${PROJ}/.git/ribbon/worktree-links"
+  local receipt="${PROJ}/docs/.ribbon-full-install-receipt" rc=0
+  cp -p "${copy}" "${SANDBOX}/copy.before" || return 1
+  cp -p "${PROJ}/docs/README.md" "${SANDBOX}/readme.before" || return 1
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before" || return 1
+  prompt_fixture || return 1
+
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_RECEIPT="${receipt}" RIBBON_TEST_ANSWER=receipt \
+    "${FULL_INSTALLER}" --uninstall --remove-ribbon "${PROJ}" \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ ${rc} -eq 1 ]] || return 1
+  # The prompt's own last character is not a newline, so the refusal follows
+  # it on the same text line: the line's whole text is asserted here.
+  grep -Fq 'ribbon-seed-project: path changed since preview: docs/.ribbon-full-install-receipt; nothing removed' \
+    "${SANDBOX}/stderr" || return 1
+  gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  cmp -s "${SANDBOX}/readme.before" "${PROJ}/docs/README.md" || return 1
+  cmp -s "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md" || return 1
+  cmp -s "${SANDBOX}/copy.before" "${copy}"
+}
+
+#######################################
+# A full seed, then the section's keys removed by hand and the Git folder
+# writable and searchable but not readable: the apply opens the folder's
+# parent read-only, so the permission pass refuses before anything is
+# removed, with the folder's label, exit 1, and the copy, docs/README.md and
+# the block are as they were (B5). The mode is given back, whatever the
+# assertions find.
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_full_uninstall_removes_nothing_when_the_git_folder_is_not_readable() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  local copy="${PROJ}/.git/ribbon/worktree-links" mode rc=0
+  gitc config --local --remove-section hook.ribbon-worktree-links || return 1
+  cp -p "${copy}" "${SANDBOX}/copy.before" || return 1
+  cp -p "${PROJ}/docs/README.md" "${SANDBOX}/readme.before" || return 1
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before" || return 1
+  mode="$(stat -c %a "${PROJ}/.git")" || return 1
+  chmod 0300 "${PROJ}/.git" || return 1
+
+  seed_uninstall --remove-ribbon --yes "${PROJ}" \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+  chmod "${mode}" "${PROJ}/.git"
+
+  [[ ${rc} -eq 1 ]] || return 1
+  grep -Fxq "ribbon-seed-project: permission denied: ${PROJ}/.git/ribbon (empty folder); nothing removed" \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/copy.before" "${copy}" || return 1
+  cmp -s "${SANDBOX}/readme.before" "${PROJ}/docs/README.md" || return 1
+  cmp -s "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
+}
+
 TESTS=(
   test_install_writes_managed_hook
   test_worktree_gets_links_to_local_files
@@ -2854,6 +2997,10 @@ TESTS=(
   test_full_uninstall_removes_nothing_when_the_ribbon_folder_is_not_writable
   test_full_uninstall_removes_nothing_when_the_git_folder_is_not_writable
   test_full_uninstall_without_a_section_removes_nothing_when_the_git_folder_is_not_writable
+  test_full_install_leaves_the_hook_when_its_ribbon_folder_is_a_link
+  test_full_update_leaves_the_hook_when_its_ribbon_folder_is_a_link
+  test_full_uninstall_removes_nothing_when_the_receipt_changes_at_the_prompt
+  test_full_uninstall_removes_nothing_when_the_git_folder_is_not_readable
 )
 
 main() {

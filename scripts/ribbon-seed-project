@@ -630,13 +630,20 @@ prepare_worktree_hook() {
 #######################################
 # Write the worktree hook: the script copy through a temporary file (#27),
 # then the two keys in the repository's local config. A write that fails is
-# reported and does not stop the run.
+# reported and does not stop the run. The folder the copy goes in is the
+# uninstall's to judge too: when it is a link, or is there and is not a real
+# directory, nothing is written through it, neither the copy nor the keys,
+# and the summary says so (revision 7, item 6, applied at the install).
 # Globals:
 #   PROJECT_REPO, RIBBON_HOME, WORKTREE_NOTE, WORKTREE_SCRIPT
 #######################################
 wire_worktree_links() {
   [[ -n "${WORKTREE_SCRIPT}" ]] || return 0
   local hook_dir="${WORKTREE_SCRIPT%/*}"
+  if [[ -L "${hook_dir}" || ( -e "${hook_dir}" && ! -d "${hook_dir}" ) ]]; then
+    WORKTREE_NOTE="${hook_dir} is not a real folder — worktree hook left as is"
+    return 0
+  fi
   if [[ ! -d "${hook_dir}" ]] && ! mkdir -p "${hook_dir}"; then
     WORKTREE_NOTE='worktree hook could not be written — left as is'
     return 0
@@ -1159,10 +1166,15 @@ def uninstall():
         # plan's order: an entry that could not be removed or changed refuses
         # before anything is. The copy and the folder go after the receipt's
         # files, so a failure at either would leave them removed (revision 6,
-        # item 5).
+        # item 5). The folder's rmdir opens its parent read-only in the apply,
+        # so that parent must be readable too (B5); the section's and the
+        # copy's checks are unchanged.
         for entry in hook_plan:
             directory = os.path.dirname(entry["path"])
-            accessible = os.access(directory, os.W_OK | os.X_OK)
+            needs = os.W_OK | os.X_OK
+            if entry["action"] == "rmdir":
+                needs |= os.R_OK
+            accessible = os.access(directory, needs)
             if entry["action"] == "section":
                 accessible = accessible and os.access(entry["path"], os.W_OK)
             elif entry["action"] == "rmdir":
@@ -1187,7 +1199,10 @@ def uninstall():
                 continue
             if not unchanged:
                 refuse(f"path changed since preview: {entry['label']}; nothing removed")
-        for name, original, content, _ in plan:
+        # The receipt is re-checked with the plan's entries, not only at its
+        # own removal, so a change made while the prompt was open is refused
+        # before anything is removed (B4).
+        for name, original, content, _ in preview:
             now, current = snapshot(name)
             if now is None or not same_inode(original, now) or current != content:
                 refuse(f"path changed since preview: {name}; nothing removed")
