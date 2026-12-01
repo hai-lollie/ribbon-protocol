@@ -1,0 +1,105 @@
+#!/bin/sh
+# ribbon:link-worktree
+# Makes the worktree links for a worktree that no hook reached, such as one
+# added with 'git worktree add --no-checkout', which runs no post-checkout
+# hook. This command runs ribbon-worktree-links, the script that sits beside
+# it, with -e and with the worktree root as the working directory. The link
+# rule lives in that script only; this command holds no copy of it. It never
+# replaces a file or a link that exists. A link that cannot be made, or a
+# checkout whose Git folder lies outside it, ends the script with a failure:
+# this command exits with that status, and no line reports success.
+#
+# Usage:
+#   ribbon-link-worktree <worktree-path>
+
+# An exported CDPATH would send a relative path to another directory and
+# print that directory. The command enters the directory it was named.
+# Git can hand this command an exported GIT_DIR, GIT_WORK_TREE or
+# GIT_COMMON_DIR: it exports a linked worktree's GIT_DIR to the hooks and
+# the aliases it runs there, and what they start keeps it. Git would then
+# answer for that worktree's repository, not for the worktree this command
+# is given, here and in the script this command runs. The command is aimed
+# at the path it was given.
+unset CDPATH
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
+
+if [ $# -ne 1 ]; then
+  printf '%s\n' 'ribbon-link-worktree: usage: ribbon-link-worktree <worktree-path>' >&2
+  exit 1
+fi
+case $1 in
+  -h|--help)
+    printf 'Usage:\n  ribbon-link-worktree <worktree-path>\n'
+    exit 0
+    ;;
+  -*)
+    printf '%s\n' 'ribbon-link-worktree: usage: ribbon-link-worktree <worktree-path>' >&2
+    exit 1
+    ;;
+esac
+path=$1
+
+# The script sits beside this command: the directory part of $0, or the
+# current directory when $0 has no slash. That folder is entered physically,
+# so that a path through a link and '..' names the folder the kernel puts this
+# command in; made absolute, with every byte kept, a final newline included.
+case $0 in
+  */*) beside=${0%/*} ;;
+  *) beside=. ;;
+esac
+beside_dir=$(cd -P "${beside}" && pwd -P && printf x) || beside_dir=
+beside_dir=${beside_dir%?x}
+script=${beside_dir}/ribbon-worktree-links
+
+if [ ! -d "${path}" ]; then
+  printf 'ribbon-link-worktree: not a directory: %s\n' "${path}" >&2
+  exit 1
+fi
+# The directory check above is the kernel's: it enters each link of the path
+# before any .., so -P enters the path the same way. A logical cd can land in
+# another worktree, one the path names only while its links are not entered.
+if ! cd -P "${path}" 2>/dev/null; then
+  printf 'ribbon-link-worktree: not a directory: %s\n' "${path}" >&2
+  exit 1
+fi
+# A command ends the root it prints with a newline, and command substitution
+# drops every trailing one. The x keeps the root's own, if it has one;
+# ${root%?x} then takes the command's newline and the x, and no byte of the
+# root.
+if ! root=$(git rev-parse --show-toplevel 2>/dev/null && printf x); then
+  printf 'ribbon-link-worktree: not a git worktree: %s\n' "${path}" >&2
+  exit 1
+fi
+root=${root%?x}
+
+# Main checkout or linked worktree, told apart by Git's own folders: in the
+# main checkout its repository's Git folder is its common folder too, so cd -P
+# enters them as one folder. The first 'worktree' path of the list must also
+# hold a .git entry of its own. In the main checkout the script does nothing.
+main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+git_dir=$(git rev-parse --git-dir && printf x)
+git_dir=${git_dir%?x}
+git_dir=$(cd -P "${git_dir}" && pwd -P && printf x)
+git_dir=${git_dir%?x}
+common_dir=$(git rev-parse --git-common-dir && printf x)
+common_dir=${common_dir%?x}
+common_dir=$(cd -P "${common_dir}" && pwd -P && printf x)
+common_dir=${common_dir%?x}
+if { [ -e "${main}/.git" ] || [ -L "${main}/.git" ]; } && [ "${git_dir}" = "${common_dir}" ]; then
+  printf '%s: main checkout, nothing to link\n' "${root}"
+  exit 0
+fi
+
+if [ ! -r "${script}" ]; then
+  printf '%s\n' 'ribbon-link-worktree: cannot find ribbon-worktree-links beside this command' >&2
+  exit 1
+fi
+# The script runs with -e, so that a link it cannot make ends it with a
+# failure: the status check below then reports no success.
+( cd "${root}" && sh -e "${script}" )
+status=$?
+if [ "${status}" -ne 0 ]; then
+  exit "${status}"
+fi
+printf '%s: worktree links ensured\n' "${root}"
+exit 0
