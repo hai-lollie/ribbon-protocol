@@ -142,6 +142,16 @@ uninstall() {
 }
 
 #######################################
+# Run the full installer's --uninstall against a sandbox project, with the
+# --yes and the commit identity seed_install gives it.
+# Arguments:
+#   Remaining installer arguments.
+#######################################
+seed_uninstall() {
+  seed_install --uninstall "$@"
+}
+
+#######################################
 # Assert every named local file is a symlink in the worktree to its
 # absolute main-checkout path.
 # Arguments:
@@ -2268,6 +2278,376 @@ test_full_amendment_writes_no_worktree_hook() {
   ! grep -q 'worktrees' "${SANDBOX}/summary.txt"
 }
 
+#######################################
+# A full seed installs the hook, and the uninstall previews its three labels
+# and removes them with the receipt's files: the section, the copy, the
+# ribbon/ folder and the owned paths (HB3.1 to HB3.5).
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_full_uninstall_removes_the_worktree_hook() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+
+  seed_uninstall "${PROJ}" > "${SANDBOX}/preview" 2>&1 || return 1
+
+  grep -Fxq "  ${PROJ}/.git/config (hook.ribbon-worktree-links section)" \
+    "${SANDBOX}/preview" || return 1
+  grep -Fxq "  ${PROJ}/.git/ribbon/worktree-links" "${SANDBOX}/preview" || return 1
+  grep -Fxq "  ${PROJ}/.git/ribbon (empty folder)" "${SANDBOX}/preview" || return 1
+
+  seed_uninstall --remove-ribbon --yes "${PROJ}" >/dev/null 2>&1 || return 1
+
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  [[ ! -e "${PROJ}/.git/ribbon" ]] || return 1
+  [[ ! -e "${PROJ}/docs/README.md" ]] || return 1
+  [[ ! -e "${PROJ}/.ribbon/protocol" ]] || return 1
+  ! grep -qF '<!-- ribbon:full-install:start -->' "${PROJ}/AGENTS.md"
+}
+
+#######################################
+# A file of the user's in the ribbon/ folder is not Ribbon's: it stays, and
+# only the script copy goes (revision 6, item 6).
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_full_uninstall_keeps_a_ribbon_folder_that_holds_other_files() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  printf 'mine\n' > "${PROJ}/.git/ribbon/notes.md" || return 1
+
+  seed_uninstall --remove-ribbon --yes "${PROJ}" >/dev/null 2>&1 || return 1
+
+  printf 'mine\n' | cmp -s - "${PROJ}/.git/ribbon/notes.md" || return 1
+  [[ ! -e "${PROJ}/.git/ribbon/worktree-links" ]]
+}
+
+#######################################
+# A full seed, then the copy removed by hand: the folder holds nothing, so
+# the preview names it and the applied uninstall removes it (revision 6,
+# item 6).
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_full_uninstall_removes_an_empty_ribbon_folder() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  rm "${PROJ}/.git/ribbon/worktree-links" || return 1
+
+  seed_uninstall "${PROJ}" > "${SANDBOX}/preview" 2>&1 || return 1
+
+  grep -Fxq "  ${PROJ}/.git/ribbon (empty folder)" "${SANDBOX}/preview" || return 1
+
+  seed_uninstall --remove-ribbon --yes "${PROJ}" >/dev/null 2>&1 || return 1
+
+  [[ ! -e "${PROJ}/.git/ribbon" ]]
+}
+
+#######################################
+# A directory at the copy's path is not the copy: the folder is not planned,
+# the uninstall still finishes (exit 0), keeps the folder and the directory,
+# and names the folder under "Left in place:"; the block goes
+# (revision 6, item 6).
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_full_uninstall_keeps_a_ribbon_folder_whose_copy_is_not_a_file() {
+  new_sandbox
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before" || return 1
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  rm "${PROJ}/.git/ribbon/worktree-links" || return 1
+  mkdir "${PROJ}/.git/ribbon/worktree-links" || return 1
+
+  seed_uninstall --remove-ribbon --yes "${PROJ}" > "${SANDBOX}/stdout" 2>&1 \
+    || return 1
+
+  [[ -d "${PROJ}/.git/ribbon/worktree-links" ]] || return 1
+  sed -n '/^Left in place:$/,$p' "${SANDBOX}/stdout" \
+    | grep -Fxq "  ${PROJ}/.git/ribbon (holds other files)" || return 1
+  cmp -s "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
+}
+
+#######################################
+# A full seed, then the Git folder moved outside the checkout: the uninstall
+# still knows the project is the main worktree, so it previews and removes
+# the section and the copy where they moved (H5, revision 6 item 4).
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_full_uninstall_removes_the_worktree_hook_after_the_git_folder_moved_out() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  local git_dir="${SANDBOX}/git metadata"
+  git -C "${PROJ}" init -q --separate-git-dir "${git_dir}" || return 1
+
+  seed_uninstall "${PROJ}" > "${SANDBOX}/preview" 2>&1 || return 1
+
+  grep -Fxq "  ${git_dir}/config (hook.ribbon-worktree-links section)" \
+    "${SANDBOX}/preview" || return 1
+  grep -Fxq "  ${git_dir}/ribbon/worktree-links" "${SANDBOX}/preview" || return 1
+
+  seed_uninstall --remove-ribbon --yes "${PROJ}" >/dev/null 2>&1 || return 1
+
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  [[ ! -e "${git_dir}/ribbon" ]]
+}
+
+#######################################
+# A ribbon/ folder that is a link is not a real folder: the plan names it and
+# leaves it, the preview's block around the hook reads exactly as planned,
+# and the applied uninstall removes the section and nothing else
+# (revision 7, item 6).
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_full_uninstall_leaves_a_ribbon_folder_that_is_a_link() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  local folder="${PROJ}/.git/ribbon" target="${PROJ}/.git/empty storage"
+  mv "${folder}/worktree-links" "${SANDBOX}/copy.aside" || return 1
+  mv "${folder}" "${target}" || return 1
+  ln -s 'empty storage' "${folder}" || return 1
+
+  seed_uninstall "${PROJ}" > "${SANDBOX}/preview" 2>&1 || return 1
+
+  sed -n '/^Would remove Ribbon-owned paths or blocks:$/,$p' "${SANDBOX}/preview" \
+    | tail -n 5 > "${SANDBOX}/planned" || return 1
+  printf '%s\n' "  ${PROJ}/.git/config (hook.ribbon-worktree-links section)" \
+    '  docs/.ribbon-full-install-receipt' 'Left in place:' \
+    "  ${folder} (not a real folder; left as is)" \
+    'Dry run only; use --uninstall --remove-ribbon to apply.' > "${SANDBOX}/expected" \
+    || return 1
+  cmp -s "${SANDBOX}/expected" "${SANDBOX}/planned" || return 1
+
+  seed_uninstall --remove-ribbon --yes "${PROJ}" >/dev/null 2>&1 || return 1
+
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  [[ -L "${folder}" && "$(readlink "${folder}")" = 'empty storage' ]] || return 1
+  [[ -d "${target}" && -z "$(ls -A "${target}")" ]]
+}
+
+#######################################
+# A ribbon/ folder that is a link to a folder elsewhere in the Git folder,
+# holding Ribbon's copy: the applied uninstall goes on to the end (exit 0,
+# the section gone), and the copy and the link are as they were. Nothing is
+# removed through the link (revision 7, item 6).
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_full_uninstall_leaves_the_copy_in_a_ribbon_folder_that_is_a_link() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  local folder="${PROJ}/.git/ribbon" target="${PROJ}/.git/moved ribbon"
+  cp -p "${folder}/worktree-links" "${SANDBOX}/copy.before" || return 1
+  mv "${folder}" "${target}" || return 1
+  ln -s 'moved ribbon' "${folder}" || return 1
+
+  seed_uninstall --remove-ribbon --yes "${PROJ}" >/dev/null 2>&1 || return 1
+
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  [[ -L "${folder}" && "$(readlink "${folder}")" = 'moved ribbon' ]] || return 1
+  cmp -s "${SANDBOX}/copy.before" "${target}/worktree-links" || return 1
+  [[ "$(stat -c %a "${SANDBOX}/copy.before")" = "$(stat -c %a "${target}/worktree-links")" ]]
+}
+
+#######################################
+# A held .git/config.lock with the section planned: the uninstall refuses
+# before anything is removed, the section included, and every file keeps its
+# bytes (H5, revision 6 item 5).
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_full_uninstall_removes_nothing_while_the_local_config_is_locked() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before" || return 1
+  cp -p "${PROJ}/docs/README.md" "${SANDBOX}/readme.before" || return 1
+  cp -p "${PROJ}/.git/config" "${SANDBOX}/config.before" || return 1
+  cp -p "${PROJ}/.git/ribbon/worktree-links" "${SANDBOX}/copy.before" || return 1
+  : > "${PROJ}/.git/config.lock"
+  local rc=0
+
+  seed_uninstall --remove-ribbon --yes "${PROJ}" \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ ${rc} -eq 1 ]] || return 1
+  grep -Fxq "ribbon-seed-project: the local Git config is locked (${PROJ}/.git/config.lock exists); nothing removed" \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md" || return 1
+  cmp -s "${SANDBOX}/readme.before" "${PROJ}/docs/README.md" || return 1
+  cmp -s "${SANDBOX}/config.before" "${PROJ}/.git/config" || return 1
+  cmp -s "${SANDBOX}/copy.before" "${PROJ}/.git/ribbon/worktree-links" || return 1
+  [[ -d "${PROJ}/.git/ribbon" ]]
+}
+
+#######################################
+# The hook's section removed from the local config by hand, the copy left in
+# place and .git/config.lock held: this uninstall writes no config, so it
+# goes on past the lock. Exit 0, the end line, the config's and the lock's
+# bytes as they were, and the copy and the folder removed
+# (revision 7, item 5).
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_full_uninstall_goes_on_past_a_held_lock_when_no_section_is_planned() {
+  new_sandbox
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before" || return 1
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  gitc config --local --remove-section hook.ribbon-worktree-links || return 1
+  printf 'held by another process\n' > "${PROJ}/.git/config.lock" || return 1
+  cp -p "${PROJ}/.git/config" "${SANDBOX}/config.before" || return 1
+  cp -p "${PROJ}/.git/config.lock" "${SANDBOX}/lock.before" || return 1
+
+  seed_uninstall --remove-ribbon --yes "${PROJ}" > "${SANDBOX}/stdout" 2>&1 \
+    || return 1
+
+  grep -Fq 'Full-install removal complete. No Git changes were staged.' \
+    "${SANDBOX}/stdout" || return 1
+  cmp -s "${SANDBOX}/config.before" "${PROJ}/.git/config" || return 1
+  cmp -s "${SANDBOX}/lock.before" "${PROJ}/.git/config.lock" || return 1
+  cmp -s "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md" || return 1
+  [[ ! -e "${PROJ}/docs/.ribbon-full-install-receipt" ]] || return 1
+  [[ ! -e "${PROJ}/.git/ribbon" ]]
+}
+
+#######################################
+# The ribbon/ folder gains a file while the confirmation question is open: the
+# re-check refuses with the folder's label, exit 1, and the section, the
+# receipt's files and the copy are as they were (revision 8, item 6).
+# Globals:
+#   SANDBOX, PROJ, FULL_INSTALLER
+#######################################
+test_full_uninstall_removes_nothing_when_the_ribbon_folder_gains_a_file_at_the_prompt() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  local folder="${PROJ}/.git/ribbon" rc=0
+  cp -p "${folder}/worktree-links" "${SANDBOX}/copy.before" || return 1
+  cp -p "${PROJ}/docs/README.md" "${SANDBOX}/readme.before" || return 1
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before" || return 1
+  prompt_fixture || return 1
+
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_COMMON="${PROJ}/.git" RIBBON_TEST_ANSWER=note \
+    "${FULL_INSTALLER}" --uninstall --remove-ribbon "${PROJ}" \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ ${rc} -eq 1 ]] || return 1
+  # The prompt's own last character is not a newline, so the refusal follows
+  # it on the same text line: the line's whole text is asserted here.
+  grep -Fq "ribbon-seed-project: path changed since preview: ${folder} (empty folder); nothing removed" \
+    "${SANDBOX}/stderr" || return 1
+  gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  cmp -s "${SANDBOX}/readme.before" "${PROJ}/docs/README.md" || return 1
+  cmp -s "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md" || return 1
+  cmp -s "${SANDBOX}/copy.before" "${folder}/worktree-links" || return 1
+  [[ -f "${folder}/notes.md" ]]
+}
+
+#######################################
+# The ribbon/ folder holds a user's file besides the copy, so only the copy is
+# planned; the stand-in moves the folder aside and puts a link to it in its
+# place at the prompt: the re-check refuses, exit 1, and the copy, the
+# section, the receipt's files and the block are as they were
+# (revision 8, item 6 extended).
+# Globals:
+#   SANDBOX, PROJ, FULL_INSTALLER
+#######################################
+test_full_uninstall_removes_nothing_when_the_ribbon_folder_becomes_a_link_at_the_prompt() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  local folder="${PROJ}/.git/ribbon" moved="${PROJ}/.git/ribbon-away" rc=0
+  printf 'mine\n' > "${folder}/notes.md" || return 1
+  cp -p "${folder}/worktree-links" "${SANDBOX}/copy.before" || return 1
+  cp -p "${PROJ}/docs/README.md" "${SANDBOX}/readme.before" || return 1
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before" || return 1
+  prompt_fixture || return 1
+
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_COMMON="${PROJ}/.git" RIBBON_TEST_ANSWER=link \
+    "${FULL_INSTALLER}" --uninstall --remove-ribbon "${PROJ}" \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ ${rc} -eq 1 ]] || return 1
+  grep -Fq "ribbon-seed-project: path changed since preview: ${folder}/worktree-links; nothing removed" \
+    "${SANDBOX}/stderr" || return 1
+  gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  cmp -s "${SANDBOX}/readme.before" "${PROJ}/docs/README.md" || return 1
+  cmp -s "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md" || return 1
+  cmp -s "${SANDBOX}/copy.before" "${moved}/worktree-links"
+}
+
+#######################################
+# The hook is planned for the main worktree alone: the main checkout's
+# preview names the section, and a linked worktree's names no hook at all and
+# removes none of it while its own receipt's files go (H5, revision 6 item 4).
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_full_uninstall_in_a_linked_worktree_plans_no_worktree_hook() {
+  new_sandbox
+  local linked="${SANDBOX}/linked-wt"
+  gitc worktree add -q -b linked "${linked}" || return 1
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  seed_install "${linked}" >/dev/null 2>&1 || return 1
+
+  seed_uninstall "${PROJ}" > "${SANDBOX}/main-preview" 2>&1 || return 1
+
+  grep -Fxq "  ${PROJ}/.git/config (hook.ribbon-worktree-links section)" \
+    "${SANDBOX}/main-preview" || return 1
+
+  seed_uninstall "${linked}" > "${SANDBOX}/preview" 2>&1 || return 1
+
+  ! grep -qF '(hook.ribbon-worktree-links section)' "${SANDBOX}/preview" || return 1
+  ! grep -qF '/ribbon/worktree-links' "${SANDBOX}/preview" || return 1
+  grep -Fxq '  docs/.ribbon-full-install-receipt' "${SANDBOX}/preview" || return 1
+
+  seed_uninstall --remove-ribbon --yes "${linked}" >/dev/null 2>&1 || return 1
+
+  [[ ! -e "${linked}/docs/.ribbon-full-install-receipt" ]] || return 1
+  gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
+    || return 1
+  [[ -e "${PROJ}/.git/ribbon/worktree-links" ]]
+}
+
+#######################################
+# A full install outside Git plans no hook, so its preview is the one the base
+# prints, byte for byte: the receipt's entries in their order, the receipt
+# last, and the dry-run line, with no hook label and no "Left in place:"
+# (HB3.3). The expected bytes are the receipt's, read by the base's own rule,
+# never the program's output.
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_full_uninstall_without_a_worktree_hook_previews_as_before() {
+  cleanup
+  SANDBOX="$(mktemp -d)"
+  mkdir -p "${SANDBOX}/repos/example-project"
+  printf '# example-project AGENTS\n' > "${SANDBOX}/repos/example-project/AGENTS.md"
+  PROJ="${SANDBOX}/repos/example-project"
+  WT=''
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+
+  python3 - "${PROJ}/docs/.ribbon-full-install-receipt" > "${SANDBOX}/expected" <<'PY' \
+    || return 1
+import sys
+fields = open(sys.argv[1], "rb").read().split(b"\0")
+print("Would remove Ribbon-owned paths or blocks:")
+for index in range(1, len(fields) - 1, 3):
+    kind, name, _ = fields[index:index + 3]
+    print("  " + name.decode() + (" (Ribbon block only)" if kind == b"block" else ""))
+print("  docs/.ribbon-full-install-receipt")
+print("Dry run only; use --uninstall --remove-ribbon to apply.")
+PY
+
+  seed_uninstall "${PROJ}" > "${SANDBOX}/preview" 2>&1 || return 1
+
+  cmp -s "${SANDBOX}/expected" "${SANDBOX}/preview"
+}
+
 TESTS=(
   test_install_writes_managed_hook
   test_worktree_gets_links_to_local_files
@@ -2360,6 +2740,19 @@ TESTS=(
   test_full_install_refuses_a_template_without_the_worktree_script
   test_full_update_refuses_a_template_without_the_worktree_script
   test_full_amendment_writes_no_worktree_hook
+  test_full_uninstall_removes_the_worktree_hook
+  test_full_uninstall_keeps_a_ribbon_folder_that_holds_other_files
+  test_full_uninstall_removes_an_empty_ribbon_folder
+  test_full_uninstall_keeps_a_ribbon_folder_whose_copy_is_not_a_file
+  test_full_uninstall_removes_the_worktree_hook_after_the_git_folder_moved_out
+  test_full_uninstall_leaves_a_ribbon_folder_that_is_a_link
+  test_full_uninstall_leaves_the_copy_in_a_ribbon_folder_that_is_a_link
+  test_full_uninstall_removes_nothing_while_the_local_config_is_locked
+  test_full_uninstall_goes_on_past_a_held_lock_when_no_section_is_planned
+  test_full_uninstall_removes_nothing_when_the_ribbon_folder_gains_a_file_at_the_prompt
+  test_full_uninstall_removes_nothing_when_the_ribbon_folder_becomes_a_link_at_the_prompt
+  test_full_uninstall_in_a_linked_worktree_plans_no_worktree_hook
+  test_full_uninstall_without_a_worktree_hook_previews_as_before
 )
 
 main() {
