@@ -24,9 +24,13 @@ WORKTREES_NO_GIT_LINE="  worktrees:      no git repository — worktree hook not
 WORKTREES_NOT_MAIN_LINE="  worktrees:      not the repository's main worktree — worktree hook not installed"
 WORKTREES_GIT_FOLDER_OUTSIDE_LINE="  worktrees:      this checkout's Git folder lies outside it (git init --separate-git-dir) — worktree hook not installed"
 WORKTREES_UNWRITABLE_LINE="  worktrees:      worktree hook could not be written — left as is"
+# A Git repository with no work tree, a bare repository, gets the two lines
+# that say so (B2); the git line's label is followed by twelve spaces.
+WORKTREES_NO_WORK_TREE_LINE="  worktrees:      no git work tree — worktree hook not installed"
+GIT_NO_WORK_TREE_LINE="  git:            no git work tree, nothing committed"
 readonly SCRIPT_DIR INSTALLER FULL_INSTALLER HOOK_TEMPLATE WORKTREES_INSTALLED_LINE \
   WORKTREES_NO_GIT_LINE WORKTREES_NOT_MAIN_LINE WORKTREES_GIT_FOLDER_OUTSIDE_LINE \
-  WORKTREES_UNWRITABLE_LINE
+  WORKTREES_UNWRITABLE_LINE WORKTREES_NO_WORK_TREE_LINE GIT_NO_WORK_TREE_LINE
 
 PASS=0
 FAIL=0
@@ -278,8 +282,10 @@ assert_shared_hooks_folder_untouched() {
 # prompt: sys.stdin looks like a terminal, and input() answers yes after it
 # has done what the test needs while the prompt is open. RIBBON_TEST_ANSWER
 # says which: "note" makes <RIBBON_TEST_COMMON>/ribbon/notes.md, "link" moves
-# that folder aside and puts a link to it in its place, and "receipt" appends
-# one line to the file RIBBON_TEST_RECEIPT names.
+# that folder aside and puts a link to it in its place, "config" moves
+# <RIBBON_TEST_COMMON>/config to the path RIBBON_TEST_AWAY names and puts a
+# link to it in its place, and "receipt" appends one line to the file
+# RIBBON_TEST_RECEIPT names.
 # Globals:
 #   SANDBOX (set)
 #######################################
@@ -312,6 +318,11 @@ def answer_yes(prompt=""):
     elif answer == "note":
         folder = Path(os.environ["RIBBON_TEST_COMMON"]) / "ribbon"
         (folder / "notes.md").write_text("made while the prompt was open\n")
+    elif answer == "config":
+        config = Path(os.environ["RIBBON_TEST_COMMON"]) / "config"
+        away = Path(os.environ["RIBBON_TEST_AWAY"])
+        config.rename(away)
+        config.symlink_to(away)
     else:
         folder = Path(os.environ["RIBBON_TEST_COMMON"]) / "ribbon"
         folder.rename(folder.with_name("ribbon-away"))
@@ -2889,6 +2900,128 @@ test_full_uninstall_removes_nothing_when_the_git_folder_is_not_readable() {
   cmp -s "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
 }
 
+#######################################
+# A bare repository is a Git repository with no work tree, so nothing in it
+# can be committed: a full seed of one writes its files, commits nothing and
+# goes on to its summary, whose worktrees line and git line say so. HEAD
+# does not resolve, and no hook key is set (B2).
+# Globals:
+#   SANDBOX, PROJ (set)
+#######################################
+test_full_seed_of_a_bare_repository_prints_its_summary_and_commits_nothing() {
+  cleanup
+  SANDBOX="$(mktemp -d)"
+  PROJ="${SANDBOX}/bare"
+  WT=''
+  mkdir -p "${PROJ}" || return 1
+  printf '# bare AGENTS\n' > "${PROJ}/AGENTS.md"
+  git -C "${PROJ}" init -q --bare -b main || return 1
+
+  seed_install "${PROJ}" > "${SANDBOX}/summary.txt" 2>&1 || return 1
+
+  grep -Fxq "${WORKTREES_NO_WORK_TREE_LINE}" "${SANDBOX}/summary.txt" || return 1
+  grep -Fxq "${GIT_NO_WORK_TREE_LINE}" "${SANDBOX}/summary.txt" || return 1
+  ! git -C "${PROJ}" rev-parse --verify -q HEAD >/dev/null 2>&1 || return 1
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1
+}
+
+#######################################
+# A project seeded outside Git, then made a bare repository, with one seat
+# file edited by hand: --update writes the seat file again, as it does in a
+# work tree, commits nothing and goes on to its summary, whose worktrees line
+# and git line say so. The seat file is the seed's rendering, byte for byte,
+# and HEAD does not resolve (B2).
+# Globals:
+#   SANDBOX, PROJ (set)
+#######################################
+test_full_update_of_a_bare_repository_prints_its_summary_and_commits_nothing() {
+  cleanup
+  SANDBOX="$(mktemp -d)"
+  PROJ="${SANDBOX}/bare"
+  WT=''
+  mkdir -p "${PROJ}" || return 1
+  printf '# bare AGENTS\n' > "${PROJ}/AGENTS.md"
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  local seat="${PROJ}/.ribbon/protocol/flows/adr.md"
+  cp -p "${seat}" "${SANDBOX}/seat.before" || return 1
+  printf 'edited by hand\n' >> "${seat}"
+  git -C "${PROJ}" init -q --bare -b main || return 1
+
+  seed_update "${PROJ}" > "${SANDBOX}/summary.txt" 2>&1 || return 1
+
+  grep -Fq 'Updated the Ribbon Protocol' "${SANDBOX}/summary.txt" || return 1
+  grep -Fxq "${WORKTREES_NO_WORK_TREE_LINE}" "${SANDBOX}/summary.txt" || return 1
+  grep -Fxq "${GIT_NO_WORK_TREE_LINE}" "${SANDBOX}/summary.txt" || return 1
+  cmp -s "${SANDBOX}/seat.before" "${seat}" || return 1
+  ! git -C "${PROJ}" rev-parse --verify -q HEAD >/dev/null 2>&1
+}
+
+#######################################
+# A bare repository holding what ribbon 1 seeded without its rules, the
+# project test_amends_pre_rules_project amends in a work tree: the rules-only
+# amendment writes the rules, commits nothing and goes on to its summary,
+# whose git line says so. HEAD does not resolve (B2).
+# Globals:
+#   SANDBOX, PROJ (set)
+#######################################
+test_rules_amendment_of_a_bare_repository_prints_its_summary_and_commits_nothing() {
+  cleanup
+  SANDBOX="$(mktemp -d)"
+  PROJ="${SANDBOX}/bare"
+  WT=''
+  mkdir -p "${PROJ}/docs" || return 1
+  printf 'Seeded from the Ribbon Protocol, ribbon 1.\n' > "${PROJ}/docs/README.md"
+  printf '# rules\n<!-- ribbon:full-install:start -->\nprotocol text\n<!-- ribbon:full-install:end -->\n' \
+    > "${PROJ}/AGENTS.md"
+  git -C "${PROJ}" init -q --bare -b main || return 1
+
+  seed_install "${PROJ}" > "${SANDBOX}/summary.txt" 2>&1 || return 1
+
+  grep -Fq 'Added Ribbon coding rules to the already-seeded project' "${SANDBOX}/summary.txt" \
+    || return 1
+  grep -Fxq "${GIT_NO_WORK_TREE_LINE}" "${SANDBOX}/summary.txt" || return 1
+  ! git -C "${PROJ}" rev-parse --verify -q HEAD >/dev/null 2>&1
+}
+
+#######################################
+# The local config is moved aside and replaced by a link to it while the
+# confirmation question is open: the section's place is re-checked after the
+# question, so the uninstall refuses before anything is removed, exit 1, with
+# the label the preview named, and the section's keys, in the moved file, the
+# copy, docs/README.md and the block are as they were (B3).
+# Globals:
+#   SANDBOX, PROJ, FULL_INSTALLER
+#######################################
+test_full_uninstall_removes_nothing_when_the_local_config_moves_at_the_prompt() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  local copy="${PROJ}/.git/ribbon/worktree-links"
+  local away="${SANDBOX}/external-config" rc=0
+  cp -p "${copy}" "${SANDBOX}/copy.before" || return 1
+  cp -p "${PROJ}/docs/README.md" "${SANDBOX}/readme.before" || return 1
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before" || return 1
+  prompt_fixture || return 1
+
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_COMMON="${PROJ}/.git" RIBBON_TEST_AWAY="${away}" \
+    RIBBON_TEST_ANSWER=config "${FULL_INSTALLER}" --uninstall --remove-ribbon "${PROJ}" \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ ${rc} -eq 1 ]] || return 1
+  # The prompt's own last character is not a newline, so the refusal follows
+  # it on the same text line: the line's whole text is asserted here.
+  grep -Fq "ribbon-seed-project: path changed since preview: ${PROJ}/.git/config (hook.ribbon-worktree-links section); nothing removed" \
+    "${SANDBOX}/stderr" || return 1
+  [[ "$(git config --file "${away}" --get hook.ribbon-worktree-links.event)" = post-checkout ]] \
+    || return 1
+  # The single quotes are the point: the hook's command is literal.
+  # shellcheck disable=SC2016
+  [[ "$(git config --file "${away}" --get hook.ribbon-worktree-links.command)" \
+    = 'sh "$(git rev-parse --git-common-dir)/ribbon/worktree-links"' ]] || return 1
+  cmp -s "${SANDBOX}/copy.before" "${copy}" || return 1
+  cmp -s "${SANDBOX}/readme.before" "${PROJ}/docs/README.md" || return 1
+  cmp -s "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
+}
+
 TESTS=(
   test_install_writes_managed_hook
   test_worktree_gets_links_to_local_files
@@ -3001,6 +3134,10 @@ TESTS=(
   test_full_update_leaves_the_hook_when_its_ribbon_folder_is_a_link
   test_full_uninstall_removes_nothing_when_the_receipt_changes_at_the_prompt
   test_full_uninstall_removes_nothing_when_the_git_folder_is_not_readable
+  test_full_seed_of_a_bare_repository_prints_its_summary_and_commits_nothing
+  test_full_update_of_a_bare_repository_prints_its_summary_and_commits_nothing
+  test_rules_amendment_of_a_bare_repository_prints_its_summary_and_commits_nothing
+  test_full_uninstall_removes_nothing_when_the_local_config_moves_at_the_prompt
 )
 
 main() {
