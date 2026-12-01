@@ -44,8 +44,9 @@ the gate, the boot, the acceptance file, coverage and the absence of open semant
 findings hold on its head; the rest is debt, and three review cycles are the most. The
 whole protocol is `AGENTS.md`, rendered from the pieces under `protocol/`; read it first. An
 install gives each seat only its own files. The optional Herdr overlay adds visible coder,
-security-engineer and reviewer orchestration, research-only helpers, exclusive file ownership
-and local-only AFK work when the architect runs inside Herdr.
+security-engineer and reviewer orchestration, research-only helpers and exclusive file
+ownership when the architect runs inside Herdr. While the senior architect is away, every architect
+follows its AFK rules: it may push and open pull requests, and never merges or deploys.
 
 ## Security before ADR approval
 

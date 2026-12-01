@@ -42,8 +42,8 @@ No coder starts until the senior architect has written `validated_by` and the ar
 the story's contract branch into `main` (the core protocol's "The branches"). The orchestration
 report lives on that contract branch with the architect's other records. A question answered during
 planning is not plan validation. A later change follows the core protocol's revision rules. A
-card revision made solely to apply a timed-out senior-architect question is authorized by the
-timeout rule below and does not wait for a second validation; its coder runs preflight again.
+card revision made solely to apply a timed-out senior-architect question follows the question
+timeout of "When the senior architect is away".
 
 ## Model selection and routing
 
@@ -116,7 +116,8 @@ current. It never adds work that the plan does not assign. Research subagents do
 task system.
 
 Only existing, connected MCP servers may be used. Remote API and MCP calls are read-only unless
-the senior architect explicitly approves the specific mutation and is not AFK.
+the senior architect explicitly approves the specific mutation, or AFK mode allows it ("When the
+senior architect is away").
 
 ## Permissions and writable roots
 
@@ -176,8 +177,9 @@ Everything else is read-only or inaccessible. In particular, no agent may:
 - change LLM configuration, agent configuration or skills;
 - create or configure skills or MCP servers;
 - edit another card's files, the plan, acceptance file or another agent's evidence;
-- push, deploy, release or perform another remote mutation without specific senior-architect
-  approval.
+- deploy or release without specific senior-architect approval, or push or perform another
+  remote mutation without it, other than what AFK mode allows ("When the senior architect is
+  away").
 
 Disposable validation spikes are written only by the architect or a coder, and only in the
 project's temporary directory, under the subdirectory of their work. A spike is not production
@@ -354,35 +356,11 @@ when the answer is uncertain or concerns product policy, security, permissions, 
 state or another decision reserved for her. Permission and approval dialogs are never answered
 merely to keep an agent moving.
 
-## Senior-architect questions: 45-minute timeout
+## Questions, timeouts and AFK
 
-Every question to the senior architect includes the facts, the options, the consequences and a
-recommended default. The architect submits it through a nonblocking harness question mechanism,
-starts a wall-clock timer and records the question message or session id, the submission time, the
-deadline exactly 45 minutes later and the timer evidence in the orchestration report. It continues
-independent, unaffected work and monitoring while waiting.
-
-If the harness offers only a blocking question tool or cannot track the deadline, the architect
-first stops every live assignment safely. It must not leave agents unmonitored or claim an
-untracked timeout. Without a working timeout mechanism, the affected card waits for the senior
-architect instead of executing an autonomous default.
-
-If the senior architect does not answer by the deadline, the architect chooses the recommended
-default. For a security, permission, scope, destructive or remote-action question, the safe
-recommended default is no action; timeout never grants approval.
-
-The architect immediately:
-
-1. records the question, evidence, chosen default and reason in the project's decision log;
-2. writes a prominent `SENIOR ARCHITECT: TIMED-OUT DECISION` entry in the orchestration report;
-3. updates the affected card through the normal revision procedure and tells its coder;
-4. includes the decision in the next handoff and in the return summary after AFK.
-
-A timed-out decision remains visible until the senior architect acknowledges or reverses it. The
-orchestration report is not marked `done` or moved into `history/` while such a disposition is
-pending, even when the implementation plan has closed; the decision log and live handoff link to
-it. A question for which no safe implementation default exists defaults to stopping the affected
-card.
+The architect's seat file `guidance/senior-architect-afk.md`, "When the senior architect is away",
+holds the 45-minute timeout of every question to the senior architect, AFK mode and the return
+summary. Under this overlay, the architect keeps its records in the orchestration report.
 
 ## Strict repair budget and intervention
 
@@ -402,34 +380,6 @@ redesigning, adapting or choosing another repair. If the application fails, need
 incomplete, the coder makes no further edit: the card becomes `BLOCKED` or `ESCALATED` and the
 senior architect decides its disposition. Respawning or changing coders carries the same count and
 zero budget. Every attempt and intervention is recorded in the orchestration report.
-
-## AFK and local-only work
-
-When the senior architect says she is AFK, away for a while, going to sleep or catching up later,
-the architect enters AFK mode. Local implementation, local commits, local gates and local reviews
-may continue. The architect and every agent under its control must not push, deploy, release or
-otherwise mutate remote state.
-
-The architect records the AFK start and current head of the integration branch and every active
-card branch in the orchestration report. It also records each worktree's `git status --short`,
-including uncommitted and untracked work, and any contract commits outside the integration branch.
-A plan whose trusted verifier requires a remote run cannot claim the five proofs of done while AFK;
-that proof remains pending.
-
-On the senior architect's next chat message, the architect gives her a review summary for every
-branch that contains work, using the integration range as the primary review:
-
-```sh
-git log --oneline <afk-start>..<local-head>
-git diff --stat <afk-start>..<local-head>
-git diff <afk-start>..<local-head>
-```
-
-The architect saves the commit list, diff statistics and complete diff output on disk and links
-them in the report. The summary also lists unintegrated card branches, every worktree status,
-every timed-out decision and every pending remote check. Uncommitted or untracked work is shown
-separately rather than omitted from a range. The summary does not push merely because she has
-returned; remote mutation still needs the required approval.
 
 ## Good enough and the review ceiling
 
