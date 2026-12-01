@@ -14,8 +14,8 @@
 # marked standalone block into the project's AGENTS.local.md (personal to
 # this machine — add it to .gitignore), and adds a one-line pointer to
 # AGENTS.md so agents find it. When the project is a git repository it also
-# installs a managed post-checkout hook that links the untracked local files
-# into each new worktree. Only the final artifacts (docs/adrs,
+# sets a hook in the repository's own Git config that links the untracked
+# local files into each new worktree. Only the final artifacts (docs/adrs,
 # docs/diagrams) are ever written into the project repository.
 #
 # Coding rules reach the instance's rules/ only by choice, never the
@@ -48,6 +48,12 @@ set -euo pipefail
 readonly START_MARK='<!-- ribbon:standalone:start -->'
 readonly END_MARK='<!-- ribbon:standalone:end -->'
 readonly POINTER_LINE='Ribbon Protocol (standalone): this machine'"'"'s working files live outside this repository; read AGENTS.local.md for where each file lives.'
+# Ribbon's two old worktree hooks, known by the SHA-256 of their bytes:
+# ribbon 1, which also linked herdr-config.md, and ribbon 2. The hook now
+# lives in the repository's own Git config, so an install removes a hook
+# file of these bytes and leaves any other file in a hooks folder alone.
+readonly OLD_WORKTREE_HOOK_DIGEST_RIBBON1='40beefad9e13ccb8fe45b05609a22aa03d1271ebf72d84bc3e5004bbab20eb68'
+readonly OLD_WORKTREE_HOOK_DIGEST_RIBBON2='74821b0b6d525fa382265d29c6558075d38ed1924e83df1b2844d57c24c4fbf2'
 
 # State set by parse_args and consumed by the pipeline below.
 FORCE=0
@@ -64,7 +70,9 @@ RULE_FLAGS=()
 ASSUME_YES=0
 NEEDS_REBUILD=0
 WORKTREE_NOTE=''
-WORKTREE_HOOK=''
+WORKTREE_SCRIPT=''
+WORKTREE_OLD_HOOK=''
+WORKTREE_REASON=''
 BLOCK_MODE=''
 LOCAL_BLOCK_TARGET=''
 OLD_BLOCK_FILE=''
@@ -203,8 +211,11 @@ picked in a terminal or named by --rule or --import-rules; with neither, only th
 rules guide (rules/README.md) installs. A project's existing rules/ moves into the
 instance, all or nothing; in a Git work tree, the removal of the files Git has
 committed is committed, and a commit that Git refuses is left to you.
---uninstall removes the block, the pointer line and Ribbon's own hook from the
-project; it keeps the instance.
+In a Git project, the default mode, --force and --update need git 2.56.1 or
+newer, and set a hook in the repository's own Git config that links the local
+files into each new worktree. --uninstall previews the removal of the block,
+the pointer line and that hook (its config section, its script copy, and an old
+Ribbon hook file in .git/hooks); --remove-ribbon applies it. The instance stays.
 
 Options:
   --projects DIR     Where per-project instances live. Required; the script
@@ -443,6 +454,47 @@ in_a_git_work_tree() {
   local inside
   inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2>/dev/null)" || return 1
   [[ "${inside}" == true ]]
+}
+
+#######################################
+# Refuse a Git older than 2.56.1 when the project is a Git work tree: the
+# worktree links come from a hook in the repository's own Git config, which
+# needs it (H1). The version is read only when 'git --version' prints
+# 'git version ' first, and its numbers are one to three dot-separated digit
+# runs ending at the end of the output, at a '.' or at a space, so
+# 2.56.1.windows.1 and 2.39.5 (Apple Git-154) read and 2.57garbage does not.
+# Any other output is a version the run cannot read, refused with the same
+# line, which names what follows 'git version ', or the whole output when
+# that prefix is absent (H1.1 revision 4). The first three numbers compare as
+# numbers, so 2.100 is newer than 2.56, and a missing one counts as 0. A
+# project outside Git is never checked, and --uninstall never reaches this
+# function. Runs before any write and any question.
+# Globals:
+#   PROJECT_REPO
+#######################################
+refuse_an_old_git() {
+  in_a_git_work_tree || return 0
+  local output version numbers rest major=0 minor=0 patch=0
+  output="$(git --version 2>/dev/null)" || output=''
+  version="${output#git version }"
+  numbers=''
+  if [[ "${output}" == 'git version '* ]] \
+      && [[ "${version}" =~ ^([0-9]+(\.[0-9]+){0,2})(.*)$ ]]; then
+    rest="${BASH_REMATCH[3]}"
+    if [[ -z "${rest}" || "${rest:0:1}" == '.' || "${rest:0:1}" == ' ' ]]; then
+      numbers="${BASH_REMATCH[1]}"
+    fi
+  fi
+  if [[ -n "${numbers}" ]]; then
+    IFS=. read -r major minor patch <<< "${numbers}"
+    minor="${minor:-0}"
+    patch="${patch:-0}"
+  fi
+  if (( 10#${major} < 2 \
+      || (10#${major} == 2 && 10#${minor} < 56) \
+      || (10#${major} == 2 && 10#${minor} == 56 && 10#${patch} < 1) )); then
+    die "needs git 2.56.1 or newer for its worktree links, not ${version}; on macOS: brew install git"
+  fi
 }
 
 #######################################
@@ -1290,8 +1342,8 @@ validate_template() {
     || die "template rules not found under ${RIBBON_HOME}/protocol/rules"
   [[ -f "${RIBBON_HOME}/protocol/rules/README.md" && -r "${RIBBON_HOME}/protocol/rules/README.md" ]] \
     || die "template not found: ${RIBBON_HOME}/protocol/rules/README.md (point --ribbon-home at the template repo)"
-  [[ -f "${RIBBON_HOME}/scripts/standalone-post-checkout" ]] \
-    || die "template not found: ${RIBBON_HOME}/scripts/standalone-post-checkout (point --ribbon-home at the template repo)"
+  [[ -f "${RIBBON_HOME}/scripts/ribbon-worktree-links" ]] \
+    || die "template not found: ${RIBBON_HOME}/scripts/ribbon-worktree-links (point --ribbon-home at the template repo)"
   validate_seed_version
   validate_template_files
 }
@@ -2056,61 +2108,230 @@ pick_rules() {
 }
 
 #######################################
-# Pick the post-checkout destination without writing anything. Foreign
-# hooks and custom hook paths are left alone.
+# Say whether the project is its repository's main worktree: a Git work
+# tree whose top level is the project, and whose Git folder and common Git
+# folder are the same one, compared physically (revision 6, item 1). A bare
+# repository fails the first test, a subdirectory the second, a linked
+# worktree the third, and WORKTREE_REASON says why not, ready for the
+# summary.
+# Globals:
+#   PROJECT_REPO, WORKTREE_REASON (set)
 #######################################
-prepare_worktree_hook() {
-  WORKTREE_NOTE='post-checkout hook installed — new worktrees get links to the local files'
-  local worktrees
-  if ! worktrees="$(git -C "${PROJECT_REPO}" worktree list --porcelain 2>/dev/null)"; then
-    WORKTREE_NOTE='no git repository — post-checkout hook not installed'
-    return 0
+is_the_main_worktree() {
+  WORKTREE_REASON='no git repository — '
+  local inside top git_dir common_dir
+  inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2>/dev/null)" \
+    || return 1
+  if [[ "${inside}" != true ]]; then
+    WORKTREE_REASON='no git work tree — '
+    return 1
   fi
-  local main_checkout
-  main_checkout="$(printf '%s\n' "${worktrees}" | sed -n '1s/^worktree //p')"
-  if [[ "${main_checkout}" != "${PROJECT_REPO}" ]]; then
-    WORKTREE_NOTE="not the repository's main worktree — post-checkout hook not installed"
-    return 0
-  fi
-  local hooks_dir common_dir
-  if ! hooks_dir="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute --git-path hooks)" \
-     || ! common_dir="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute --git-common-dir)"; then
-    WORKTREE_NOTE='git hooks location cannot be resolved — post-checkout hook not installed'
-    return 0
-  fi
-  if [[ "${hooks_dir}" != "${common_dir}/hooks" ]]; then
-    WORKTREE_NOTE='core.hooksPath points elsewhere — left as is, post-checkout hook not installed'
-    return 0
-  fi
-  local hook="${hooks_dir}/post-checkout"
-  if [[ -e "${hook}" || -L "${hook}" ]]; then
-    local mark=''
-    mark="$(sed -n '2p' "${hook}" 2>/dev/null || true)"
-    if [[ -L "${hook}" || "${mark}" != '# ribbon:standalone:post-checkout' ]]; then
-      WORKTREE_NOTE='existing post-checkout hook left unchanged — no ribbon mark'
-      return 0
-    fi
-    WORKTREE_NOTE='post-checkout hook refreshed from the template'
-  fi
-  validate_refresh_destination "${hook}"
-  WORKTREE_HOOK="${hook}"
+  WORKTREE_REASON="not the repository's main worktree — "
+  top="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute \
+    --show-toplevel 2>/dev/null)" || return 1
+  [[ "$(canonical_path "${top}")" == "$(canonical_path "${PROJECT_REPO}")" ]] \
+    || return 1
+  git_dir="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute \
+    --git-dir 2>/dev/null)" || return 1
+  common_dir="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute \
+    --git-common-dir 2>/dev/null)" || return 1
+  [[ "$(canonical_path "${git_dir}")" == "$(canonical_path "${common_dir}")" ]]
 }
 
+#######################################
+# Say whether Git names the project as its first worktree: the path the link
+# script reads as the main checkout. A checkout whose Git folder lies
+# outside it (git init --separate-git-dir) gets that Git folder named
+# instead, and a hook written there would link nothing (K2, answer 8).
+# Globals:
+#   PROJECT_REPO
+#######################################
+git_lists_the_project_first() {
+  local listing first
+  listing="$(git -C "${PROJECT_REPO}" worktree list --porcelain 2>/dev/null)" \
+    || return 1
+  first="$(printf '%s\n' "${listing}" | sed -n '1s/^worktree //p')"
+  [[ -n "${first}" \
+    && "$(canonical_path "${first}")" == "$(canonical_path "${PROJECT_REPO}")" ]]
+}
+
+#######################################
+# Locate the worktree hook, read only: the script copy in the repository's
+# own Git folder, and the hooks-folder hook of an older install at
+# <git-common-dir>/hooks/post-checkout, the one place Ribbon's old
+# installers ever wrote (revision 6, item 3), looked for only when that
+# folder is a real directory and not a link to a shared one (revision 8,
+# item 3), with that folder's lstat identity recorded beside it (revision 8,
+# item 3 extended). A project that is no Git work tree, or not the main one,
+# has no place for it, and WORKTREE_REASON says why. The install and the
+# uninstall both read this locator, so the uninstall finds Ribbon's own
+# whatever its layout (item 4).
+# Globals:
+#   PROJECT_REPO, WORKTREE_SCRIPT, WORKTREE_OLD_HOOK, WORKTREE_HOOKS_DIR,
+#   WORKTREE_HOOKS_DEV, WORKTREE_HOOKS_INO, WORKTREE_REASON (set)
+#######################################
+locate_worktree_hook() {
+  WORKTREE_SCRIPT=''
+  WORKTREE_OLD_HOOK=''
+  WORKTREE_HOOKS_DIR=''
+  WORKTREE_HOOKS_DEV=''
+  WORKTREE_HOOKS_INO=''
+  is_the_main_worktree || return 1
+  local common_dir
+  common_dir="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute \
+    --git-common-dir 2>/dev/null)" || return 1
+  WORKTREE_REASON=''
+  WORKTREE_SCRIPT="${common_dir}/ribbon/worktree-links"
+  # A hooks folder that is a link names a shared folder, never Ribbon's own:
+  # no old file is looked for through it. A real one's lstat identity is
+  # recorded now, so the removal after the confirmation is bound to this very
+  # folder, wherever the path leads then (revision 8, item 3 extended). An
+  # identity that cannot be read leaves the compare failing: nothing removed.
+  if [[ -d "${common_dir}/hooks" && ! -L "${common_dir}/hooks" ]]; then
+    WORKTREE_OLD_HOOK="${common_dir}/hooks/post-checkout"
+    WORKTREE_HOOKS_DIR="${common_dir}/hooks"
+    local hooks_identity=''
+    hooks_identity="$(python3 - "${WORKTREE_HOOKS_DIR}" <<'PY'
+import os
+import sys
+
+info = os.lstat(sys.argv[1])
+print(info.st_dev, info.st_ino)
+PY
+)" || hooks_identity=''
+    WORKTREE_HOOKS_DEV="${hooks_identity% *}"
+    WORKTREE_HOOKS_INO="${hooks_identity#* }"
+  fi
+  return 0
+}
+
+#######################################
+# Pick the worktree hook's destinations without writing anything. The hook
+# lives in the repository's local Git config, so a hooks folder another
+# tool owns plays no part. A main worktree Git does not list first gets no
+# hook, no copy and no old file retired either, since nothing would replace
+# it, and the summary says why (revision 6, item 2).
+# Globals:
+#   PROJECT_REPO, WORKTREE_NOTE, WORKTREE_SCRIPT, WORKTREE_OLD_HOOK (set)
+#######################################
+prepare_worktree_hook() {
+  if ! locate_worktree_hook; then
+    WORKTREE_NOTE="${WORKTREE_REASON}worktree hook not installed"
+    return 0
+  fi
+  if ! git_lists_the_project_first; then
+    WORKTREE_NOTE="this checkout's Git folder lies outside it (git init --separate-git-dir) — worktree hook not installed"
+    WORKTREE_SCRIPT=''
+    WORKTREE_OLD_HOOK=''
+    WORKTREE_HOOKS_DIR=''
+    WORKTREE_HOOKS_DEV=''
+    WORKTREE_HOOKS_INO=''
+    return 0
+  fi
+  WORKTREE_NOTE="a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree"
+  validate_refresh_destination "${WORKTREE_SCRIPT}"
+}
+
+#######################################
+# Write the worktree hook: the script copy through a temporary file (#27),
+# then the two keys in the repository's local config. Only once both are in
+# place, remove Ribbon's own old hook file from the hooks folder, which the
+# config hook replaces. A write that fails is reported and does not stop
+# the run.
+# Globals:
+#   PROJECT_REPO, RIBBON_HOME, WORKTREE_NOTE, WORKTREE_SCRIPT,
+#   WORKTREE_OLD_HOOK
+#######################################
 wire_worktree_links() {
-  [[ -n "${WORKTREE_HOOK}" ]] || return 0
-  local hooks_dir="${WORKTREE_HOOK%/*}"
-  if [[ ! -d "${hooks_dir}" ]] && ! mkdir -p "${hooks_dir}"; then
-    WORKTREE_NOTE='hooks directory missing and cannot be created — post-checkout hook not installed'
+  [[ -n "${WORKTREE_SCRIPT}" ]] || return 0
+  local hook_dir="${WORKTREE_SCRIPT%/*}"
+  if [[ ! -d "${hook_dir}" ]] && ! mkdir -p "${hook_dir}"; then
+    WORKTREE_NOTE='worktree hook could not be written — left as is'
     return 0
   fi
-  if [[ ! -w "${hooks_dir}" ]]; then
-    WORKTREE_NOTE='hooks directory not writable — post-checkout hook not installed'
+  if ! write_through_temp "${WORKTREE_SCRIPT}" \
+      < "${RIBBON_HOME}/scripts/ribbon-worktree-links" 2>/dev/null \
+     || ! write_worktree_hook_keys; then
+    WORKTREE_NOTE='worktree hook could not be written — left as is'
     return 0
   fi
-  if ! cp "${RIBBON_HOME}/scripts/standalone-post-checkout" "${WORKTREE_HOOK}" 2>/dev/null \
-      || ! chmod 0755 "${WORKTREE_HOOK}" 2>/dev/null; then
-    WORKTREE_NOTE='post-checkout hook could not be written — left as is'
-  fi
+  remove_ribbon_old_hook || true
+}
+
+#######################################
+# Set the two local keys of the hook: the event and the command, which runs
+# the copy from the repository's common Git folder in the new worktree.
+# Globals:
+#   PROJECT_REPO
+#######################################
+write_worktree_hook_keys() {
+  # Git runs the command, not this script: the value is written literally.
+  # shellcheck disable=SC2016
+  git -C "${PROJECT_REPO}" config --local \
+      hook.ribbon-worktree-links.event post-checkout 2>/dev/null \
+    && git -C "${PROJECT_REPO}" config --local \
+      hook.ribbon-worktree-links.command \
+      'sh "$(git rev-parse --git-common-dir)/ribbon/worktree-links"' 2>/dev/null
+}
+
+#######################################
+# Remove the hooks-folder post-checkout hook of Ribbon's own two versions,
+# by the SHA-256 of its bytes, relative to a descriptor of the hooks folder
+# whose lstat identity the locator recorded. A folder that is gone, is a
+# link or has another identity is left untouched, and nothing is printed
+# (revision 8, item 3 extended). A file that cannot be read is not proven
+# Ribbon's: it is left, as any other file, with nothing printed. One of
+# Ribbon's that cannot be removed is left too, and one note line says so;
+# the config hook is in place either way (H4.1). No link is followed at any
+# component.
+# Globals:
+#   WORKTREE_OLD_HOOK, WORKTREE_HOOKS_DIR, WORKTREE_HOOKS_DEV,
+#   WORKTREE_HOOKS_INO, OLD_WORKTREE_HOOK_DIGEST_RIBBON1,
+#   OLD_WORKTREE_HOOK_DIGEST_RIBBON2
+#######################################
+remove_ribbon_old_hook() {
+  python3 - "${WORKTREE_OLD_HOOK}" "${WORKTREE_HOOKS_DIR}" \
+    "${WORKTREE_HOOKS_DEV}" "${WORKTREE_HOOKS_INO}" \
+    "${OLD_WORKTREE_HOOK_DIGEST_RIBBON1}" \
+    "${OLD_WORKTREE_HOOK_DIGEST_RIBBON2}" <<'PY'
+import hashlib
+import os
+import stat
+import sys
+
+path, folder, device, inode, *known = sys.argv[1:]
+try:
+    folder_fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+except OSError:
+    sys.exit(0)
+try:
+    current = os.fstat(folder_fd)
+    if (str(current.st_dev), str(current.st_ino)) != (device, inode):
+        sys.exit(0)
+    info = os.stat("post-checkout", dir_fd=folder_fd, follow_symlinks=False)
+    if not stat.S_ISREG(info.st_mode):
+        sys.exit(0)
+    with os.fdopen(os.open("post-checkout",
+                           os.O_RDONLY | os.O_NOFOLLOW,
+                           dir_fd=folder_fd), "rb") as stream:
+        current = os.fstat(stream.fileno())
+        if (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino):
+            sys.exit(0)
+        digest = hashlib.sha256(stream.read()).hexdigest()
+except OSError:
+    sys.exit(0)
+if digest not in known:
+    sys.exit(0)
+try:
+    os.unlink("post-checkout", dir_fd=folder_fd)
+except FileNotFoundError:
+    sys.exit(0)
+except OSError:
+    print("note: Ribbon's old worktree hook could not be removed — "
+          f"left as is: {path}", file=sys.stderr)
+finally:
+    os.close(folder_fd)
+PY
 }
 
 #######################################
@@ -2154,58 +2375,46 @@ resolve_uninstall_repo() {
 }
 
 #######################################
-# Print the post-checkout hook of the project's git repository, found as
-# prepare_worktree_hook finds it; print nothing when there is none to
-# consider (no git, not the main worktree, custom hooks path).
-# Globals:
-#   PROJECT_REPO
-#######################################
-find_uninstall_hook() {
-  local worktrees main_checkout hooks_dir common_dir
-  worktrees="$(git -C "${PROJECT_REPO}" worktree list --porcelain 2>/dev/null)" || return 0
-  main_checkout="$(printf '%s\n' "${worktrees}" | sed -n '1s/^worktree //p')"
-  [[ "${main_checkout}" == "${PROJECT_REPO}" ]] || return 0
-  hooks_dir="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute --git-path hooks 2>/dev/null)" \
-    || return 0
-  common_dir="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
-    || return 0
-  [[ "${hooks_dir}" == "${common_dir}/hooks" ]] || return 0
-  printf '%s\n' "${hooks_dir}/post-checkout"
-}
-
-#######################################
 # Preview or remove a standalone install: the block of AGENTS.local.md,
-# the pointer line of AGENTS.md and Ribbon's own hook, of either layout.
+# the pointer line of AGENTS.md and the worktree hook, the config section,
+# the script copy and an old hook file of Ribbon's own versions included.
 # The instance and herdr-config.md are never removed. The plan is printed
 # first; every item is re-verified before the first write; a rewrite goes
 # through a temporary file and os.replace; no link is followed.
 # Globals:
 #   PROJECT_REPO, INSTANCE, RIBBON_HOME, START_MARK, END_MARK,
-#   POINTER_LINE, REMOVE_RIBBON, ASSUME_YES
+#   POINTER_LINE, REMOVE_RIBBON, ASSUME_YES, WORKTREE_SCRIPT,
+#   WORKTREE_OLD_HOOK, OLD_WORKTREE_HOOK_DIGEST_RIBBON1,
+#   OLD_WORKTREE_HOOK_DIGEST_RIBBON2
 #######################################
 uninstall_standalone() {
-  [[ -f "${RIBBON_HOME}/scripts/standalone-post-checkout" ]] \
-    || die "template not found: ${RIBBON_HOME}/scripts/standalone-post-checkout (point --ribbon-home at the template repo)"
-  local hook_path=''
-  hook_path="$(find_uninstall_hook)"
+  [[ -f "${RIBBON_HOME}/scripts/ribbon-worktree-links" ]] \
+    || die "template not found: ${RIBBON_HOME}/scripts/ribbon-worktree-links (point --ribbon-home at the template repo)"
+  local hook_path='' ribbon_dir='' copy=''
+  if locate_worktree_hook; then
+    hook_path="${WORKTREE_OLD_HOOK}"
+    copy="${WORKTREE_SCRIPT}"
+    ribbon_dir="${copy%/*}"
+  fi
   python3 -c "$(cat <<'PY'
 from contextlib import contextmanager
 import errno
+import hashlib
 import os
 from pathlib import PurePosixPath
 import secrets
 import stat
+import subprocess
 import sys
 
-root, instance, hook_path, hook_template, start, end, pointer = sys.argv[1:8]
-apply, yes = sys.argv[8] == "1", sys.argv[9] == "1"
+root, instance, hook_path, ribbon_dir, copy = sys.argv[1:6]
+digest1, digest2 = sys.argv[6:8]
+start, end, pointer = sys.argv[8:11]
+apply, yes = sys.argv[11] == "1", sys.argv[12] == "1"
 start = start.encode()
 end = end.encode()
 pointer = pointer.encode()
-with open(hook_template, "rb") as stream:
-    ribbon2_hook = stream.read()
-ribbon1_hook = ribbon2_hook.replace(
-    b"AGENTS.local.md ", b"AGENTS.local.md herdr-config.md ", 1)
+SECTION = "hook.ribbon-worktree-links"
 
 def refuse(message):
     raise SystemExit(f"ribbon-new-project: {message}")
@@ -2226,20 +2435,33 @@ def bound_parent(name):
     finally:
         os.close(fd)
 
+def entry_state_in(fd, leaf):
+    """(stat, bytes) of a regular file at leaf in the open folder fd, by
+    snapshot's rule: (None, b"") when absent, (None, None) when it is not a
+    regular file. No link is followed."""
+    try:
+        before = os.stat(leaf, dir_fd=fd, follow_symlinks=False)
+        if not stat.S_ISREG(before.st_mode):
+            return None, None
+        with os.fdopen(os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd),
+                       "rb") as stream:
+            current = os.fstat(stream.fileno())
+            if (current.st_dev, current.st_ino) != (before.st_dev, before.st_ino):
+                raise OSError(f"path changed during uninstall: {leaf}")
+            return before, stream.read()
+    except FileNotFoundError:
+        return None, b""
+    except OSError as error:
+        if error.errno in (errno.ELOOP, errno.ENOTDIR):
+            return None, None
+        raise
+
 def snapshot(name):
     """(stat, bytes) of a regular file; (None, b"") when absent;
     (None, None) when it is not a regular file. No link is followed."""
     try:
         with bound_parent(name) as (fd, leaf):
-            before = os.stat(leaf, dir_fd=fd, follow_symlinks=False)
-            if not stat.S_ISREG(before.st_mode):
-                return None, None
-            with os.fdopen(os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd),
-                           "rb") as stream:
-                current = os.fstat(stream.fileno())
-                if (current.st_dev, current.st_ino) != (before.st_dev, before.st_ino):
-                    raise OSError(f"path changed during uninstall: {name}")
-                return before, stream.read()
+            return entry_state_in(fd, leaf)
     except FileNotFoundError:
         return None, b""
     except OSError as error:
@@ -2249,6 +2471,86 @@ def snapshot(name):
 
 def same_file(first, second):
     return (first.st_dev, first.st_ino) == (second.st_dev, second.st_ino)
+
+def git(*arguments):
+    """Run git config --local in the project repo; its result, unraised."""
+    return subprocess.run(["git", "-C", root, "config", "--local", *arguments],
+                          capture_output=True)
+
+def local_config_path():
+    """The path of the repository's local config file, best effort."""
+    located = subprocess.run(
+        ["git", "-C", root, "rev-parse", "--path-format=absolute",
+         "--git-path", "config"], capture_output=True, text=True)
+    if located.returncode == 0 and located.stdout.strip():
+        return located.stdout.strip()
+    return os.path.join(root, ".git", "config")
+
+def worktree_hook_section_present():
+    return git("--get-regexp", r"^hook\.ribbon-worktree-links\.").returncode == 0
+
+def entry_state(name):
+    """(stat, bytes) of a regular file at a path under the project repo or
+    at an absolute path git resolved, by snapshot's rule: (None, b"") when
+    absent, (None, None) when it is not a regular file, no link followed at
+    any component."""
+    if not os.path.isabs(name):
+        return snapshot(name)
+    try:
+        fd = os.open(os.path.dirname(name),
+                     os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None, b""
+    except OSError as error:
+        if error.errno in (errno.ELOOP, errno.ENOTDIR):
+            return None, None
+        raise
+    try:
+        return entry_state_in(fd, os.path.basename(name))
+    finally:
+        os.close(fd)
+
+def real_directory(name):
+    """Whether name is a directory by lstat, not a link to one, as rmdir
+    needs: False when anything else is there and when nothing is."""
+    try:
+        return stat.S_ISDIR(os.lstat(name).st_mode)
+    except FileNotFoundError:
+        return False
+
+def folder_unchanged(folder_path, folder_stat, allowed=None):
+    """Whether folder_path is still the real directory whose lstat the plan
+    recorded, and, when allowed names the entries a plan leaves for now,
+    holds no name but those."""
+    if not real_directory(folder_path):
+        return False
+    if not same_file(folder_stat, os.lstat(folder_path)):
+        return False
+    return allowed is None or not set(os.listdir(folder_path)) - allowed
+
+def unlink_in_its_folder(entry):
+    """Unlink an absolute-path entry through a descriptor of its folder,
+    opened without following a link. The copy's folder is the ribbon/ folder
+    the plan recorded, and its device and inode must still be that
+    directory's: nothing is removed through a link at any component
+    (revision 8, item 6, extended after A2-9 and A2-10)."""
+    folder = os.path.dirname(entry["name"])
+    leaf = os.path.basename(entry["name"])
+    try:
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        refuse(f"path changed since preview: {entry['label']}; nothing removed")
+    try:
+        if entry.get("folder") is not None and not same_file(
+                entry["folder"], os.fstat(fd)):
+            refuse(f"path changed since preview: {entry['label']}; nothing removed")
+        now, current = entry_state_in(fd, leaf)
+        if (now is None or not same_file(entry["original"], now)
+                or current != entry["content"]):
+            refuse(f"path changed since preview: {entry['label']}; nothing removed")
+        os.unlink(leaf, dir_fd=fd)
+    finally:
+        os.close(fd)
 
 def replace_file(fd, leaf, replacement, mode):
     temporary = ".ribbon-uninstall-" + secrets.token_hex(12)
@@ -2334,12 +2636,17 @@ def uninstall():
         remaining = block_removal(local_content)
         if remaining is not None:
             if remaining.strip() == b"":
-                plan.append(("AGENTS.local.md", "AGENTS.local.md",
-                             local_stat, local_content, None))
+                plan.append({"action": "unlink", "label": "AGENTS.local.md",
+                             "name": "AGENTS.local.md", "path": os.path.join(
+                                 root, "AGENTS.local.md"),
+                             "original": local_stat, "content": local_content})
             else:
-                plan.append(("AGENTS.local.md (Ribbon block only)",
-                             "AGENTS.local.md", local_stat, local_content,
-                             remaining))
+                plan.append({"action": "replace",
+                             "label": "AGENTS.local.md (Ribbon block only)",
+                             "name": "AGENTS.local.md", "path": os.path.join(
+                                 root, "AGENTS.local.md"),
+                             "original": local_stat, "content": local_content,
+                             "replacement": remaining})
 
     agents_stat, agents_content = snapshot("AGENTS.md")
     if agents_stat is None and agents_content is None:
@@ -2347,29 +2654,60 @@ def uninstall():
     if agents_stat is not None:
         remaining = pointer_removal(agents_content)
         if remaining is not None:
-            plan.append(("AGENTS.md (Ribbon pointer line only)", "AGENTS.md",
-                         agents_stat, agents_content, remaining))
+            plan.append({"action": "replace",
+                         "label": "AGENTS.md (Ribbon pointer line only)",
+                         "name": "AGENTS.md",
+                         "path": os.path.join(root, "AGENTS.md"),
+                         "original": agents_stat, "content": agents_content,
+                         "replacement": remaining})
 
     if os.path.lexists(os.path.join(root, "herdr-config.md")):
         left.append("herdr-config.md (Ribbon cannot prove it wrote it)")
 
+    if copy:
+        if worktree_hook_section_present():
+            config = local_config_path()
+            plan.append({"action": "section",
+                         "label": f"{config} ({SECTION} section)",
+                         "path": config})
+        # The copy and the folder are planned only under a real folder, by
+        # lstat: anything else there, a link to a folder included, is named
+        # and left, and nothing is removed through it (revision 7, item 6).
+        # The folder's own lstat goes on both entries, so the re-check and
+        # the removals are bound to that very directory (revision 8, item 6,
+        # extended after A2-9).
+        if ribbon_dir and real_directory(ribbon_dir):
+            folder_stat = os.lstat(ribbon_dir)
+            copy_stat, copy_content = entry_state(copy)
+            if copy_stat is not None:
+                plan.append({"action": "unlink", "label": copy, "name": copy,
+                             "path": copy, "original": copy_stat,
+                             "content": copy_content, "folder": folder_stat})
+            entries = set(os.listdir(ribbon_dir))
+            if copy_stat is not None:
+                entries.discard(os.path.basename(copy))
+            if entries:
+                left.append(f"{ribbon_dir} (holds other files)")
+            else:
+                plan.append({"action": "rmdir",
+                             "label": f"{ribbon_dir} (empty folder)",
+                             "path": ribbon_dir, "original": folder_stat})
+        elif ribbon_dir and os.path.lexists(ribbon_dir):
+            left.append(f"{ribbon_dir} (not a real folder; left as is)")
+
     if hook_path:
-        relative = os.path.relpath(hook_path, root)
-        hook_stat, hook_content = (None, None)
-        if not relative.startswith(".."):
-            hook_stat, hook_content = snapshot(relative)
-        hook_lines = (hook_content or b"").split(b"\n")
-        second_line = hook_lines[1] if len(hook_lines) > 1 else b""
-        if (hook_stat is not None
-                and second_line == b"# ribbon:standalone:post-checkout"
-                and hook_content in (ribbon2_hook, ribbon1_hook)):
-            plan.append((hook_path, relative, hook_stat, hook_content, None))
+        hook_stat, hook_content = entry_state(hook_path)
+        if hook_stat is not None and hashlib.sha256(hook_content).hexdigest() in (
+                digest1, digest2):
+            plan.append({"action": "unlink", "label": hook_path,
+                         "name": hook_path, "path": hook_path,
+                         "original": hook_stat, "content": hook_content})
         elif os.path.lexists(hook_path):
             left.append(f"{hook_path} (not Ribbon's hook)")
 
     print("Would remove Ribbon-owned blocks, lines and files:")
-    for label, _, _, _, _ in plan:
-        print(f"  {label}")
+    for entry in plan:
+        print(f"  {entry['label']}")
     print("Left in place:")
     print(f"  {instance} (the instance: its plans, cards and reports)")
     for label in left:
@@ -2387,24 +2725,99 @@ def uninstall():
             print("Uninstall declined; nothing removed.")
             return
 
-    for label, name, original, content, replacement in plan:
-        path = os.path.join(root, name)
-        if not os.access(os.path.dirname(path) or root, os.W_OK | os.X_OK) or (
-                replacement is not None and not os.access(path, os.W_OK)):
-            refuse(f"permission denied: {label}; nothing removed")
-    for label, name, original, content, _ in plan:
-        now, current = snapshot(name)
-        if now is None or not same_file(original, now) or current != content:
-            refuse(f"path changed since preview: {label}; nothing removed")
-    for label, name, original, content, replacement in plan:
+    # A held lock is refused here, before anything is removed: the section is
+    # the only item that writes the local config, and a failure at it would
+    # leave the instructions rewritten and the section in place (revision 6,
+    # item 5).
+    for entry in plan:
+        if entry["action"] == "section":
+            lock_path = entry["path"] + ".lock"
+            if os.path.lexists(lock_path):
+                refuse(f"the local Git config is locked ({lock_path} exists); "
+                       "nothing removed")
+            break
+    for entry in plan:
+        if entry["action"] == "section":
+            directory = os.path.dirname(entry["path"]) or root
+            if (not os.access(directory, os.W_OK | os.X_OK)
+                    or not os.access(entry["path"], os.W_OK)):
+                refuse(f"permission denied: {entry['label']}; nothing removed")
+            continue
+        if entry["action"] == "rmdir":
+            directory = os.path.dirname(entry["path"])
+            if (not os.access(directory, os.W_OK | os.X_OK)
+                    or not os.access(entry["path"], os.W_OK | os.X_OK)):
+                refuse(f"permission denied: {entry['label']}; nothing removed")
+            continue
+        if not os.access(os.path.dirname(entry["path"]) or root,
+                         os.W_OK | os.X_OK) or (
+                entry["action"] == "replace"
+                and not os.access(entry["path"], os.W_OK)):
+            refuse(f"permission denied: {entry['label']}; nothing removed")
+    # The ribbon/ folder the plan removes from is re-checked with its other
+    # entries: still the directory the plan saw, and, when it goes, holding
+    # nothing but the copy the plan removes (revision 8, item 6, extended
+    # after A2-9).
+    removable = ({os.path.basename(copy)}
+                 if any(entry.get("folder") is not None for entry in plan) else set())
+    for entry in plan:
+        if entry["action"] == "rmdir":
+            unchanged = folder_unchanged(entry["path"], entry["original"], removable)
+        elif entry.get("folder") is not None:
+            unchanged = folder_unchanged(os.path.dirname(entry["name"]),
+                                         entry["folder"])
+        else:
+            continue
+        if not unchanged:
+            refuse(f"path changed since preview: {entry['label']}; nothing removed")
+    for entry in plan:
+        if entry["action"] in ("section", "rmdir"):
+            continue
+        now, current = entry_state(entry["name"])
+        if (now is None or not same_file(entry["original"], now)
+                or current != entry["content"]):
+            refuse(f"path changed since preview: {entry['label']}; nothing removed")
+    # The config section goes first, before any file is rewritten or removed,
+    # so a failure there leaves every file as it was (revision 6, item 5).
+    for entry in sorted(plan, key=lambda item: item["action"] != "section"):
+        if entry["action"] == "section":
+            if not worktree_hook_section_present():
+                refuse(f"path changed since preview: {entry['label']}; nothing removed")
+            if git("--remove-section", SECTION).returncode != 0:
+                refuse(f"cannot remove {SECTION} from the local Git config; "
+                       "nothing more removed")
+            continue
+        if entry["action"] == "rmdir":
+            parent = os.path.dirname(entry["path"])
+            leaf = os.path.basename(entry["path"])
+            try:
+                parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+            except OSError:
+                refuse(f"path changed since preview: {entry['label']}; nothing removed")
+            try:
+                now = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
+                if not stat.S_ISDIR(now.st_mode) or not same_file(
+                        entry["original"], now):
+                    refuse(f"path changed since preview: {entry['label']}; nothing removed")
+                os.rmdir(leaf, dir_fd=parent_fd)
+            except FileNotFoundError:
+                refuse(f"path changed since preview: {entry['label']}; nothing removed")
+            finally:
+                os.close(parent_fd)
+            continue
+        name = entry["name"]
+        if os.path.isabs(name):
+            unlink_in_its_folder(entry)
+            continue
         with bound_parent(name) as (fd, leaf):
             now, current = snapshot(name)
-            if now is None or not same_file(original, now) or current != content:
-                refuse(f"path changed since preview: {label}; nothing removed")
-            if replacement is None:
+            if (now is None or not same_file(entry["original"], now)
+                    or current != entry["content"]):
+                refuse(f"path changed since preview: {entry['label']}; nothing removed")
+            if entry["action"] == "unlink":
                 os.unlink(leaf, dir_fd=fd)
             else:
-                replace_file(fd, leaf, replacement, now.st_mode)
+                replace_file(fd, leaf, entry["replacement"], now.st_mode)
     print(f"Standalone removal complete. The instance stays: {instance}.")
 
 try:
@@ -2415,8 +2828,8 @@ try:
 except (OSError, EOFError) as error:
     refuse(f"uninstall stopped: {error}")
 PY
-)" "${PROJECT_REPO}" "${INSTANCE}" "${hook_path}" \
-  "${RIBBON_HOME}/scripts/standalone-post-checkout" \
+)" "${PROJECT_REPO}" "${INSTANCE}" "${hook_path}" "${ribbon_dir}" "${copy}" \
+  "${OLD_WORKTREE_HOOK_DIGEST_RIBBON1}" "${OLD_WORKTREE_HOOK_DIGEST_RIBBON2}" \
   "${START_MARK}" "${END_MARK}" "${POINTER_LINE}" \
   "${REMOVE_RIBBON}" "${ASSUME_YES}"
 }
@@ -2508,6 +2921,7 @@ main() {
   validate_template
   validate_rule_names
   resolve_repo
+  refuse_an_old_git
   refuse_full_install
   validate_project_rules_directory
   validate_instance_write_directories

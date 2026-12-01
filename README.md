@@ -126,14 +126,15 @@ ribbon-protocol/
 │                                              them; README.md says what each holds and how to render it; rules/ holds the coding
 │                                              rules an install offers a project
 ├── scripts/                                   the installers, the renderer and their tests
+│   ├── ribbon-link-worktree                   links the local files into a worktree that no hook reached
 │   ├── ribbon-new-project                     unpacks or updates a per-project standalone instance
 │   ├── ribbon-render-protocol                 renders a structure file of protocol/ and the pieces that it includes
 │   ├── ribbon-seed-project                    the full install into a project repository
-│   ├── standalone-post-checkout               the post-checkout hook template the installer copies into git projects
+│   ├── ribbon-worktree-links                  links the local files into a new worktree; the installer's Git hook runs it
 │   ├── test-ribbon-bash-versions.sh           both installers under real bash 3.2 and 4.4 (opt-in, needs podman)
 │   ├── test-ribbon-new-project.sh             the standalone installer's test suite
 │   ├── test-ribbon-seed-project.sh            the full installer's test suite
-│   ├── test-ribbon-worktree-links.sh          the worktree-link hook's test suite
+│   ├── test-ribbon-worktree-links.sh          the worktree links' test suite
 │   └── test_ribbon_render_protocol.py         the renderer's and the pieces' test suite (pytest)
 ├── .gitignore                                 the tools' caches and a virtual environment, kept out of Git
 ├── VERSION                                    "ribbon N"
@@ -160,13 +161,14 @@ project to `~/ribbon-protocol`, unpack a per-project instance to `~/ribbon-proje
 and commit only the final artifacts — `docs/adrs/` and `docs/diagrams/` — to the project;
 the coding rules live in the instance too. See "Standalone: Ribbon for me" below.
 
-**Requirements.** Both installers need bash 4.4 or newer, GNU `realpath`, git and
-python3. Start them from any shell, zsh included: their first line runs them under bash.
-On macOS, `/bin/bash` is 3.2 and `realpath` is BSD's; git and python3 come with Xcode's
-Command Line Tools. Install the other two once:
+**Requirements.** Both installers need bash 4.4 or newer, GNU `realpath` and python3; in a
+Git project, the standalone installer also needs git 2.56.1 or newer. Start them from any shell, zsh included: their first
+line runs them under bash. On macOS, `/bin/bash` is 3.2, `realpath` is BSD's and the git of
+Xcode's Command Line Tools is older; python3 comes with those tools. Install the other three
+once:
 
 ```sh
-brew install bash coreutils
+brew install bash coreutils git
 ```
 
 Homebrew's `bin` must come before `/bin` on `PATH`, which `brew shellenv` arranges. The
@@ -294,11 +296,21 @@ each file lives, and which seat files each seat reads; and a one-line pointer in
 `AGENTS.md` so agents find that block. `AGENTS.local.md` is personal to your machine:
 add it to the project's `.gitignore`.
 
-Every `git worktree` you add gets symlinks to this machine's untracked Ribbon files
-(`AGENTS.local.md`, `CLAUDE.md`, `CLAUDE.local.md`) through a managed
-`post-checkout` hook the installer places in the project's `.git/hooks`; `--update` refreshes
-a hook it owns, while a hook without its mark or a custom `core.hooksPath` is left alone.
-The linked files belong in the project's `.gitignore`.
+Each `git worktree` you add gets symlinks to this machine's untracked Ribbon files
+(`AGENTS.local.md`, `CLAUDE.md`, `CLAUDE.local.md`, each that the main checkout has and the
+worktree lacks) through a hook the installer sets in the repository's own Git config
+(`hook.ribbon-worktree-links`), when it installs from the main checkout. The hook runs even
+when another tool owns `core.hooksPath`, and nothing is written into any hooks folder: an
+older install's Ribbon hook in `.git/hooks` is removed on the next run, any other file there
+is left alone, and a custom or shared hooks folder is never touched. A checkout whose Git
+folder lies outside it (`git init --separate-git-dir`) gets no hook, and the summary says so.
+A relative link such as `CLAUDE.md -> AGENTS.md` stays relative when its target is inside the
+worktree, so it reads the worktree's own `AGENTS.md`; any other is linked to the main
+checkout's file. A worktree added with `--no-checkout` gets its links from the hook when
+`git checkout`, `git switch` or `git restore --source=HEAD` fills it. One filled by
+`git reset --hard`, or added before the install, gets them from
+`scripts/ribbon-link-worktree <path>`, run once its files are there. The linked files belong
+in the project's `.gitignore`.
 
 This project uses `AGENTS.md`. If you use Claude Code, connect its instruction
 files yourself once per project — either as symlinks in this direction:
@@ -487,7 +499,7 @@ bash scripts/test-ribbon-seed-project.sh
 bash scripts/test-ribbon-new-project.sh
 bash scripts/test-ribbon-worktree-links.sh
 shellcheck scripts/ribbon-seed-project scripts/ribbon-new-project scripts/test-ribbon-*.sh
-shellcheck -s sh scripts/standalone-post-checkout
+shellcheck -s sh scripts/ribbon-worktree-links scripts/ribbon-link-worktree
 git diff --check HEAD
 git diff --check main...HEAD
 ```

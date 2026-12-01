@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Opt-in tests for the installers' bash version check, under real old bash in
-# podman: bash 3.2, which macOS ships as /bin/bash, must refuse before any
-# write, and bash 4.4, the oldest supported, must install. The first run
-# builds one image per version from the public bash images, adding the tools
-# both installers need: GNU coreutils, git and python3.
+# Opt-in tests for the installers' bash and Git version checks, under real old
+# bash in podman: bash 3.2, which macOS ships as /bin/bash, must refuse before
+# any write; bash 4.4, the oldest supported, must install into a project
+# outside Git, and a project inside Git must refuse the image's Git, older
+# than 2.56.1, before any write. The first run builds one image per version
+# from the public bash images, adding the tools both installers need: GNU
+# coreutils, git and python3.
 # Each scenario is shell code for the container's bash, so it stays in single
 # quotes on purpose.
 # shellcheck disable=SC2016
@@ -60,23 +62,28 @@ bash_image() {
 #######################################
 # Run a scenario under one bash version, in a throwaway container holding the
 # template read-only at /ribbon and, under /sandbox, a home, a projects dir
-# and a project repository with one commit.
+# and an example project with an AGENTS.md; a Git project there is a Git
+# repository with one commit.
 # Arguments:
 #   1: the bash version.
 #   2: the scenario, shell code whose exit status is the result.
+#   3: 'git' for a project inside a Git repository, 'plain' for one outside.
 #######################################
 in_bash() {
-  local image
+  local image repository_setup
   image="$(bash_image "$1")" || return 1
+  repository_setup='printf "# example-project AGENTS\n" > /sandbox/repo/AGENTS.md'
+  if [[ "$3" == git ]]; then
+    repository_setup+=$'\n      git -C /sandbox/repo init -q'
+    repository_setup+=$'\n      git -C /sandbox/repo config user.email test@example.com'
+    repository_setup+=$'\n      git -C /sandbox/repo config user.name test'
+    repository_setup+=$'\n      git -C /sandbox/repo add AGENTS.md'
+    repository_setup+=$'\n      git -C /sandbox/repo commit -qm init'
+  fi
   podman run --rm --security-opt label=disable -v "${RIBBON_HOME}:/ribbon:ro" \
     -e HOME=/sandbox/home "${image}" bash -c '
       mkdir -p /sandbox/home /sandbox/projects /sandbox/repo
-      printf "# example-project AGENTS\n" > /sandbox/repo/AGENTS.md
-      git -C /sandbox/repo init -q
-      git -C /sandbox/repo config user.email test@example.com
-      git -C /sandbox/repo config user.name test
-      git -C /sandbox/repo add AGENTS.md
-      git -C /sandbox/repo commit -qm init
+      '"${repository_setup}"'
       '"$2"
 }
 
@@ -88,7 +95,7 @@ test_new_project_refuses_bash_3_2() {
     [ "${rc}" = 1 ] && [ ! -e /sandbox/projects/example-project ] \
       && [ ! -e /sandbox/repo/AGENTS.local.md ] \
       && grep -q "needs bash 4.4 or newer" /sandbox/error \
-      && grep -q "brew install bash" /sandbox/error'
+      && grep -q "brew install bash" /sandbox/error' git
 }
 
 test_seed_project_refuses_bash_3_2() {
@@ -98,7 +105,7 @@ test_seed_project_refuses_bash_3_2() {
     [ "${rc}" = 1 ] && [ ! -e /sandbox/repo/docs ] && [ ! -e /sandbox/repo/rules ] \
       && [ "$(git -C /sandbox/repo rev-list --count HEAD)" = 1 ] \
       && grep -q "needs bash 4.4 or newer" /sandbox/error \
-      && grep -q "brew install bash" /sandbox/error'
+      && grep -q "brew install bash" /sandbox/error' git
 }
 
 test_new_project_installs_on_bash_4_4() {
@@ -106,14 +113,25 @@ test_new_project_installs_on_bash_4_4() {
     /ribbon/scripts/ribbon-new-project --projects /sandbox/projects example-project /sandbox/repo \
       </dev/null >/dev/null \
       && [ -f /sandbox/projects/example-project/docs/README.md ] \
-      && [ -f /sandbox/repo/AGENTS.local.md ]'
+      && [ -f /sandbox/repo/AGENTS.local.md ]' plain
 }
 
 test_seed_project_installs_on_bash_4_4() {
   in_bash 4.4 '
     /ribbon/scripts/ribbon-seed-project /sandbox/repo </dev/null >/dev/null \
-      && [ -d /sandbox/repo/docs ] && [ -d /sandbox/repo/rules ] \
-      && [ "$(git -C /sandbox/repo rev-list --count HEAD)" = 2 ]'
+      && [ -d /sandbox/repo/docs ] && [ -d /sandbox/repo/rules ]' plain
+}
+
+test_new_project_refuses_an_old_git_on_bash_4_4() {
+  in_bash 4.4 '
+    rc=0
+    version="$(git --version)"
+    version="${version#git version }"
+    /ribbon/scripts/ribbon-new-project --projects /sandbox/projects example-project /sandbox/repo \
+      </dev/null >/dev/null 2>/sandbox/error || rc=$?
+    [ "${rc}" = 1 ] && [ ! -e /sandbox/projects/example-project ] \
+      && [ ! -e /sandbox/repo/AGENTS.local.md ] \
+      && grep -Fxq "ribbon-new-project: needs git 2.56.1 or newer for its worktree links, not ${version}; on macOS: brew install git" /sandbox/error' git
 }
 
 readonly TESTS=(
@@ -121,6 +139,7 @@ readonly TESTS=(
   test_seed_project_refuses_bash_3_2
   test_new_project_installs_on_bash_4_4
   test_seed_project_installs_on_bash_4_4
+  test_new_project_refuses_an_old_git_on_bash_4_4
 )
 
 main() {

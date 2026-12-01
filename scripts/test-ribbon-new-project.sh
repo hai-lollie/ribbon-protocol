@@ -145,6 +145,20 @@ new_sandbox() {
 }
 
 #######################################
+# Make the sandbox project a Git repository with one commit.
+# Arguments:
+#   The project repo path.
+#######################################
+make_git_project() {
+  local repo="$1"
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  git -C "${repo}" add AGENTS.md || return 1
+  git -C "${repo}" commit -qm init
+}
+
+#######################################
 # Run the installer against the sandbox projects dir.
 # Arguments:
 #   Remaining installer arguments.
@@ -271,6 +285,43 @@ PY
 }
 
 #######################################
+# Put a stand-in git in a fresh sandbox directory: it answers --version with
+# exactly the given line, whatever that line is, and runs the real git for
+# every other call, so the fixture's repository stays real.
+# Globals:
+#   SANDBOX
+# Arguments:
+#   The line it answers, e.g. 'git version 2.56.0'.
+# Outputs:
+#   The directory holding the stand-in on stdout.
+#######################################
+make_git_stand_in_line() {
+  local line="$1" bin="${SANDBOX}/git-stand-in"
+  mkdir -p "${bin}"
+  # The single quotes are the point: the stand-in is a script, written literally.
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nfor argument in "$@"; do\n  if [[ "${argument}" == --version ]]; then\n    printf "%%s\\n" %q\n    exit 0\n  fi\ndone\nexec %q "$@"\n' \
+    "${line}" "$(command -v git)" > "${bin}/git"
+  chmod +x "${bin}/git"
+  printf '%s\n' "${bin}"
+}
+
+#######################################
+# Put a stand-in git in a fresh sandbox directory: it answers --version with
+# 'git version <version>', the line real Git prints, and runs the real git
+# for every other call, so the fixture's repository stays real.
+# Globals:
+#   SANDBOX
+# Arguments:
+#   The version it answers, e.g. 2.56.0.
+# Outputs:
+#   The directory holding the stand-in on stdout.
+#######################################
+make_git_stand_in() {
+  make_git_stand_in_line "git version $1"
+}
+
+#######################################
 # A ribbon 1 standalone install, made by hand: an AGENTS.local.md with a
 # ribbon 1 block (belt marks, no gate), the pointer line in AGENTS.md,
 # the ribbon 1 hook, and an instance with a live plan.
@@ -298,8 +349,25 @@ EOF
   printf '\n%s\n' 'Ribbon Protocol (standalone): this machine'"'"'s working files live outside this repository; read AGENTS.local.md for where each file lives.' \
     >> "${repo}/AGENTS.md"
   mkdir -p "${repo}/.git/hooks"
-  sed 's/AGENTS.local.md /AGENTS.local.md herdr-config.md /' \
-    "${RIBBON_HOME}/scripts/standalone-post-checkout" > "${repo}/.git/hooks/post-checkout"
+  # The ribbon 1 worktree hook, a literal fixture: the installer knows it by
+  # the SHA-256 of its bytes (40beefad…), and the hook file no longer ships.
+  cat > "${repo}/.git/hooks/post-checkout" <<'EOF'
+#!/bin/sh
+# ribbon:standalone:post-checkout
+# Links this machine's untracked Ribbon Protocol files into each linked worktree.
+# Installed and refreshed by ribbon-new-project; it is never committed.
+
+main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+top=$(git rev-parse --show-toplevel)
+[ "$top" = "$main" ] && exit 0
+
+for f in AGENTS.local.md herdr-config.md CLAUDE.md CLAUDE.local.md; do
+  if [ -e "$main/$f" ] && [ ! -e "$top/$f" ] && [ ! -L "$top/$f" ]; then
+    ln -s "$main/$f" "$top/$f"
+  fi
+done
+exit 0
+EOF
   chmod +x "${repo}/.git/hooks/post-checkout"
 }
 
@@ -1105,7 +1173,7 @@ test_refuses_template_as_instance() {
   printf '# fake template\n' > "${tmpl}/AGENTS.standalone.md"
   printf '# fake\n' > "${tmpl}/AGENTS.md"
   printf 'ribbon 1\n' > "${tmpl}/VERSION"
-  cp "${RIBBON_HOME}/scripts/standalone-post-checkout" "${tmpl}/scripts/"
+  cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${tmpl}/scripts/"
   cp "${RIBBON_HOME}/protocol/standalone-structure.md" "${tmpl}/protocol/"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${tmpl}/scripts/"
   chmod +x "${tmpl}/scripts/ribbon-render-protocol"
@@ -1124,7 +1192,7 @@ test_refuses_template_inside_instance() {
   printf '# fake\n' > "${tmpl}/AGENTS.standalone.md"
   printf '# fake\n' > "${tmpl}/AGENTS.md"
   printf 'ribbon 1\n' > "${tmpl}/VERSION"
-  cp "${RIBBON_HOME}/scripts/standalone-post-checkout" "${tmpl}/scripts/"
+  cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${tmpl}/scripts/"
   cp "${RIBBON_HOME}/protocol/standalone-structure.md" "${tmpl}/protocol/"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${tmpl}/scripts/"
   chmod +x "${tmpl}/scripts/ribbon-render-protocol"
@@ -1280,10 +1348,10 @@ test_update_rejects_an_instruction_hardlink_to_the_managed_hook() {
   local repo="${SANDBOX}/repos/example-project" rc=0
   git -C "${repo}" init -q
   install example-project "${repo}" >/dev/null 2>&1 || return 1
-  local hook="${repo}/.git/hooks/post-checkout"
-  printf '\n# Protected instructions\n' >> "${hook}"
-  ln "${hook}" "${repo}/CLAUDE.md"
-  cp "${hook}" "${SANDBOX}/before"
+  local copy="${repo}/.git/ribbon/worktree-links"
+  printf '\n# Protected instructions\n' >> "${copy}"
+  ln "${copy}" "${repo}/CLAUDE.md"
+  cp "${copy}" "${SANDBOX}/before"
   printf 'original version\n' > "${PROJECTS}/example-project/docs/README.md"
 
   install example-project --update >/dev/null 2> "${SANDBOX}/error" || rc=$?
@@ -1566,7 +1634,7 @@ test_render_failure_stops_before_any_write() {
   printf '#!/usr/bin/env bash\nprintf "boom\\n" >&2\nexit 1\n' \
     > "${fake}/scripts/ribbon-render-protocol"
   chmod +x "${fake}/scripts/ribbon-render-protocol"
-  cp "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+  cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
   printf 'ribbon 1\n' > "${fake}/VERSION"
   cp "${repo}/AGENTS.local.md" "${SANDBOX}/before-local"
   cp "${instance}/docs/README.md" "${SANDBOX}/before-readme"
@@ -1618,18 +1686,22 @@ test_uninstall_previews_by_default() {
   install example-project "${repo}" >/dev/null 2>&1 || return 1
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents.before"
   cp "${repo}/AGENTS.local.md" "${SANDBOX}/local.before"
-  cp "${repo}/.git/hooks/post-checkout" "${SANDBOX}/hook.before"
+  cp "${repo}/.git/ribbon/worktree-links" "${SANDBOX}/copy.before"
+  cp "${repo}/.git/config" "${SANDBOX}/config.before"
 
   uninstall example-project > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || return 1
 
   grep -Fxq 'Would remove Ribbon-owned blocks, lines and files:' "${SANDBOX}/stdout" || return 1
   grep -Fxq '  AGENTS.local.md (Ribbon block only)' "${SANDBOX}/stdout" || return 1
   grep -Fxq '  AGENTS.md (Ribbon pointer line only)' "${SANDBOX}/stdout" || return 1
-  grep -Fxq "  ${repo}/.git/hooks/post-checkout" "${SANDBOX}/stdout" || return 1
+  grep -Fxq "  ${repo}/.git/config (hook.ribbon-worktree-links section)" \
+    "${SANDBOX}/stdout" || return 1
+  grep -Fxq "  ${repo}/.git/ribbon/worktree-links" "${SANDBOX}/stdout" || return 1
   grep -Fxq 'Dry run only; use --uninstall --remove-ribbon to apply.' "${SANDBOX}/stdout" || return 1
   cmp -s "${SANDBOX}/agents.before" "${repo}/AGENTS.md" || return 1
   cmp -s "${SANDBOX}/local.before" "${repo}/AGENTS.local.md" || return 1
-  cmp -s "${SANDBOX}/hook.before" "${repo}/.git/hooks/post-checkout"
+  cmp -s "${SANDBOX}/copy.before" "${repo}/.git/ribbon/worktree-links" || return 1
+  cmp -s "${SANDBOX}/config.before" "${repo}/.git/config"
 }
 
 test_uninstall_without_terminal_requires_yes() {
@@ -1675,11 +1747,13 @@ test_uninstall_removes_the_managed_hook() {
   local repo="${SANDBOX}/repos/example-project"
   git -C "${repo}" init -q || return 1
   install example-project "${repo}" >/dev/null 2>&1 || return 1
-  [[ -f "${repo}/.git/hooks/post-checkout" ]] || return 1
+  [[ -f "${repo}/.git/ribbon/worktree-links" ]] || return 1
 
   uninstall example-project --remove-ribbon --yes >/dev/null 2>&1 || return 1
 
-  [[ ! -e "${repo}/.git/hooks/post-checkout" ]]
+  [[ ! -e "${repo}/.git/ribbon" ]] || return 1
+  ! git -C "${repo}" config --local --get-regexp '^hook\.ribbon-worktree-links\.' \
+    >/dev/null 2>&1
 }
 
 test_uninstall_leaves_a_foreign_hook_and_names_it() {
@@ -1787,7 +1861,7 @@ test_force_refuses_a_template_without_version_before_deleting_the_instance() {
   printf '# rules guide\n' > "${fake}/protocol/rules/README.md"
   cp "${RIBBON_HOME}/protocol/standalone-structure.md" "${fake}/protocol/"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
-  cp "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+  cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
 
   install example-project "${repo}" --force --yes --ribbon-home "${fake}" \
     > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
@@ -1921,7 +1995,7 @@ test_refuses_a_block_that_names_a_missing_seat_file() {
   cp -R "${RIBBON_HOME}/protocol" "${fake}/protocol"
   rm "${fake}/protocol/actors/general-coder_template.md"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
-  cp "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+  cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
   printf 'ribbon 2\n' > "${fake}/VERSION"
 
   install example-project "${repo}" --ribbon-home "${fake}" \
@@ -2026,8 +2100,31 @@ test_uninstall_refuses_an_unwritable_hooks_directory_before_any_removal() {
   local repo="${SANDBOX}/repos/example-project" rc=0
   git -C "${repo}" init -q || return 1
   install example-project "${repo}" >/dev/null 2>&1 || return 1
+  # An older install's hook file sits in the hooks folder, which this user
+  # cannot write into: the plan is refused before anything is removed.
+  cat > "${repo}/.git/hooks/post-checkout" <<'EOF'
+#!/bin/sh
+# ribbon:standalone:post-checkout
+# Links this machine's untracked Ribbon Protocol files into each linked worktree.
+# Installed and refreshed by ribbon-new-project; it is never committed.
+
+main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+top=$(git rev-parse --show-toplevel)
+[ "$top" = "$main" ] && exit 0
+
+for f in AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
+  if [ -e "$main/$f" ] && [ ! -e "$top/$f" ] && [ ! -L "$top/$f" ]; then
+    ln -s "$main/$f" "$top/$f"
+  fi
+done
+exit 0
+EOF
+  [[ "$(sha256sum "${repo}/.git/hooks/post-checkout" | cut -d' ' -f1)" \
+    = 74821b0b6d525fa382265d29c6558075d38ed1924e83df1b2844d57c24c4fbf2 ]] \
+    || return 1
   cp "${repo}/AGENTS.local.md" "${SANDBOX}/local.before"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents.before"
+  cp "${repo}/.git/hooks/post-checkout" "${SANDBOX}/hook.before"
   chmod a-w "${repo}/.git/hooks"
 
   uninstall example-project --remove-ribbon --yes \
@@ -2037,7 +2134,11 @@ test_uninstall_refuses_an_unwritable_hooks_directory_before_any_removal() {
   [[ "${rc}" == 1 ]] || return 1
   grep -Fq 'permission denied:' "${SANDBOX}/stderr" || return 1
   cmp -s "${SANDBOX}/local.before" "${repo}/AGENTS.local.md" || return 1
-  cmp -s "${SANDBOX}/agents.before" "${repo}/AGENTS.md"
+  cmp -s "${SANDBOX}/agents.before" "${repo}/AGENTS.md" || return 1
+  cmp -s "${SANDBOX}/hook.before" "${repo}/.git/hooks/post-checkout" || return 1
+  [[ -f "${repo}/.git/ribbon/worktree-links" ]] || return 1
+  [[ "$(git -C "${repo}" config --local --get hook.ribbon-worktree-links.event)" \
+    = post-checkout ]]
 }
 
 test_uninstall_removes_a_crlf_pointer_line() {
@@ -2070,7 +2171,7 @@ test_force_refuses_a_version_with_a_second_line() {
   printf '# rules guide\n' > "${fake}/protocol/rules/README.md"
   cp "${RIBBON_HOME}/protocol/standalone-structure.md" "${fake}/protocol/"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
-  cp "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+  cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
   printf 'ribbon 8\nan unexpected second line\n' > "${fake}/VERSION"
 
   install example-project "${repo}" --force --yes --ribbon-home "${fake}" \
@@ -2132,7 +2233,7 @@ test_update_keeps_a_worktree_link_a_link() {
   cp -R "${RIBBON_HOME}/protocol" "${fake}/protocol"
   printf '\nAn edited sentence of guidance.\n' >> "${fake}/protocol/guidance/memory.md"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
-  cp "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+  cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
   printf 'ribbon 2\n' > "${fake}/VERSION"
 
   install example-project --update --ribbon-home "${fake}" "${wt}" >/dev/null 2>&1 || return 1
@@ -2206,7 +2307,7 @@ test_update_refuses_an_unwritable_seat_directory_before_any_write() {
   cp -R "${RIBBON_HOME}/protocol" "${fake}/protocol"
   printf '\nAn edited sentence of the adr flow.\n' >> "${fake}/protocol/flows/adr.md"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
-  cp "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+  cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
   printf 'ribbon 2\n' > "${fake}/VERSION"
 
   install example-project --update --ribbon-home "${fake}" \
@@ -2286,7 +2387,7 @@ test_force_refuses_a_version_with_junk_after_its_line() {
   printf '# rules guide\n' > "${fake}/protocol/rules/README.md"
   cp "${RIBBON_HOME}/protocol/standalone-structure.md" "${fake}/protocol/"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
-  cp "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+  cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
   printf 'ribbon 8\njunk' > "${fake}/VERSION"
 
   install example-project "${repo}" --force --yes --ribbon-home "${fake}" \
@@ -2308,7 +2409,7 @@ test_update_keeps_the_mode_of_a_rewritten_seat() {
   cp -R "${RIBBON_HOME}/protocol" "${fake}/protocol"
   printf '\nAn edited sentence of the adr flow.\n' >> "${fake}/protocol/flows/adr.md"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
-  cp "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+  cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
   printf 'ribbon 2\n' > "${fake}/VERSION"
 
   install example-project --update --ribbon-home "${fake}" >/dev/null 2>&1 || return 1
@@ -2325,7 +2426,8 @@ test_uninstall_refuses_a_project_whose_real_path_ends_in_an_lf() {
   install proj "${repo}" >/dev/null 2>&1 || return 1
   cp "${repo}/AGENTS.local.md" "${SANDBOX}/local.before"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents.before"
-  cp "${repo}/.git/hooks/post-checkout" "${SANDBOX}/hook.before"
+  cp "${repo}/.git/ribbon/worktree-links" "${SANDBOX}/copy.before"
+  cp "${repo}/.git/config" "${SANDBOX}/config.before"
   mkdir -p "${SANDBOX}/repos/proj"$'\n' || return 1
   ln -s "${SANDBOX}/repos/proj"$'\n' "${SANDBOX}/repos/proj-link" || return 1
 
@@ -2336,7 +2438,8 @@ test_uninstall_refuses_a_project_whose_real_path_ends_in_an_lf() {
   grep -Fq 'unsupported character in the project repo path:' "${SANDBOX}/stderr" || return 1
   cmp -s "${SANDBOX}/local.before" "${repo}/AGENTS.local.md" || return 1
   cmp -s "${SANDBOX}/agents.before" "${repo}/AGENTS.md" || return 1
-  cmp -s "${SANDBOX}/hook.before" "${repo}/.git/hooks/post-checkout"
+  cmp -s "${SANDBOX}/copy.before" "${repo}/.git/ribbon/worktree-links" || return 1
+  cmp -s "${SANDBOX}/config.before" "${repo}/.git/config"
 }
 
 test_update_refuses_an_unwritable_main_checkout_before_any_write() {
@@ -2358,7 +2461,7 @@ test_update_refuses_an_unwritable_main_checkout_before_any_write() {
   cp -R "${RIBBON_HOME}/protocol" "${fake}/protocol"
   printf '\nAn edited sentence of guidance.\n' >> "${fake}/protocol/guidance/memory.md"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
-  cp "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+  cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
   printf 'ribbon 2\n' > "${fake}/VERSION"
 
   install example-project --update --ribbon-home "${fake}" "${wt}" \
@@ -2385,7 +2488,7 @@ test_update_refuses_a_read_only_template_refresh_before_any_write() {
   cp "${RIBBON_HOME}/docs/tasks/_template.task.yaml" "${fake}/docs/tasks/"
   printf '\n# an edited line of the template.\n' >> "${fake}/docs/tasks/_template.task.yaml"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
-  cp "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+  cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
   printf 'ribbon 2\n' > "${fake}/VERSION"
 
   install example-project --update --ribbon-home "${fake}" \
@@ -2791,7 +2894,7 @@ test_rule_flag_refuses_a_malformed_template_rule_name() {
   mkdir -p "${fake}/scripts"
   cp -R "${RIBBON_HOME}/docs" "${RIBBON_HOME}/protocol" "${fake}/"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
-    "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+    "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
   cp "${RIBBON_HOME}/VERSION" "${fake}/"
   printf '# a malformed rule\n' > "${fake}/protocol/rules/A_bad_rule.md"
 
@@ -2812,7 +2915,7 @@ test_picker_leaves_out_a_malformed_template_rule_name() {
   mkdir -p "${fake}/scripts"
   cp -R "${RIBBON_HOME}/docs" "${RIBBON_HOME}/protocol" "${fake}/"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
-    "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+    "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
   cp "${RIBBON_HOME}/VERSION" "${fake}/"
   printf '# a malformed rule\n' > "${fake}/protocol/rules/A_bad_rule.md"
 
@@ -2848,7 +2951,7 @@ test_template_without_the_rules_guide_is_refused_before_any_write() {
   mkdir -p "${fake}/scripts"
   cp -R "${RIBBON_HOME}/docs" "${RIBBON_HOME}/protocol" "${fake}/"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
-    "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+    "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
   cp "${RIBBON_HOME}/VERSION" "${fake}/"
   rm "${fake}/protocol/rules/README.md"
 
@@ -2922,7 +3025,7 @@ test_an_unreadable_unselected_template_rule_does_not_stop_an_install() {
   mkdir -p "${fake}/scripts"
   cp -R "${RIBBON_HOME}/docs" "${RIBBON_HOME}/protocol" "${fake}/"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
-    "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+    "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
   cp "${RIBBON_HOME}/VERSION" "${fake}/"
   chmod 000 "${fake}/protocol/rules/testing_rule.md"
 
@@ -2943,7 +3046,7 @@ test_an_unreadable_selected_template_rule_is_refused_before_any_write() {
   mkdir -p "${fake}/scripts"
   cp -R "${RIBBON_HOME}/docs" "${RIBBON_HOME}/protocol" "${fake}/"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
-    "${RIBBON_HOME}/scripts/standalone-post-checkout" "${fake}/scripts/"
+    "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
   cp "${RIBBON_HOME}/VERSION" "${fake}/"
   chmod 000 "${fake}/protocol/rules/testing_rule.md"
 
@@ -4118,6 +4221,142 @@ EOF
   grep -Fxq "rmdir: failed to remove '${repo}/rules': Permission denied" "${SANDBOX}/summary"
 }
 
+test_refuses_a_git_older_than_2_56_1_in_a_work_tree() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" bin rc=0
+  make_git_project "${repo}" || return 1
+  cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
+  bin="$(make_git_stand_in 2.56.0)" || return 1
+
+  PATH="${bin}:${PATH}" install example-project "${repo}" </dev/null \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: needs git 2.56.1 or newer for its worktree links, not 2.56.0; on macOS: brew install git' \
+    "${SANDBOX}/stderr" || return 1
+  cmp -s "${SANDBOX}/agents-before" "${repo}/AGENTS.md" || return 1
+  [[ ! -e "${repo}/AGENTS.local.md" ]] || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+test_accepts_git_2_56_1_and_newer() {
+  local version repo bin
+  for version in 2.56.1 2.100.0; do
+    new_sandbox
+    repo="${SANDBOX}/repos/example-project"
+    make_git_project "${repo}" || return 1
+    bin="$(make_git_stand_in "${version}")" || return 1
+
+    PATH="${bin}:${PATH}" install example-project "${repo}" </dev/null >/dev/null 2>&1 || {
+      printf 'git %s: the install failed\n' "${version}" >&2
+      return 1
+    }
+
+    [[ -f "${PROJECTS}/example-project/docs/README.md" && -f "${repo}/AGENTS.local.md" ]] || return 1
+  done
+}
+
+test_a_project_outside_git_needs_no_git_version() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" bin
+  bin="$(make_git_stand_in 2.56.0)" || return 1
+
+  PATH="${bin}:${PATH}" install example-project "${repo}" </dev/null >/dev/null 2>&1 || return 1
+
+  [[ -f "${PROJECTS}/example-project/docs/README.md" && -f "${repo}/AGENTS.local.md" ]]
+}
+
+test_uninstall_needs_no_git_version() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" bin rc=0
+  make_git_project "${repo}" || return 1
+  install example-project "${repo}" --yes >/dev/null 2>&1 || return 1
+  bin="$(make_git_stand_in 2.56.0)" || return 1
+
+  PATH="${bin}:${PATH}" uninstall example-project > "${SANDBOX}/preview" 2>&1 || rc=$?
+
+  [[ "${rc}" == 0 ]] || return 1
+  grep -Fq 'Dry run only; use --uninstall --remove-ribbon to apply.' "${SANDBOX}/preview"
+}
+
+test_update_refuses_a_git_older_than_2_56_1() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" bin rc=0
+  make_git_project "${repo}" || return 1
+  install example-project "${repo}" --yes >/dev/null 2>&1 || return 1
+  (cd "${instance}" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "${SANDBOX}/instance-before"
+  cp "${repo}/AGENTS.local.md" "${SANDBOX}/block-before"
+  bin="$(make_git_stand_in 2.56.0)" || return 1
+
+  PATH="${bin}:${PATH}" install example-project --update --yes \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-new-project: needs git 2.56.1 or newer for its worktree links, not 2.56.0; on macOS: brew install git' \
+    "${SANDBOX}/stderr" || return 1
+  (cd "${instance}" && find . -type f -print0 | sort -z | xargs -0 sha256sum) \
+    | cmp -s "${SANDBOX}/instance-before" - || return 1
+  cmp -s "${SANDBOX}/block-before" "${repo}/AGENTS.local.md"
+}
+
+test_refuses_a_git_version_it_cannot_read() {
+  local line repo bin rc
+  for line in '2.56.1' 'git version 2.57garbage' 'git version unknown'; do
+    new_sandbox
+    repo="${SANDBOX}/repos/example-project"
+    make_git_project "${repo}" || return 1
+    bin="$(make_git_stand_in_line "${line}")" || return 1
+    rc=0
+
+    PATH="${bin}:${PATH}" install example-project "${repo}" </dev/null \
+      > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+    [[ "${rc}" == 1 ]] || return 1
+    grep -Fxq "ribbon-new-project: needs git 2.56.1 or newer for its worktree links, not ${line#git version }; on macOS: brew install git" \
+      "${SANDBOX}/stderr" || return 1
+    [[ ! -e "${repo}/AGENTS.local.md" ]] || return 1
+    [[ ! -e "${PROJECTS}/example-project" ]] || return 1
+  done
+}
+
+test_refuses_a_git_older_by_its_minor_or_major_number() {
+  local version repo bin rc
+  for version in 2.55.9 1.99.0; do
+    new_sandbox
+    repo="${SANDBOX}/repos/example-project"
+    make_git_project "${repo}" || return 1
+    bin="$(make_git_stand_in "${version}")" || return 1
+    rc=0
+
+    PATH="${bin}:${PATH}" install example-project "${repo}" </dev/null \
+      > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+    [[ "${rc}" == 1 ]] || return 1
+    grep -Fxq "ribbon-new-project: needs git 2.56.1 or newer for its worktree links, not ${version}; on macOS: brew install git" \
+      "${SANDBOX}/stderr" || return 1
+    [[ ! -e "${repo}/AGENTS.local.md" ]] || return 1
+    [[ ! -e "${PROJECTS}/example-project" ]] || return 1
+  done
+}
+
+test_accepts_a_newer_git_with_a_vendor_suffix() {
+  local version repo bin
+  for version in '2.56.1.windows.1' '2.57.0 (Apple Git-155)'; do
+    new_sandbox
+    repo="${SANDBOX}/repos/example-project"
+    make_git_project "${repo}" || return 1
+    bin="$(make_git_stand_in "${version}")" || return 1
+
+    PATH="${bin}:${PATH}" install example-project "${repo}" </dev/null >/dev/null 2>&1 || {
+      printf 'git %s: the install failed\n' "${version}" >&2
+      return 1
+    }
+
+    [[ -f "${PROJECTS}/example-project/docs/README.md" ]] || return 1
+    [[ -f "${repo}/AGENTS.local.md" ]] || return 1
+  done
+}
+
 test_install_creates_an_empty_temporary_directory() {
   new_sandbox
   local instance="${PROJECTS}/example-project"
@@ -4444,6 +4683,14 @@ readonly TESTS=(
   test_a_staged_rule_moves_with_an_unborn_head
   test_a_failed_copy_leaves_no_instance_rules_directory
   test_a_rules_directory_that_cannot_be_removed_finishes_and_names_it
+  test_refuses_a_git_older_than_2_56_1_in_a_work_tree
+  test_accepts_git_2_56_1_and_newer
+  test_a_project_outside_git_needs_no_git_version
+  test_uninstall_needs_no_git_version
+  test_update_refuses_a_git_older_than_2_56_1
+  test_refuses_a_git_version_it_cannot_read
+  test_refuses_a_git_older_by_its_minor_or_major_number
+  test_accepts_a_newer_git_with_a_vendor_suffix
   test_install_creates_an_empty_temporary_directory
   test_install_summary_names_the_temporary_directory
   test_update_creates_a_missing_temporary_directory
