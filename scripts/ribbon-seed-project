@@ -448,6 +448,60 @@ confirm_target() {
 }
 
 #######################################
+# Succeed when the project is inside a git work tree, where the removal
+# of tracked rules is committed. A bare repository answers 'false' with
+# exit 0, and is no work tree (R6.4).
+# Globals:
+#   PROJECT_REPO
+#######################################
+in_a_git_work_tree() {
+  local inside
+  inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2>/dev/null)" || return 1
+  [[ "${inside}" == true ]]
+}
+
+#######################################
+# Refuse a Git older than 2.56.1 when the project is a Git work tree: the
+# worktree links come from a hook in the repository's own Git config, which
+# needs it (H1). The version is read only when 'git --version' prints
+# 'git version ' first, and its numbers are one to three dot-separated digit
+# runs ending at the end of the output, at a '.' or at a space, so
+# 2.56.1.windows.1 and 2.39.5 (Apple Git-154) read and 2.57garbage does not.
+# Any other output is a version the run cannot read, refused with the same
+# line, which names what follows 'git version ', or the whole output when
+# that prefix is absent (H1.1 revision 4). The first three numbers compare as
+# numbers, so 2.100 is newer than 2.56, and a missing one counts as 0. A
+# project outside Git is never checked, and --uninstall never reaches this
+# function. Runs before any write and any question.
+# Globals:
+#   PROJECT_REPO
+#######################################
+refuse_an_old_git() {
+  in_a_git_work_tree || return 0
+  local output version numbers rest major=0 minor=0 patch=0
+  output="$(git --version 2>/dev/null)" || output=''
+  version="${output#git version }"
+  numbers=''
+  if [[ "${output}" == 'git version '* ]] \
+      && [[ "${version}" =~ ^([0-9]+(\.[0-9]+){0,2})(.*)$ ]]; then
+    rest="${BASH_REMATCH[3]}"
+    if [[ -z "${rest}" || "${rest:0:1}" == '.' || "${rest:0:1}" == ' ' ]]; then
+      numbers="${BASH_REMATCH[1]}"
+    fi
+  fi
+  if [[ -n "${numbers}" ]]; then
+    IFS=. read -r major minor patch <<< "${numbers}"
+    minor="${minor:-0}"
+    patch="${patch:-0}"
+  fi
+  if (( 10#${major} < 2 \
+      || (10#${major} == 2 && 10#${minor} < 56) \
+      || (10#${major} == 2 && 10#${minor} == 56 && 10#${patch} < 1) )); then
+    die "needs git 2.56.1 or newer for its worktree links, not ${version}; on macOS: brew install git"
+  fi
+}
+
+#######################################
 # Plan only missing template paths; an occupied entry belongs to the project.
 # Globals:
 #   RIBBON_HOME, PROJECT_REPO
@@ -2398,6 +2452,7 @@ EOF
 #######################################
 update_full_install() {
   resolve_update_repo
+  refuse_an_old_git
   SEED_VERSION="$(head -1 "${RIBBON_HOME}/VERSION")"
   [[ "${SEED_VERSION}" =~ ^ribbon\ [0-9]+$ ]] || die "invalid Ribbon seed version: ${SEED_VERSION}"
   confirm_target
@@ -2485,6 +2540,7 @@ main() {
   fi
   validate_import_rules
   resolve_repo
+  refuse_an_old_git
   SEED_VERSION="$(head -1 "${RIBBON_HOME}/VERSION")"
   [[ "${SEED_VERSION}" =~ ^ribbon\ [0-9]+$ ]] || die "invalid Ribbon seed version: ${SEED_VERSION}"
   confirm_target

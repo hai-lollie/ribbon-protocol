@@ -306,6 +306,43 @@ only_the_temporary_directory_remains() {
     && printf '*\n' | cmp -s - "${temporary}/.gitignore"
 }
 
+#######################################
+# Put a stand-in git in a fresh sandbox directory: it answers --version with
+# exactly the given line, whatever that line is, and runs the real git for
+# every other call, so the fixture's repository stays real.
+# Globals:
+#   SANDBOX
+# Arguments:
+#   The line it answers, e.g. 'git version 2.56.0'.
+# Outputs:
+#   The directory holding the stand-in on stdout.
+#######################################
+make_git_stand_in_line() {
+  local line="$1" bin="${SANDBOX}/git-stand-in"
+  mkdir -p "${bin}"
+  # The single quotes are the point: the stand-in is a script, written literally.
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nfor argument in "$@"; do\n  if [[ "${argument}" == --version ]]; then\n    printf "%%s\\n" %q\n    exit 0\n  fi\ndone\nexec %q "$@"\n' \
+    "${line}" "$(command -v git)" > "${bin}/git"
+  chmod +x "${bin}/git"
+  printf '%s\n' "${bin}"
+}
+
+#######################################
+# Put a stand-in git in a fresh sandbox directory: it answers --version with
+# 'git version <version>', the line real Git prints, and runs the real git
+# for every other call, so the fixture's repository stays real.
+# Globals:
+#   SANDBOX
+# Arguments:
+#   The version it answers, e.g. 2.56.0.
+# Outputs:
+#   The directory holding the stand-in on stdout.
+#######################################
+make_git_stand_in() {
+  make_git_stand_in_line "git version $1"
+}
+
 test_seeder_exists() {
   [[ -x "${SEEDER}" ]]
 }
@@ -2992,6 +3029,157 @@ test_update_summary_says_a_marker_with_more_than_its_line_may_not_ignore() {
     && ! grep -qF 'ignored by Git' "${SANDBOX}/output"
 }
 
+test_refuses_a_git_older_than_2_56_1_in_a_work_tree() {
+  new_repo
+  local repo="${SANDBOX}/example-project" bin rc=0 head
+  cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+  bin="$(make_git_stand_in 2.56.0)" || return 1
+
+  PATH="${bin}:${PATH}" seed "${repo}" </dev/null > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-seed-project: needs git 2.56.1 or newer for its worktree links, not 2.56.0; on macOS: brew install git' \
+    "${SANDBOX}/stderr" || return 1
+  [[ ! -e "${repo}/docs" ]] || return 1
+  cmp -s "${SANDBOX}/agents-before" "${repo}/AGENTS.md" || return 1
+  [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
+}
+
+test_accepts_git_2_56_1_and_newer() {
+  local version repo bin
+  for version in 2.56.1 2.100.0; do
+    new_repo
+    repo="${SANDBOX}/example-project"
+    bin="$(make_git_stand_in "${version}")" || return 1
+
+    PATH="${bin}:${PATH}" seed "${repo}" </dev/null >/dev/null 2>&1 || {
+      printf 'git %s: the seed failed\n' "${version}" >&2
+      return 1
+    }
+
+    [[ -f "${repo}/docs/README.md" ]] || return 1
+    [[ "$(git -C "${repo}" show -s --format=%s HEAD)" == "Seed the Ribbon Protocol, $(template_version)" ]] \
+      || return 1
+  done
+}
+
+test_a_project_outside_git_needs_no_git_version() {
+  new_repo
+  local repo="${SANDBOX}/example-project" bin
+  rm -rf "${repo}/.git"
+  bin="$(make_git_stand_in 2.56.0)" || return 1
+
+  PATH="${bin}:${PATH}" seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+
+  [[ -f "${repo}/docs/README.md" && -f "${repo}/rules/README.md" ]]
+}
+
+test_uninstall_needs_no_git_version() {
+  new_repo
+  local repo="${SANDBOX}/example-project" bin rc=0
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  bin="$(make_git_stand_in 2.56.0)" || return 1
+
+  PATH="${bin}:${PATH}" seed --uninstall --yes "${repo}" </dev/null > "${SANDBOX}/preview" 2>&1 || rc=$?
+
+  [[ "${rc}" == 0 ]] || return 1
+  grep -Fq 'Dry run only; use --uninstall --remove-ribbon to apply.' "${SANDBOX}/preview"
+}
+
+test_update_refuses_a_git_older_than_2_56_1() {
+  new_repo
+  local repo="${SANDBOX}/example-project" bin rc=0 head
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  printf '\nAn edit the update rewrites.\n' >> "${repo}/.ribbon/protocol/flows/adr.md"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+  (cd "${repo}" && find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 sha256sum) \
+    > "${SANDBOX}/project-before"
+  bin="$(make_git_stand_in 2.56.0)" || return 1
+
+  PATH="${bin}:${PATH}" seed --update "${repo}" </dev/null > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-seed-project: needs git 2.56.1 or newer for its worktree links, not 2.56.0; on macOS: brew install git' \
+    "${SANDBOX}/stderr" || return 1
+  (cd "${repo}" && find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 sha256sum) \
+    | cmp -s "${SANDBOX}/project-before" - || return 1
+  [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
+}
+
+test_refuses_a_git_version_it_cannot_read() {
+  local line repo bin rc
+  for line in '2.56.1' 'git version 2.57garbage' 'git version unknown'; do
+    new_repo
+    repo="${SANDBOX}/example-project"
+    bin="$(make_git_stand_in_line "${line}")" || return 1
+    rc=0
+
+    PATH="${bin}:${PATH}" seed "${repo}" </dev/null > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+    [[ "${rc}" == 1 ]] || return 1
+    grep -Fxq "ribbon-seed-project: needs git 2.56.1 or newer for its worktree links, not ${line#git version }; on macOS: brew install git" \
+      "${SANDBOX}/stderr" || return 1
+    [[ ! -e "${repo}/docs" ]] || return 1
+  done
+}
+
+test_refuses_a_git_older_by_its_minor_or_major_number() {
+  local version repo bin rc
+  for version in 2.55.9 1.99.0; do
+    new_repo
+    repo="${SANDBOX}/example-project"
+    bin="$(make_git_stand_in "${version}")" || return 1
+    rc=0
+
+    PATH="${bin}:${PATH}" seed "${repo}" </dev/null > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+    [[ "${rc}" == 1 ]] || return 1
+    grep -Fxq "ribbon-seed-project: needs git 2.56.1 or newer for its worktree links, not ${version}; on macOS: brew install git" \
+      "${SANDBOX}/stderr" || return 1
+    [[ ! -e "${repo}/docs" ]] || return 1
+  done
+}
+
+test_accepts_a_newer_git_with_a_vendor_suffix() {
+  local version repo bin
+  for version in '2.56.1.windows.1' '2.57.0 (Apple Git-155)'; do
+    new_repo
+    repo="${SANDBOX}/example-project"
+    bin="$(make_git_stand_in "${version}")" || return 1
+
+    PATH="${bin}:${PATH}" seed "${repo}" </dev/null >/dev/null 2>&1 || {
+      printf 'git %s: the seed failed\n' "${version}" >&2
+      return 1
+    }
+
+    [[ -f "${repo}/docs/README.md" ]] || return 1
+    [[ "$(git -C "${repo}" show -s --format=%s HEAD)" == "Seed the Ribbon Protocol, $(template_version)" ]] \
+      || return 1
+  done
+}
+
+test_amendment_refuses_a_git_older_than_2_56_1() {
+  new_repo
+  local repo="${SANDBOX}/example-project" bin rc=0 head
+  mkdir "${repo}/docs"
+  printf 'Seeded from the Ribbon Protocol, ribbon 1.\n' > "${repo}/docs/README.md"
+  printf '# rules\n<!-- ribbon:full-install:start -->\nprotocol text\n<!-- ribbon:full-install:end -->\n' \
+    > "${repo}/AGENTS.md"
+  cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+  bin="$(make_git_stand_in 2.56.0)" || return 1
+
+  PATH="${bin}:${PATH}" seed "${repo}" </dev/null > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'ribbon-seed-project: needs git 2.56.1 or newer for its worktree links, not 2.56.0; on macOS: brew install git' \
+    "${SANDBOX}/stderr" || return 1
+  [[ ! -e "${repo}/rules/README.md" ]] || return 1
+  cmp -s "${SANDBOX}/agents-before" "${repo}/AGENTS.md" || return 1
+  [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
+}
+
 readonly TESTS=(
   test_seeder_exists
   test_seeds_docs
@@ -3160,6 +3348,15 @@ readonly TESTS=(
   test_seed_in_a_linked_worktree_refuses_a_ribbon_whose_only_entry_is_not_named_tmp
   test_seed_refuses_an_unreadable_project_before_any_write_even_with_a_kept_marker
   test_update_summary_says_a_marker_with_more_than_its_line_may_not_ignore
+  test_refuses_a_git_older_than_2_56_1_in_a_work_tree
+  test_accepts_git_2_56_1_and_newer
+  test_a_project_outside_git_needs_no_git_version
+  test_uninstall_needs_no_git_version
+  test_update_refuses_a_git_older_than_2_56_1
+  test_refuses_a_git_version_it_cannot_read
+  test_refuses_a_git_older_by_its_minor_or_major_number
+  test_accepts_a_newer_git_with_a_vendor_suffix
+  test_amendment_refuses_a_git_older_than_2_56_1
 )
 
 #######################################

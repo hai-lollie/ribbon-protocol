@@ -134,12 +134,24 @@ test_new_project_refuses_an_old_git_on_bash_4_4() {
       && grep -Fxq "ribbon-new-project: needs git 2.56.1 or newer for its worktree links, not ${version}; on macOS: brew install git" /sandbox/error' git
 }
 
+test_seed_project_refuses_an_old_git_on_bash_4_4() {
+  in_bash 4.4 '
+    rc=0
+    version="$(git --version)"
+    version="${version#git version }"
+    /ribbon/scripts/ribbon-seed-project /sandbox/repo </dev/null >/dev/null 2>/sandbox/error || rc=$?
+    [ "${rc}" = 1 ] && [ ! -e /sandbox/repo/docs ] \
+      && [ "$(git -C /sandbox/repo rev-list --count HEAD)" = 1 ] \
+      && grep -Fxq "ribbon-seed-project: needs git 2.56.1 or newer for its worktree links, not ${version}; on macOS: brew install git" /sandbox/error' git
+}
+
 readonly TESTS=(
   test_new_project_refuses_bash_3_2
   test_seed_project_refuses_bash_3_2
   test_new_project_installs_on_bash_4_4
   test_seed_project_installs_on_bash_4_4
   test_new_project_refuses_an_old_git_on_bash_4_4
+  test_seed_project_refuses_an_old_git_on_bash_4_4
 )
 
 main() {
