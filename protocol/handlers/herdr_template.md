@@ -197,6 +197,10 @@ for a security review and the architect's assignment journal for other work.
 Every coder and reviewer works in its own worktree on its own branch, sequential work included,
 and only the architect changes the local branches ("Who changes a branch, and where"). The rules below decide only whether two such assignments may run at the same time.
 
+When a plan's work can be cut into cards whose repository writes are disjoint, the architect cuts
+it that way and runs those cards at once, one fresh coder per card, as many coders as there are
+such cards. The rules below decide when that is safe.
+
 The architect may run independent cards in parallel only when their repository writes are
 provably disjoint and each coder has an isolated worktree, index and card branch. A file has
 exactly one active coder owner. One coder may own several files from one card, but no two live
@@ -236,6 +240,10 @@ work; a mismatch stops the assignment. A reviewer receives read-only production 
 access only to its review and permitted evidence. A security engineer has read-only access to what
 the core protocol's "Review and report" lets it read, every file of the briefing's list of ADRs and
 diagrams included, and write access only to its security report and permitted evidence.
+
+Each coder assignment is one card, in a new tab and a new session; a revision of that card, and a
+repair card after a review, get a new tab and a new session too. A coder's tab or session is never
+reused for another card.
 
 The tab label is:
 

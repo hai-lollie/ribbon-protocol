@@ -160,8 +160,9 @@ not when its title needs the next step (move one of two).
 
 ## The todo list
 
-At session start the coder loads its assigned rows of `tasks` verbatim into its todo tool, one
-item per card, in order, and marks each card as it starts and ends. Outside Herdr, one coder owns
-the whole list; under the Herdr overlay, the architect distributes the rows and only the architect
-writes an external task system. The coder never adds an item. A step the plan does not list is a
-question, written as a note.
+At session start the coder loads its card's row of `tasks` verbatim into its todo tool and marks
+it as the card starts and ends: a coder session is one card. Outside Herdr, the plan's cards run
+in order, each in a fresh session; under the Herdr overlay, the architect distributes the rows,
+independent cards run at once in their own fresh sessions, and only the architect writes an
+external task system. The coder never adds an item. A step the plan does not list is a question,
+written as a note.

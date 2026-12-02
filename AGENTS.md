@@ -38,9 +38,9 @@ between their marks.
 
 Every LLM agent but the architect starts fresh: a new session that carries no earlier
 conversation. The security engineer starts one for each run, the independent reviewer for each
-review, and a coder for each session of its plan; the handoff carries what the next session
-needs. Whether the architect continues a session or starts a fresh one is the senior
-architect's decision.
+review, and a coder for each card, a revision of that card included; no session is reused for
+other work, and the handoff carries what the next session needs. Whether the architect
+continues a session or starts a fresh one is the senior architect's decision.
 
 Each LLM row of the roster names a vendor and a model, the exact id with its version that a
 harness takes, and may give that model a nickname; a seat takes one row per agent, and a model
@@ -66,7 +66,8 @@ The gate: TODO(belt): the exact commands, in order.
 <!-- ribbon:gate:end -->
 
 - The architect and the reviewer of one plan are different models, from different
-  vendors when possible; they may swap roles between plans, and every plan names both.
+  vendors when possible, and the reviewer is none of the plan's coders' models either;
+  they may swap roles between plans, and every plan names both.
 - Route by task class and risk, never by price: the entry-level coder for low ambiguity
   and a small blast radius, the general coder for multi-file work on known interfaces,
   the architect, before any code, for ambiguous correctness or risky architecture.
@@ -392,17 +393,20 @@ A plan is a story: one deliverable, one branch, one coder by default, one archit
 reviewer, and under `decisions` the decision-log entries that bind it, which the coder reads and
 no other. Only the Herdr overlay may assign several coders, under its exclusive-ownership rule.
 A card is the smallest change that ends in a green commit. At session start the coder loads its
-assigned rows of the plan's `tasks` verbatim into its todo tool, in order, and marks each card as
-it goes; outside Herdr, its assignment is the whole plan. It never adds an item, since a step the
-plan does not list is a question. `<plan-id>.acceptance.yaml` names every acceptance test before
-any code (the name, the input, the expected output, the card that implements it); the coder implements
-it name for name, and the reviewer checks against it. The schemas, every field explained,
-are `docs/tasks/README.md` and the two `_template` files.
+card's row of the plan's `tasks` verbatim into its todo tool and marks it as the card starts and
+ends; outside Herdr, the plan's cards run in order, each in a fresh session. It never adds an
+item, since a step the plan does not list is a question. `<plan-id>.acceptance.yaml` names every
+acceptance test before any code (the name, the input, the expected output, the card that
+implements it); the coder implements it name for name, and the reviewer checks against it. The
+schemas, every field explained, are `docs/tasks/README.md` and the two `_template` files.
 
-A session is as many cards as the coder's window holds with the card still in context;
-the senior architect names that number per coder, one at 256K tokens or less. The
-handoff bridges sessions in five lines, rewritten each session: the next session reloads
-the plan and its card, not the history, which is in git.
+A coder session is one card: the next card, and a revision of the same card, start a new
+session with a new briefing, so no card inherits another card's conversation. A repair
+card after a review is a new card, and a new coder takes it, never the session that
+wrote the reviewed card. Independent cards may run at once, each in its own fresh
+session, under the Herdr overlay's exclusive-ownership rule. The handoff bridges
+sessions in five lines, rewritten each session: the next session reloads the plan and
+its card, not the history, which is in git.
 
 A story larger than one review is cut into phases, each a plan with its own branch,
 review and handoff: a phase stays `proposed` until the plan under `after` is `done`, and
@@ -460,9 +464,10 @@ coder's decision, written in the report.
 6. **Report.** The completion block of `_report.md`: changed files, verified invariants,
    each check with its command, exit code and artifact, the repair count, the failure
    class, the risks, the next owner, and `PASS`, `BLOCKED` or `ESCALATED`.
-7. **Commit and continue.** One code commit per card after its preflight commit, the
-   task id first in the message, the report inside it; then the next card, and at the end
-   of the session the handoff; at the plan's last card, the boot and `<plan-id>-done.md`.
+7. **Commit and hand off.** One code commit per card after its preflight commit, the
+   task id first in the message, the report inside it; then the handoff, and the session
+   ends, since the next card starts a fresh one; at the plan's last card, the boot and
+   `<plan-id>-done.md`.
 
 ## The trusted verifier and its gate
 
