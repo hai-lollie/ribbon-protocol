@@ -24,13 +24,13 @@ WORKTREES_NO_GIT_LINE="  worktrees:      no git repository — worktree hook not
 WORKTREES_NOT_MAIN_LINE="  worktrees:      not the repository's main worktree — worktree hook not installed"
 WORKTREES_GIT_FOLDER_OUTSIDE_LINE="  worktrees:      this checkout's Git folder lies outside it (git init --separate-git-dir) — worktree hook not installed"
 WORKTREES_UNWRITABLE_LINE="  worktrees:      worktree hook could not be written — left as is"
-# A Git repository with no work tree, a bare repository, gets the two lines
-# that say so (B2); the git line's label is followed by twelve spaces.
-WORKTREES_NO_WORK_TREE_LINE="  worktrees:      no git work tree — worktree hook not installed"
-GIT_NO_WORK_TREE_LINE="  git:            no git work tree, nothing committed"
+# The full installer's refusals before any write (HC2): its name and the
+# project's path come before the line.
+UNCOMMITTED_CHANGES_REFUSAL="has uncommitted changes to tracked files; commit or stash them, then run the installer again"
+NO_WORK_TREE_REFUSAL="is a Git repository without a work tree; run the installer in a checkout of it"
 readonly SCRIPT_DIR INSTALLER FULL_INSTALLER HOOK_TEMPLATE WORKTREES_INSTALLED_LINE \
   WORKTREES_NO_GIT_LINE WORKTREES_NOT_MAIN_LINE WORKTREES_GIT_FOLDER_OUTSIDE_LINE \
-  WORKTREES_UNWRITABLE_LINE WORKTREES_NO_WORK_TREE_LINE GIT_NO_WORK_TREE_LINE
+  WORKTREES_UNWRITABLE_LINE UNCOMMITTED_CHANGES_REFUSAL NO_WORK_TREE_REFUSAL
 
 PASS=0
 FAIL=0
@@ -278,6 +278,16 @@ assert_shared_hooks_folder_untouched() {
 }
 
 #######################################
+# Assert a project is exactly as a copy of it taken before a run: every
+# file, the index and HEAD included, nothing added and nothing removed.
+# Arguments:
+#   The copy, the project.
+#######################################
+assert_project_unchanged_since() {
+  diff -r "$1" "$2" >/dev/null 2>&1
+}
+
+#######################################
 # Give the sandbox a sitecustomize stand-in for the uninstall's confirmation
 # prompt: sys.stdin looks like a terminal, and input() answers yes after it
 # has done what the test needs while the prompt is open. RIBBON_TEST_ANSWER
@@ -387,6 +397,68 @@ while question not in seen:
     seen += chunk
 os.rename(hooks, hooks + ".away")
 os.symlink(shared, hooks)
+os.write(master, b"y\n")
+try:
+    _, rest = process.communicate(timeout=60)
+except subprocess.TimeoutExpired:
+    os.killpg(process.pid, signal.SIGKILL)
+    _, rest = process.communicate()
+    stop(124, seen, rest)
+stop(process.returncode, seen, rest)
+PY
+}
+
+#######################################
+# Run a command on a pseudo-terminal and append one line to a file while
+# its confirmation question is open: stderr is read until it holds the
+# question, then the line goes at the end of the file, and the answer 'y'
+# goes in. The exit code is the command's, and its stderr is printed on
+# stdout. The command runs in its own session and gets at most 60 seconds
+# for the question and 60 for the rest; on timeout its whole process group
+# is killed, and the helper exits 124.
+# Arguments:
+#   The file to append to, then the command and its arguments.
+#######################################
+run_a_command_editing_a_file_at_the_prompt() {
+  local file="$1"
+  shift
+  python3 - "${file}" "$@" <<'PY'
+import os
+import pty
+import select
+import signal
+import subprocess
+import sys
+
+target, command = sys.argv[1], sys.argv[2:]
+question = b"Proceed? [y/N] "
+master, slave = pty.openpty()
+process = subprocess.Popen(command, stdin=slave,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                           start_new_session=True)
+os.close(slave)
+
+
+def stop(code, seen, rest=b""):
+    os.close(master)
+    sys.stdout.buffer.write(seen + rest)
+    sys.exit(code)
+
+
+seen = b""
+while question not in seen:
+    ready, _, _ = select.select([process.stderr.fileno()], [], [], 60)
+    if not ready:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        stop(124, seen)
+    chunk = os.read(process.stderr.fileno(), 4096)
+    if not chunk:
+        _, rest = process.communicate()
+        stop(process.returncode, seen, rest)
+    seen += chunk
+with open(target, "a") as stream:
+    stream.write("changed while the prompt was open\n")
 os.write(master, b"y\n")
 try:
     _, rest = process.communicate(timeout=60)
@@ -2288,6 +2360,7 @@ test_full_amendment_writes_no_worktree_hook() {
   printf 'Seeded from the Ribbon Protocol, ribbon 1.\n' > "${PROJ}/docs/README.md"
   printf '# rules\n<!-- ribbon:full-install:start -->\nprotocol text\n<!-- ribbon:full-install:end -->\n' \
     > "${PROJ}/AGENTS.md"
+  gitc commit -q -m 'before rules' -- AGENTS.md
   seed_install --rule testing "${PROJ}" > "${SANDBOX}/summary.txt" 2>&1 || return 1
   grep -Fq 'Added Ribbon coding rules' "${SANDBOX}/summary.txt" || return 1
   ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
@@ -2902,85 +2975,91 @@ test_full_uninstall_removes_nothing_when_the_git_folder_is_not_readable() {
 
 #######################################
 # A bare repository is a Git repository with no work tree, so nothing in it
-# can be committed: a full seed of one writes its files, commits nothing and
-# goes on to its summary, whose worktrees line and git line say so. HEAD
-# does not resolve, and no hook key is set (B2).
+# can be committed: a full seed of one refuses before anything is written,
+# exit 1, with HC2's message as the last line of stderr, and the repository
+# is as it was; no hook key is set (HC2.2).
 # Globals:
 #   SANDBOX, PROJ (set)
 #######################################
-test_full_seed_of_a_bare_repository_prints_its_summary_and_commits_nothing() {
+test_full_seed_of_a_bare_repository_refuses_before_any_write() {
   cleanup
   SANDBOX="$(mktemp -d)"
   PROJ="${SANDBOX}/bare"
   WT=''
+  local rc=0
   mkdir -p "${PROJ}" || return 1
   printf '# bare AGENTS\n' > "${PROJ}/AGENTS.md"
   git -C "${PROJ}" init -q --bare -b main || return 1
+  cp -a "${PROJ}" "${SANDBOX}/bare.before" || return 1
 
-  seed_install "${PROJ}" > "${SANDBOX}/summary.txt" 2>&1 || return 1
+  seed_install "${PROJ}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
 
-  grep -Fxq "${WORKTREES_NO_WORK_TREE_LINE}" "${SANDBOX}/summary.txt" || return 1
-  grep -Fxq "${GIT_NO_WORK_TREE_LINE}" "${SANDBOX}/summary.txt" || return 1
-  ! git -C "${PROJ}" rev-parse --verify -q HEAD >/dev/null 2>&1 || return 1
-  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1
+  [[ ${rc} -eq 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" = "ribbon-seed-project: ${PROJ} ${NO_WORK_TREE_REFUSAL}" ]] \
+    || return 1
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 || return 1
+  assert_project_unchanged_since "${SANDBOX}/bare.before" "${PROJ}"
 }
 
 #######################################
 # A project seeded outside Git, then made a bare repository, with one seat
-# file edited by hand: --update writes the seat file again, as it does in a
-# work tree, commits nothing and goes on to its summary, whose worktrees line
-# and git line say so. The seat file is the seed's rendering, byte for byte,
-# and HEAD does not resolve (B2).
+# file edited by hand: --update refuses before anything is written, exit 1,
+# with HC2's message as the last line of stderr; the seat file still holds
+# its edit, and the repository is as it was (HC2.2).
 # Globals:
 #   SANDBOX, PROJ (set)
 #######################################
-test_full_update_of_a_bare_repository_prints_its_summary_and_commits_nothing() {
+test_full_update_of_a_bare_repository_refuses_before_any_write() {
   cleanup
   SANDBOX="$(mktemp -d)"
   PROJ="${SANDBOX}/bare"
   WT=''
+  local seat="${PROJ}/.ribbon/protocol/flows/adr.md" rc=0
   mkdir -p "${PROJ}" || return 1
   printf '# bare AGENTS\n' > "${PROJ}/AGENTS.md"
   seed_install "${PROJ}" >/dev/null 2>&1 || return 1
-  local seat="${PROJ}/.ribbon/protocol/flows/adr.md"
-  cp -p "${seat}" "${SANDBOX}/seat.before" || return 1
   printf 'edited by hand\n' >> "${seat}"
   git -C "${PROJ}" init -q --bare -b main || return 1
+  cp -a "${PROJ}" "${SANDBOX}/bare.before" || return 1
 
-  seed_update "${PROJ}" > "${SANDBOX}/summary.txt" 2>&1 || return 1
+  seed_update "${PROJ}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
 
-  grep -Fq 'Updated the Ribbon Protocol' "${SANDBOX}/summary.txt" || return 1
-  grep -Fxq "${WORKTREES_NO_WORK_TREE_LINE}" "${SANDBOX}/summary.txt" || return 1
-  grep -Fxq "${GIT_NO_WORK_TREE_LINE}" "${SANDBOX}/summary.txt" || return 1
-  cmp -s "${SANDBOX}/seat.before" "${seat}" || return 1
-  ! git -C "${PROJ}" rev-parse --verify -q HEAD >/dev/null 2>&1
+  [[ ${rc} -eq 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" = "ribbon-seed-project: ${PROJ} ${NO_WORK_TREE_REFUSAL}" ]] \
+    || return 1
+  [[ "$(tail -n 1 "${seat}")" = 'edited by hand' ]] || return 1
+  assert_project_unchanged_since "${SANDBOX}/bare.before" "${PROJ}"
 }
 
 #######################################
 # A bare repository holding what ribbon 1 seeded without its rules, the
 # project test_amends_pre_rules_project amends in a work tree: the rules-only
-# amendment writes the rules, commits nothing and goes on to its summary,
-# whose git line says so. HEAD does not resolve (B2).
+# amendment refuses before anything is written, exit 1, with HC2's message
+# as the last line of stderr, and the repository is as it was; no hook key
+# is set (HC2.2).
 # Globals:
 #   SANDBOX, PROJ (set)
 #######################################
-test_rules_amendment_of_a_bare_repository_prints_its_summary_and_commits_nothing() {
+test_rules_amendment_of_a_bare_repository_refuses_before_any_write() {
   cleanup
   SANDBOX="$(mktemp -d)"
   PROJ="${SANDBOX}/bare"
   WT=''
+  local rc=0
   mkdir -p "${PROJ}/docs" || return 1
   printf 'Seeded from the Ribbon Protocol, ribbon 1.\n' > "${PROJ}/docs/README.md"
   printf '# rules\n<!-- ribbon:full-install:start -->\nprotocol text\n<!-- ribbon:full-install:end -->\n' \
     > "${PROJ}/AGENTS.md"
   git -C "${PROJ}" init -q --bare -b main || return 1
+  cp -a "${PROJ}" "${SANDBOX}/bare.before" || return 1
 
-  seed_install "${PROJ}" > "${SANDBOX}/summary.txt" 2>&1 || return 1
+  seed_install "${PROJ}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
 
-  grep -Fq 'Added Ribbon coding rules to the already-seeded project' "${SANDBOX}/summary.txt" \
+  [[ ${rc} -eq 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" = "ribbon-seed-project: ${PROJ} ${NO_WORK_TREE_REFUSAL}" ]] \
     || return 1
-  grep -Fxq "${GIT_NO_WORK_TREE_LINE}" "${SANDBOX}/summary.txt" || return 1
-  ! git -C "${PROJ}" rev-parse --verify -q HEAD >/dev/null 2>&1
+  ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 || return 1
+  assert_project_unchanged_since "${SANDBOX}/bare.before" "${PROJ}"
 }
 
 #######################################
@@ -3045,6 +3124,37 @@ test_full_uninstall_removes_a_linked_config_whose_name_ends_in_a_space() {
   # satisfy the key assertion without saying anything about the section.
   [[ -f "${target}" ]] || return 1
   ! git config --file "${target}" --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1
+}
+
+#######################################
+# The tracked AGENTS.md is changed by hand while the confirmation question
+# of a full seed is open: the check runs after the last question, so the
+# seed refuses before anything is written, exit 1, with HC2's message as
+# the last line of stderr; AGENTS.md holds only its own edit, and HEAD and
+# the index are as before (HC2, HC3).
+# Globals:
+#   SANDBOX, PROJ, FULL_INSTALLER
+#######################################
+test_full_seed_refuses_a_change_made_at_the_prompt() {
+  new_sandbox
+  local rc=0 edit='changed while the prompt was open'
+  cp -a "${PROJ}" "${SANDBOX}/project.before" || return 1
+
+  GIT_AUTHOR_NAME='Ribbon Test' GIT_AUTHOR_EMAIL='ribbon@test.invalid' \
+  GIT_COMMITTER_NAME='Ribbon Test' GIT_COMMITTER_EMAIL='ribbon@test.invalid' \
+    run_a_command_editing_a_file_at_the_prompt "${PROJ}/AGENTS.md" \
+    "${FULL_INSTALLER}" --rule testing "${PROJ}" > "${SANDBOX}/stderr" || rc=$?
+
+  [[ ${rc} -eq 1 ]] || return 1
+  # The question's last character is not a newline, so the refusal follows it
+  # on the same text line: the line's whole text is asserted here.
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    = "About to write Ribbon files into ${PROJ}. Proceed? [y/N] ribbon-seed-project: ${PROJ} ${UNCOMMITTED_CHANGES_REFUSAL}" ]] \
+    || return 1
+  [[ "$(tail -n 1 "${PROJ}/AGENTS.md")" = "${edit}" ]] || return 1
+  [[ "$(gitc diff --numstat -- AGENTS.md)" = $'1\t0\tAGENTS.md' ]] || return 1
+  [[ "$(diff -rq "${SANDBOX}/project.before" "${PROJ}")" \
+    = "Files ${SANDBOX}/project.before/AGENTS.md and ${PROJ}/AGENTS.md differ" ]]
 }
 
 TESTS=(
@@ -3159,11 +3269,12 @@ TESTS=(
   test_full_update_leaves_the_hook_when_its_ribbon_folder_is_a_link
   test_full_uninstall_removes_nothing_when_the_receipt_changes_at_the_prompt
   test_full_uninstall_removes_nothing_when_the_git_folder_is_not_readable
-  test_full_seed_of_a_bare_repository_prints_its_summary_and_commits_nothing
-  test_full_update_of_a_bare_repository_prints_its_summary_and_commits_nothing
-  test_rules_amendment_of_a_bare_repository_prints_its_summary_and_commits_nothing
+  test_full_seed_of_a_bare_repository_refuses_before_any_write
+  test_full_update_of_a_bare_repository_refuses_before_any_write
+  test_rules_amendment_of_a_bare_repository_refuses_before_any_write
   test_full_uninstall_removes_nothing_when_the_local_config_moves_at_the_prompt
   test_full_uninstall_removes_a_linked_config_whose_name_ends_in_a_space
+  test_full_seed_refuses_a_change_made_at_the_prompt
 )
 
 main() {

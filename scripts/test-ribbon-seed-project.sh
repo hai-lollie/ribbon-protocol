@@ -15,8 +15,12 @@ STANDALONE_MARK='<!-- ribbon:standalone:start -->'
 TEMPORARY_DIRECTORY_LINE="  .ribbon/tmp/    the architect's and the coders' scratch, ignored by Git; kept by --uninstall"
 TEMPORARY_DIRECTORY_UNIGNORED_LINE="  .ribbon/tmp/    the architect's and the coders' scratch; Git may not ignore it: its .gitignore is not Ribbon's; kept by --uninstall"
 TEMPORARY_DIRECTORY_NOT_MADE_LINE="  .ribbon/tmp/    not made: this is a linked worktree, and the temporary directory is the main checkout's"
+# The installer's refusal of a tree with uncommitted changes to tracked files, as the contract
+# words it; its name and the project's path come before it, on stderr's last line.
+UNCOMMITTED_CHANGES_REFUSAL='has uncommitted changes to tracked files; commit or stash them, then run the installer again'
 readonly SCRIPT_DIR RIBBON_HOME SEEDER START_MARK END_MARK STANDALONE_MARK \
-  TEMPORARY_DIRECTORY_LINE TEMPORARY_DIRECTORY_UNIGNORED_LINE TEMPORARY_DIRECTORY_NOT_MADE_LINE
+  TEMPORARY_DIRECTORY_LINE TEMPORARY_DIRECTORY_UNIGNORED_LINE TEMPORARY_DIRECTORY_NOT_MADE_LINE \
+  UNCOMMITTED_CHANGES_REFUSAL
 
 PASS=0
 FAIL=0
@@ -308,6 +312,16 @@ only_the_temporary_directory_remains() {
 }
 
 #######################################
+# Assert a project is exactly as a copy of it taken before a run: every
+# file, the index and HEAD included, nothing added and nothing removed.
+# Arguments:
+#   The copy, the project.
+#######################################
+project_unchanged_since() {
+  diff -r "$1" "$2" >/dev/null 2>&1
+}
+
+#######################################
 # Put a stand-in git in a fresh sandbox directory: it answers --version with
 # exactly the given line, whatever that line is, and runs the real git for
 # every other call, so the fixture's repository stays real.
@@ -374,6 +388,7 @@ test_appends_protocol_preserving_content() {
   printf '# Our house rules\r\nNo trailing newline' > "${SANDBOX}/before"
   cp "${SANDBOX}/before" "${repo}/AGENTS.md"
   bytes="$(wc -c < "${SANDBOX}/before")"
+  git -C "${repo}" commit -qm "house rules" -- AGENTS.md
 
   seed "${repo}" >/dev/null 2>&1 || return 1
 
@@ -398,14 +413,14 @@ test_amends_pre_rules_project() {
   printf 'Seeded from the Ribbon Protocol, ribbon 1.\n' > "${SANDBOX}/example-project/docs/README.md"
   printf '# rules\n<!-- ribbon:full-install:start -->\nprotocol text\n<!-- ribbon:full-install:end -->\n' \
     > "${SANDBOX}/example-project/AGENTS.md"
+  git -C "${SANDBOX}/example-project" commit -qm "before rules" -- AGENTS.md
   printf 'unrelated\n' > "${SANDBOX}/example-project/app.js"
-  git -C "${SANDBOX}/example-project" add app.js
   seed "${SANDBOX}/example-project" >/dev/null 2>&1
   [[ -f "${SANDBOX}/example-project/rules/README.md" ]] \
     && [[ "$(grep -c 'ribbon:full-install:start' "${SANDBOX}/example-project/AGENTS.md")" == "1" ]] \
     && git -C "${SANDBOX}/example-project" log --oneline | grep -q "Add Ribbon coding rules" \
     && ! git -C "${SANDBOX}/example-project" show --name-only --format= HEAD | grep -qx 'app.js' \
-    && git -C "${SANDBOX}/example-project" diff --cached --name-only | grep -qx 'app.js'
+    && [[ -z "$(git -C "${SANDBOX}/example-project" ls-files -- app.js)" ]]
 }
 
 test_import_rules_flag() {
@@ -561,7 +576,8 @@ test_seeding_rejects_dangling_instruction_aliases_before_writing() {
 
 test_creates_agents_md_when_missing() {
   new_repo
-  rm "${SANDBOX}/example-project/AGENTS.md"
+  git -C "${SANDBOX}/example-project" rm -q AGENTS.md
+  git -C "${SANDBOX}/example-project" commit -qm "no AGENTS.md"
   seed "${SANDBOX}/example-project" >/dev/null 2>&1
   grep -q "multi-LLM engineering belt" "${SANDBOX}/example-project/AGENTS.md"
 }
@@ -650,7 +666,6 @@ test_seed_preserves_existing_docs_readme_byte_for_byte() {
   mkdir "${repo}/docs"
   printf '# My API documentation\r\nNo trailing newline' > "${SANDBOX}/before"
   cp "${SANDBOX}/before" "${repo}/docs/README.md"
-  git -C "${repo}" add docs/README.md
 
   seed "${repo}" >/dev/null 2>&1 || return 1
 
@@ -658,7 +673,7 @@ test_seed_preserves_existing_docs_readme_byte_for_byte() {
     && [[ -f "${repo}/docs/tasks/_template.plan.yaml" ]] \
     && [[ "$(git -C "${repo}" show HEAD:docs/.ribbon-full-install)" == "Seeded from the Ribbon Protocol, $(template_version)." ]] \
     && ! git -C "${repo}" cat-file -e HEAD:docs/README.md \
-    && git -C "${repo}" diff --cached --name-only | grep -Fxq 'docs/README.md'
+    && [[ -z "$(git -C "${repo}" ls-files -- docs/README.md)" ]]
 }
 
 test_seed_refuses_to_change_a_readme_linked_to_agents() {
@@ -861,14 +876,12 @@ test_literal_pathspec_import() {
   mkdir -p "${HOME}/.claude/rules" "${SANDBOX}/example-project/rules"
   printf '# p\n' > "${HOME}/.claude/rules/practice[12].md"
   printf 'decoy\n' > "${SANDBOX}/example-project/rules/practice1.md"
-  git -C "${SANDBOX}/example-project" add rules/practice1.md
   seed "${SANDBOX}/example-project" --import-rules 'practice[12].md' >/dev/null 2>&1
   git -C "${SANDBOX}/example-project" show --name-only --format= HEAD \
       | grep -qx 'rules/practice\[12\].md' \
     && ! git -C "${SANDBOX}/example-project" show --name-only --format= HEAD \
       | grep -qx 'rules/practice1.md' \
-    && git -C "${SANDBOX}/example-project" diff --cached --name-only \
-      | grep -qx 'rules/practice1.md'
+    && [[ -z "$(git -C "${SANDBOX}/example-project" ls-files -- rules/practice1.md)" ]]
 }
 
 test_import_rejects_directory_operand() {
@@ -877,16 +890,21 @@ test_import_rejects_directory_operand() {
   ! seed "${SANDBOX}/example-project" --import-rules dir.md >/dev/null 2>&1
 }
 
-test_amend_commit_keeps_staged_rules() {
+test_rules_amendment_refuses_a_staged_rule() {
   new_repo
+  local rc=0
   mkdir -p "${SANDBOX}/example-project/docs" "${SANDBOX}/example-project/rules"
   printf 'Seeded from the Ribbon Protocol, ribbon 1.\n' > "${SANDBOX}/example-project/docs/README.md"
   printf 'house\n' > "${SANDBOX}/example-project/rules/house.md"
   git -C "${SANDBOX}/example-project" add rules/house.md
-  seed --rule testing "${SANDBOX}/example-project" >/dev/null 2>&1
-  ! git -C "${SANDBOX}/example-project" show --name-only --format= HEAD | grep -qx 'rules/house.md' \
-    && git -C "${SANDBOX}/example-project" diff --cached --name-only | grep -qx 'rules/house.md' \
-    && git -C "${SANDBOX}/example-project" show --name-only --format= HEAD | grep -qx 'rules/testing.md'
+  cp -a "${SANDBOX}/example-project" "${SANDBOX}/project-before"
+
+  seed --rule testing "${SANDBOX}/example-project" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-seed-project: ${SANDBOX}/example-project ${UNCOMMITTED_CHANGES_REFUSAL}" ]] || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${SANDBOX}/example-project"
 }
 
 test_seeder_keeps_existing_project_theme() {
@@ -1201,7 +1219,8 @@ test_block_is_the_rendering_of_the_project_structure() {
 test_new_agents_md_is_the_block_alone() {
   new_repo
   local repo="${SANDBOX}/example-project"
-  rm "${repo}/AGENTS.md"
+  git -C "${repo}" rm -q AGENTS.md
+  git -C "${repo}" commit -qm "no AGENTS.md"
 
   seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
 
@@ -1369,7 +1388,8 @@ test_uninstall_removes_the_block_with_a_filled_roster_and_gate() {
 test_uninstall_removes_an_agents_md_that_the_install_created() {
   new_repo
   local repo="${SANDBOX}/example-project"
-  rm "${repo}/AGENTS.md"
+  git -C "${repo}" rm -q AGENTS.md
+  git -C "${repo}" commit -qm "no AGENTS.md"
 
   seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
   [[ -f "${repo}/AGENTS.md" ]] || return 1
@@ -1422,6 +1442,7 @@ test_update_keeps_the_roster_and_the_gate() {
   sed -i "s/TODO(belt): a person's name/Lollie/" "${repo}/AGENTS.md"
   sed -i 's/^The gate: TODO(belt): the exact commands, in order\.$/The gate: make test/' \
     "${repo}/AGENTS.md"
+  git -C "${repo}" commit -qm "roster and gate" -- AGENTS.md
   extract_block "${repo}/AGENTS.md" > "${SANDBOX}/old-block"
 
   copy_template "${template}"
@@ -1449,6 +1470,7 @@ test_update_replaces_an_edited_line_of_the_block() {
   seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-original"
   sed -i '/ribbon:full-install:start/a a project line inside the block' "${repo}/AGENTS.md"
+  git -C "${repo}" commit -qm "a line inside the block" -- AGENTS.md
 
   seed --update "${repo}" </dev/null >/dev/null 2>&1 || return 1
 
@@ -1462,6 +1484,8 @@ test_update_keeps_the_bytes_before_the_block() {
   printf '# Our house rules\r\nNo final newline' > "${repo}/AGENTS.md"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
   bytes="$(wc -c < "${SANDBOX}/agents-before")"
+  # Each run needs a clean tree, so the house rules are committed before the first seed.
+  git -C "${repo}" commit -qm "house rules" -- AGENTS.md
   seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
 
   copy_template "${template}"
@@ -1478,6 +1502,7 @@ test_update_rewrites_an_edited_seat_file() {
 
   seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
   printf '\nUser edit.\n' >> "${repo}/.ribbon/protocol/flows/adr.md"
+  git -C "${repo}" commit -qm "user edit" -- .ribbon/protocol/flows/adr.md
 
   seed --update "${repo}" </dev/null >/dev/null 2>&1 || return 1
 
@@ -1563,8 +1588,7 @@ test_update_commits_only_its_own_paths() {
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
 
   seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
-  printf 'staged\n' > "${repo}/notes.txt"
-  git -C "${repo}" add notes.txt
+  printf 'notes\n' > "${repo}/notes.txt"
   copy_template "${template}"
   printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
 
@@ -1575,7 +1599,7 @@ test_update_commits_only_its_own_paths() {
     && awk 'NF && $1 != "AGENTS.md" && $1 !~ /^\.ribbon\/protocol\// \
         && $1 != "docs/.ribbon-full-install-receipt" && $1 != "docs/.ribbon-full-install" { exit 1 }' \
         "${SANDBOX}/names" \
-    && git -C "${repo}" diff --cached --name-only | grep -qx 'notes.txt'
+    && [[ -z "$(git -C "${repo}" ls-files -- notes.txt)" ]]
 }
 
 test_update_refuses_an_older_full_install_and_prints_its_belt() {
@@ -1908,7 +1932,8 @@ test_update_commits_the_retirement_of_an_already_missing_seat() {
   local dropped='.ribbon/protocol/actors/entry-level-coder.md'
 
   seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
-  rm "${repo}/${dropped}"
+  git -C "${repo}" rm -q -- "${dropped}"
+  git -C "${repo}" commit -qm "seat dropped" -- "${dropped}"
   copy_template "${template}"
   rm "${template}/protocol/actors/entry-level-coder_template.md"
   sed -i '/entry-level-coder/d' "${template}/protocol/seats.md"
@@ -1945,6 +1970,7 @@ data = open(path, "rb").read()
 open(path, "wb").write(data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
 PY
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
+  git -C "${repo}" commit -qm "crlf" -- AGENTS.md
   copy_template "${template}"
   printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
 
@@ -2059,19 +2085,21 @@ test_update_refuses_a_repo_path_with_a_newline() {
     && cmp -s "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
 }
 
-test_update_reports_a_restore_that_matches_head() {
+test_update_refuses_an_edited_seat_file() {
   new_repo
-  local repo="${SANDBOX}/example-project"
+  local repo="${SANDBOX}/example-project" rc=0
 
   seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
   printf '\nUser edit.\n' >> "${repo}/.ribbon/protocol/flows/adr.md"
+  cp -a "${repo}" "${SANDBOX}/project-before"
 
-  seed --update "${repo}" </dev/null > "${SANDBOX}/output" 2>&1 || return 1
+  seed --update "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
 
-  render_protocol flows/adr.md > "${SANDBOX}/seat-expected"
-  cmp -s "${SANDBOX}/seat-expected" "${repo}/.ribbon/protocol/flows/adr.md" || return 1
-  ! grep -Fq 'Nothing to update' "${SANDBOX}/output" || return 1
-  grep -Fq 'nothing to commit, the files match HEAD' "${SANDBOX}/output"
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]] \
+    || return 1
+  [[ "$(tail -n 1 "${repo}/.ribbon/protocol/flows/adr.md")" == 'User edit.' ]] || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
 }
 
 test_seed_refuses_an_ignored_rule_seed_before_any_write() {
@@ -2618,6 +2646,7 @@ test_seed_accepts_a_ribbon_folder_that_holds_only_tmp() {
   printf 'a plan note\n' > "${repo}/.ribbon/tmp/plan-x/note"
   cp "${repo}/.ribbon/tmp/plan-x/note" "${SANDBOX}/note-expected"
   seed --uninstall --remove-ribbon --yes "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  git -C "${repo}" commit -qam "uninstall"
 
   seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
 
@@ -2800,6 +2829,7 @@ test_amendment_creates_no_temporary_directory() {
     > "${SANDBOX}/example-project/AGENTS.md"
   printf 'unrelated\n' > "${SANDBOX}/example-project/app.js"
   git -C "${SANDBOX}/example-project" add app.js
+  git -C "${SANDBOX}/example-project" commit -qam "before rules"
 
   seed "${SANDBOX}/example-project" >/dev/null 2>&1
 
@@ -2808,18 +2838,19 @@ test_amendment_creates_no_temporary_directory() {
       && ! -L "${SANDBOX}/example-project/.ribbon/tmp" ]]
 }
 
-test_seed_over_an_uncommitted_uninstall_commits_nothing() {
+test_seed_over_an_uncommitted_uninstall_refuses_before_any_write() {
   new_repo
-  local repo="${SANDBOX}/example-project" seeded
+  local repo="${SANDBOX}/example-project" rc=0
   seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
-  seeded="$(git -C "${repo}" rev-parse HEAD)"
   seed --uninstall --remove-ribbon --yes "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  cp -a "${repo}" "${SANDBOX}/project-before"
 
-  seed "${repo}" </dev/null > "${SANDBOX}/output" 2>&1 || return 1
+  seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
 
-  grep -Fxq '  git:            nothing to commit, the files match HEAD' "${SANDBOX}/output" \
-    && [[ "$(git -C "${repo}" rev-parse HEAD)" == "${seeded}" ]] \
-    && [[ -z "$(git -C "${repo}" status --short)" ]]
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]] \
+    || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
 }
 
 test_seed_into_a_repository_without_a_commit_prints_no_git_error() {
@@ -3184,6 +3215,121 @@ test_amendment_refuses_a_git_older_than_2_56_1() {
   [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head}" ]]
 }
 
+test_seed_refuses_an_unstaged_change_to_a_tracked_file() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0
+  printf 'edited by hand\n' >> "${repo}/AGENTS.md"
+  cp -a "${repo}" "${SANDBOX}/project-before"
+
+  seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]] \
+    || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
+test_seed_refuses_a_staged_change() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0
+  printf 'new\n' > "${repo}/app.js"
+  git -C "${repo}" add app.js
+  cp -a "${repo}" "${SANDBOX}/project-before"
+
+  seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]] \
+    || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
+test_seed_refuses_a_staged_file_on_an_unborn_branch() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0
+  rm -rf "${repo}/.git"
+  git -C "${repo}" init -q
+  git -C "${repo}" config user.email test@example.com
+  git -C "${repo}" config user.name test
+  git -C "${repo}" add AGENTS.md
+  cp -a "${repo}" "${SANDBOX}/project-before"
+
+  seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]] \
+    || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
+test_seed_refuses_a_change_outside_a_project_in_a_subdirectory() {
+  new_repo
+  local repo="${SANDBOX}/example-project/app" rc=0
+  mkdir "${repo}"
+  printf 'edited at the root\n' >> "${SANDBOX}/example-project/AGENTS.md"
+  cp -a "${SANDBOX}/example-project" "${SANDBOX}/project-before"
+
+  seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]] \
+    || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${SANDBOX}/example-project"
+}
+
+test_update_refuses_a_staged_change() {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" rc=0
+
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  printf 'notes\n' > "${repo}/notes.txt"
+  git -C "${repo}" add notes.txt
+  copy_template "${template}"
+  printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
+  cp -a "${repo}" "${SANDBOX}/project-before"
+
+  seed --update --ribbon-home "${template}" "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]] \
+    || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
+test_seed_installs_beside_an_untracked_file() {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  printf 'scratch\n' > "${repo}/scratch.txt"
+
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+
+  [[ "$(git -C "${repo}" show -s --format=%s HEAD)" == "Seed the Ribbon Protocol, $(template_version)" ]] \
+    && ! git -C "${repo}" show --name-only --format= HEAD | grep -qx 'scratch.txt' \
+    && [[ -z "$(git -C "${repo}" ls-files -- scratch.txt)" ]]
+}
+
+test_seed_refuses_when_git_cannot_compare_the_work_tree() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0
+  # Two bytes where Git expects an index: git diff cannot compare, and says so.
+  printf 'ab' > "${repo}/.git/index"
+  cp -a "${repo}" "${SANDBOX}/project-before"
+
+  seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'fatal: .git/index: index file smaller than expected' "${SANDBOX}/stderr" || return 1
+  [[ "$(line_after 'fatal: .git/index' "${SANDBOX}/stderr")" \
+    == "ribbon-seed-project: cannot tell whether ${repo} has uncommitted changes: git diff failed (its message is above)" ]] \
+    || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
+test_help_names_the_clean_tree_rule() {
+  "${SEEDER}" --help | tr '\n' ' ' | tr -s ' ' | grep -Fq \
+    'In a Git repository, a seed, a rules amendment and --update also need a work tree with no uncommitted change to a tracked file (untracked files are fine), and stop before writing anything otherwise.'
+}
+
 readonly TESTS=(
   test_seeder_exists
   test_seeds_docs
@@ -3227,7 +3373,7 @@ readonly TESTS=(
   test_seeder_keeps_existing_docs_files
   test_literal_pathspec_import
   test_import_rejects_directory_operand
-  test_amend_commit_keeps_staged_rules
+  test_rules_amendment_refuses_a_staged_rule
   test_seeder_keeps_existing_project_theme
   test_import_rules_usage_order_works
   test_import_rules_requires_one_value
@@ -3293,7 +3439,7 @@ readonly TESTS=(
   test_update_refuses_an_older_install_without_agents_md
   test_update_refuses_an_invalid_carried_receipt_entry
   test_update_refuses_a_repo_path_with_a_newline
-  test_update_reports_a_restore_that_matches_head
+  test_update_refuses_an_edited_seat_file
   test_seed_refuses_an_ignored_rule_seed_before_any_write
   test_update_never_writes_through_a_staging_name
   test_update_refuses_to_retire_a_seat_through_a_linked_parent
@@ -3338,7 +3484,7 @@ readonly TESTS=(
   test_update_summary_names_the_temporary_directory
   test_nothing_to_update_names_the_temporary_directory
   test_amendment_creates_no_temporary_directory
-  test_seed_over_an_uncommitted_uninstall_commits_nothing
+  test_seed_over_an_uncommitted_uninstall_refuses_before_any_write
   test_seed_into_a_repository_without_a_commit_prints_no_git_error
   test_seed_in_a_linked_worktree_makes_no_temporary_directory
   test_update_in_a_linked_worktree_leaves_the_temporary_directory_alone
@@ -3361,6 +3507,14 @@ readonly TESTS=(
   test_refuses_a_git_older_by_its_minor_or_major_number
   test_accepts_a_newer_git_with_a_vendor_suffix
   test_amendment_refuses_a_git_older_than_2_56_1
+  test_seed_refuses_an_unstaged_change_to_a_tracked_file
+  test_seed_refuses_a_staged_change
+  test_seed_refuses_a_staged_file_on_an_unborn_branch
+  test_seed_refuses_a_change_outside_a_project_in_a_subdirectory
+  test_update_refuses_a_staged_change
+  test_seed_installs_beside_an_untracked_file
+  test_seed_refuses_when_git_cannot_compare_the_work_tree
+  test_help_names_the_clean_tree_rule
 )
 
 #######################################

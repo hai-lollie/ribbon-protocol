@@ -128,6 +128,9 @@ In a Git project, a seed and --update need git 2.56.1 or newer, and set a
 hook in the repository's own Git config that links the local files into
 each new worktree. --uninstall previews the removal of that hook too (its
 config section and its script copy); --remove-ribbon applies it.
+In a Git repository, a seed, a rules amendment and --update also need a
+work tree with no uncommitted change to a tracked file (untracked files
+are fine), and stop before writing anything otherwise.
 
 Options:
   --ribbon-home DIR  The template checkout. Default: the repository that
@@ -511,6 +514,40 @@ refuse_an_old_git() {
       || (10#${major} == 2 && 10#${minor} == 56 && 10#${patch} < 1) )); then
     die "needs git 2.56.1 or newer for its worktree links, not ${version}; on macOS: brew install git"
   fi
+}
+
+#######################################
+# Refuse, before the first write of a seed, a rules amendment or
+# --update, a Git repository without a work tree and a tree with an
+# uncommitted change to a tracked file (HC2). A project outside Git
+# passes, and nothing else changes for it. Untracked files never count
+# and no ignore file is read: the work tree is compared with the index
+# (git diff --quiet), then the index with HEAD (git diff --cached
+# --quiet), so on an unborn branch a staged file refuses and an empty
+# index passes, and what git diff does not show does not count. The
+# whole work tree counts, also for a project in a subdirectory. A git
+# diff that fails refuses with a message of its own, after Git's line,
+# which stays on stderr. Runs once per run, after the last question and
+# right before the write block, so a change made while a question waits
+# is caught; --uninstall and --help never reach it.
+# Globals:
+#   PROJECT_REPO
+#######################################
+refuse_an_unclean_work_tree() {
+  local inside status comparison
+  local -a comparisons=('' '--cached')
+  inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2>/dev/null)" || return 0
+  [[ "${inside}" == true ]] \
+    || die "${PROJECT_REPO} is a Git repository without a work tree; run the installer in a checkout of it"
+  for comparison in "${comparisons[@]}"; do
+    status=0
+    git -C "${PROJECT_REPO}" diff ${comparison:+"${comparison}"} --quiet || status=$?
+    if (( status == 1 )); then
+      die "${PROJECT_REPO} has uncommitted changes to tracked files; commit or stash them, then run the installer again"
+    fi
+    (( status == 0 )) \
+      || die "cannot tell whether ${PROJECT_REPO} has uncommitted changes: git diff failed (its message is above)"
+  done
 }
 
 #######################################
@@ -1986,8 +2023,6 @@ commit_seed() {
     git -C "${PROJECT_REPO}" commit -m "Seed the Ribbon Protocol, ${version}" \
       -- "${literal_specs[@]}"
     COMMIT_NOTE="committed as 'Seed the Ribbon Protocol, ${version}'"
-  elif git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    COMMIT_NOTE='no git work tree, nothing committed'
   else
     COMMIT_NOTE='not a git repository, nothing committed'
   fi
@@ -2222,8 +2257,6 @@ commit_amend() {
     git -C "${PROJECT_REPO}" commit -m "Add Ribbon coding rules, ${version}" \
       -- "${literal_specs[@]}"
     COMMIT_NOTE="committed as 'Add Ribbon coding rules, ${version}'"
-  elif git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    COMMIT_NOTE='no git work tree, nothing committed'
   else
     COMMIT_NOTE='not a git repository, nothing committed'
   fi
@@ -2865,8 +2898,6 @@ commit_update() {
     git -C "${PROJECT_REPO}" commit -m "Update the Ribbon Protocol, ${version}" \
       -- "${literal_specs[@]}"
     COMMIT_NOTE="committed as 'Update the Ribbon Protocol, ${version}'"
-  elif git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    COMMIT_NOTE='no git work tree, nothing committed'
   else
     COMMIT_NOTE='not a git repository, nothing committed'
   fi
@@ -2961,6 +2992,7 @@ update_full_install() {
   prepare_worktree_hook
   build_update_record
   build_update_receipt
+  refuse_an_unclean_work_tree
   write_update_seat_files
   write_update_agents_md
   remove_update_seats
@@ -3034,6 +3066,7 @@ main() {
   else
     prepare_write_paths "${PLANNED_RULE_PATHS[@]}"
   fi
+  refuse_an_unclean_work_tree
   if (( AMEND == 1 )); then
     write_selected_rules
     [[ "${#WRITTEN_PATHS[@]}" -gt 0 ]] \
