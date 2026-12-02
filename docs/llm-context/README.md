@@ -51,7 +51,8 @@ review or a journal. What a card needs from one, the architect copies into the c
   that name them. A coder never opens it. A Herdr orchestration report with an unacknowledged
   timed-out decision remains live instead; its decision-log entry and handoff link to it until
   the senior architect's disposition.
-- **Questions never block the plan.** Write the note, then continue on the next card
-  that does not depend on the answer. Stop when every remaining card does.
+- **Questions never block the plan.** Write the note and stop: the session ends with its card.
+  The architect answers, a new coder session takes the card, and the cards that do not depend on
+  the answer go on in their own sessions.
 - **No praise in a review.** A finding has a counterexample or a concrete path, a class,
   and a next owner.

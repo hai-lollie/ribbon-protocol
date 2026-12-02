@@ -47,7 +47,7 @@ and the reviewer and the senior architect check the result against it.
 | `constraints` | yes | what holds across every card |
 | `stop_line` | yes | plan-level stop lines, in addition to each card's |
 | `debt` | no | the findings the last review left open that break none of the five of "Done, and when the loop stops" (the implementation flow): `{finding, line, owner}` rows; the next plan on the same code opens with them |
-| `tasks` | yes | the cards in execution order: `{id, title, size, status}`, `size` copied from the card. Assigned rows are loaded verbatim into each coder's todo tool; outside Herdr, one coder receives the whole list |
+| `tasks` | yes | the cards in execution order: `{id, title, size, status}`, `size` copied from the card. Each card's row is loaded verbatim into its coder's todo tool, one card per coder session; outside Herdr, the plan's cards run in order, each in a fresh session |
 | `status` | yes | `proposed`, `validated`, `in-progress`, `done`, `abandoned` |
 | `validated_by` | yes | empty until the senior architect writes a name and a date |
 

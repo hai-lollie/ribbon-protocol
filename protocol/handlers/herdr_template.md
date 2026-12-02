@@ -199,7 +199,7 @@ and only the architect changes the local branches ("Who changes a branch, and wh
 
 When a plan's work can be cut into cards whose repository writes are disjoint, the architect cuts
 it that way and runs those cards at once, one fresh coder per card, as many coders as there are
-such cards. The rules below decide when that is safe.
+such cards.
 
 The architect may run independent cards in parallel only when their repository writes are
 provably disjoint and each coder has an isolated worktree, index and card branch. A file has
@@ -224,9 +224,9 @@ branch one at a time and runs the required checks after each integration. A conf
 out-of-scope change stops integration; parallel agents never resolve it by editing each other's
 files.
 
-The architect names one visible coder as integration owner. Only that coder may write the shared
-`<plan-id>-handoff.md` and `<plan-id>-done.md`, and those paths belong to its ownership set. Its
-last-card assignment includes the boot and the five proofs. Every other coder writes only its own
+The architect names the coder of the plan's last card as integration owner. Only that coder may
+write `<plan-id>-handoff.md` and `<plan-id>-done.md`, and those paths belong to its ownership set.
+Its card's assignment includes the boot and the five proofs. Every other coder writes only its own
 card report and evidence and receives no shared-handoff or plan-completion requirement. Better
 sequential and correct than parallel and entangled.
 
