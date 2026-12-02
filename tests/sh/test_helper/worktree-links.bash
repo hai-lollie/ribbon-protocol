@@ -1,5 +1,6 @@
 # tests/sh/test_helper/worktree-links.bash — the creation methods of the
-# worktree-links suites (worktree-links-script.bats, worktree-links-link.bats).
+# worktree-links suites (worktree-links-script.bats, worktree-links-link.bats
+# and worktree-links-standalone.bats).
 # Each test builds its own throwaway sandbox under BATS_TEST_TMPDIR: a projects
 # dir plus one project repository with a minimal committed AGENTS.md. Bats
 # removes the sandbox, so there is no cleanup trap. The Git environment is
@@ -12,6 +13,15 @@ export GIT_CONFIG_NOSYSTEM=1
 # ribbon-worktree-links and ribbon-link-worktree directly.
 SCRIPT_DIR="${RIBBON_HOME}/scripts"
 readonly SCRIPT_DIR
+
+# The two scripts of that folder the tests run or compare against: the
+# installer, whose hook the standalone tests install, update and uninstall,
+# and the worktree-links script, the bytes its config hook runs. The
+# standalone suite's tests read HOOK_TEMPLATE; no function of this file does.
+INSTALLER="${SCRIPT_DIR}/ribbon-new-project"
+HOOK_TEMPLATE="${SCRIPT_DIR}/ribbon-worktree-links"
+# shellcheck disable=SC2034
+readonly INSTALLER HOOK_TEMPLATE
 
 #######################################
 # Replace the sandbox with a fresh one: projects dir plus one project repo
@@ -60,6 +70,19 @@ gitc() {
 #######################################
 install() {
   "${SCRIPT_DIR}/ribbon-new-project" --projects "${PROJECTS}" "$@" </dev/null
+}
+
+#######################################
+# Run the installer's uninstall against the sandbox projects dir. As install
+# runs it, stdin is not a terminal, so a preview that would ask for its
+# confirmation cannot wait for one.
+# Arguments:
+#   Remaining uninstall arguments.
+# Globals:
+#   INSTALLER, PROJECTS
+#######################################
+uninstall() {
+  "${INSTALLER}" --projects "${PROJECTS}" --uninstall "$@" </dev/null
 }
 
 #######################################
@@ -130,4 +153,106 @@ newline_main_checkout_beside_another_repository() {
     -c user.email='ribbon@test.invalid' add AGENTS.md
   git -C "${other}" -c user.name='Ribbon Test' \
     -c user.email='ribbon@test.invalid' commit -q -m root
+}
+
+#######################################
+# Write ribbon 2's worktree hook, the bytes an older install left in a hooks
+# folder, and check them against the digest the installer knows, so a drifted
+# literal fails here and not in the assertion it stands behind. The
+# here-document's quotes are the point: the hook's bytes are literal.
+# Arguments:
+#   Where to write it.
+#######################################
+write_ribbon_2s_hook() {
+  cat > "$1" <<'EOF'
+#!/bin/sh
+# ribbon:standalone:post-checkout
+# Links this machine's untracked Ribbon Protocol files into each linked worktree.
+# Installed and refreshed by ribbon-new-project; it is never committed.
+
+main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+top=$(git rev-parse --show-toplevel)
+[ "$top" = "$main" ] && exit 0
+
+for f in AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
+  if [ -e "$main/$f" ] && [ ! -e "$top/$f" ] && [ ! -L "$top/$f" ]; then
+    ln -s "$main/$f" "$top/$f"
+  fi
+done
+exit 0
+EOF
+  if [[ "$(sha256sum "$1" | cut -d' ' -f1)" \
+    != 74821b0b6d525fa382265d29c6558075d38ed1924e83df1b2844d57c24c4fbf2 ]]; then
+    fail "$1 does not hold ribbon 2's worktree hook bytes"
+  fi
+}
+
+#######################################
+# Give the sandbox a hooks folder outside every repository that a global
+# core.hooksPath makes the shared hooks folder of this machine, holding
+# ribbon 2's bytes as an older install left them, and point
+# GIT_CONFIG_GLOBAL at that configuration. shared.before is the copy the
+# assertions compare against, its mode included.
+# Globals:
+#   SANDBOX, SHARED_HOOKS, SHARED_GLOBAL (set)
+#######################################
+shared_hooks_folder() {
+  SHARED_HOOKS="${SANDBOX}/shared-hooks"
+  SHARED_GLOBAL="${SANDBOX}/global-config"
+  mkdir -p "${SHARED_HOOKS}"
+  write_ribbon_2s_hook "${SHARED_HOOKS}/post-checkout"
+  chmod 0755 "${SHARED_HOOKS}/post-checkout"
+  cp -p "${SHARED_HOOKS}/post-checkout" "${SANDBOX}/shared.before"
+  printf '[core]\n\thooksPath = %s\n' "${SHARED_HOOKS}" > "${SHARED_GLOBAL}"
+}
+
+#######################################
+# Run one install mode with the shared hooks folder in place, ribbon 2's
+# bytes in .git/hooks as an older install left them.
+# Arguments:
+#   The mode: install, force or update.
+# Globals:
+#   INSTALLER, PROJECTS, PROJ, SHARED_GLOBAL
+#######################################
+install_with_a_shared_hooks_folder() {
+  mkdir -p "${PROJ}/.git/hooks"
+  write_ribbon_2s_hook "${PROJ}/.git/hooks/post-checkout"
+  # The shared folder, not the repository's own, is the hooks folder of this
+  # machine: every run below reads that configuration, as a user's Git would.
+  case "$1" in
+    install)
+      GIT_CONFIG_GLOBAL="${SHARED_GLOBAL}" "${INSTALLER}" \
+        --projects "${PROJECTS}" example-project "${PROJ}" </dev/null
+      ;;
+    force)
+      GIT_CONFIG_GLOBAL="${SHARED_GLOBAL}" "${INSTALLER}" \
+        --projects "${PROJECTS}" --force example-project "${PROJ}" </dev/null
+      ;;
+    update)
+      GIT_CONFIG_GLOBAL="${SHARED_GLOBAL}" "${INSTALLER}" \
+        --projects "${PROJECTS}" --update example-project </dev/null
+      ;;
+  esac
+}
+
+#######################################
+# Assert the shared hooks folder is as it was, byte for byte with its mode,
+# and that the repository's own .git/hooks copy of Ribbon's bytes is gone.
+# Arguments:
+#   The mode the shared file has.
+# Globals:
+#   SANDBOX, SHARED_HOOKS, PROJ
+#######################################
+assert_shared_hooks_folder_untouched() {
+  local mode="$1" shared_mode
+  if ! cmp -s "${SHARED_HOOKS}/post-checkout" "${SANDBOX}/shared.before"; then
+    fail "${SHARED_HOOKS}/post-checkout is not the file it was before the run"
+  fi
+  shared_mode="$(stat -c %a "${SHARED_HOOKS}/post-checkout")"
+  if [[ "${shared_mode}" != "${mode}" ]]; then
+    fail "${SHARED_HOOKS}/post-checkout has mode ${shared_mode}, not ${mode}"
+  fi
+  if [[ -e "${PROJ}/.git/hooks/post-checkout" ]]; then
+    fail "${PROJ}/.git/hooks/post-checkout is still there"
+  fi
 }
