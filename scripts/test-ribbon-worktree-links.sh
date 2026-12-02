@@ -630,6 +630,10 @@ test_update_refreshes_managed_hook() {
   install example-project "${PROJ}" >/dev/null 2>&1 || return 1
   local copy="${PROJ}/.git/ribbon/worktree-links"
   printf '# tampered line\n' >> "${copy}"
+  # The first install appends the pointer line to the tracked AGENTS.md;
+  # committing it leaves the refresh a clean tree, which HC2 needs.
+  gitc add AGENTS.md || return 1
+  gitc commit -q -m 'Point AGENTS.md at the Ribbon block' || return 1
   install --update example-project > "${SANDBOX}/summary.txt" 2>&1 || return 1
   cmp -s "${copy}" "${HOOK_TEMPLATE}" || return 1
   grep -Fq "  worktrees:       a hook in this repository's Git config links" \
@@ -642,6 +646,10 @@ test_update_installs_missing_hook() {
   local copy="${PROJ}/.git/ribbon/worktree-links"
   gitc config --local --remove-section hook.ribbon-worktree-links || return 1
   rm "${copy}" || return 1
+  # The first install appends the pointer line to the tracked AGENTS.md;
+  # committing it leaves the refresh a clean tree, which HC2 needs.
+  gitc add AGENTS.md || return 1
+  gitc commit -q -m 'Point AGENTS.md at the Ribbon block' || return 1
   install --update example-project >/dev/null 2>&1 || return 1
   cmp -s "${copy}" "${HOOK_TEMPLATE}" || return 1
   [[ "$(gitc config --local --get hook.ribbon-worktree-links.event)" = post-checkout ]] \
@@ -657,6 +665,10 @@ test_update_reports_unwritable_managed_hook() {
   install example-project "${PROJ}" >/dev/null 2>&1 || return 1
   local copy="${PROJ}/.git/ribbon/worktree-links" rc=0
   cp "${copy}" "${SANDBOX}/copy.before"
+  # The first install appends the pointer line to the tracked AGENTS.md;
+  # committing it leaves the refresh a clean tree, which HC2 needs.
+  gitc add AGENTS.md || return 1
+  gitc commit -q -m 'Point AGENTS.md at the Ribbon block' || return 1
   chmod 0555 "${PROJ}/.git/ribbon"
   install --update example-project > "${SANDBOX}/summary.txt" 2>&1 || rc=$?
   chmod 0755 "${PROJ}/.git/ribbon"
@@ -1330,6 +1342,12 @@ test_install_leaves_a_shared_hooks_folder_alone() {
   for step in install force update; do
     install_with_a_shared_hooks_folder "${step}" >/dev/null 2>&1 || return 1
     assert_shared_hooks_folder_untouched "${mode}" || return 1
+    # The first install appends the pointer line to the tracked AGENTS.md;
+    # committing it leaves the two refreshes a clean tree, which HC2 needs.
+    if [[ "${step}" = install ]]; then
+      gitc add AGENTS.md || return 1
+      gitc commit -q -m 'Point AGENTS.md at the Ribbon block' || return 1
+    fi
   done
 }
 
@@ -1471,13 +1489,13 @@ test_uninstall_removes_the_hook_after_the_git_folder_moved_out() {
 }
 
 #######################################
-# A bare repository is no work tree, so no project of it can have the hook:
-# the install writes no ribbon/ folder and no key, and the summary says so
-# (A2-5, revision 6 item 1).
+# A bare repository is no work tree: the install refuses before any write,
+# exit 1, with HC2's bare message as the last line of stderr, and writes no
+# ribbon/ folder into it and no hook key (HC2.2, revision 6 item 1).
 # Globals:
 #   SANDBOX, PROJECTS, PROJ
 #######################################
-test_install_writes_no_hook_into_a_bare_repository() {
+test_install_refuses_a_bare_repository_before_any_write() {
   cleanup
   SANDBOX="$(mktemp -d)"
   mkdir -p "${SANDBOX}/ribbon-projects" "${SANDBOX}/bare"
@@ -1485,13 +1503,20 @@ test_install_writes_no_hook_into_a_bare_repository() {
   PROJECTS="${SANDBOX}/ribbon-projects"
   PROJ="${SANDBOX}/bare"
   WT=''
+  local rc=0
   git -C "${PROJ}" init -q --bare -b main || return 1
-  install bare "${PROJ}" > "${SANDBOX}/summary.txt" 2>&1 || return 1
+  cp -a "${PROJ}" "${SANDBOX}/project-before" || return 1
+
+  install bare "${PROJ}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-new-project: ${PROJ} ${NO_WORK_TREE_REFUSAL}" ]] \
+    || return 1
   [[ ! -e "${PROJ}/ribbon" ]] || return 1
   ! gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1 \
     || return 1
-  grep -Fxq "  worktrees:       no git work tree — worktree hook not installed" \
-    "${SANDBOX}/summary.txt"
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${PROJ}" || return 1
+  [[ ! -e "${PROJECTS}/bare" ]]
 }
 
 #######################################
@@ -1504,6 +1529,12 @@ test_install_writes_no_hook_into_a_bare_repository() {
 test_update_restores_stale_hook_keys() {
   new_sandbox
   install example-project "${PROJ}" >/dev/null 2>&1 || return 1
+  # The first install appends the pointer line to the tracked AGENTS.md;
+  # committing it leaves the refresh a clean tree, which HC2 needs. The
+  # commit comes before the keys are made stale: Git runs the pre-commit
+  # event's command, and 'sh /somewhere/else' would fail it.
+  gitc add AGENTS.md || return 1
+  gitc commit -q -m 'Point AGENTS.md at the Ribbon block' || return 1
   gitc config --local hook.ribbon-worktree-links.event pre-commit || return 1
   gitc config --local hook.ribbon-worktree-links.command 'sh /somewhere/else' \
     || return 1
@@ -3157,6 +3188,38 @@ test_full_seed_refuses_a_change_made_at_the_prompt() {
     = "Files ${SANDBOX}/project.before/AGENTS.md and ${PROJ}/AGENTS.md differ" ]]
 }
 
+#######################################
+# The tracked AGENTS.md is changed by hand while the confirmation question
+# of a standalone install is open: the check runs after the last question,
+# so the install refuses before anything is written, exit 1, with HC2's
+# message as the last line of stderr; AGENTS.md holds only its own edit,
+# and no instance is made. --rule testing keeps the rules picker from
+# waiting after the confirmation (HC2, HC3).
+# Globals:
+#   SANDBOX, PROJECTS, PROJ, INSTALLER
+#######################################
+test_install_refuses_a_change_made_at_the_prompt() {
+  new_sandbox
+  local rc=0 edit='changed while the prompt was open'
+  cp -a "${PROJ}" "${SANDBOX}/project.before" || return 1
+
+  run_a_command_editing_a_file_at_the_prompt "${PROJ}/AGENTS.md" \
+    "${INSTALLER}" --projects "${PROJECTS}" --rule testing example-project "${PROJ}" \
+    > "${SANDBOX}/stderr" || rc=$?
+
+  [[ ${rc} -eq 1 ]] || return 1
+  # The question's last character is not a newline, so the refusal follows it
+  # on the same text line: the line's whole text is asserted here.
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    = "About to write Ribbon files into ${PROJ}. Proceed? [y/N] ribbon-new-project: ${PROJ} ${UNCOMMITTED_CHANGES_REFUSAL}" ]] \
+    || return 1
+  [[ "$(tail -n 1 "${PROJ}/AGENTS.md")" = "${edit}" ]] || return 1
+  [[ "$(gitc diff --numstat -- AGENTS.md)" = $'1\t0\tAGENTS.md' ]] || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]] || return 1
+  [[ "$(diff -rq "${SANDBOX}/project.before" "${PROJ}")" \
+    = "Files ${SANDBOX}/project.before/AGENTS.md and ${PROJ}/AGENTS.md differ" ]]
+}
+
 TESTS=(
   test_install_writes_managed_hook
   test_worktree_gets_links_to_local_files
@@ -3209,7 +3272,7 @@ TESTS=(
   test_uninstall_keeps_a_ribbon_folder_whose_copy_is_not_a_file
   test_install_skips_a_checkout_whose_git_folder_lies_outside_it
   test_uninstall_removes_the_hook_after_the_git_folder_moved_out
-  test_install_writes_no_hook_into_a_bare_repository
+  test_install_refuses_a_bare_repository_before_any_write
   test_update_restores_stale_hook_keys
   test_script_links_a_relative_link_whose_folder_ends_with_a_newline_by_its_absolute_path
   test_script_links_a_worktree_whose_root_ends_with_a_newline
@@ -3275,6 +3338,7 @@ TESTS=(
   test_full_uninstall_removes_nothing_when_the_local_config_moves_at_the_prompt
   test_full_uninstall_removes_a_linked_config_whose_name_ends_in_a_space
   test_full_seed_refuses_a_change_made_at_the_prompt
+  test_install_refuses_a_change_made_at_the_prompt
 )
 
 main() {

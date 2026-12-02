@@ -8,7 +8,12 @@ set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RIBBON_HOME="$(dirname "${SCRIPT_DIR}")"
 INSTALLER="${SCRIPT_DIR}/ribbon-new-project"
-readonly SCRIPT_DIR RIBBON_HOME INSTALLER
+# The installer's refusals before any write (HC2), the worktree-links
+# suite's words: the installer's name and the project's path come before
+# the message.
+UNCOMMITTED_CHANGES_REFUSAL='has uncommitted changes to tracked files; commit or stash them, then run the installer again'
+NO_WORK_TREE_REFUSAL='is a Git repository without a work tree; run the installer in a checkout of it'
+readonly SCRIPT_DIR RIBBON_HOME INSTALLER UNCOMMITTED_CHANGES_REFUSAL NO_WORK_TREE_REFUSAL
 
 PASS=0
 FAIL=0
@@ -165,6 +170,16 @@ make_git_project() {
 #######################################
 install() {
   "${INSTALLER}" --projects "${PROJECTS}" "$@"
+}
+
+#######################################
+# Assert a project is exactly as a copy of it taken before a run: every
+# file, the index and HEAD included, nothing added and nothing removed.
+# Arguments:
+#   The copy, the project.
+#######################################
+assert_project_unchanged_since() {
+  diff -r "$1" "$2" >/dev/null 2>&1
 }
 
 #######################################
@@ -3123,9 +3138,16 @@ test_update_moves_committed_rules_and_commits_the_removal() {
     "${SANDBOX}/summary"
 }
 
-test_move_leaves_other_staged_changes_alone() {
+#######################################
+# A change is staged beside the house rule: the update refuses before any
+# write, exit 1, with HC2's message as the last line of stderr; the
+# project's files, index and HEAD, and the instance, are as they were.
+# Globals:
+#   SANDBOX, PROJECTS
+#######################################
+test_move_refuses_beside_another_staged_change() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project"
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
   git -C "${repo}" init -q || return 1
   git -C "${repo}" config user.email test@example.com || return 1
   git -C "${repo}" config user.name test || return 1
@@ -3136,13 +3158,16 @@ test_move_leaves_other_staged_changes_alone() {
   git -C "${repo}" commit -q -m 'Add the house rule' || return 1
   printf 'staged before the update\n' > "${repo}/notes.txt"
   git -C "${repo}" add notes.txt || return 1
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+  cp -a "${instance}" "${SANDBOX}/instance-before" || return 1
 
-  install example-project "${repo}" --update --yes >/dev/null 2>&1 || return 1
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
 
-  [[ ! -e "${repo}/rules" ]] || return 1
-  [[ "$(git -C "${repo}" diff --cached --name-only)" == notes.txt ]] || return 1
-  ! git -C "${repo}" ls-tree -r --name-only HEAD | grep -Fxq notes.txt || return 1
-  [[ "$(git -C "${repo}" show --format= --name-status HEAD)" == $'D\trules/house.md' ]]
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]] || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  diff -r "${SANDBOX}/instance-before" "${instance}"
 }
 
 test_move_of_untracked_rules_commits_nothing() {
@@ -3365,9 +3390,16 @@ test_move_refuses_an_unwritable_project_rules_directory_before_asking() {
   [[ ! -e "${PROJECTS}/example-project" ]]
 }
 
-test_move_of_a_staged_rule_unstages_it_and_commits_nothing() {
+#######################################
+# The house rule is staged and not committed: the update refuses before any
+# write, exit 1, with HC2's message as the last line of stderr; the
+# project's files, index and HEAD, and the instance, are as they were.
+# Globals:
+#   SANDBOX, PROJECTS
+#######################################
+test_move_refuses_a_staged_rule() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" head_before
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
   git -C "${repo}" init -q || return 1
   git -C "${repo}" config user.email test@example.com || return 1
   git -C "${repo}" config user.name test || return 1
@@ -3375,20 +3407,20 @@ test_move_of_a_staged_rule_unstages_it_and_commits_nothing() {
   printf 'first commit\n' > "${repo}/notes.txt"
   git -C "${repo}" add notes.txt || return 1
   git -C "${repo}" commit -q -m 'First' || return 1
-  head_before="$(git -C "${repo}" rev-parse HEAD)"
   mkdir -p "${repo}/rules"
   printf '# house conventions\n' > "${repo}/rules/house.md"
   cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
   git -C "${repo}" add rules/house.md || return 1
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+  cp -a "${instance}" "${SANDBOX}/instance-before" || return 1
 
-  install example-project "${repo}" --update --yes > "${SANDBOX}/summary" 2>&1 || return 1
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
 
-  cmp -s "${SANDBOX}/house.md" "${instance}/rules/house.md" || return 1
-  [[ ! -e "${repo}/rules" ]] || return 1
-  [[ "$(git -C "${repo}" rev-parse HEAD)" == "${head_before}" ]] || return 1
-  [[ -z "$(git -C "${repo}" ls-files -- rules)" ]] || return 1
-  grep -Fxq "  moved rules:     1 file(s) from the project into ${instance}/rules; nothing to commit (untracked files)" \
-    "${SANDBOX}/summary"
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]] || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  diff -r "${SANDBOX}/instance-before" "${instance}"
 }
 
 test_move_commits_only_what_head_holds() {
@@ -3408,7 +3440,6 @@ test_move_commits_only_what_head_holds() {
   git -C "${repo}" commit -q -m 'Add the committed rule' || return 1
   printf '# house conventions\n' > "${repo}/rules/house.md"
   cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
-  git -C "${repo}" add rules/house.md || return 1
   version="$(head -1 "${RIBBON_HOME}/VERSION")"
 
   install example-project "${repo}" --update --yes >/dev/null 2>&1 || return 1
@@ -3449,9 +3480,17 @@ test_a_refused_move_commit_still_finishes_the_install() {
     "${SANDBOX}/summary"
 }
 
-test_move_commits_a_rule_that_git_rm_cached_already_untracked() {
+#######################################
+# Git holds the house rule in HEAD and no longer in the index (git rm
+# --cached left it untracked in the work tree): the update refuses before
+# any write, exit 1, with HC2's message as the last line of stderr; the
+# project's files, index and HEAD, and the instance, are as they were.
+# Globals:
+#   SANDBOX, PROJECTS
+#######################################
+test_move_refuses_a_rule_that_git_rm_cached_untracked() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" version
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
   git -C "${repo}" init -q || return 1
   git -C "${repo}" config user.email test@example.com || return 1
   git -C "${repo}" config user.name test || return 1
@@ -3462,17 +3501,16 @@ test_move_commits_a_rule_that_git_rm_cached_already_untracked() {
   git -C "${repo}" add rules/house.md || return 1
   git -C "${repo}" commit -q -m 'Add the house rule' || return 1
   git -C "${repo}" rm -q --cached rules/house.md || return 1
-  version="$(head -1 "${RIBBON_HOME}/VERSION")"
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+  cp -a "${instance}" "${SANDBOX}/instance-before" || return 1
 
-  install example-project "${repo}" --update --yes > "${SANDBOX}/summary" 2>&1 || return 1
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
 
-  cmp -s "${SANDBOX}/house.md" "${instance}/rules/house.md" || return 1
-  [[ ! -e "${repo}/rules" ]] || return 1
-  [[ "$(git -C "${repo}" log -1 --format=%s)" == "Move the coding rules into the Ribbon instance, ${version}" ]] || return 1
-  [[ "$(git -C "${repo}" show --format= --name-status HEAD)" == $'D\trules/house.md' ]] || return 1
-  [[ -z "$(git -C "${repo}" status --porcelain -- rules)" ]] || return 1
-  grep -Fxq "  moved rules:     1 file(s) from the project into ${instance}/rules; committed as 'Move the coding rules into the Ribbon instance, ${version}'" \
-    "${SANDBOX}/summary"
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]] || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  diff -r "${SANDBOX}/instance-before" "${instance}"
 }
 
 test_move_refuses_a_symlinked_rule() {
@@ -3865,43 +3903,30 @@ test_move_refuses_a_skip_worktree_rule() {
   cmp -s "${SANDBOX}/house.md" "${repo}/rules/B.md"
 }
 
-test_a_bare_repository_is_no_work_tree_for_the_move() {
+#######################################
+# A bare repository is no work tree: the install refuses before any write,
+# exit 1, with HC2's bare message as the last line of stderr; the house
+# rule is still in its folder and no instance is made.
+# Globals:
+#   SANDBOX, PROJECTS
+#######################################
+test_a_bare_repository_refuses_the_install_and_its_move() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  local repo="${SANDBOX}/repos/example-project" rc=0
   git init -q --bare "${repo}" || return 1
   mkdir -p "${repo}/rules"
   printf '# house conventions\n' > "${repo}/rules/house.md"
   cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
 
-  install example-project "${repo}" --yes > "${SANDBOX}/summary" 2>&1 || return 1
+  install example-project "${repo}" --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
 
-  cmp -s "${SANDBOX}/house.md" "${instance}/rules/house.md" || return 1
-  [[ ! -e "${repo}/rules" ]] || return 1
-  grep -A1 '^  rules:' "${SANDBOX}/summary" \
-    | grep -Fxq "  moved rules:     1 file(s) from the project into ${instance}/rules; not a git repository, nothing committed"
-}
-
-test_move_of_a_staged_rule_needs_no_identity() {
-  new_sandbox
-  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
-  git -C "${repo}" init -q || return 1
-  git -C "${repo}" add AGENTS.md || return 1
-  git -C "${repo}" -c user.name=test -c user.email=test@example.com \
-    commit -qm 'First' || return 1
-  install example-project "${repo}" >/dev/null 2>&1 || return 1
-  mkdir -p "${repo}/rules"
-  printf '# house conventions\n' > "${repo}/rules/house.md"
-  cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
-  git -C "${repo}" add rules/house.md || return 1
-
-  GIT_CONFIG_NOSYSTEM=1 install example-project "${repo}" --update --yes \
-    > "${SANDBOX}/summary" 2>&1 || rc=$?
-
-  [[ "${rc}" == 0 ]] || return 1
-  cmp -s "${SANDBOX}/house.md" "${instance}/rules/house.md" || return 1
-  [[ -z "$(git -C "${repo}" ls-files -- rules)" ]] || return 1
-  grep -Fxq "  moved rules:     1 file(s) from the project into ${instance}/rules; nothing to commit (untracked files)" \
-    "${SANDBOX}/summary"
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: ${repo} ${NO_WORK_TREE_REFUSAL}" ]] || return 1
+  cmp -s "${SANDBOX}/house.md" "${repo}/rules/house.md" || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
 }
 
 test_a_copy_that_fails_leaves_the_instance_rules_as_they_were() {
@@ -4046,10 +4071,7 @@ test_a_removal_that_fails_never_commits_what_stays() {
   printf '# second convention\n' > "${repo}/rules/B.md"
   git -C "${repo}" add rules || return 1
   git -C "${repo}" commit -q -m 'Add the house rules' || return 1
-  printf 'a change staged and not committed\n' >> "${repo}/rules/B.md"
-  git -C "${repo}" add rules/B.md || return 1
-  printf 'a change not staged\n' >> "${repo}/rules/B.md"
-  cp "${repo}/rules/B.md" "${SANDBOX}/B.md"
+  git -C "${repo}" show HEAD:rules/B.md > "${SANDBOX}/B.md" || return 1
   local standin="${SANDBOX}/rm-standin"
   mkdir -p "${standin}"
   # The single quotes are the point: the stand-in is a script, written literally.
@@ -4062,7 +4084,7 @@ test_a_removal_that_fails_never_commits_what_stays() {
 
   [[ "${rc}" == 0 ]] || return 1
   [[ "$(git -C "${repo}" show --format= --name-status HEAD)" == $'D\trules/A.md' ]] || return 1
-  [[ "$(git -C "${repo}" status --porcelain -- rules)" == $'MM rules/B.md' ]] || return 1
+  [[ -z "$(git -C "${repo}" status --porcelain -- rules/B.md)" ]] || return 1
   cmp -s "${SANDBOX}/B.md" "${repo}/rules/B.md" || return 1
   cmp -s "${SANDBOX}/B.md" "${instance}/rules/B.md"
 }
@@ -4135,22 +4157,31 @@ test_move_refuses_when_git_cannot_read_its_index() {
   diff -r "${SANDBOX}/instance-before" "${instance}"
 }
 
-test_a_staged_rule_moves_with_an_unborn_head() {
+#######################################
+# An unborn branch holds the staged AGENTS.md and house rule: the install
+# refuses before any write, exit 1, with HC2's message as the last line of
+# stderr; the project is as it was and no instance is made.
+# Globals:
+#   SANDBOX, PROJECTS
+#######################################
+test_install_refuses_a_staged_rule_on_an_unborn_branch() {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  local repo="${SANDBOX}/repos/example-project" rc=0
   git -C "${repo}" init -q || return 1
   git -C "${repo}" add AGENTS.md || return 1
   mkdir -p "${repo}/rules"
   printf '# house conventions\n' > "${repo}/rules/house.md"
   cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
   git -C "${repo}" add rules/house.md || return 1
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
 
-  install example-project "${repo}" --yes > "${SANDBOX}/summary" 2>&1 || return 1
+  install example-project "${repo}" --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
 
-  cmp -s "${SANDBOX}/house.md" "${instance}/rules/house.md" || return 1
-  [[ -z "$(git -C "${repo}" ls-files -- rules)" ]] || return 1
-  grep -Fxq "  moved rules:     1 file(s) from the project into ${instance}/rules; nothing to commit (untracked files)" \
-    "${SANDBOX}/summary"
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]] || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
 }
 
 test_a_failed_copy_leaves_no_instance_rules_directory() {
@@ -4467,6 +4498,163 @@ test_update_refuses_a_temporary_directory_a_dangling_project_link_points_to() {
     "${SANDBOX}/error"
 }
 
+#######################################
+# A tracked file is changed and not staged: the install refuses before any
+# write, exit 1, with HC2's message as the last line of stderr; the project
+# is as it was and no instance is made.
+# Globals:
+#   SANDBOX, PROJECTS
+#######################################
+test_install_refuses_an_unstaged_change_to_a_tracked_file() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  make_git_project "${repo}" || return 1
+  printf 'edited by hand\n' >> "${repo}/AGENTS.md"
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+
+  install example-project "${repo}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]] || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+#######################################
+# A new file is staged and not committed: the install refuses before any
+# write, exit 1, with HC2's message as the last line of stderr; the project
+# is as it was and no instance is made.
+# Globals:
+#   SANDBOX, PROJECTS
+#######################################
+test_install_refuses_a_staged_change() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  make_git_project "${repo}" || return 1
+  printf 'new\n' > "${repo}/app.js"
+  git -C "${repo}" add app.js || return 1
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+
+  install example-project "${repo}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]] || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+#######################################
+# An installed instance, its pointer committed, and then a change to the
+# tracked AGENTS.md: --force refuses before any write, exit 1, with HC2's
+# message as the last line of stderr; the project and the instance are
+# byte for byte as they were.
+# Globals:
+#   SANDBOX, PROJECTS
+#######################################
+test_force_refuses_an_unstaged_change() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  make_git_project "${repo}" || return 1
+  install example-project "${repo}" --yes >/dev/null 2>&1 || return 1
+  git -C "${repo}" add AGENTS.md || return 1
+  git -C "${repo}" commit -q -m 'Point AGENTS.md at the Ribbon block' || return 1
+  printf 'edited by hand\n' >> "${repo}/AGENTS.md"
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+  cp -a "${instance}" "${SANDBOX}/instance-before" || return 1
+
+  install example-project "${repo}" --force --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]] || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  diff -r "${SANDBOX}/instance-before" "${instance}"
+}
+
+#######################################
+# The same instance, its pointer committed, and then a change to the
+# tracked AGENTS.md: --update refuses before any write, exit 1, with HC2's
+# message as the last line of stderr; the project and the instance are
+# byte for byte as they were.
+# Globals:
+#   SANDBOX, PROJECTS
+#######################################
+test_update_refuses_an_unstaged_change() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" rc=0
+  make_git_project "${repo}" || return 1
+  install example-project "${repo}" --yes >/dev/null 2>&1 || return 1
+  git -C "${repo}" add AGENTS.md || return 1
+  git -C "${repo}" commit -q -m 'Point AGENTS.md at the Ribbon block' || return 1
+  printf 'edited by hand\n' >> "${repo}/AGENTS.md"
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+  cp -a "${instance}" "${SANDBOX}/instance-before" || return 1
+
+  install example-project "${repo}" --update --yes > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]] || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  diff -r "${SANDBOX}/instance-before" "${instance}"
+}
+
+#######################################
+# An untracked file never counts: the install runs, exit 0, and the file is
+# still there and still untracked afterwards (HC2.4).
+# Globals:
+#   SANDBOX, PROJECTS
+#######################################
+test_install_installs_beside_an_untracked_file() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  make_git_project "${repo}" || return 1
+  printf 'scratch\n' > "${repo}/scratch.txt"
+
+  install example-project "${repo}" --yes >/dev/null 2>&1 || return 1
+
+  [[ -f "${instance}/docs/README.md" && -f "${repo}/AGENTS.local.md" ]] || return 1
+  [[ -f "${repo}/scratch.txt" ]] || return 1
+  [[ -z "$(git -C "${repo}" ls-files -- scratch.txt)" ]]
+}
+
+#######################################
+# Two bytes where Git expects an index: git diff cannot compare the work
+# tree, and says so. The install refuses before any write, exit 1, with
+# Git's fatal line on stderr and then HC2's third message as the last line;
+# the project is as it was and no instance is made.
+# Globals:
+#   SANDBOX, PROJECTS
+#######################################
+test_install_refuses_when_git_cannot_compare_the_work_tree() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  make_git_project "${repo}" || return 1
+  printf 'ab' > "${repo}/.git/index"
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+
+  install example-project "${repo}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq 'fatal: .git/index: index file smaller than expected' "${SANDBOX}/stderr" || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: cannot tell whether ${repo} has uncommitted changes: git diff failed (its message is above)" ]] \
+    || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+#######################################
+# The usage names the rule, its words joined across the paragraph's wrap
+# (HC5).
+#######################################
+test_help_names_the_clean_tree_rule() {
+  "${INSTALLER}" --help | tr '\n' ' ' | tr -s ' ' | grep -Fq \
+    'In a Git repository, an install, --force and --update also need a work tree with no uncommitted change to a tracked file (untracked files are fine), and stop before writing anything otherwise.'
+}
+
 readonly TESTS=(
   test_installer_exists
   test_creates_layout
@@ -4636,7 +4824,7 @@ readonly TESTS=(
   test_an_aliased_destination_is_reported_before_an_unreadable_source
   test_a_kept_instance_rule_never_reads_its_unreadable_source
   test_update_moves_committed_rules_and_commits_the_removal
-  test_move_leaves_other_staged_changes_alone
+  test_move_refuses_beside_another_staged_change
   test_move_of_untracked_rules_commits_nothing
   test_move_without_a_terminal_needs_yes
   test_move_asks_on_a_terminal_and_a_no_changes_nothing
@@ -4649,10 +4837,10 @@ readonly TESTS=(
   test_move_refuses_a_rule_an_instruction_file_links_to
   test_move_refuses_a_rule_an_instruction_file_reaches_through_another_link
   test_move_refuses_an_unwritable_project_rules_directory_before_asking
-  test_move_of_a_staged_rule_unstages_it_and_commits_nothing
+  test_move_refuses_a_staged_rule
   test_move_commits_only_what_head_holds
   test_a_refused_move_commit_still_finishes_the_install
-  test_move_commits_a_rule_that_git_rm_cached_already_untracked
+  test_move_refuses_a_rule_that_git_rm_cached_untracked
   test_move_refuses_a_symlinked_rule
   test_move_refuses_an_unreadable_rule
   test_move_takes_yes_spelled_out
@@ -4671,8 +4859,7 @@ readonly TESTS=(
   test_move_refuses_a_path_only_the_index_holds_under_an_entry
   test_move_refuses_an_assume_unchanged_rule
   test_move_refuses_a_skip_worktree_rule
-  test_a_bare_repository_is_no_work_tree_for_the_move
-  test_move_of_a_staged_rule_needs_no_identity
+  test_a_bare_repository_refuses_the_install_and_its_move
   test_a_copy_that_fails_leaves_the_instance_rules_as_they_were
   test_a_removal_that_fails_finishes_and_names_what_is_left
   test_a_later_run_finishes_a_removal_that_failed
@@ -4680,7 +4867,7 @@ readonly TESTS=(
   test_a_removal_that_fails_never_commits_what_stays
   test_move_refuses_an_unmerged_rule
   test_move_refuses_when_git_cannot_read_its_index
-  test_a_staged_rule_moves_with_an_unborn_head
+  test_install_refuses_a_staged_rule_on_an_unborn_branch
   test_a_failed_copy_leaves_no_instance_rules_directory
   test_a_rules_directory_that_cannot_be_removed_finishes_and_names_it
   test_refuses_a_git_older_than_2_56_1_in_a_work_tree
@@ -4700,6 +4887,13 @@ readonly TESTS=(
   test_uninstall_keeps_the_temporary_directory
   test_usage_says_force_keeps_rules_and_tmp
   test_update_refuses_a_temporary_directory_a_dangling_project_link_points_to
+  test_install_refuses_an_unstaged_change_to_a_tracked_file
+  test_install_refuses_a_staged_change
+  test_force_refuses_an_unstaged_change
+  test_update_refuses_an_unstaged_change
+  test_install_installs_beside_an_untracked_file
+  test_install_refuses_when_git_cannot_compare_the_work_tree
+  test_help_names_the_clean_tree_rule
 )
 
 #######################################
