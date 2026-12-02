@@ -504,6 +504,8 @@ bash scripts/test-ribbon-seed-project.sh
 bash scripts/test-ribbon-new-project.sh
 bash scripts/test-ribbon-worktree-links.sh
 bats tests/sh/bash-versions.bats
+bats tests/sh/seed-project-seed.bats
+RIBBON_TEST_TOOLS=macos-coreutils bats tests/sh/seed-project-seed.bats
 shellcheck scripts/ribbon-seed-project scripts/ribbon-new-project scripts/test-ribbon-*.sh
 shellcheck tests/sh/*.bats tests/sh/test_helper/*.bash
 shellcheck -s sh scripts/ribbon-worktree-links scripts/ribbon-link-worktree
@@ -513,6 +515,10 @@ git diff --check main...HEAD
 
 `tests/sh/bash-versions.bats` runs both installers under bash 3.2 and 4.4; it
 needs podman.
+
+Every `.bats` file that holds the line `# ribbon-test: also with
+RIBBON_TEST_TOOLS=macos-coreutils` runs both ways: as it is, and as a Mac with Homebrew
+coreutils, the second command above.
 
 ## Questions, bugs, ideas ❓
 
