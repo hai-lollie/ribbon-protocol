@@ -131,11 +131,15 @@ ribbon-protocol/
 │   ├── ribbon-render-protocol                 renders a structure file of protocol/ and the pieces that it includes
 │   ├── ribbon-seed-project                    the full install into a project repository
 │   ├── ribbon-worktree-links                  links the local files into a new worktree; the installer's Git hook runs it
-│   ├── test-ribbon-bash-versions.sh           both installers under real bash 3.2 and 4.4 (opt-in, needs podman)
 │   ├── test-ribbon-new-project.sh             the standalone installer's test suite
 │   ├── test-ribbon-seed-project.sh            the full installer's test suite
-│   ├── test-ribbon-worktree-links.sh          the worktree links' test suite
-│   └── test_ribbon_render_protocol.py         the renderer's and the pieces' test suite (pytest)
+│   └── test-ribbon-worktree-links.sh          the worktree links' test suite
+├── tests/                                     the suites under bats and pytest
+│   ├── python/
+│   │   └── test_ribbon_render_protocol.py     the renderer's and the pieces' test suite (pytest)
+│   └── sh/
+│       ├── bash-versions.bats                 both installers under real bash 3.2 and 4.4 (opt-in, needs podman)
+│       └── test_helper/                       common.bash, bash-versions.bash and the three vendored bats helpers
 ├── .gitignore                                 the tools' caches and a virtual environment, kept out of Git
 ├── VERSION                                    "ribbon N"
 ├── pyproject.toml                             ruff's settings for the repository's Python
@@ -480,9 +484,10 @@ implement routing. Organisational security policy always overrides personal work
 ## Run the repository's checks 🧪
 
 A change to this repository passes every check below, run from its root. The bash suites
-need what the installers need, and the shell lint needs ShellCheck (`brew install shellcheck`
-on macOS). The renderer's suite and the linter need Python 3.9 or newer and the pinned tools of
-`requirements-dev.txt`, installed once into a virtual environment:
+need what the installers need, and the bats suites need bats-core (`brew install bats-core`,
+`apt install bats`, or `npm install -g bats`). The shell lint needs ShellCheck (`brew install
+shellcheck` on macOS). The renderer's suite and the linter need Python 3.9 or newer and the
+pinned tools of `requirements-dev.txt`, installed once into a virtual environment:
 
 ```sh
 python3 -m venv .venv
@@ -492,19 +497,21 @@ python3 -m venv .venv
 Then:
 
 ```sh
-.venv/bin/python -m pytest scripts/test_ribbon_render_protocol.py
+.venv/bin/python -m pytest tests/python/
 .venv/bin/ruff check
 .venv/bin/ruff format --check
 bash scripts/test-ribbon-seed-project.sh
 bash scripts/test-ribbon-new-project.sh
 bash scripts/test-ribbon-worktree-links.sh
+bats tests/sh/bash-versions.bats
 shellcheck scripts/ribbon-seed-project scripts/ribbon-new-project scripts/test-ribbon-*.sh
+shellcheck tests/sh/*.bats tests/sh/test_helper/*.bash
 shellcheck -s sh scripts/ribbon-worktree-links scripts/ribbon-link-worktree
 git diff --check HEAD
 git diff --check main...HEAD
 ```
 
-`scripts/test-ribbon-bash-versions.sh` runs both installers under bash 3.2 and 4.4; it
+`tests/sh/bash-versions.bats` runs both installers under bash 3.2 and 4.4; it
 needs podman.
 
 ## Questions, bugs, ideas ❓
