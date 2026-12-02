@@ -9,6 +9,7 @@
 # Load it after test_helper/common, which sets RIBBON_HOME.
 
 load 'test_helper/macos-tools'
+load 'test_helper/git-stand-in'
 
 SEEDER="${RIBBON_HOME}/scripts/ribbon-seed-project"
 
