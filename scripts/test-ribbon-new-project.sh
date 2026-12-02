@@ -4884,6 +4884,30 @@ test_update_refuses_a_scratch_folder_inside_the_instance() {
   diff -r "${SANDBOX}/instance-before" "${instance}"
 }
 
+#######################################
+# The project is the filesystem root, /: canonical, it is the one destination
+# that keeps its trailing slash, and every scratch folder lies inside it.
+# With TMPDIR /tmp the run refuses before its first mktemp, exit 1, naming
+# /, as the last line of stderr (HC9). No instance is made.
+# Globals:
+#   HOST_GNU_REALPATH, SANDBOX, PROJECTS
+#######################################
+test_install_refuses_a_scratch_folder_under_a_project_at_the_root() {
+  new_sandbox
+  local scratch project rc=0
+  scratch="$("${HOST_GNU_REALPATH}" -m -- /tmp)" || return 1
+  project="$("${HOST_GNU_REALPATH}" -m -- /)" || return 1
+
+  TMPDIR=/tmp install example-project / > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" \
+    || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${project}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again" ]] \
+    || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
 readonly TESTS=(
   test_installer_exists
   test_creates_layout
@@ -5130,6 +5154,7 @@ readonly TESTS=(
   test_install_refuses_a_scratch_folder_inside_the_project
   test_install_refuses_a_scratch_folder_inside_the_git_folder
   test_update_refuses_a_scratch_folder_inside_the_instance
+  test_install_refuses_a_scratch_folder_under_a_project_at_the_root
 )
 
 #######################################

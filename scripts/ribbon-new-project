@@ -595,7 +595,7 @@ refuse_scratch_inside_a_destination() {
   fi
   for destination in ${destinations[@]+"${destinations[@]}"}; do
     destination="$(canonical_path "${destination}")"
-    if [[ "${scratch}" == "${destination}" || "${scratch}" == "${destination}/"* ]]; then
+    if [[ "${scratch}" == "${destination}" || "${scratch}" == "${destination%/}/"* ]]; then
       die "the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${destination}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again"
     fi
   done
