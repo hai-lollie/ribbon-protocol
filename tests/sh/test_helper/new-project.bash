@@ -10,6 +10,11 @@
 load 'test_helper/macos-tools'
 
 INSTALLER="${RIBBON_HOME}/scripts/ribbon-new-project"
+# The installer's refusal, before any write, of a Git work tree with an
+# uncommitted change to a tracked file (HC2): the installer's name and the
+# project's path come before the message. The tests read it; this file does not.
+# shellcheck disable=SC2034
+UNCOMMITTED_CHANGES_REFUSAL='has uncommitted changes to tracked files; commit or stash them, then run the installer again'
 
 #######################################
 # Make the sandbox under the test's own scratch: a home, which becomes HOME,
@@ -304,4 +309,22 @@ for number, (have, want) in enumerate(
         sys.exit(1)
 PY
 )" || fail "${difference}"
+}
+
+#######################################
+# Fail the test unless a project is exactly as a copy of it taken before
+# a run: every file, the index and HEAD included, nothing added and nothing
+# removed. The failure message names the copy, the project and every line
+# diff -r prints. A test calls it as it calls an assertion, never in a
+# condition, where its failure would not stop the test.
+# Arguments:
+#   1: The copy.
+#   2: The project.
+#######################################
+assert_project_unchanged_since() {
+  local copy="$1" project="$2" differences status=0
+  differences="$(diff -r "${copy}" "${project}" 2>&1)" || status=$?
+  (( status == 0 )) && return 0
+  fail "the project ${project} is not as the copy ${copy} took before the run (diff -r exit ${status}):" \
+    $'\n'"${differences}"
 }
