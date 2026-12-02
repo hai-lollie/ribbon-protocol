@@ -20,27 +20,6 @@ setup() {
   load 'test_helper/worktree-links'
 }
 
-# Run a command with its stdout and its stderr saved to two per-test files,
-# byte for byte, and return the command's own status. Bats' run reads each
-# stream back into a shell variable with read -d '', which trims the final
-# line's whitespace: a refusal's last bytes survive only in a file
-# (review-c-p7-1.md F1). Call it as run run_saving_streams <out> <err>
-# <command...>, so the status is run's to assert.
-run_saving_streams() {
-  local out="$1" err="$2"
-  shift 2
-  "$@" > "${out}" 2> "${err}"
-}
-
-# Run a command with both its streams saved to one file in the order it wrote
-# them, for the one preview the old test compared with cmp, and return the
-# command's own status. Call it as run run_saving_report <file> <command...>.
-run_saving_report() {
-  local file="$1"
-  shift
-  "$@" > "${file}" 2>&1
-}
-
 @test 'full install writes the worktree hook' {
   new_sandbox
   local copy="${PROJ}/.git/ribbon/worktree-links"
@@ -215,9 +194,13 @@ run_saving_report() {
   ln "${PROJ}/CLAUDE.md" "${copy}"
   cp "${PROJ}/CLAUDE.md" "${SANDBOX}/claude.before"
   head="$(gitc rev-parse HEAD)"
-  run --separate-stderr seed_install "${PROJ}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    seed_install "${PROJ}"
   assert_failure 1
-  assert_stderr_line "ribbon-seed-project: ${copy} would overwrite CLAUDE.md; refusing to continue"
+  # The refusal's whole line, read raw: bats' capture would drop a trailing
+  # space after 'continue'.
+  grep -Fxq "ribbon-seed-project: ${copy} would overwrite CLAUDE.md; refusing to continue" \
+    "${BATS_TEST_TMPDIR}/stderr"
   assert_files_equal "${PROJ}/CLAUDE.md" "${SANDBOX}/claude.before"
   [[ "$(stat -c %h "${copy}")" -eq 2 ]]
   run gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
@@ -237,9 +220,12 @@ run_saving_report() {
   # The template lacks the script the seed installs as the hook's copy.
   assert_not_exists "${template}/scripts/ribbon-worktree-links"
   head="$(gitc rev-parse HEAD)"
-  run --separate-stderr seed_install --ribbon-home "${template}" "${PROJ}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    seed_install --ribbon-home "${template}" "${PROJ}"
   assert_failure 1
-  assert_stderr_line "ribbon-seed-project: template not found: ${template}/scripts/ribbon-worktree-links (point --ribbon-home at the template repo)"
+  # The refusal's whole line, read raw.
+  grep -Fxq "ribbon-seed-project: template not found: ${template}/scripts/ribbon-worktree-links (point --ribbon-home at the template repo)" \
+    "${BATS_TEST_TMPDIR}/stderr"
   [[ ! -e "${PROJ}/docs" && ! -e "${PROJ}/rules" && ! -e "${PROJ}/.ribbon" ]]
   run gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
   assert_failure
@@ -262,9 +248,12 @@ run_saving_report() {
   cp -R "${PROJ}/.ribbon/protocol" "${SANDBOX}/seats.before"
   cp "${PROJ}/.git/config" "${SANDBOX}/config.before"
   head="$(gitc rev-parse HEAD)"
-  run --separate-stderr seed_update --ribbon-home "${template}" "${PROJ}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    seed_update --ribbon-home "${template}" "${PROJ}"
   assert_failure 1
-  assert_stderr_line "ribbon-seed-project: template not found: ${template}/scripts/ribbon-worktree-links (point --ribbon-home at the template repo)"
+  # The refusal's whole line, read raw.
+  grep -Fxq "ribbon-seed-project: template not found: ${template}/scripts/ribbon-worktree-links (point --ribbon-home at the template repo)" \
+    "${BATS_TEST_TMPDIR}/stderr"
   assert_files_equal "${PROJ}/docs/.ribbon-full-install-receipt" "${SANDBOX}/receipt.before"
   assert_project_unchanged_since "${SANDBOX}/seats.before" "${PROJ}/.ribbon/protocol"
   assert_files_equal "${PROJ}/.git/config" "${SANDBOX}/config.before"
@@ -424,9 +413,13 @@ run_saving_report() {
   cp -p "${PROJ}/.git/config" "${SANDBOX}/config.before"
   cp -p "${PROJ}/.git/ribbon/worktree-links" "${SANDBOX}/copy.before"
   : > "${PROJ}/.git/config.lock"
-  run --separate-stderr seed_uninstall --remove-ribbon --yes "${PROJ}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    seed_uninstall --remove-ribbon --yes "${PROJ}"
   assert_failure 1
-  assert_stderr_line "ribbon-seed-project: the local Git config is locked (${PROJ}/.git/config.lock exists); nothing removed"
+  # The refusal's whole line, read raw: bats' capture would drop a trailing
+  # space after 'removed'.
+  grep -Fxq "ribbon-seed-project: the local Git config is locked (${PROJ}/.git/config.lock exists); nothing removed" \
+    "${BATS_TEST_TMPDIR}/stderr"
   assert_files_equal "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
   assert_files_equal "${SANDBOX}/readme.before" "${PROJ}/docs/README.md"
   assert_files_equal "${SANDBOX}/config.before" "${PROJ}/.git/config"

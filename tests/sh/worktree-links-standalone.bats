@@ -356,15 +356,20 @@ EOF
   write_ribbon_2s_hook "${hook}"
   cp "${hook}" "${SANDBOX}/hook.before"
   chmod a-w "${PROJ}/.git/hooks"
-  run --separate-stderr install example-project "${PROJ}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    install example-project "${PROJ}"
   chmod u+w "${PROJ}/.git/hooks"
   assert_success
-  assert_line "  worktrees:       a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree"
+  # The summary's worktrees line is stdout's, and the note is one line,
+  # exactly, on stderr, with no traceback beside it: the raw files, as the old
+  # test's own readers saw them.
+  grep -Fxq "  worktrees:       a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree" \
+    "${BATS_TEST_TMPDIR}/stdout"
   # One line, exactly, and no traceback: the hook stays, the config hook is in
   # place all the same.
   [[ "$(grep -cxF "note: Ribbon's old worktree hook could not be removed — left as is: ${hook}" \
-    <<< "${stderr}")" = 1 ]]
-  refute_stderr_line --partial 'Traceback'
+    "${BATS_TEST_TMPDIR}/stderr")" = 1 ]]
+  run ! grep -q 'Traceback' "${BATS_TEST_TMPDIR}/stderr"
   assert_files_equal "${hook}" "${SANDBOX}/hook.before"
   run gitc config --local --get hook.ribbon-worktree-links.event
   assert_success
@@ -393,16 +398,19 @@ EOF
   new_sandbox
   shared_hooks_folder
   install_with_a_shared_hooks_folder install
-  local preview
-  run --separate-stderr env GIT_CONFIG_GLOBAL="${SHARED_GLOBAL}" "${INSTALLER}" \
+  # The preview's two streams, saved to one file in the order the run wrote
+  # them, as the old test's merged capture was.
+  run run_saving_report "${BATS_TEST_TMPDIR}/preview" \
+    env GIT_CONFIG_GLOBAL="${SHARED_GLOBAL}" "${INSTALLER}" \
     --projects "${PROJECTS}" --uninstall example-project
   assert_success
-  preview="${output}"
   run env GIT_CONFIG_GLOBAL="${SHARED_GLOBAL}" "${INSTALLER}" \
     --projects "${PROJECTS}" --uninstall --remove-ribbon --yes example-project
   assert_success
   assert_files_equal "${SHARED_HOOKS}/post-checkout" "${SANDBOX}/shared.before"
-  [[ "${preview}" != *"${SHARED_HOOKS}/post-checkout"* ]]
+  # The shared file is named on neither stream: an absence fact, which the
+  # merged file answers whatever order the two streams reached it in.
+  run ! grep -Fq -- "${SHARED_HOOKS}/post-checkout" "${BATS_TEST_TMPDIR}/preview"
 }
 
 @test 'uninstall removes nothing while the local config is locked' {
@@ -413,9 +421,13 @@ EOF
   cp -p "${PROJ}/.git/config" "${SANDBOX}/config.before"
   cp -p "${PROJ}/.git/ribbon/worktree-links" "${SANDBOX}/copy.before"
   : > "${PROJ}/.git/config.lock"
-  run --separate-stderr uninstall example-project --remove-ribbon --yes
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    uninstall example-project --remove-ribbon --yes
   assert_failure 1
-  assert_stderr_line "ribbon-new-project: the local Git config is locked (${PROJ}/.git/config.lock exists); nothing removed"
+  # The refusal's whole line, read raw: bats' capture drops a trailing space
+  # after 'removed'.
+  grep -Fxq "ribbon-new-project: the local Git config is locked (${PROJ}/.git/config.lock exists); nothing removed" \
+    "${BATS_TEST_TMPDIR}/stderr"
   assert_files_equal "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
   assert_files_equal "${SANDBOX}/local.before" "${PROJ}/AGENTS.local.md"
   assert_files_equal "${SANDBOX}/config.before" "${PROJ}/.git/config"
@@ -485,9 +497,12 @@ EOF
   WT=''
   git -C "${PROJ}" init -q --bare -b main
   cp -a "${PROJ}" "${BATS_TEST_TMPDIR}/project-before"
-  run --separate-stderr install bare "${PROJ}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    install bare "${PROJ}"
   assert_failure 1
-  [[ "$(tail -n 1 <<< "${stderr}")" \
+  # The refusal is stderr's last line, read from the raw file: an extra line
+  # feed of its own would leave an empty line there.
+  [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stderr")" \
     = "ribbon-new-project: ${PROJ} ${NO_WORK_TREE_REFUSAL}" ]]
   [[ ! -e "${PROJ}/ribbon" ]]
   run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
@@ -525,16 +540,25 @@ EOF
   mv "${folder}/worktree-links" "${SANDBOX}/copy.aside"
   mv "${folder}" "${target}"
   ln -s 'empty storage' "${folder}"
-  run --separate-stderr uninstall example-project
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    uninstall example-project
   assert_success
+  # The preview's planned block, byte for byte from the raw stdout, which is
+  # where the old test's merged capture found it.
   printf '%s\n' 'Would remove Ribbon-owned blocks, lines and files:' '  AGENTS.local.md' \
     '  AGENTS.md (Ribbon pointer line only)' \
     "  ${PROJ}/.git/config (hook.ribbon-worktree-links section)" 'Left in place:' \
     > "${SANDBOX}/expected"
   sed -n '/^Would remove Ribbon-owned blocks, lines and files:$/,/^Left in place:$/p' \
-    <<< "${output}" | cmp -s - "${SANDBOX}/expected"
-  sed -n '/^Left in place:$/,$p' <<< "${output}" \
+    "${BATS_TEST_TMPDIR}/stdout" > "${BATS_TEST_TMPDIR}/planned"
+  assert_files_equal "${SANDBOX}/expected" "${BATS_TEST_TMPDIR}/planned"
+  sed -n '/^Left in place:$/,$p' "${BATS_TEST_TMPDIR}/stdout" \
     | grep -Fxq "  ${folder} (not a real folder; left as is)"
+  # A dry run has nothing to say beside its preview: a stray line on stderr
+  # would have sat inside the block the old test compared, so stderr must be
+  # empty, byte for byte.
+  printf '' > "${BATS_TEST_TMPDIR}/no-stderr"
+  assert_files_equal "${BATS_TEST_TMPDIR}/no-stderr" "${BATS_TEST_TMPDIR}/stderr"
   run --separate-stderr uninstall example-project --remove-ribbon --yes
   assert_success
   run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
@@ -691,12 +715,14 @@ EOF
   new_sandbox
   local edit='changed while the prompt was open'
   cp -a "${PROJ}" "${SANDBOX}/project.before"
-  run --separate-stderr run_a_command_editing_a_file_at_the_prompt "${PROJ}/AGENTS.md" \
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    run_a_command_editing_a_file_at_the_prompt "${PROJ}/AGENTS.md" \
     "${INSTALLER}" --projects "${PROJECTS}" --rule testing example-project "${PROJ}"
   assert_failure 1
-  # The question's last character is not a newline, so the refusal follows it
-  # on the same text line: the line's whole text is asserted here.
-  [[ "$(tail -n 1 <<< "${output}")" \
+  # The helper prints the command's stderr on its stdout, and the question's
+  # last character is not a newline, so the refusal follows it on the same
+  # line: the raw stdout's last line, an extra line feed of its own included.
+  [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stdout")" \
     = "About to write Ribbon files into ${PROJ}. Proceed? [y/N] ribbon-new-project: ${PROJ} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
   [[ "$(tail -n 1 "${PROJ}/AGENTS.md")" = "${edit}" ]]
   [[ "$(gitc diff --numstat -- AGENTS.md)" = $'1\t0\tAGENTS.md' ]]

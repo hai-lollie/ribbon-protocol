@@ -1,6 +1,7 @@
-# tests/sh/test_helper/worktree-links.bash — the creation methods of the
+# tests/sh/test_helper/worktree-links.bash — the shared helpers of the
 # worktree-links suites (worktree-links-script.bats, worktree-links-link.bats,
-# worktree-links-standalone.bats and worktree-links-full.bats).
+# worktree-links-standalone.bats and worktree-links-full.bats): their creation
+# methods, and the two runners that save a command's streams to files.
 # Each test builds its own throwaway sandbox under BATS_TEST_TMPDIR: a projects
 # dir plus one project repository with a minimal committed AGENTS.md. Bats
 # removes the sandbox, so there is no cleanup trap. The Git environment is
@@ -39,6 +40,27 @@ WORKTREES_UNWRITABLE_LINE="  worktrees:      worktree hook could not be written 
 readonly INSTALLER FULL_INSTALLER HOOK_TEMPLATE UNCOMMITTED_CHANGES_REFUSAL NO_WORK_TREE_REFUSAL \
   WORKTREES_INSTALLED_LINE WORKTREES_NO_GIT_LINE WORKTREES_NOT_MAIN_LINE \
   WORKTREES_GIT_FOLDER_OUTSIDE_LINE WORKTREES_UNWRITABLE_LINE
+
+# Run a command with its stdout and its stderr saved to two per-test files,
+# byte for byte, and return the command's own status. Bats' run reads each
+# stream back into a shell variable with read -d '', which trims the final
+# line's whitespace: a refusal's last bytes survive only in a file
+# (review-c-p7-1.md F1). Call it as run run_saving_streams <out> <err>
+# <command...>, so the status is run's to assert.
+run_saving_streams() {
+  local out="$1" err="$2"
+  shift 2
+  "$@" > "${out}" 2> "${err}"
+}
+
+# Run a command with both its streams saved to one file in the order it wrote
+# them, for the one preview the old test compared with cmp, and return the
+# command's own status. Call it as run run_saving_report <file> <command...>.
+run_saving_report() {
+  local file="$1"
+  shift
+  "$@" > "${file}" 2>&1
+}
 
 #######################################
 # Replace the sandbox with a fresh one: projects dir plus one project repo
