@@ -4655,6 +4655,235 @@ test_help_names_the_clean_tree_rule() {
     'In a Git repository, an install, --force and --update also need a work tree with no uncommitted change to a tracked file (untracked files are fine), and stop before writing anything otherwise.'
 }
 
+#######################################
+# diff.relative is set in the repository and the install target is its
+# subdirectory app/: a change to the root AGENTS.md lies outside app/, and
+# the check still refuses it, reading the whole work tree (HC2.4, HC2.6).
+# Exit 1, HC2's message as the last line of stderr; the project is as it was
+# and no instance is made.
+# Globals:
+#   HOST_GNU_REALPATH, SANDBOX, PROJECTS
+#######################################
+test_install_refuses_an_unstaged_change_outside_its_subdirectory_under_diff_relative() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" app rc=0
+  make_git_project "${repo}" || return 1
+  mkdir "${repo}/app" || return 1
+  printf '# example-project app AGENTS\n' > "${repo}/app/AGENTS.md" || return 1
+  git -C "${repo}" add app/AGENTS.md || return 1
+  git -C "${repo}" commit -q -m 'Add the app subdirectory' || return 1
+  git -C "${repo}" config diff.relative true || return 1
+  printf 'edited by hand\n' >> "${repo}/AGENTS.md" || return 1
+  app="$("${HOST_GNU_REALPATH}" -m -- "${repo}/app")" || return 1
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+
+  install example-project "${app}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: ${app} ${UNCOMMITTED_CHANGES_REFUSAL}" ]] || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+#######################################
+# The same repository under diff.relative, with the root AGENTS.md change
+# staged instead: the index comparison still reads the whole work tree and
+# refuses (HC2.3, HC2.6). Exit 1, HC2's message as the last line of stderr;
+# the project is as it was and no instance is made.
+# Globals:
+#   HOST_GNU_REALPATH, SANDBOX, PROJECTS
+#######################################
+test_install_refuses_a_staged_change_outside_its_subdirectory_under_diff_relative() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" app rc=0
+  make_git_project "${repo}" || return 1
+  mkdir "${repo}/app" || return 1
+  printf '# example-project app AGENTS\n' > "${repo}/app/AGENTS.md" || return 1
+  git -C "${repo}" add app/AGENTS.md || return 1
+  git -C "${repo}" commit -q -m 'Add the app subdirectory' || return 1
+  git -C "${repo}" config diff.relative true || return 1
+  printf 'edited by hand\n' >> "${repo}/AGENTS.md" || return 1
+  git -C "${repo}" add AGENTS.md || return 1
+  app="$("${HOST_GNU_REALPATH}" -m -- "${repo}/app")" || return 1
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+
+  install example-project "${app}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: ${app} ${UNCOMMITTED_CHANGES_REFUSAL}" ]] || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+#######################################
+# A staged new file and two tracked files touched to a 2001 mtime, one of
+# them inside the submodule sub/: the comparison must not rewrite the
+# project's index or the submodule's, so both stay byte for byte as the
+# copies taken before the refused run (HC2.6, GIT_OPTIONAL_LOCKS and
+# diff.autoRefreshIndex). Exit 1 with HC2's message as the last line of
+# stderr; the project is as it was and no instance is made.
+# Globals:
+#   SANDBOX, PROJECTS
+#######################################
+test_a_refused_install_leaves_every_index_as_it_was() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" source="${SANDBOX}/repos/sub-source" rc=0
+  make_git_project "${repo}" || return 1
+  mkdir "${source}" || return 1
+  git -C "${source}" init -q || return 1
+  git -C "${source}" config user.email test@example.com || return 1
+  git -C "${source}" config user.name test || return 1
+  printf 'sub\n' > "${source}/sub.txt" || return 1
+  git -C "${source}" add sub.txt || return 1
+  git -C "${source}" commit -q -m init || return 1
+  git -C "${repo}" -c protocol.file.allow=always submodule add "${source}" sub >/dev/null 2>&1 || return 1
+  git -C "${repo}" commit -q -m 'Add the submodule' || return 1
+  printf 'new\n' > "${repo}/notes.txt" || return 1
+  git -C "${repo}" add notes.txt || return 1
+  touch -t 200101010000 "${repo}/AGENTS.md" "${repo}/sub/sub.txt" || return 1
+  cp "${repo}/.git/index" "${SANDBOX}/index-before" || return 1
+  cp "${repo}/.git/modules/sub/index" "${SANDBOX}/submodule-index-before" || return 1
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+
+  install example-project "${repo}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]] || return 1
+  cmp "${SANDBOX}/index-before" "${repo}/.git/index" || return 1
+  cmp "${SANDBOX}/submodule-index-before" "${repo}/.git/modules/sub/index" || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+#######################################
+# The same submodule holding only an untracked file, with the project told
+# diff.ignoreSubmodules=none: a submodule's untracked files never count, and
+# no ignore file is read there (HC2.4, HC2.6), so the install runs, exit 0,
+# and the file is still there and still untracked in the submodule.
+# Globals:
+#   SANDBOX, PROJECTS
+#######################################
+test_install_installs_beside_a_submodule_holding_only_untracked_files() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" source="${SANDBOX}/repos/sub-source"
+  local instance="${PROJECTS}/example-project"
+  make_git_project "${repo}" || return 1
+  mkdir "${source}" || return 1
+  git -C "${source}" init -q || return 1
+  git -C "${source}" config user.email test@example.com || return 1
+  git -C "${source}" config user.name test || return 1
+  printf 'sub\n' > "${source}/sub.txt" || return 1
+  git -C "${source}" add sub.txt || return 1
+  git -C "${source}" commit -q -m init || return 1
+  git -C "${repo}" -c protocol.file.allow=always submodule add "${source}" sub >/dev/null 2>&1 || return 1
+  git -C "${repo}" commit -q -m 'Add the submodule' || return 1
+  git -C "${repo}" config diff.ignoreSubmodules none || return 1
+  printf 'scratch\n' > "${repo}/sub/scratch.txt" || return 1
+
+  install example-project "${repo}" --yes >/dev/null 2>&1 || return 1
+
+  [[ -f "${instance}/docs/README.md" && -f "${repo}/AGENTS.local.md" ]] || return 1
+  [[ -f "${repo}/sub/scratch.txt" ]] || return 1
+  [[ -z "$(git -C "${repo}/sub" ls-files -- scratch.txt)" ]]
+}
+
+#######################################
+# TMPDIR is a folder mode 0555 inside the project, so the run's scratch
+# would land in what the run writes: the run refuses it before its first
+# mktemp, exit 1, naming the project, as the last line of stderr (HC9). The
+# project is as it was and no instance is made; the mode is put back.
+# Globals:
+#   HOST_GNU_REALPATH, SANDBOX, PROJECTS
+#######################################
+test_install_refuses_a_scratch_folder_inside_the_project() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" project scratch rc=0
+  make_git_project "${repo}" || return 1
+  mkdir "${repo}/scratch" || return 1
+  chmod 0555 "${repo}/scratch" || return 1
+  scratch="$("${HOST_GNU_REALPATH}" -m -- "${repo}/scratch")" || return 1
+  project="$("${HOST_GNU_REALPATH}" -m -- "${repo}")" || return 1
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+
+  TMPDIR="${scratch}" install example-project "${repo}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" \
+    || rc=$?
+  chmod 0755 "${repo}/scratch" || return 1
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${project}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again" ]] \
+    || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+#######################################
+# The same, with TMPDIR a folder mode 0555 inside the project's Git folder:
+# the run refuses it before its first mktemp, exit 1, naming that folder, as
+# the last line of stderr (HC9). The project is as it was and no instance is
+# made; the mode is put back.
+# Globals:
+#   HOST_GNU_REALPATH, SANDBOX, PROJECTS
+#######################################
+test_install_refuses_a_scratch_folder_inside_the_git_folder() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" git_folder scratch rc=0
+  make_git_project "${repo}" || return 1
+  mkdir "${repo}/.git/scratch" || return 1
+  chmod 0555 "${repo}/.git/scratch" || return 1
+  scratch="$("${HOST_GNU_REALPATH}" -m -- "${repo}/.git/scratch")" || return 1
+  git_folder="$("${HOST_GNU_REALPATH}" -m -- "${repo}/.git")" || return 1
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+
+  TMPDIR="${scratch}" install example-project "${repo}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" \
+    || rc=$?
+  chmod 0755 "${repo}/.git/scratch" || return 1
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${git_folder}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again" ]] \
+    || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+#######################################
+# An installed instance, its pointer committed, and TMPDIR a folder mode
+# 0555 inside the instance: the update refuses it before its first mktemp,
+# exit 1, naming the instance, as the last line of stderr (HC9). The project
+# and the instance are byte for byte as they were; the mode is put back.
+# Globals:
+#   HOST_GNU_REALPATH, SANDBOX, PROJECTS
+#######################################
+test_update_refuses_a_scratch_folder_inside_the_instance() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" destination scratch rc=0
+  make_git_project "${repo}" || return 1
+  install example-project "${repo}" --yes >/dev/null 2>&1 || return 1
+  git -C "${repo}" add AGENTS.md || return 1
+  git -C "${repo}" commit -q -m 'Point AGENTS.md at the Ribbon block' || return 1
+  mkdir "${instance}/scratch" || return 1
+  chmod 0555 "${instance}/scratch" || return 1
+  scratch="$("${HOST_GNU_REALPATH}" -m -- "${instance}/scratch")" || return 1
+  destination="$("${HOST_GNU_REALPATH}" -m -- "${instance}")" || return 1
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+  cp -a "${instance}" "${SANDBOX}/instance-before" || return 1
+
+  TMPDIR="${scratch}" install example-project "${repo}" --update --yes \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" || rc=$?
+  chmod 0755 "${instance}/scratch" || return 1
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${destination}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again" ]] \
+    || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  diff -r "${SANDBOX}/instance-before" "${instance}"
+}
+
 readonly TESTS=(
   test_installer_exists
   test_creates_layout
@@ -4894,6 +5123,13 @@ readonly TESTS=(
   test_install_installs_beside_an_untracked_file
   test_install_refuses_when_git_cannot_compare_the_work_tree
   test_help_names_the_clean_tree_rule
+  test_install_refuses_an_unstaged_change_outside_its_subdirectory_under_diff_relative
+  test_install_refuses_a_staged_change_outside_its_subdirectory_under_diff_relative
+  test_a_refused_install_leaves_every_index_as_it_was
+  test_install_installs_beside_a_submodule_holding_only_untracked_files
+  test_install_refuses_a_scratch_folder_inside_the_project
+  test_install_refuses_a_scratch_folder_inside_the_git_folder
+  test_update_refuses_a_scratch_folder_inside_the_instance
 )
 
 #######################################
