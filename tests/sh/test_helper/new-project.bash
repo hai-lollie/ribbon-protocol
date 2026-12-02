@@ -1,6 +1,7 @@
 # tests/sh/test_helper/new-project.bash — creation methods for the
 # new-project suites (tests/sh/new-project-*.bats): the installer of a
-# standalone Ribbon Protocol instance.
+# standalone Ribbon Protocol instance and its uninstall, the renderer whose
+# output is the tests' oracle, and one check of a rendered block.
 # A suite runs twice: as it is, and with RIBBON_TEST_TOOLS=macos-coreutils,
 # which its setup_file turns into the old runner's stand-ins, first on PATH
 # (test_helper/macos-tools, loaded here).
@@ -40,6 +41,18 @@ new_sandbox() {
 #######################################
 install() {
   "${INSTALLER}" --projects "${PROJECTS}" "$@" </dev/null
+}
+
+#######################################
+# Run the installer in uninstall mode against the sandbox projects dir,
+# with no terminal on stdin, as install does.
+# Globals:
+#   INSTALLER, PROJECTS
+# Arguments:
+#   Remaining installer arguments, after --uninstall.
+#######################################
+uninstall() {
+  "${INSTALLER}" --projects "${PROJECTS}" --uninstall "$@" </dev/null
 }
 
 #######################################
@@ -86,4 +99,119 @@ pre = data.split(start, 1)[0]
 post = data.split(end, 1)[1]
 open(target, "wb").write(pre + b"\x00" + post)
 PY
+}
+
+#######################################
+# A ribbon 1 standalone install, made by hand: an AGENTS.local.md with a
+# ribbon 1 block (belt marks, no gate), the pointer line in AGENTS.md, the
+# ribbon 1 hook, and an instance with a live plan.
+# Globals:
+#   PROJECTS
+# Arguments:
+#   1: the project repo path.
+#######################################
+make_older_standalone_install() {
+  local repo="$1" instance="${PROJECTS}/example-project"
+  mkdir -p "${instance}/docs/tasks"
+  printf 'live plan\n' > "${instance}/docs/tasks/live-plan.yaml"
+  printf '%s\n' "${repo}" > "${instance}/project-repo"
+  cat > "${repo}/AGENTS.local.md" <<'EOF'
+# my notes
+
+<!-- ribbon:standalone:start -->
+# Ribbon Protocol, standalone mode
+<!-- ribbon:belt:start -->
+| Role | Agent | Model |
+|---|---|---|
+| Senior architect | Ana | human |
+<!-- ribbon:belt:end -->
+old rules text
+<!-- ribbon:standalone:end -->
+EOF
+  printf '\n%s\n' "Ribbon Protocol (standalone): this machine's working files live outside this repository; read AGENTS.local.md for where each file lives." \
+    >> "${repo}/AGENTS.md"
+  mkdir -p "${repo}/.git/hooks"
+  # The ribbon 1 worktree hook, a literal fixture: the installer knows it by
+  # the SHA-256 of its bytes (40beefad…), and the hook file no longer ships.
+  cat > "${repo}/.git/hooks/post-checkout" <<'EOF'
+#!/bin/sh
+# ribbon:standalone:post-checkout
+# Links this machine's untracked Ribbon Protocol files into each linked worktree.
+# Installed and refreshed by ribbon-new-project; it is never committed.
+
+main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+top=$(git rev-parse --show-toplevel)
+[ "$top" = "$main" ] && exit 0
+
+for f in AGENTS.local.md herdr-config.md CLAUDE.md CLAUDE.local.md; do
+  if [ -e "$main/$f" ] && [ ! -e "$top/$f" ] && [ ! -L "$top/$f" ]; then
+    ln -s "$main/$f" "$top/$f"
+  fi
+done
+exit 0
+EOF
+  chmod +x "${repo}/.git/hooks/post-checkout"
+}
+
+#######################################
+# Render a template of the real protocol with the six values a fresh
+# install of example-project uses: the test's oracle, never the
+# installer's own output. The rendering goes to stdout, as the renderer
+# wrote it; a test sends it into a file, never through `run`, whose capture
+# drops trailing newlines.
+# Globals:
+#   RIBBON_HOME, PROJECTS, SANDBOX
+# Arguments:
+#   Renderer arguments after the --set values (mode flags and TEMPLATE).
+#######################################
+render_standalone() {
+  "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
+    --protocol "${RIBBON_HOME}/protocol" \
+    --set "RIBBON_HOME=${RIBBON_HOME}" \
+    --set "RIBBON_PROJECTS=${PROJECTS}" \
+    --set "INSTANCE=${PROJECTS}/example-project" \
+    --set "PROJECT_NAME=example-project" \
+    --set "PROJECT_REPO=${SANDBOX}/repos/example-project" \
+    --set "PROTOCOL_DIR=${PROJECTS}/example-project/.ribbon/protocol" \
+    "$@"
+}
+
+#######################################
+# Fail the test unless the standalone block body of an AGENTS.local.md is
+# the given rendering, without trailing whitespace, byte for byte. The
+# failure message names the two files compared and the first line where the
+# block and the rendering differ. A test calls it as it calls an assertion,
+# never in a condition, where its failure would not stop the test.
+# Arguments:
+#   1: the AGENTS.local.md to read.
+#   2: the file that holds the rendering.
+#######################################
+assert_block_is_rendering() {
+  local difference
+  difference="$(python3 - "$1" "$2" <<'PY'
+import itertools
+import sys
+
+local_md, rendering_file = sys.argv[1:3]
+start = b"<!-- ribbon:standalone:start -->\n"
+end = b"\n<!-- ribbon:standalone:end -->"
+with open(local_md, "rb") as stream:
+    content = stream.read()
+with open(rendering_file, "rb") as stream:
+    expected = stream.read().rstrip()
+if start not in content or end not in content:
+    print(f"the standalone block body of {local_md} is not the rendering "
+          f"{rendering_file} holds, without trailing whitespace: {local_md} has "
+          "no standalone block between its start mark and its end mark")
+    sys.exit(1)
+body = content.split(start, 1)[1].split(end, 1)[0]
+for number, (have, want) in enumerate(
+        itertools.zip_longest(body.split(b"\n"), expected.split(b"\n")), 1):
+    if have != want:
+        print(f"the standalone block body of {local_md} is not the rendering "
+              f"{rendering_file} holds, without trailing whitespace: line "
+              f"{number} of the body is {have!r}, of the rendering {want!r}")
+        sys.exit(1)
+PY
+)" || fail "${difference}"
 }
