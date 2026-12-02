@@ -9,6 +9,8 @@ The libraries are **vendored, not installed**: a clone runs
 its pinned release — only its `LICENSE`, its `load.bash` and its
 `src/*.bash`; nothing else of the release (no tests, docs, package files or
 README) is taken.
+Git's whitespace checks skip the vendored folders (.gitattributes here),
+since their bytes are upstream's.
 
 ## bats-support
 
