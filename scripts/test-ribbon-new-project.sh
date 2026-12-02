@@ -4908,6 +4908,82 @@ test_install_refuses_a_scratch_folder_under_a_project_at_the_root() {
   [[ ! -e "${PROJECTS}/example-project" ]]
 }
 
+#######################################
+# The project's Git folder is outside the project and its name is metadata
+# followed by a newline, with TMPDIR a folder mode 0555 inside it. Command
+# substitution drops the newlines a path ends with, so a Git folder read that
+# way is another folder and the run goes on. The run refuses before its first
+# mktemp, exit 1, naming that Git folder with its newline kept, as the last
+# line of stderr (HC9). The message keeps that newline, so it ends on three
+# physical lines, compared from a file. The project, its Git folder and the
+# projects folder are as they were; the mode is put back.
+# Globals:
+#   HOST_GNU_REALPATH, SANDBOX, PROJECTS
+#######################################
+test_install_refuses_a_scratch_folder_inside_a_git_folder_whose_name_ends_in_a_newline() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" git_folder scratch rc=0
+  git_folder="${SANDBOX}/git-folders/metadata"$'\n'
+  mkdir -p "${git_folder}" || return 1
+  git --git-dir="${git_folder}" --work-tree="${repo}" init -q || return 1
+  ln -s "${git_folder}" "${repo}/.git" || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  git -C "${repo}" add AGENTS.md || return 1
+  git -C "${repo}" commit -qm init || return 1
+  mkdir "${git_folder}/scratch" || return 1
+  chmod 0555 "${git_folder}/scratch" || return 1
+  git_folder="$("${HOST_GNU_REALPATH}" -m -- "${SANDBOX}/git-folders")/metadata"$'\n' || return 1
+  scratch="${git_folder}/scratch"
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+  cp -a "${git_folder}" "${SANDBOX}/git-folder-before" || return 1
+
+  TMPDIR="${scratch}" install example-project "${repo}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" \
+    || rc=$?
+  chmod 0755 "${git_folder}/scratch" || return 1
+
+  [[ "${rc}" == 1 ]] || return 1
+  printf '%s\n' "ribbon-new-project: the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${git_folder}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again" \
+    > "${SANDBOX}/refusal" || return 1
+  tail -n 3 "${SANDBOX}/stderr" | diff - "${SANDBOX}/refusal" || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  assert_project_unchanged_since "${SANDBOX}/git-folder-before" "${git_folder}" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+#######################################
+# The project's last component is only a newline, and TMPDIR is a folder
+# beside it, writable: the run's own mktemp must succeed for the run to
+# reach its "unsupported character" refusal for the project. A path read
+# without its newlines is the parent, and the scratch folder beside the
+# project lies inside that; read with its newline the project is no
+# destination of the scratch folder. Exit 1, the character refusal as the
+# last line of stderr and no scratch refusal (h-28). Nothing is written: the
+# parent folder is as it was and no instance is made.
+# Globals:
+#   SANDBOX, PROJECTS
+#######################################
+test_install_keeps_the_character_refusal_for_a_project_named_by_a_newline() {
+  new_sandbox
+  local parent="${SANDBOX}/repos" project scratch rc=0
+  project="${parent}/"$'\n'
+  scratch="${parent}/sibling-scratch"
+  mkdir "${project}" "${scratch}" || return 1
+  printf '# example-project AGENTS\n' > "${project}/AGENTS.md" || return 1
+  cp -a "${parent}" "${SANDBOX}/parent-before" || return 1
+
+  TMPDIR="${scratch}" install example-project "${project}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" \
+    || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: unsupported character in the project repo path: ${parent}/\\x0a" ]] \
+    || return 1
+  ! grep -qF "the run's scratch folder" "${SANDBOX}/stderr" || return 1
+  assert_project_unchanged_since "${SANDBOX}/parent-before" "${parent}" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
 readonly TESTS=(
   test_installer_exists
   test_creates_layout
@@ -5155,6 +5231,8 @@ readonly TESTS=(
   test_install_refuses_a_scratch_folder_inside_the_git_folder
   test_update_refuses_a_scratch_folder_inside_the_instance
   test_install_refuses_a_scratch_folder_under_a_project_at_the_root
+  test_install_refuses_a_scratch_folder_inside_a_git_folder_whose_name_ends_in_a_newline
+  test_install_keeps_the_character_refusal_for_a_project_named_by_a_newline
 )
 
 #######################################

@@ -545,6 +545,35 @@ refuse_an_unclean_work_tree() {
 }
 
 #######################################
+# Read into a variable the path a command prints on one line, keeping the
+# newlines the path itself ends with. Command substitution drops trailing
+# newlines, so a sentinel follows the command's output inside this function's
+# one substitution; it and exactly the one newline the command added come off
+# the end. The caller assigns no command substitution of its own, which would
+# drop the newlines again. The command's own status is returned and a command
+# that fails leaves the variable empty: a failing Git command gives no folder
+# and a failing canonical_path ends the run, as before.
+# Arguments:
+#   The variable's name, then the command and its arguments.
+# Outputs:
+#   The variable named by the first argument.
+#######################################
+# A nameref to the caller's variable: ShellCheck sees its assignments as unused.
+# shellcheck disable=SC2034
+read_path_keeping_trailing_newlines() {
+  local -n into="$1"
+  local printed status=0
+  shift
+  printed="$("$@"; status=$?; printf '.'; exit "${status}")" || status=$?
+  if (( status != 0 )); then
+    into=''
+    return "${status}"
+  fi
+  printed="${printed%.}"
+  into="${printed%$'\n'}"
+}
+
+#######################################
 # Refuse a run whose scratch would land inside what the run writes (HC9).
 # The scratch folder is TMPDIR when it is set, not empty and a folder, and
 # /tmp otherwise; a scratch folder that is not a folder passes. Bash writes
@@ -557,9 +586,11 @@ refuse_an_unclean_work_tree() {
 # project is the <project-repo-path> argument, or for --update without one
 # the instance's project-repo pointer, read as resolve_repo reads it; a
 # project that is not a folder makes no destination. Every path is compared
-# canonical, so a link into a destination refuses too. A scratch folder
-# that equals a destination or lies inside it refuses with the first such
-# destination. Writes nothing, reads no ignore file, and sets no global.
+# canonical, so a link into a destination refuses too, and read with the
+# newlines it ends with (read_path_keeping_trailing_newlines): read without
+# them, a folder named with a trailing newline is another folder. A scratch
+# folder that equals a destination or lies inside it refuses with the first
+# such destination. Writes nothing, reads no ignore file, and sets no global.
 # Globals:
 #   PROJECTS_DIR, PROJECT_NAME, PROJECT_REPO, UPDATE
 #######################################
@@ -572,7 +603,7 @@ refuse_scratch_inside_a_destination() {
     scratch='/tmp'
   fi
   [[ -d "${scratch}" ]] || return 0
-  scratch="$(canonical_path "${scratch}")"
+  read_path_keeping_trailing_newlines scratch canonical_path "${scratch}"
   project="${PROJECT_REPO}"
   if [[ -n "${PROJECTS_DIR}" && -n "${PROJECT_NAME}" ]]; then
     instance="${PROJECTS_DIR}/${PROJECT_NAME}"
@@ -582,9 +613,9 @@ refuse_scratch_inside_a_destination() {
     project="$(cat "${instance}/project-repo")"
   fi
   if [[ -n "${project}" && -d "${project}" ]]; then
-    git_dir="$(git -C "${project}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" \
+    read_path_keeping_trailing_newlines git_dir git -C "${project}" rev-parse --path-format=absolute --git-dir 2>/dev/null \
       || git_dir=''
-    git_common_dir="$(git -C "${project}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
+    read_path_keeping_trailing_newlines git_common_dir git -C "${project}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null \
       || git_common_dir=''
     if [[ -n "${git_dir}" ]]; then destinations+=("${git_dir}"); fi
     if [[ -n "${git_common_dir}" ]]; then destinations+=("${git_common_dir}"); fi
@@ -594,7 +625,7 @@ refuse_scratch_inside_a_destination() {
     destinations+=("${instance}")
   fi
   for destination in ${destinations[@]+"${destinations[@]}"}; do
-    destination="$(canonical_path "${destination}")"
+    read_path_keeping_trailing_newlines destination canonical_path "${destination}"
     if [[ "${scratch}" == "${destination}" || "${scratch}" == "${destination%/}/"* ]]; then
       die "the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${destination}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again"
     fi
@@ -3001,9 +3032,9 @@ EOF
 #######################################
 main() {
   parse_args "$@"
-  validate_flags
   find_gnu_realpath
   (( UNINSTALL == 1 )) || refuse_scratch_inside_a_destination
+  validate_flags
   validate_canonical_path 'the template repository' "${RIBBON_HOME}"
   RIBBON_HOME="$(canonical_path "${RIBBON_HOME}")"
   validate_import_rules
