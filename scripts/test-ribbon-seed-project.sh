@@ -3472,6 +3472,37 @@ test_update_refuses_a_scratch_folder_inside_the_project() {
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"
 }
 
+# A Git folder whose name ends in an LF is a destination too: its path must
+# keep every byte, or the scratch check skips the folder and the run makes
+# its scratch inside it.
+test_seed_refuses_a_scratch_folder_inside_a_git_folder_whose_name_ends_in_a_newline() {
+  new_repo
+  local repo="${SANDBOX}/example-project" sandbox_real git_folder scratch destination refusal rc=0
+  sandbox_real="$("${HOST_GNU_REALPATH}" -m -- "${SANDBOX}")"
+  git_folder="${sandbox_real}/metadata"$'\n'
+  mv "${repo}/.git" "${git_folder}"
+  # Git trims trailing whitespace from a gitfile's path, so the line reaches
+  # the folder through its last component and a trailing slash.
+  printf 'gitdir: %s/.\n' "${git_folder}" > "${repo}/.git"
+  mkdir -m 0755 "${git_folder}/scratch"
+  chmod 0555 "${git_folder}/scratch"
+  scratch="${git_folder}/scratch"
+  destination="${git_folder}"
+  refusal="the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${destination}"
+  refusal+="; set TMPDIR outside the project and its Git folder, then run the installer again"
+  cp -a "${repo}" "${SANDBOX}/project-before"
+  cp -a "${git_folder}" "${SANDBOX}/git-before"
+
+  TMPDIR="${git_folder}/scratch" seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
+  chmod 0755 "${git_folder}/scratch"
+
+  [[ "${rc}" == 1 ]] || return 1
+  printf 'ribbon-seed-project: %s\n' "${refusal}" > "${SANDBOX}/refusal"
+  cmp -s "${SANDBOX}/refusal" "${SANDBOX}/stderr" || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  diff -r "${SANDBOX}/git-before" "${git_folder}" >/dev/null 2>&1
+}
+
 readonly TESTS=(
   test_seeder_exists
   test_seeds_docs
@@ -3664,6 +3695,7 @@ readonly TESTS=(
   test_seed_refuses_a_scratch_folder_inside_the_project
   test_seed_refuses_a_scratch_folder_inside_the_git_folder
   test_update_refuses_a_scratch_folder_inside_the_project
+  test_seed_refuses_a_scratch_folder_inside_a_git_folder_whose_name_ends_in_a_newline
 )
 
 #######################################

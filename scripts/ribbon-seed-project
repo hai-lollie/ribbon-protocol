@@ -588,14 +588,22 @@ refuse_scratch_inside_a_destination() {
   fi
   [[ -d "${scratch}" ]] || return 0
   [[ -n "${PROJECT_REPO}" && -d "${PROJECT_REPO}" ]] || return 0
-  scratch="$(canonical_path "${scratch}")"
-  git_folder="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" \
-    || git_folder=''
-  common_folder="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
-    || common_folder=''
+  scratch="$(canonical_path "${scratch}" && printf x)"
+  scratch="${scratch%x}"
+  scratch="${scratch%$'\n'}"
+  git_folder="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute --git-dir 2>/dev/null \
+    && printf x)" || git_folder=''
+  git_folder="${git_folder%x}"
+  git_folder="${git_folder%$'\n'}"
+  common_folder="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null \
+    && printf x)" || common_folder=''
+  common_folder="${common_folder%x}"
+  common_folder="${common_folder%$'\n'}"
   for destination in "${git_folder}" "${common_folder}" "${PROJECT_REPO}"; do
     [[ -d "${destination}" ]] || continue
-    destination="$(canonical_path "${destination}")"
+    destination="$(canonical_path "${destination}" && printf x)"
+    destination="${destination%x}"
+    destination="${destination%$'\n'}"
     if [[ "${scratch}" == "${destination}" || "${scratch}" == "${destination%/}/"* ]]; then
       die "the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${destination}; set TMPDIR outside the project and its Git folder, then run the installer again"
     fi
