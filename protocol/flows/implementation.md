@@ -25,12 +25,12 @@ fourth cycle; unresolved blocking work needs the senior architect's disposition.
 criteria, executable behavior, the gate and the configured linters and validators define good
 enough; style-only polishing does not justify another cycle.
 
-The coder reads the five too, and answers them first. At the plan's last card it runs
-the boot itself by the entry point a person runs, keeps the command, its output and its
-exit code under `docs/llm-context/evidence/<plan-id>-done/`, and writes
+Every coder reads the five too, and answers them first. The coder of the plan's last card
+runs the boot itself by the entry point a person runs, keeps the command, its output and
+its exit code under `docs/llm-context/evidence/<plan-id>-done/`, and writes
 `docs/llm-context/<plan-id>-done.md` from `_done.md`: the five, each with its evidence,
-and "the reviewer's" for the fifth. A plan whose coder cannot write the five is not ready
-for review; a coder who can is done, and asks for nothing more.
+and "the reviewer's" for the fifth. A plan whose last card's coder cannot write the five
+is not ready for review; a coder who can is done, and asks for nothing more.
 
 The limits, by seat. The coder claims the five with evidence and stops. The reviewer
 verifies the coder's five, reports every finding it can prove, classifies each, runs the
@@ -68,7 +68,7 @@ architect copies into `context.verified`.
 
 ## A plan and its cards
 
-A plan is a story: one deliverable, one branch, one coder by default, one architect, one
+A plan is a story: one deliverable, one branch, one coder session per card, one architect, one
 reviewer, and under `decisions` the decision-log entries that bind it, which the coder reads and
 no other. Only the Herdr overlay may assign several coders, under its exclusive-ownership rule.
 A card is the smallest change that ends in a green commit. At session start the coder loads its
@@ -76,8 +76,9 @@ card's row of the plan's `tasks` verbatim into its todo tool and marks it as the
 ends; outside Herdr, the plan's cards run in order, each in a fresh session. It never adds an
 item, since a step the plan does not list is a question. `<plan-id>.acceptance.yaml` names every
 acceptance test before any code (the name, the input, the expected output, the card that
-implements it); the coder implements it name for name, and the reviewer checks against it. The
-schemas, every field explained, are `docs/tasks/README.md` and the two `_template` files.
+implements it); the coders implement it name for name, each card its own, and the reviewer
+checks against it. The schemas, every field explained, are `docs/tasks/README.md` and the two
+`_template` files.
 
 A coder session is one card: the next card, and a revision of the same card, start a new
 session with a new briefing, so no card inherits another card's conversation. A repair
@@ -98,13 +99,13 @@ half is a story. The rules are `docs/tasks/README.md`, "The phases of a story".
 
 ## The coder's seven steps, per card
 
-A coder reads its plan, its cards, and what they name: the root `AGENTS.md` once per
+A coder reads its plan, its card, and what they name: the root `AGENTS.md` once per
 session, the five-line handoff, the decision-log entries under the plan's `decisions`,
-each card's `read_first` — which may name `rules/<theme>.md` coding-rule themes —
-and nothing else before the first edit; and never a report, a
-note, a review or a journal. What the architect left undecided is a note for the
-architect, not a guess; what the card's rules and the file answer together is the
-coder's decision, written in the report.
+its card's `read_first` — which may name `rules/<theme>.md` coding-rule themes — and
+nothing else before the first edit; and never a report, a note, a review or a journal.
+What the architect left undecided is a note for the architect, not a guess; what the
+card's rules and the file answer together is the coder's decision, written in the
+report.
 
 1. **Preflight, read only.** Read `context.read_first` in order and nothing else before
    the first edit (a line names a file, with a section or a line range when it is long);

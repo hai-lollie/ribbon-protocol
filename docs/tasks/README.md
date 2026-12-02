@@ -20,14 +20,14 @@ one instruction per line, exact, no adjectives.
 
 ## A plan
 
-One deliverable, one branch, one coder by default, one architect, one reviewer: a whole story,
-or one phase of a story too large for one review (see "The phases of a story"). Only the Herdr
-overlay may assign several coders, with exclusive file ownership recorded in the
+One deliverable, one branch, one coder session per card, one architect, one reviewer: a whole
+story, or one phase of a story too large for one review (see "The phases of a story"). Only the
+Herdr overlay may assign several coders, with exclusive file ownership recorded in the
 orchestration report. Copy `_template.plan.yaml`. Beside it, `<story-id>.acceptance.yaml` names
 every acceptance test of the story before any code exists: a test name, the input and the expected
 output, in plain English, each tagged with the card that implements it. Copy
-`_template.acceptance.yaml`. The coder implements that list test name for test name,
-and the reviewer and the senior architect check the result against it.
+`_template.acceptance.yaml`. The coders implement that list test name for test name, each card the
+tests it names, and the reviewer and the senior architect check the result against it.
 
 | Field | Required | Meaning |
 |---|---|---|
@@ -151,8 +151,8 @@ not when its title needs the next step (move one of two).
   senior architect validates it then, with the review's findings folded into its cards.
   Merging is optional at every `APPROVE`: every phase is a deliverable on its own.
 - **Card:** `todo`, `in-progress`, then `pass`, `blocked` or `escalated`. The architect
-  updates the plan's `tasks` from the reports; the coder's todo tool shows the live
-  state.
+  updates the plan's `tasks` from the reports; each coder's todo tool shows its card's
+  live state.
 - **Revision:** the architect bumps `revision` when a card changes after a note, on the
   story's contract branch, and merges it into the main branch before the coder is told. The
   coder runs preflight again on a revised card, reading it from the main branch when its

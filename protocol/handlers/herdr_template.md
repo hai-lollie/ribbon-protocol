@@ -111,9 +111,8 @@ not when it is installed but the current session is outside Herdr. Ordinary rese
 remain read-only everywhere.
 
 Only the architect may write Todoist or another external task system. Each Herdr coder instead
-loads its assigned cards verbatim into its harness task list, in plan order, and keeps that list
-current. It never adds work that the plan does not assign. Research subagents do not write any
-task system.
+loads its card's row verbatim into its harness task list and keeps it current. It never adds
+work that the plan does not assign. Research subagents do not write any task system.
 
 Only existing, connected MCP servers may be used. Remote API and MCP calls are read-only unless
 the senior architect explicitly approves the specific mutation, or AFK mode allows it ("When the
@@ -225,10 +224,10 @@ out-of-scope change stops integration; parallel agents never resolve it by editi
 files.
 
 The architect names the coder of the plan's last card as integration owner. Only that coder may
-write `<plan-id>-handoff.md` and `<plan-id>-done.md`, and those paths belong to its ownership set.
-Its card's assignment includes the boot and the five proofs. Every other coder writes only its own
-card report and evidence and receives no shared-handoff or plan-completion requirement. Better
-sequential and correct than parallel and entangled.
+write the shared `<plan-id>-handoff.md` and `<plan-id>-done.md`, and those paths belong to its
+ownership set. Its card's assignment includes the boot and the five proofs. Every other coder
+writes only its own card report and evidence and receives no shared-handoff or plan-completion
+requirement. Better sequential and correct than parallel and entangled.
 
 ## Spawn and briefing
 
