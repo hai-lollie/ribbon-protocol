@@ -957,7 +957,7 @@ def local_config_path():
         ["git", "-C", str(root), "rev-parse", "--path-format=absolute",
          "--git-path", "config"], capture_output=True, text=True)
     if located.returncode == 0 and located.stdout.strip():
-        return located.stdout.strip()
+        return located.stdout.removesuffix("\n")
     return os.path.join(str(root), ".git", "config")
 
 def worktree_hook_section_present():
