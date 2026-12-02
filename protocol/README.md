@@ -14,7 +14,7 @@ Edit a piece, never a rendering. Then render again, from the repository root, in
 
     scripts/ribbon-render-protocol whole-structure.md > AGENTS.md.new && mv AGENTS.md.new AGENTS.md
 
-`scripts/test_ribbon_render_protocol.py` fails when a rendering differs from its pieces.
+`tests/python/test_ribbon_render_protocol.py` fails when a rendering differs from its pieces.
 
 | Piece | Holds |
 |---|---|

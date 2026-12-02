@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-SCRIPTS = Path(__file__).resolve().parent
-REPO = SCRIPTS.parent
+REPO = Path(__file__).resolve().parents[2]
+SCRIPTS = REPO / "scripts"
 RENDER = SCRIPTS / "ribbon-render-protocol"
 
 # The usage line of card p2-01, command_rules 9 to 13 on top of p1-01's.
@@ -949,3 +949,310 @@ def test_the_afk_piece_is_read_by_the_architect_only(render_repository):
     }
 
     assert readers == {"the architect"}
+
+
+# From here on: renderer behaviours that no earlier test covered (card c-01, plan
+# tests/bats-p1). Each expected value is the card's stated answer, never a run of the
+# renderer.
+
+
+def test_two_end_marks_without_a_start_are_malformed_in_the_rendering(
+    write_piece, expect_render_failure
+):
+    write_piece("a.md", b"<!-- ribbon:belt:end -->\n<!-- ribbon:belt:end -->\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: malformed region belt in the rendering", "a.md"
+    )
+
+
+def test_two_end_marks_of_the_kept_name_are_malformed_in_the_old_file(
+    write_piece, tmp_path, expect_render_failure
+):
+    write_piece(
+        "a.md",
+        b"<!-- ribbon:belt:start -->\ntemplate body\n<!-- ribbon:belt:end -->\n",
+    )
+    (tmp_path / "OLD").write_bytes(
+        b"<!-- ribbon:belt:end -->\n<!-- ribbon:belt:end -->\n"
+    )
+
+    expect_render_failure(
+        f"ribbon-render-protocol: malformed region belt in {tmp_path}/OLD",
+        "--keep-from",
+        str(tmp_path / "OLD"),
+        "a.md",
+    )
+
+
+def test_a_region_closed_by_another_names_end_mark_is_malformed(
+    write_piece, expect_render_failure
+):
+    write_piece(
+        "a.md",
+        b"<!-- ribbon:belt:start -->\na line\n<!-- ribbon:gate:end -->\n",
+    )
+
+    expect_render_failure(
+        "ribbon-render-protocol: malformed region belt in the rendering", "a.md"
+    )
+
+
+def test_a_name_with_two_complete_regions_is_malformed_in_the_rendering(
+    write_piece, expect_render_failure
+):
+    write_piece(
+        "a.md",
+        b"<!-- ribbon:belt:start -->\nfirst body\n<!-- ribbon:belt:end -->\n"
+        b"<!-- ribbon:belt:start -->\nsecond body\n<!-- ribbon:belt:end -->\n",
+    )
+
+    expect_render_failure(
+        "ribbon-render-protocol: malformed region belt in the rendering", "a.md"
+    )
+
+
+def test_the_kept_name_with_two_complete_regions_is_malformed_in_the_old_file(
+    write_piece, tmp_path, expect_render_failure
+):
+    write_piece(
+        "a.md",
+        b"<!-- ribbon:belt:start -->\ntemplate body\n<!-- ribbon:belt:end -->\n",
+    )
+    (tmp_path / "OLD").write_bytes(
+        b"<!-- ribbon:belt:start -->\nfirst body\n<!-- ribbon:belt:end -->\n"
+        b"<!-- ribbon:belt:start -->\nsecond body\n<!-- ribbon:belt:end -->\n"
+    )
+
+    expect_render_failure(
+        f"ribbon-render-protocol: malformed region belt in {tmp_path}/OLD",
+        "--keep-from",
+        str(tmp_path / "OLD"),
+        "a.md",
+    )
+
+
+def test_unclosed_marks_of_a_name_the_rendering_does_not_keep_are_ignored_in_the_old_file(  # noqa: E501
+    write_piece, tmp_path, expect_render
+):
+    write_piece(
+        "a.md",
+        b"<!-- ribbon:belt:start -->\ntemplate body\n<!-- ribbon:belt:end -->\n",
+    )
+    (tmp_path / "OLD").write_bytes(b"<!-- ribbon:gate:start -->\nold gate body\n")
+
+    expect_render(
+        "<!-- ribbon:belt:start -->\ntemplate body\n<!-- ribbon:belt:end -->",
+        "--keep-from",
+        str(tmp_path / "OLD"),
+        "a.md",
+    )
+
+
+def test_a_malformed_old_file_is_named_in_the_message(
+    write_piece, tmp_path, expect_render_failure
+):
+    write_piece(
+        "a.md",
+        b"<!-- ribbon:belt:start -->\ntemplate body\n<!-- ribbon:belt:end -->\n",
+    )
+    (tmp_path / "OLD").write_bytes(b"<!-- ribbon:belt:start -->\nold body\n")
+
+    expect_render_failure(
+        f"ribbon-render-protocol: malformed region belt in {tmp_path}/OLD",
+        "--keep-from",
+        str(tmp_path / "OLD"),
+        "a.md",
+    )
+
+
+def test_a_rendering_without_regions_ignores_a_malformed_old_file(
+    write_piece, tmp_path, expect_render
+):
+    write_piece("a.md", b"no region here\n")
+    (tmp_path / "OLD").write_bytes(b"<!-- ribbon:belt:start -->\nold body\n")
+
+    expect_render("no region here", "--keep-from", str(tmp_path / "OLD"), "a.md")
+
+
+def test_list_ignores_an_open_region(write_piece, expect_render):
+    write_piece("a.md", b"<!-- ribbon:belt:start -->\nbody without an end mark\n")
+
+    expect_render("a.md", "--list", "a.md")
+
+
+def test_seat_files_ignore_an_open_region(write_piece, render):
+    write_piece("a.md", b"<!-- ribbon:belt:start -->\nbody without an end mark\n")
+
+    completed = render("--seat-files", "a.md")
+
+    assert completed.returncode == 0
+    assert completed.stderr == b""
+    assert completed.stdout == b""
+
+
+@pytest.mark.parametrize(
+    ("argument", "expected"),
+    [
+        (b"a\x80b.md", "ribbon-render-protocol: no such template: a\\x80b.md"),
+        (b"a\xffb.md", "ribbon-render-protocol: no such template: a\\xffb.md"),
+    ],
+    ids=["byte 0x80", "byte 0xff"],
+)
+def test_an_undecodable_byte_in_the_template_argument_is_escaped(
+    expect_render_failure, argument, expected
+):
+    # No piece has that name: the sandbox protocol directory is empty.
+    expect_render_failure(expected, argument)
+
+
+def test_del_in_the_template_argument_is_escaped(expect_render_failure):
+    expect_render_failure(
+        "ribbon-render-protocol: no such template: a\\x7fb.md", "a\x7fb.md"
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        (b"bad\x80.md", "ribbon-render-protocol: cannot list template: bad\\x80.md"),
+        (b"bad\xff.md", "ribbon-render-protocol: cannot list template: bad\\xff.md"),
+    ],
+    ids=["byte 0x80", "byte 0xff"],
+)
+def test_list_refuses_a_canonical_path_with_an_undecodable_byte(
+    protocol, write_piece, expect_render_failure, name, expected
+):
+    # The piece is reached through a link: an include line that held the raw byte would
+    # make the template itself unreadable. The refusal is one line, never a traceback.
+    write_piece("a.md", b"<!-- ribbon:include link.md -->\n")
+    write_piece(os.fsdecode(name), b"piece\n")
+    (protocol / "link.md").symlink_to(name)
+
+    expect_render_failure(expected, "--list", "a.md")
+
+
+def test_seat_files_refuse_a_file_name_with_an_undecodable_byte(
+    write_piece, expect_render_failure
+):
+    write_piece("a.md", b"a\n")
+    write_piece("c_template.md", b"c template\n")
+    write_piece(os.fsdecode(b"bad\xff.md"), b"bad name\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: cannot list template: bad\\xff.md",
+        "--seat-files",
+        "a.md",
+    )
+
+
+def test_list_refuses_a_canonical_path_with_del(write_piece, expect_render_failure):
+    write_piece("a.md", b"<!-- ribbon:include d\x7fel.md -->\n")
+    write_piece("d\x7fel.md", b"piece\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: cannot list template: d\\x7fel.md", "--list", "a.md"
+    )
+
+
+def test_seat_files_refuse_a_file_name_with_del(write_piece, expect_render_failure):
+    write_piece("a.md", b"a\n")
+    write_piece("c_template.md", b"c template\n")
+    write_piece("del\x7f.md", b"bad name\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: cannot list template: del\\x7f.md",
+        "--seat-files",
+        "a.md",
+    )
+
+
+def test_protocol_through_a_symlink_renders(protocol, write_piece, tmp_path):
+    body = b"alpha\nbeta\ngamma\n"
+    write_piece("a.md", body)
+    link = tmp_path / "protocol-link"
+    link.symlink_to(protocol)
+
+    # A direct run: the render fixture names the sandbox protocol directory itself.
+    completed = subprocess.run(
+        [sys.executable, str(RENDER), "--protocol", str(link), "a.md"],
+        capture_output=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0
+    assert completed.stderr == b""
+    assert completed.stdout == body
+
+
+def test_the_command_through_a_symlink_renders_from_its_own_protocol_directory(
+    tmp_path,
+):
+    tree = tmp_path / "tree"
+    (tree / "scripts").mkdir(parents=True)
+    (tree / "protocol").mkdir()
+    shutil.copy(RENDER, tree / "scripts" / "ribbon-render-protocol")
+    body = b"home sweet home\n"
+    (tree / "protocol" / "a.md").write_bytes(body)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    link = elsewhere / "ribbon-render-protocol"
+    link.symlink_to(tree / "scripts" / "ribbon-render-protocol")
+
+    completed = subprocess.run(
+        [sys.executable, str(link), "a.md"],
+        cwd=elsewhere,
+        capture_output=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0
+    assert completed.stderr == b""
+    assert completed.stdout == body
+
+
+@pytest.mark.parametrize("template", ["", "."], ids=["empty", "dot"])
+def test_a_protocol_file_named_by_an_empty_or_dot_template_renders(tmp_path, template):
+    body = b"alpha\nbeta\ngamma\n"
+    piece = tmp_path / "piece.md"
+    piece.write_bytes(body)
+
+    # A direct run: the render fixture names a folder; this --protocol names a file.
+    completed = subprocess.run(
+        [sys.executable, str(RENDER), "--protocol", str(piece), template],
+        capture_output=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0
+    assert completed.stderr == b""
+    assert completed.stdout == body
+
+
+def test_an_absolute_include_path_with_a_nul_is_no_such_template(
+    write_piece, expect_render_failure
+):
+    write_piece("a.md", b"<!-- ribbon:include /etc\x00hosts -->\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: no such template: /etc\\x00hosts", "a.md"
+    )
+
+
+def test_seat_files_list_only_md_files(write_piece, expect_render):
+    write_piece("a.md", b"a\n")
+    write_piece("c_template.md", b"c template\n")
+    write_piece("notes.txt", b"not a piece\n")
+
+    expect_render("c_template.md\tc.md", "--seat-files", "a.md")
+
+
+def test_seat_files_skip_a_directory_and_a_fifo_named_md(
+    protocol, write_piece, expect_render
+):
+    write_piece("a.md", b"a\n")
+    write_piece("c_template.md", b"c template\n")
+    (protocol / "x.md").mkdir()
+    os.mkfifo(protocol / "y.md")
+
+    expect_render("c_template.md\tc.md", "--seat-files", "a.md")
