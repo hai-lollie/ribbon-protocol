@@ -1,8 +1,9 @@
-# <plan-id>.acceptance.yaml. Every acceptance test of the story, named before any code exists.
-# The architect writes it. The senior architect validates it with the plan. The coder implements it
-# test name for test name, through the real entry point (HTTP, a command line), never a unit seam.
-# The reviewer checks the result against it. Plain English, one test per entry, exact where the
-# contract is exact. A test the coder invents from its own implementation does not belong here.
+# <plan-id>.acceptance.yaml. Every acceptance test of the story, named before any code exists. The
+# architect writes it. The senior architect validates it with the plan. The coders implement it
+# test name for test name, each card the tests it names, through the real entry point (HTTP, a
+# command line), never a unit seam. The reviewer checks the result against it. Plain English, one
+# test per entry, exact where the contract is exact. A test the coder invents from its own
+# implementation does not belong here.
 schema_version: 1
 plan_id: <plan-id>
 tests:

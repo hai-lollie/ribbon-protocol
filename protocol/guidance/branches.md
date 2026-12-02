@@ -18,8 +18,8 @@ architect validated, so the history of `main` reads as a list of decisions.
   the architect merges them in after its path check. The reviewer reads the plan branch's
   range.
 - **An agent's branch**, `<plan branch>-card-NN` for a coder's assignment, named after its
-  first card, or `<plan branch>-review-N` for a review (for example `quiz/scoring-p1-card-01`),
-  lives only from its assignment to the architect's merge.
+  card, or `<plan branch>-review-N` for a review (for example `quiz/scoring-p1-card-01`), lives
+  only from its assignment to the architect's merge.
 - **A revision during execution** (a repair card, an answer to a note, a timed-out
   decision) is a commit on the contract branch, merged into `main` before the coder is
   told. The coder never edits the architect's paths, so these merges never conflict with
