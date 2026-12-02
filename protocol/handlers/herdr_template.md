@@ -224,10 +224,12 @@ out-of-scope change stops integration; parallel agents never resolve it by editi
 files.
 
 The architect names the coder of the plan's last card as integration owner. Only that coder may
-write the shared `<plan-id>-handoff.md` and `<plan-id>-done.md`, and those paths belong to its
-ownership set. Its card's assignment includes the boot and the five proofs. Every other coder
-writes only its own card report and evidence and receives no shared-handoff or plan-completion
-requirement. Better sequential and correct than parallel and entangled.
+write the shared `<plan-id>-done.md` and the plan's last `<plan-id>-handoff.md`, and those paths
+belong to its ownership set. Its card's assignment includes the boot and the five proofs. Until
+that card, the architect rewrites the handoff after each integration, from the card's report, so
+the next card's fresh session reads it current. Every other coder writes only its own card report
+and evidence and receives no shared-handoff or plan-completion requirement. Better sequential and
+correct than parallel and entangled.
 
 ## Spawn and briefing
 
