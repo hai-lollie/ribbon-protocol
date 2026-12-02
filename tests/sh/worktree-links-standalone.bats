@@ -404,3 +404,303 @@ EOF
   assert_files_equal "${SHARED_HOOKS}/post-checkout" "${SANDBOX}/shared.before"
   [[ "${preview}" != *"${SHARED_HOOKS}/post-checkout"* ]]
 }
+
+@test 'uninstall removes nothing while the local config is locked' {
+  new_sandbox
+  install example-project "${PROJ}"
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before"
+  cp -p "${PROJ}/AGENTS.local.md" "${SANDBOX}/local.before"
+  cp -p "${PROJ}/.git/config" "${SANDBOX}/config.before"
+  cp -p "${PROJ}/.git/ribbon/worktree-links" "${SANDBOX}/copy.before"
+  : > "${PROJ}/.git/config.lock"
+  run --separate-stderr uninstall example-project --remove-ribbon --yes
+  assert_failure 1
+  assert_stderr_line "ribbon-new-project: the local Git config is locked (${PROJ}/.git/config.lock exists); nothing removed"
+  assert_files_equal "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
+  assert_files_equal "${SANDBOX}/local.before" "${PROJ}/AGENTS.local.md"
+  assert_files_equal "${SANDBOX}/config.before" "${PROJ}/.git/config"
+  assert_files_equal "${SANDBOX}/copy.before" "${PROJ}/.git/ribbon/worktree-links"
+  [[ -d "${PROJ}/.git/ribbon" ]]
+}
+
+@test 'uninstall removes an empty ribbon folder' {
+  new_sandbox
+  install example-project "${PROJ}"
+  rm "${PROJ}/.git/ribbon/worktree-links"
+  run --separate-stderr uninstall example-project
+  assert_success
+  assert_line "  ${PROJ}/.git/ribbon (empty folder)"
+  run --separate-stderr uninstall example-project --remove-ribbon --yes
+  assert_success
+  [[ ! -e "${PROJ}/.git/ribbon" ]]
+}
+
+@test 'uninstall keeps a ribbon folder whose copy is not a file' {
+  new_sandbox
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before"
+  install example-project "${PROJ}"
+  rm "${PROJ}/.git/ribbon/worktree-links"
+  mkdir "${PROJ}/.git/ribbon/worktree-links"
+  run --separate-stderr uninstall example-project --remove-ribbon --yes
+  assert_success
+  [[ -d "${PROJ}/.git/ribbon/worktree-links" ]]
+  sed -n '/^Left in place:$/,$p' <<< "${output}" \
+    | grep -Fxq "  ${PROJ}/.git/ribbon (holds other files)"
+  [[ ! -e "${PROJ}/AGENTS.local.md" ]]
+  assert_files_equal "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
+}
+
+@test 'install skips a checkout whose git folder lies outside it' {
+  new_sandbox 'git metadata'
+  local git_dir="${SANDBOX}/git metadata"
+  run --separate-stderr install example-project "${PROJ}"
+  assert_success
+  assert_line "  worktrees:       this checkout's Git folder lies outside it (git init --separate-git-dir) — worktree hook not installed"
+  [[ ! -e "${git_dir}/ribbon/worktree-links" ]]
+  run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
+  assert_failure
+}
+
+@test 'uninstall removes the hook after the git folder moved out' {
+  new_sandbox
+  install example-project "${PROJ}"
+  local git_dir="${SANDBOX}/git metadata"
+  git -C "${PROJ}" init -q --separate-git-dir "${git_dir}"
+  run --separate-stderr uninstall example-project
+  assert_success
+  assert_line "  ${git_dir}/config (hook.ribbon-worktree-links section)"
+  assert_line "  ${git_dir}/ribbon/worktree-links"
+  run --separate-stderr uninstall example-project --remove-ribbon --yes
+  assert_success
+  run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
+  assert_failure
+  [[ ! -e "${git_dir}/ribbon" ]]
+}
+
+@test 'install refuses a bare repository before any write' {
+  mkdir -p "${BATS_TEST_TMPDIR}/ribbon-projects" "${BATS_TEST_TMPDIR}/bare"
+  printf '# bare AGENTS\n' > "${BATS_TEST_TMPDIR}/bare/AGENTS.md"
+  PROJECTS="${BATS_TEST_TMPDIR}/ribbon-projects"
+  PROJ="${BATS_TEST_TMPDIR}/bare"
+  WT=''
+  git -C "${PROJ}" init -q --bare -b main
+  cp -a "${PROJ}" "${BATS_TEST_TMPDIR}/project-before"
+  run --separate-stderr install bare "${PROJ}"
+  assert_failure 1
+  [[ "$(tail -n 1 <<< "${stderr}")" \
+    = "ribbon-new-project: ${PROJ} ${NO_WORK_TREE_REFUSAL}" ]]
+  [[ ! -e "${PROJ}/ribbon" ]]
+  run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
+  assert_failure
+  assert_project_unchanged_since "${BATS_TEST_TMPDIR}/project-before" "${PROJ}"
+  [[ ! -e "${PROJECTS}/bare" ]]
+}
+
+@test 'update restores stale hook keys' {
+  new_sandbox
+  install example-project "${PROJ}"
+  # The first install appends the pointer line to the tracked AGENTS.md;
+  # committing it leaves the refresh a clean tree, which HC2 needs. The
+  # commit comes before the keys are made stale: Git runs the pre-commit
+  # event's command, and 'sh /somewhere/else' would fail it.
+  gitc add AGENTS.md
+  gitc commit -q -m 'Point AGENTS.md at the Ribbon block'
+  gitc config --local hook.ribbon-worktree-links.event pre-commit
+  gitc config --local hook.ribbon-worktree-links.command 'sh /somewhere/else'
+  run --separate-stderr install --update example-project
+  assert_success
+  run --separate-stderr gitc config --local --get hook.ribbon-worktree-links.event
+  assert_success
+  assert_output post-checkout
+  # The single quotes are the point: the hook's command is literal.
+  run --separate-stderr gitc config --local --get hook.ribbon-worktree-links.command
+  assert_success
+  assert_output 'sh "$(git rev-parse --git-common-dir)/ribbon/worktree-links"'
+}
+
+@test 'uninstall leaves a ribbon folder that is a link' {
+  new_sandbox
+  install example-project "${PROJ}"
+  local folder="${PROJ}/.git/ribbon" target="${PROJ}/.git/empty storage"
+  mv "${folder}/worktree-links" "${SANDBOX}/copy.aside"
+  mv "${folder}" "${target}"
+  ln -s 'empty storage' "${folder}"
+  run --separate-stderr uninstall example-project
+  assert_success
+  printf '%s\n' 'Would remove Ribbon-owned blocks, lines and files:' '  AGENTS.local.md' \
+    '  AGENTS.md (Ribbon pointer line only)' \
+    "  ${PROJ}/.git/config (hook.ribbon-worktree-links section)" 'Left in place:' \
+    > "${SANDBOX}/expected"
+  sed -n '/^Would remove Ribbon-owned blocks, lines and files:$/,/^Left in place:$/p' \
+    <<< "${output}" | cmp -s - "${SANDBOX}/expected"
+  sed -n '/^Left in place:$/,$p' <<< "${output}" \
+    | grep -Fxq "  ${folder} (not a real folder; left as is)"
+  run --separate-stderr uninstall example-project --remove-ribbon --yes
+  assert_success
+  run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
+  assert_failure
+  [[ -L "${folder}" && "$(readlink "${folder}")" = 'empty storage' ]]
+  [[ -d "${target}" && -z "$(ls -A "${target}")" ]]
+}
+
+@test 'uninstall leaves the copy in a ribbon folder that is a link' {
+  new_sandbox
+  install example-project "${PROJ}"
+  local folder="${PROJ}/.git/ribbon" target="${PROJ}/.git/moved ribbon"
+  cp -p "${folder}/worktree-links" "${SANDBOX}/copy.before"
+  mv "${folder}" "${target}"
+  ln -s 'moved ribbon' "${folder}"
+  run --separate-stderr uninstall example-project --remove-ribbon --yes
+  assert_success
+  run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
+  assert_failure
+  [[ -L "${folder}" && "$(readlink "${folder}")" = 'moved ribbon' ]]
+  assert_files_equal "${SANDBOX}/copy.before" "${target}/worktree-links"
+  [[ "$(stat -c %a "${SANDBOX}/copy.before")" = "$(stat -c %a "${target}/worktree-links")" ]]
+}
+
+@test 'uninstall goes on past a held lock when no section is planned' {
+  new_sandbox
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before"
+  install example-project "${PROJ}"
+  gitc config --local --remove-section hook.ribbon-worktree-links
+  printf 'held by another process\n' > "${PROJ}/.git/config.lock"
+  cp -p "${PROJ}/.git/config" "${SANDBOX}/config.before"
+  cp -p "${PROJ}/.git/config.lock" "${SANDBOX}/lock.before"
+  run --separate-stderr uninstall example-project --remove-ribbon --yes
+  assert_success
+  assert_output --partial 'Standalone removal complete'
+  assert_files_equal "${SANDBOX}/config.before" "${PROJ}/.git/config"
+  assert_files_equal "${SANDBOX}/lock.before" "${PROJ}/.git/config.lock"
+  assert_files_equal "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
+  [[ ! -e "${PROJ}/AGENTS.local.md" ]]
+  [[ ! -e "${PROJ}/.git/ribbon" ]]
+}
+
+@test 'install leaves an old hook in a linked hooks folder' {
+  new_sandbox
+  local shared="${PROJ}/.git/shared hooks" hook mode
+  mkdir -p "${shared}"
+  hook="${shared}/post-checkout"
+  write_ribbon_2s_hook "${hook}"
+  chmod 0755 "${hook}"
+  cp -p "${hook}" "${SANDBOX}/shared.before"
+  mode="$(stat -c %a "${hook}")"
+  rm -rf "${PROJ}/.git/hooks"
+  ln -s 'shared hooks' "${PROJ}/.git/hooks"
+  run --separate-stderr install example-project "${PROJ}"
+  assert_success
+  # Deleting the install would leave the shared file alone too: its own keys
+  # are what proves the run happened (testing_rule.md, hard rule 1's flag).
+  run --separate-stderr gitc config --local --get hook.ribbon-worktree-links.event
+  assert_success
+  assert_output post-checkout
+  assert_files_equal "${SANDBOX}/shared.before" "${hook}"
+  [[ "$(stat -c %a "${hook}")" = "${mode}" ]]
+}
+
+@test 'uninstall leaves an old hook in a linked hooks folder' {
+  new_sandbox
+  install example-project "${PROJ}"
+  local shared="${PROJ}/.git/shared hooks" hook
+  mkdir -p "${shared}"
+  hook="${shared}/post-checkout"
+  write_ribbon_2s_hook "${hook}"
+  chmod 0755 "${hook}"
+  cp -p "${hook}" "${SANDBOX}/shared.before"
+  rm -rf "${PROJ}/.git/hooks"
+  ln -s 'shared hooks' "${PROJ}/.git/hooks"
+  run --separate-stderr uninstall example-project --remove-ribbon --yes
+  assert_success
+  # The section's removal is the applied run's own effect: without it the
+  # shared file would be alone whatever the run did (hard rule 1's flag).
+  run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
+  assert_failure
+  assert_files_equal "${SANDBOX}/shared.before" "${hook}"
+}
+
+@test 'uninstall removes nothing when the ribbon folder gains a file at the prompt' {
+  new_sandbox
+  install example-project "${PROJ}"
+  local folder="${PROJ}/.git/ribbon"
+  cp -p "${folder}/worktree-links" "${SANDBOX}/copy.before"
+  cp -p "${PROJ}/AGENTS.local.md" "${SANDBOX}/local.before"
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before"
+  prompt_fixture
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_COMMON="${PROJ}/.git" RIBBON_TEST_ANSWER=note \
+    run --separate-stderr uninstall example-project --remove-ribbon
+  assert_failure 1
+  # The prompt's own last character is not a newline, so the refusal follows
+  # it on the same text line: the line's whole text is asserted here.
+  assert_stderr_line --partial "ribbon-new-project: path changed since preview: ${folder} (empty folder); nothing removed"
+  run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
+  assert_success
+  assert_files_equal "${SANDBOX}/local.before" "${PROJ}/AGENTS.local.md"
+  assert_files_equal "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
+  assert_files_equal "${SANDBOX}/copy.before" "${folder}/worktree-links"
+  [[ -f "${folder}/notes.md" ]]
+}
+
+@test 'uninstall removes nothing when the ribbon folder becomes a link at the prompt' {
+  new_sandbox
+  install example-project "${PROJ}"
+  local folder="${PROJ}/.git/ribbon" moved="${PROJ}/.git/ribbon-away"
+  printf 'mine\n' > "${folder}/notes.md"
+  cp -p "${folder}/worktree-links" "${SANDBOX}/copy.before"
+  cp -p "${PROJ}/AGENTS.local.md" "${SANDBOX}/local.before"
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before"
+  prompt_fixture
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_COMMON="${PROJ}/.git" RIBBON_TEST_ANSWER=link \
+    run --separate-stderr uninstall example-project --remove-ribbon
+  assert_failure 1
+  assert_stderr_line --partial 'ribbon-new-project: path changed since preview: '
+  run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
+  assert_success
+  assert_files_equal "${SANDBOX}/local.before" "${PROJ}/AGENTS.local.md"
+  assert_files_equal "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
+  assert_files_equal "${SANDBOX}/copy.before" "${moved}/worktree-links"
+}
+
+@test 'install leaves a shared old hook when the hooks folder becomes a link at the prompt' {
+  new_sandbox
+  local shared="${PROJ}/.git/shared hooks" hook mode
+  mkdir -p "${shared}"
+  hook="${shared}/post-checkout"
+  write_ribbon_2s_hook "${hook}"
+  chmod 0755 "${hook}"
+  cp -p "${hook}" "${SANDBOX}/shared.before"
+  mode="$(stat -c %a "${hook}")"
+  # The locator sees Ribbon's own real hooks folder before the question.
+  [[ -d "${PROJ}/.git/hooks" && ! -L "${PROJ}/.git/hooks" ]]
+  run --separate-stderr run_a_command_swapping_the_hooks_at_the_prompt \
+    "${PROJ}/.git/hooks" "${shared}" \
+    "${INSTALLER}" --projects "${PROJECTS}" --rule testing \
+    example-project "${PROJ}"
+  assert_success
+  # Removing the exercise would leave the shared file alone too: the keys the
+  # install wrote are what proves the run happened (testing_rule.md, hard
+  # rule 1's flag).
+  run --separate-stderr gitc config --local --get hook.ribbon-worktree-links.event
+  assert_success
+  assert_output post-checkout
+  assert_files_equal "${SANDBOX}/shared.before" "${hook}"
+  [[ "$(stat -c %a "${hook}")" = "${mode}" ]]
+}
+
+@test 'install refuses a change made at the prompt' {
+  new_sandbox
+  local edit='changed while the prompt was open'
+  cp -a "${PROJ}" "${SANDBOX}/project.before"
+  run --separate-stderr run_a_command_editing_a_file_at_the_prompt "${PROJ}/AGENTS.md" \
+    "${INSTALLER}" --projects "${PROJECTS}" --rule testing example-project "${PROJ}"
+  assert_failure 1
+  # The question's last character is not a newline, so the refusal follows it
+  # on the same text line: the line's whole text is asserted here.
+  [[ "$(tail -n 1 <<< "${output}")" \
+    = "About to write Ribbon files into ${PROJ}. Proceed? [y/N] ribbon-new-project: ${PROJ} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
+  [[ "$(tail -n 1 "${PROJ}/AGENTS.md")" = "${edit}" ]]
+  [[ "$(gitc diff --numstat -- AGENTS.md)" = $'1\t0\tAGENTS.md' ]]
+  [[ ! -e "${PROJECTS}/example-project" ]]
+  [[ "$(diff -rq "${SANDBOX}/project.before" "${PROJ}")" \
+    = "Files ${SANDBOX}/project.before/AGENTS.md and ${PROJ}/AGENTS.md differ" ]]
+}

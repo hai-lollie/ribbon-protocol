@@ -4,7 +4,9 @@
 # Each test builds its own throwaway sandbox under BATS_TEST_TMPDIR: a projects
 # dir plus one project repository with a minimal committed AGENTS.md. Bats
 # removes the sandbox, so there is no cleanup trap. The Git environment is
-# pinned so no user or system config leaks into the sandboxes.
+# pinned so no user or system config leaks into the sandboxes. The standalone
+# suite's prompt-window helpers run a command on a pseudo-terminal and change
+# the sandbox while its confirmation question is open.
 
 export GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_NOSYSTEM=1
@@ -20,8 +22,12 @@ readonly SCRIPT_DIR
 # standalone suite's tests read HOOK_TEMPLATE; no function of this file does.
 INSTALLER="${SCRIPT_DIR}/ribbon-new-project"
 HOOK_TEMPLATE="${SCRIPT_DIR}/ribbon-worktree-links"
+# The two refusals this suite's tests quote, word for word as the installer
+# prints them; the .bats file reads them and no function of this file does.
+UNCOMMITTED_CHANGES_REFUSAL="has uncommitted changes to tracked files; commit or stash them, then run the installer again"
+NO_WORK_TREE_REFUSAL="is a Git repository without a work tree; run the installer in a checkout of it"
 # shellcheck disable=SC2034
-readonly INSTALLER HOOK_TEMPLATE
+readonly INSTALLER HOOK_TEMPLATE UNCOMMITTED_CHANGES_REFUSAL NO_WORK_TREE_REFUSAL
 
 #######################################
 # Replace the sandbox with a fresh one: projects dir plus one project repo
@@ -255,4 +261,199 @@ assert_shared_hooks_folder_untouched() {
   if [[ -e "${PROJ}/.git/hooks/post-checkout" ]]; then
     fail "${PROJ}/.git/hooks/post-checkout is still there"
   fi
+}
+
+#######################################
+# Assert a project is exactly as a copy of it taken before a run: every
+# file, the index and HEAD included, nothing added and nothing removed.
+# Arguments:
+#   The copy, the project.
+#######################################
+assert_project_unchanged_since() {
+  if ! diff -r "$1" "$2" >/dev/null 2>&1; then
+    fail "$2 is not as it was since $1"
+  fi
+}
+
+#######################################
+# Give the sandbox a sitecustomize stand-in for the uninstall's confirmation
+# prompt: sys.stdin looks like a terminal, and input() answers yes after it
+# has done what the test needs while the prompt is open. RIBBON_TEST_ANSWER
+# says which: "note" makes <RIBBON_TEST_COMMON>/ribbon/notes.md, "link" moves
+# that folder aside and puts a link to it in its place, "config" moves
+# <RIBBON_TEST_COMMON>/config to the path RIBBON_TEST_AWAY names and puts a
+# link to it in its place, and "receipt" appends one line to the file
+# RIBBON_TEST_RECEIPT names.
+# Globals:
+#   SANDBOX (set)
+#######################################
+prompt_fixture() {
+  mkdir "${SANDBOX}/python"
+  cat > "${SANDBOX}/python/sitecustomize.py" <<'PY'
+import builtins
+import os
+import sys
+from pathlib import Path
+
+
+class Terminal:
+    """A stdin that reads as a terminal to the uninstall's own check."""
+
+    def isatty(self):
+        return True
+
+    def flush(self):
+        pass
+
+
+def answer_yes(prompt=""):
+    """Do what the prompt was too early for, then answer as a person would."""
+    answer = os.environ["RIBBON_TEST_ANSWER"]
+    if answer == "receipt":
+        receipt = Path(os.environ["RIBBON_TEST_RECEIPT"])
+        with receipt.open("a") as stream:
+            stream.write("changed while the prompt was open\n")
+    elif answer == "note":
+        folder = Path(os.environ["RIBBON_TEST_COMMON"]) / "ribbon"
+        (folder / "notes.md").write_text("made while the prompt was open\n")
+    elif answer == "config":
+        config = Path(os.environ["RIBBON_TEST_COMMON"]) / "config"
+        away = Path(os.environ["RIBBON_TEST_AWAY"])
+        config.rename(away)
+        config.symlink_to(away)
+    else:
+        folder = Path(os.environ["RIBBON_TEST_COMMON"]) / "ribbon"
+        folder.rename(folder.with_name("ribbon-away"))
+        folder.symlink_to("ribbon-away")
+    return "y"
+
+
+sys.stdin = Terminal()
+builtins.input = answer_yes
+PY
+}
+
+#######################################
+# Run a command on a pseudo-terminal and do what the test needs while its
+# confirmation question is open: stderr is read until it holds the question,
+# then the hooks folder is moved aside, a link to the shared folder takes its
+# place, and the answer 'y' goes in. The exit code is the command's, and its
+# stderr is printed on stdout. The command runs in its own session and gets
+# at most 60 seconds for the question and 60 for the rest; on timeout its
+# whole process group is killed, and the helper exits 124.
+# Arguments:
+#   The hooks folder to move aside, the shared folder to link in its place,
+#   then the command and its arguments.
+#######################################
+run_a_command_swapping_the_hooks_at_the_prompt() {
+  local hooks="$1" shared="$2"
+  shift 2
+  python3 - "${hooks}" "${shared}" "$@" <<'PY'
+import os
+import pty
+import select
+import signal
+import subprocess
+import sys
+
+hooks, shared, command = sys.argv[1], sys.argv[2], sys.argv[3:]
+question = b"Proceed? [y/N] "
+master, slave = pty.openpty()
+process = subprocess.Popen(command, stdin=slave,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                           start_new_session=True)
+os.close(slave)
+
+
+def stop(code, seen, rest=b""):
+    os.close(master)
+    sys.stdout.buffer.write(seen + rest)
+    sys.exit(code)
+
+
+seen = b""
+while question not in seen:
+    ready, _, _ = select.select([process.stderr.fileno()], [], [], 60)
+    if not ready:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        stop(124, seen)
+    chunk = os.read(process.stderr.fileno(), 4096)
+    if not chunk:
+        _, rest = process.communicate()
+        stop(process.returncode, seen, rest)
+    seen += chunk
+os.rename(hooks, hooks + ".away")
+os.symlink(shared, hooks)
+os.write(master, b"y\n")
+try:
+    _, rest = process.communicate(timeout=60)
+except subprocess.TimeoutExpired:
+    os.killpg(process.pid, signal.SIGKILL)
+    _, rest = process.communicate()
+    stop(124, seen, rest)
+stop(process.returncode, seen, rest)
+PY
+}
+
+#######################################
+# Run a command on a pseudo-terminal and append one line to a file while
+# its confirmation question is open: stderr is read until it holds the
+# question, then the line goes at the end of the file, and the answer 'y'
+# goes in. The exit code is the command's, and its stderr is printed on
+# stdout. The command runs in its own session and gets at most 60 seconds
+# for the question and 60 for the rest; on timeout its whole process group
+# is killed, and the helper exits 124.
+# Arguments:
+#   The file to append to, then the command and its arguments.
+#######################################
+run_a_command_editing_a_file_at_the_prompt() {
+  local file="$1"
+  shift
+  python3 - "${file}" "$@" <<'PY'
+import os
+import pty
+import select
+import signal
+import subprocess
+import sys
+
+target, command = sys.argv[1], sys.argv[2:]
+question = b"Proceed? [y/N] "
+master, slave = pty.openpty()
+process = subprocess.Popen(command, stdin=slave,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                           start_new_session=True)
+os.close(slave)
+
+
+def stop(code, seen, rest=b""):
+    os.close(master)
+    sys.stdout.buffer.write(seen + rest)
+    sys.exit(code)
+
+
+seen = b""
+while question not in seen:
+    ready, _, _ = select.select([process.stderr.fileno()], [], [], 60)
+    if not ready:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        stop(124, seen)
+    chunk = os.read(process.stderr.fileno(), 4096)
+    if not chunk:
+        _, rest = process.communicate()
+        stop(process.returncode, seen, rest)
+    seen += chunk
+with open(target, "a") as stream:
+    stream.write("changed while the prompt was open\n")
+os.write(master, b"y\n")
+try:
+    _, rest = process.communicate(timeout=60)
+except subprocess.TimeoutExpired:
+    os.killpg(process.pid, signal.SIGKILL)
+    _, rest = process.communicate()
+    stop(124, seen, rest)
+stop(process.returncode, seen, rest)
+PY
 }
