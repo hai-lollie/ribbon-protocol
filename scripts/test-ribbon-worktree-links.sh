@@ -3022,6 +3022,31 @@ test_full_uninstall_removes_nothing_when_the_local_config_moves_at_the_prompt() 
   cmp -s "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
 }
 
+#######################################
+# The local config was a link, before the uninstall started, to a file whose
+# name ends in a space: Git's path keeps the name's own characters, so the
+# confirmed uninstall plans the section at that exact target, exits 0, names
+# it with the name's own space and the label's own, and leaves no hook key in
+# the target (C3-1).
+# Globals:
+#   SANDBOX, PROJ
+#######################################
+test_full_uninstall_removes_a_linked_config_whose_name_ends_in_a_space() {
+  new_sandbox
+  seed_install "${PROJ}" >/dev/null 2>&1 || return 1
+  local target="${SANDBOX}/external-config "
+  mv "${PROJ}/.git/config" "${target}" || return 1
+  ln -s "${target}" "${PROJ}/.git/config" || return 1
+
+  seed_uninstall --remove-ribbon --yes "${PROJ}" > "${SANDBOX}/stdout" 2>&1 || return 1
+
+  grep -Fxq "  ${target} (hook.ribbon-worktree-links section)" "${SANDBOX}/stdout" || return 1
+  # The target is read below, so it must still be there: a vanished file would
+  # satisfy the key assertion without saying anything about the section.
+  [[ -f "${target}" ]] || return 1
+  ! git config --file "${target}" --get-regexp '^hook\.ribbon-worktree-links\.' >/dev/null 2>&1
+}
+
 TESTS=(
   test_install_writes_managed_hook
   test_worktree_gets_links_to_local_files
@@ -3138,6 +3163,7 @@ TESTS=(
   test_full_update_of_a_bare_repository_prints_its_summary_and_commits_nothing
   test_rules_amendment_of_a_bare_repository_prints_its_summary_and_commits_nothing
   test_full_uninstall_removes_nothing_when_the_local_config_moves_at_the_prompt
+  test_full_uninstall_removes_a_linked_config_whose_name_ends_in_a_space
 )
 
 main() {
