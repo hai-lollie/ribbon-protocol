@@ -1,6 +1,6 @@
 # tests/sh/test_helper/worktree-links.bash — the creation methods of the
-# worktree-links suites (worktree-links-script.bats, worktree-links-link.bats
-# and worktree-links-standalone.bats).
+# worktree-links suites (worktree-links-script.bats, worktree-links-link.bats,
+# worktree-links-standalone.bats and worktree-links-full.bats).
 # Each test builds its own throwaway sandbox under BATS_TEST_TMPDIR: a projects
 # dir plus one project repository with a minimal committed AGENTS.md. Bats
 # removes the sandbox, so there is no cleanup trap. The Git environment is
@@ -16,18 +16,29 @@ export GIT_CONFIG_NOSYSTEM=1
 SCRIPT_DIR="${RIBBON_HOME}/scripts"
 readonly SCRIPT_DIR
 
-# The two scripts of that folder the tests run or compare against: the
-# installer, whose hook the standalone tests install, update and uninstall,
-# and the worktree-links script, the bytes its config hook runs. The
-# standalone suite's tests read HOOK_TEMPLATE; no function of this file does.
+# The three scripts of that folder the tests run or compare against: the
+# standalone installer, whose hook its tests install, update and uninstall; the
+# full installer, whose seed, --update and --uninstall the full suite's tests
+# run; and the worktree-links script, the bytes both hooks' copies hold. The
+# .bats files read HOOK_TEMPLATE; no function of this file does.
 INSTALLER="${SCRIPT_DIR}/ribbon-new-project"
+FULL_INSTALLER="${SCRIPT_DIR}/ribbon-seed-project"
 HOOK_TEMPLATE="${SCRIPT_DIR}/ribbon-worktree-links"
 # The two refusals this suite's tests quote, word for word as the installer
 # prints them; the .bats file reads them and no function of this file does.
 UNCOMMITTED_CHANGES_REFUSAL="has uncommitted changes to tracked files; commit or stash them, then run the installer again"
 NO_WORK_TREE_REFUSAL="is a Git repository without a work tree; run the installer in a checkout of it"
+# The full installer's worktrees lines, as the contract words them: two spaces,
+# the label, six spaces, then the note. The full suite's tests read them.
+WORKTREES_INSTALLED_LINE="  worktrees:      a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree"
+WORKTREES_NO_GIT_LINE="  worktrees:      no git repository — worktree hook not installed"
+WORKTREES_NOT_MAIN_LINE="  worktrees:      not the repository's main worktree — worktree hook not installed"
+WORKTREES_GIT_FOLDER_OUTSIDE_LINE="  worktrees:      this checkout's Git folder lies outside it (git init --separate-git-dir) — worktree hook not installed"
+WORKTREES_UNWRITABLE_LINE="  worktrees:      worktree hook could not be written — left as is"
 # shellcheck disable=SC2034
-readonly INSTALLER HOOK_TEMPLATE UNCOMMITTED_CHANGES_REFUSAL NO_WORK_TREE_REFUSAL
+readonly INSTALLER FULL_INSTALLER HOOK_TEMPLATE UNCOMMITTED_CHANGES_REFUSAL NO_WORK_TREE_REFUSAL \
+  WORKTREES_INSTALLED_LINE WORKTREES_NO_GIT_LINE WORKTREES_NOT_MAIN_LINE \
+  WORKTREES_GIT_FOLDER_OUTSIDE_LINE WORKTREES_UNWRITABLE_LINE
 
 #######################################
 # Replace the sandbox with a fresh one: projects dir plus one project repo
@@ -76,6 +87,40 @@ gitc() {
 #######################################
 install() {
   "${SCRIPT_DIR}/ribbon-new-project" --projects "${PROJECTS}" "$@" </dev/null
+}
+
+#######################################
+# Run the full installer (ribbon-seed-project) against a sandbox project.
+# Its --yes keeps both its confirmation and its rule picker from waiting for
+# a terminal, whatever runs the suite. The commit identity is pinned for the
+# commits the full install makes, as gitc pins its own.
+# Arguments:
+#   Remaining installer arguments.
+#######################################
+seed_install() {
+  GIT_AUTHOR_NAME='Ribbon Test' GIT_AUTHOR_EMAIL='ribbon@test.invalid' \
+  GIT_COMMITTER_NAME='Ribbon Test' GIT_COMMITTER_EMAIL='ribbon@test.invalid' \
+    "${FULL_INSTALLER}" --yes "$@"
+}
+
+#######################################
+# Run the full installer's --update against a sandbox project, with the --yes
+# and the commit identity seed_install gives it.
+# Arguments:
+#   Remaining installer arguments.
+#######################################
+seed_update() {
+  seed_install --update "$@"
+}
+
+#######################################
+# Run the full installer's --uninstall against a sandbox project, with the
+# --yes and the commit identity seed_install gives it.
+# Arguments:
+#   Remaining installer arguments.
+#######################################
+seed_uninstall() {
+  seed_install --uninstall "$@"
 }
 
 #######################################
