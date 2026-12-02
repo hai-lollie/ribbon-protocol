@@ -10,6 +10,7 @@
 
 load 'test_helper/macos-tools'
 load 'test_helper/git-stand-in'
+load 'test_helper/streams'
 
 SEEDER="${RIBBON_HOME}/scripts/ribbon-seed-project"
 
@@ -266,7 +267,8 @@ create_older_full_install() {
 # the picker's menu, which the seeder writes on stderr. The status is the
 # command's own: the command runs in its own session and gets at most 60
 # seconds, and on timeout its whole process group is killed and this helper
-# exits 124.
+# exits 124. A child a signal ended gives 128 plus the signal's number, as
+# the shell does, so TERM comes back as 143.
 # Arguments:
 #   The answer lines, then --, then the command and its arguments.
 #######################################
@@ -297,6 +299,7 @@ except subprocess.TimeoutExpired:
     sys.exit(124)
 os.close(master)
 sys.stdout.buffer.write(stderr)
-sys.exit(process.returncode)
+status = process.returncode
+sys.exit(128 - status if status < 0 else status)
 PY
 }

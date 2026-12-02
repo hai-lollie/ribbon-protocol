@@ -38,7 +38,7 @@ setup() {
 @test 'seeds docs' {
   new_repo
 
-  run seed "${SANDBOX}/example-project"
+  run seed "${SANDBOX}/example-project" </dev/null
 
   assert_success
   assert_file_exists "${SANDBOX}/example-project/docs/README.md"
@@ -52,7 +52,7 @@ setup() {
   local repo="${SANDBOX}/example-project" stamp
   stamp="Seeded from the Ribbon Protocol, $(template_version)."
 
-  run seed "${repo}"
+  run seed "${repo}" </dev/null
 
   assert_success
   run --separate-stderr head -n 1 "${repo}/docs/README.md"
@@ -71,7 +71,7 @@ setup() {
   bytes="$(wc -c < "${SANDBOX}/before")"
   git -C "${repo}" commit -qm "house rules" -- AGENTS.md
 
-  run seed "${repo}"
+  run seed "${repo}" </dev/null
 
   assert_success
   # The file opens with the house rules exactly as they were, end of line and
@@ -87,11 +87,12 @@ setup() {
 @test 'seeds rules' {
   new_repo
 
-  run --separate-stderr seed "${SANDBOX}/example-project" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${SANDBOX}/example-project" </dev/null
 
   assert_success
-  assert_stderr --partial \
-    'note: 2 coding rule(s) not installed (not interactive): run in a terminal, or pass --rule NAME or --import-rules FILE'
+  # The note, read from the raw stderr file, as the old test's grep read it.
+  grep -Fq 'note: 2 coding rule(s) not installed (not interactive): run in a terminal, or pass --rule NAME or --import-rules FILE' \
+    "${SANDBOX}/stderr"
   assert_file_exists "${SANDBOX}/example-project/rules/README.md"
   assert_file_not_exists "${SANDBOX}/example-project/rules/testing.md"
   run --separate-stderr git -C "${SANDBOX}/example-project" ls-files --error-unmatch rules/README.md
@@ -108,7 +109,7 @@ setup() {
   git -C "${repo}" commit -qm "before rules" -- AGENTS.md
   printf 'unrelated\n' > "${repo}/app.js"
 
-  run seed "${repo}"
+  run seed "${repo}" </dev/null
 
   assert_success
   assert_file_exists "${repo}/rules/README.md"
@@ -132,7 +133,7 @@ setup() {
   printf '# one\n' > "${HOME}/.claude/rules/one.md"
   printf '# two\n' > "${HOME}/.claude/rules/two.md"
 
-  run seed "${SANDBOX}/example-project" --import-rules one.md
+  run seed "${SANDBOX}/example-project" --import-rules one.md </dev/null
 
   assert_success
   assert_file_exists "${SANDBOX}/example-project/rules/one.md"
@@ -144,7 +145,7 @@ setup() {
 @test 'import rules missing file fails' {
   new_repo
 
-  run seed "${SANDBOX}/example-project" --import-rules nope.md
+  run seed "${SANDBOX}/example-project" --import-rules nope.md </dev/null
 
   assert_failure
 }
@@ -165,7 +166,7 @@ setup() {
   new_repo
   local repo="${SANDBOX}/example-project"
 
-  run seed "${repo}"
+  run seed "${repo}" </dev/null
 
   assert_success
   assert_not_exists "${repo}/CLAUDE.md"
@@ -177,7 +178,7 @@ setup() {
 @test 'commits seed' {
   new_repo
 
-  run seed "${SANDBOX}/example-project"
+  run seed "${SANDBOX}/example-project" </dev/null
 
   assert_success
   run --separate-stderr git -C "${SANDBOX}/example-project" log --oneline
@@ -188,10 +189,10 @@ setup() {
 @test 'refuses reseed' {
   new_repo
 
-  run seed "${SANDBOX}/example-project"
+  run seed "${SANDBOX}/example-project" </dev/null
   assert_success
 
-  run seed "${SANDBOX}/example-project"
+  run seed "${SANDBOX}/example-project" </dev/null
   assert_failure
 }
 
@@ -202,7 +203,7 @@ setup() {
   printf '# Existing local Claude rules' > "${SANDBOX}/CLAUDE.local.md"
   cp "${SANDBOX}/CLAUDE.md" "${SANDBOX}/CLAUDE.local.md" "${repo}/"
 
-  run seed "${repo}"
+  run seed "${repo}" </dev/null
 
   assert_success
   assert_files_equal "${SANDBOX}/CLAUDE.md" "${repo}/CLAUDE.md"
@@ -216,11 +217,12 @@ setup() {
   printf '# Local Claude rules\n' > "${repo}/CLAUDE.local.md"
   printf '# Local agent notes\n' > "${repo}/AGENTS.local.md"
 
-  run --separate-stderr seed "${repo}"
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
 
   assert_success
-  assert_stderr --partial 'warning: CLAUDE.md does not point to AGENTS.md'
-  assert_stderr --partial 'warning: CLAUDE.local.md does not point to AGENTS.local.md'
+  # Both warnings, from the raw stderr file.
+  grep -Fq 'warning: CLAUDE.md does not point to AGENTS.md' "${SANDBOX}/stderr"
+  grep -Fq 'warning: CLAUDE.local.md does not point to AGENTS.local.md' "${SANDBOX}/stderr"
 }
 
 @test 'respects a claude symlink to agents' {
@@ -228,12 +230,13 @@ setup() {
   local repo="${SANDBOX}/example-project"
   ln -s AGENTS.md "${repo}/CLAUDE.md"
 
-  run --separate-stderr seed "${repo}"
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
 
   assert_success
   assert_equal "$(readlink "${repo}/CLAUDE.md")" 'AGENTS.md'
   assert_file_not_contains "${repo}/AGENTS.md" '@herdr-config.md'
-  refute_stderr --partial 'warning: CLAUDE.md'
+  run grep -Fq 'warning: CLAUDE.md' "${SANDBOX}/stderr"
+  assert_failure
 }
 
 @test 'rejects an agents hardlink to claude before seeding' {
@@ -243,11 +246,13 @@ setup() {
   cp "${repo}/CLAUDE.md" "${SANDBOX}/before"
   ln -f "${repo}/CLAUDE.md" "${repo}/AGENTS.md"
 
-  run --separate-stderr seed "${repo}"
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs"
-  assert_stderr_line --regexp 'AGENTS\.md.*CLAUDE\.md'
+  # The refusal's line, read from the raw stderr file; the old test's grep read
+  # a pattern, not a fixed string.
+  grep -Eq 'AGENTS\.md.*CLAUDE\.md' "${SANDBOX}/stderr"
   assert_files_equal "${SANDBOX}/before" "${repo}/CLAUDE.md"
 }
 
@@ -285,12 +290,12 @@ setup() {
     ln -s "${destination}" "${repo}/${name}"
     cp "${repo}/AGENTS.md" "${SANDBOX}/before-agents"
 
-    run --separate-stderr seed "${flags[@]}" "${repo}"
+    run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${flags[@]}" "${repo}" </dev/null
 
     assert_failure 1
     assert_not_exists "${repo}/${destination}"
     assert_not_exists "${repo}/rules"
-    assert_stderr --partial "${destination} aliases ${name}"
+    grep -Fq "${destination} aliases ${name}" "${SANDBOX}/stderr"
     assert_files_equal "${SANDBOX}/before-agents" "${repo}/AGENTS.md"
     assert_equal "$(readlink "${repo}/${name}")" "${destination}"
     run --separate-stderr git -C "${repo}" rev-parse HEAD
@@ -309,7 +314,7 @@ setup() {
   git -C "${SANDBOX}/example-project" rm -q AGENTS.md
   git -C "${SANDBOX}/example-project" commit -qm "no AGENTS.md"
 
-  run seed "${SANDBOX}/example-project"
+  run seed "${SANDBOX}/example-project" </dev/null
 
   assert_success
   assert_file_contains "${SANDBOX}/example-project/AGENTS.md" 'multi-LLM engineering belt'
@@ -318,7 +323,7 @@ setup() {
 @test 'rejects missing directory' {
   new_repo
 
-  run seed "${SANDBOX}/nope"
+  run seed "${SANDBOX}/nope" </dev/null
 
   assert_failure
 }
@@ -327,7 +332,7 @@ setup() {
   new_repo
   chmod 0555 "${SANDBOX}/example-project"
 
-  run seed "${SANDBOX}/example-project"
+  run seed "${SANDBOX}/example-project" </dev/null
   # The mode goes back at once, before any assertion can stop the test, so the
   # scratch can be removed.
   chmod 0700 "${SANDBOX}/example-project"
@@ -336,7 +341,7 @@ setup() {
 }
 
 @test 'usage without args' {
-  run "${SEEDER}"
+  run "${SEEDER}" </dev/null
 
   assert_failure
 }
@@ -346,21 +351,21 @@ setup() {
   mkdir "${HOME}"
   printf '# home AGENTS\n' > "${HOME}/AGENTS.md"
 
-  run --separate-stderr seed "${HOME}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" seed "${HOME}" </dev/null
 
   assert_failure 1
   assert_not_exists "${HOME}/docs"
   assert_not_exists "${HOME}/rules"
-  assert_stderr --partial 'refusing to seed your home directory'
+  grep -Fq 'refusing to seed your home directory' "${BATS_TEST_TMPDIR}/stderr"
 }
 
 @test 'refuses template as project repo' {
   new_repo
 
-  run --separate-stderr seed "${RIBBON_HOME}"
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${RIBBON_HOME}" </dev/null
 
   assert_failure 1
-  assert_stderr --partial 'refusing to seed the template repository itself'
+  grep -Fq 'refusing to seed the template repository itself' "${SANDBOX}/stderr"
 }
 
 # A stock Mac's BSD realpath has no -m, so nothing resolves a path that does
@@ -369,12 +374,13 @@ setup() {
   new_repo
   local repo="${SANDBOX}/example-project"
 
-  run --separate-stderr env PATH="${MACOS_BIN}:${PATH}" "${SEEDER}" "${repo}"
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    env PATH="${MACOS_BIN}:${PATH}" "${SEEDER}" "${repo}" </dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs"
   assert_not_exists "${repo}/rules"
-  assert_stderr --partial 'brew install coreutils'
+  grep -Fq 'brew install coreutils' "${SANDBOX}/stderr"
   run --separate-stderr git -C "${repo}" rev-list --count HEAD
   assert_success
   assert_output '1'
@@ -383,7 +389,7 @@ setup() {
 @test 'seed commit includes docs subdirs' {
   new_repo
 
-  run seed "${SANDBOX}/example-project"
+  run seed "${SANDBOX}/example-project" </dev/null
 
   assert_success
   run --separate-stderr git -C "${SANDBOX}/example-project" ls-files --error-unmatch docs/adrs/README.md
@@ -397,7 +403,7 @@ setup() {
   mkdir -p "${SANDBOX}/example-project/rules"
   printf 'house rules\n' > "${SANDBOX}/example-project/rules/house.md"
 
-  run seed --rule testing "${SANDBOX}/example-project"
+  run seed --rule testing "${SANDBOX}/example-project" </dev/null
 
   assert_success
   run --separate-stderr cat "${SANDBOX}/example-project/rules/house.md"
@@ -412,7 +418,7 @@ setup() {
   mkdir -p "${SANDBOX}/example-project/docs"
   printf 'my notes\n' > "${SANDBOX}/example-project/docs/notes.md"
 
-  run seed "${SANDBOX}/example-project"
+  run seed "${SANDBOX}/example-project" </dev/null
 
   assert_success
   run --separate-stderr cat "${SANDBOX}/example-project/docs/notes.md"
@@ -429,7 +435,7 @@ setup() {
   printf '# My API documentation\r\nNo trailing newline' > "${SANDBOX}/before"
   cp "${SANDBOX}/before" "${repo}/docs/README.md"
 
-  run seed "${repo}"
+  run seed "${repo}" </dev/null
 
   assert_success
   assert_files_equal "${SANDBOX}/before" "${repo}/docs/README.md"
@@ -451,12 +457,12 @@ setup() {
   ln "${repo}/AGENTS.md" "${repo}/docs/README.md"
   cp "${repo}/docs/README.md" "${SANDBOX}/before"
 
-  run --separate-stderr seed "${repo}"
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs/tasks"
   assert_not_exists "${repo}/rules"
-  assert_stderr --partial 'would change existing project path: docs/README.md'
+  grep -Fq 'would change existing project path: docs/README.md' "${SANDBOX}/stderr"
   assert_files_equal "${SANDBOX}/before" "${repo}/docs/README.md"
   [[ "${repo}/docs/README.md" -ef "${repo}/AGENTS.md" ]]
 }
@@ -469,12 +475,12 @@ setup() {
   ln -s "${repo}/AGENTS.md" "${outside}/README.md"
   cp "${outside}/README.md" "${SANDBOX}/before"
 
-  run --separate-stderr seed "${repo}"
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs/.ribbon-full-install"
   assert_not_exists "${repo}/rules"
-  assert_stderr --partial 'unsafe project directory link'
+  grep -Fq 'unsafe project directory link' "${SANDBOX}/stderr"
   assert_files_equal "${SANDBOX}/before" "${outside}/README.md"
 }
 
@@ -485,12 +491,12 @@ setup() {
   ln -s tasks "${repo}/docs/README.md"
   cp "${repo}/AGENTS.md" "${SANDBOX}/before"
 
-  run --separate-stderr seed "${repo}"
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs/tasks"
   assert_not_exists "${repo}/rules"
-  assert_stderr --partial 'would change existing project path: docs/README.md'
+  grep -Fq 'would change existing project path: docs/README.md' "${SANDBOX}/stderr"
   assert_equal "$(readlink "${repo}/docs/README.md")" 'tasks'
   assert_files_equal "${SANDBOX}/before" "${repo}/AGENTS.md"
 }
@@ -505,12 +511,12 @@ setup() {
   # would create its path.
   assert_not_exists "${repo}/docs/README.md"
 
-  run --separate-stderr seed "${repo}"
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs/tasks"
   assert_not_exists "${repo}/docs/README.md"
-  assert_stderr --partial 'would change existing project path: docs/README.md'
+  grep -Fq 'would change existing project path: docs/README.md' "${SANDBOX}/stderr"
   assert_equal "$(readlink "${repo}/docs/README.md")" 'tasks/../original.md'
 }
 
@@ -521,7 +527,7 @@ setup() {
   printf 'Existing project content\n' > "${repo}/docs/original.md"
   ln -s archive/../original.md "${repo}/docs/README.md"
 
-  run seed "${repo}"
+  run seed "${repo}" </dev/null
 
   assert_success
   assert_file_exists "${repo}/docs/tasks/_template.plan.yaml"
@@ -534,14 +540,14 @@ setup() {
   local repo="${SANDBOX}/example-project" head
   mkdir "${repo}/docs"
   printf '# Project docs\n' > "${repo}/docs/README.md"
-  run seed "${repo}"
+  run seed "${repo}" </dev/null
   assert_success
   head="$(git -C "${repo}" rev-parse HEAD)"
 
-  run --separate-stderr seed "${repo}"
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
 
   assert_failure 1
-  assert_stderr --partial 'already full-installed'
+  grep -Fq 'already full-installed' "${SANDBOX}/stderr"
   run --separate-stderr git -C "${repo}" rev-parse HEAD
   assert_success
   assert_output "${head}"
@@ -554,7 +560,7 @@ setup() {
   printf 'Seeded from the Ribbon Protocol, ribbon notes for an unrelated project.\n' > "${SANDBOX}/before"
   cp "${SANDBOX}/before" "${repo}/docs/README.md"
 
-  run seed "${repo}"
+  run seed "${repo}" </dev/null
 
   assert_success
   assert_files_equal "${SANDBOX}/before" "${repo}/docs/README.md"
@@ -569,13 +575,13 @@ setup() {
   printf 'project-owned bytes\r\n' > "${SANDBOX}/before"
   cp "${SANDBOX}/before" "${repo}/docs/.ribbon-full-install"
 
-  run --separate-stderr seed "${repo}"
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs/README.md"
   assert_not_exists "${repo}/rules"
   assert_files_equal "${SANDBOX}/before" "${repo}/docs/.ribbon-full-install"
-  assert_stderr --partial 'reserved seed record'
+  grep -Fq 'reserved seed record' "${SANDBOX}/stderr"
 }
 
 @test 'seed record is generated not copied from the source' {
@@ -589,7 +595,7 @@ setup() {
   cp "${RIBBON_HOME}/VERSION" "${template}/"
   printf 'Seeded from the Ribbon Protocol, ribbon 999.\n' > "${template}/docs/.ribbon-full-install"
 
-  run seed --ribbon-home "${template}" "${repo}"
+  run seed --ribbon-home "${template}" "${repo}" </dev/null
 
   assert_success
   run --separate-stderr git -C "${repo}" show HEAD:docs/.ribbon-full-install
@@ -603,12 +609,12 @@ setup() {
   printf 'docs/.*\n' > "${repo}/.gitignore"
   cp "${repo}/AGENTS.md" "${SANDBOX}/before"
 
-  run --separate-stderr seed "${repo}"
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs"
   assert_not_exists "${repo}/rules"
-  assert_stderr --partial 'seed record is ignored by Git'
+  grep -Fq 'seed record is ignored by Git' "${SANDBOX}/stderr"
   assert_files_equal "${SANDBOX}/before" "${repo}/AGENTS.md"
 }
 
@@ -621,7 +627,7 @@ setup() {
     ln -s "${SANDBOX}/missing-target" "${repo}/${path}"
   done
 
-  run seed "${repo}" --rule testing --import-rules personal.md
+  run seed "${repo}" --rule testing --import-rules personal.md </dev/null
 
   assert_success
   for path in docs/tasks/README.md rules/testing.md rules/personal.md; do
@@ -649,13 +655,13 @@ setup() {
       printf 'project task index\n' > "${repo}/docs/tasks"
     fi
 
-    run --separate-stderr seed "${repo}"
+    run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
 
     assert_failure 1
     assert_not_exists "${repo}/docs/adrs"
     assert_not_exists "${repo}/docs/README.md"
     assert_not_exists "${repo}/rules"
-    assert_stderr --partial 'unsafe project directory'
+    grep -Fq 'unsafe project directory' "${SANDBOX}/stderr"
     run --separate-stderr ls -A "${SANDBOX}/outside"
     assert_success
     refute_output
