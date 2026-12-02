@@ -15,6 +15,10 @@ INSTALLER="${RIBBON_HOME}/scripts/ribbon-new-project"
 # project's path come before the message. The tests read it; this file does not.
 # shellcheck disable=SC2034
 UNCOMMITTED_CHANGES_REFUSAL='has uncommitted changes to tracked files; commit or stash them, then run the installer again'
+# The installer's refusal, before any write, of a Git repository without a work
+# tree (HC2), in the same words. The tests read it; this file does not.
+# shellcheck disable=SC2034
+NO_WORK_TREE_REFUSAL='is a Git repository without a work tree; run the installer in a checkout of it'
 
 #######################################
 # Make the sandbox under the test's own scratch: a home, which becomes HOME,
@@ -146,6 +150,33 @@ except subprocess.TimeoutExpired:
     sys.exit(124)
 os.close(master)
 sys.stdout.buffer.write(stderr)
+sys.exit(process.returncode)
+PY
+}
+
+#######################################
+# Run a command with no stdin and no terminal, printing its stderr on
+# stdout; the command gets at most the given seconds, so a regression that
+# blocks (for example on a FIFO) fails the test instead of hanging the
+# suite. On timeout the helper exits 124.
+# Arguments:
+#   The bound in seconds, then the command and its arguments.
+#######################################
+run_bounded() {
+  local seconds="$1"
+  shift
+  python3 - "${seconds}" "$@" <<'PY'
+import subprocess
+import sys
+
+seconds, command = float(sys.argv[1]), sys.argv[2:]
+try:
+    process = subprocess.run(command, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                             timeout=seconds)
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+sys.stdout.buffer.write(process.stderr)
 sys.exit(process.returncode)
 PY
 }
