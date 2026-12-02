@@ -18,4 +18,4 @@ convention = "pep257"
 max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
-"scripts/test_*.py" = ["ANN", "D"]
+"tests/python/test_*.py" = ["ANN", "D"]
