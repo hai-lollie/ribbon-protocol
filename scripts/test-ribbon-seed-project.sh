@@ -3330,6 +3330,148 @@ test_help_names_the_clean_tree_rule() {
     'In a Git repository, a seed, a rules amendment and --update also need a work tree with no uncommitted change to a tracked file (untracked files are fine), and stop before writing anything otherwise.'
 }
 
+test_seed_refuses_an_unstaged_change_outside_its_subdirectory_under_diff_relative() {
+  new_repo
+  local repo="${SANDBOX}/example-project/app" rc=0
+  mkdir "${repo}"
+  printf 'edited at the root\n' >> "${SANDBOX}/example-project/AGENTS.md"
+  git -C "${SANDBOX}/example-project" config diff.relative true
+  cp -a "${SANDBOX}/example-project" "${SANDBOX}/project-before"
+
+  seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-seed-project: $("${HOST_GNU_REALPATH}" -m -- "${repo}") ${UNCOMMITTED_CHANGES_REFUSAL}" ]] \
+    || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${SANDBOX}/example-project"
+}
+
+test_seed_refuses_a_staged_change_outside_its_subdirectory_under_diff_relative() {
+  new_repo
+  local repo="${SANDBOX}/example-project/app" rc=0
+  mkdir "${repo}"
+  printf 'edited at the root\n' >> "${SANDBOX}/example-project/AGENTS.md"
+  git -C "${SANDBOX}/example-project" add AGENTS.md
+  git -C "${SANDBOX}/example-project" config diff.relative true
+  cp -a "${SANDBOX}/example-project" "${SANDBOX}/project-before"
+
+  seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-seed-project: $("${HOST_GNU_REALPATH}" -m -- "${repo}") ${UNCOMMITTED_CHANGES_REFUSAL}" ]] \
+    || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${SANDBOX}/example-project"
+}
+
+test_a_refused_seed_leaves_every_index_as_it_was() {
+  new_repo
+  local repo="${SANDBOX}/example-project" source="${SANDBOX}/sub-source" rc=0
+  git init -q "${source}"
+  git -C "${source}" config user.email test@example.com
+  git -C "${source}" config user.name test
+  printf 'submodule file\n' > "${source}/file.txt"
+  git -C "${source}" add file.txt
+  git -C "${source}" commit -qm "init"
+  git -C "${repo}" -c protocol.file.allow=always submodule add "${source}" sub
+  git -C "${repo}" commit -qm "add sub"
+  printf 'notes\n' > "${repo}/notes.txt"
+  git -C "${repo}" add notes.txt
+  touch -t 200101010000 "${repo}/AGENTS.md" "${repo}/sub/file.txt"
+  cp -p "${repo}/.git/index" "${SANDBOX}/index-before"
+  cp -p "${repo}/.git/modules/sub/index" "${SANDBOX}/sub-index-before"
+  cp -a "${repo}" "${SANDBOX}/project-before"
+
+  seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-seed-project: $("${HOST_GNU_REALPATH}" -m -- "${repo}") ${UNCOMMITTED_CHANGES_REFUSAL}" ]] \
+    || return 1
+  cmp -s "${SANDBOX}/index-before" "${repo}/.git/index" || return 1
+  cmp -s "${SANDBOX}/sub-index-before" "${repo}/.git/modules/sub/index" || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
+test_seed_installs_beside_a_submodule_holding_only_untracked_files() {
+  new_repo
+  local repo="${SANDBOX}/example-project" source="${SANDBOX}/sub-source"
+  git init -q "${source}"
+  git -C "${source}" config user.email test@example.com
+  git -C "${source}" config user.name test
+  printf 'submodule file\n' > "${source}/file.txt"
+  git -C "${source}" add file.txt
+  git -C "${source}" commit -qm "init"
+  git -C "${repo}" -c protocol.file.allow=always submodule add "${source}" sub
+  git -C "${repo}" commit -qm "add sub"
+  git -C "${repo}" config diff.ignoreSubmodules none
+  printf 'scratch\n' > "${repo}/sub/notes.txt"
+
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+
+  printf 'scratch\n' | cmp -s - "${repo}/sub/notes.txt" \
+    && [[ -z "$(git -C "${repo}/sub" ls-files -- notes.txt)" ]]
+}
+
+test_seed_refuses_a_scratch_folder_inside_the_project() {
+  new_repo
+  local repo="${SANDBOX}/example-project" scratch destination refusal rc=0
+  mkdir -m 0755 "${repo}/scratch"
+  chmod 0555 "${repo}/scratch"
+  scratch="$("${HOST_GNU_REALPATH}" -m -- "${repo}/scratch")"
+  destination="$("${HOST_GNU_REALPATH}" -m -- "${repo}")"
+  refusal="the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${destination}"
+  refusal+="; set TMPDIR outside the project and its Git folder, then run the installer again"
+  cp -a "${repo}" "${SANDBOX}/project-before"
+
+  TMPDIR="${repo}/scratch" seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
+  chmod 0755 "${repo}/scratch"
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: ${refusal}" ]] || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
+test_seed_refuses_a_scratch_folder_inside_the_git_folder() {
+  new_repo
+  local repo="${SANDBOX}/example-project" scratch destination refusal rc=0
+  mkdir -m 0755 "${repo}/.git/scratch"
+  chmod 0555 "${repo}/.git/scratch"
+  scratch="$("${HOST_GNU_REALPATH}" -m -- "${repo}/.git/scratch")"
+  destination="$("${HOST_GNU_REALPATH}" -m -- "${repo}/.git")"
+  refusal="the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${destination}"
+  refusal+="; set TMPDIR outside the project and its Git folder, then run the installer again"
+  cp -a "${repo}" "${SANDBOX}/project-before"
+
+  TMPDIR="${repo}/.git/scratch" seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
+  chmod 0755 "${repo}/.git/scratch"
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: ${refusal}" ]] || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
+test_update_refuses_a_scratch_folder_inside_the_project() {
+  new_repo
+  local repo="${SANDBOX}/example-project" scratch destination refusal rc=0
+  seed "${repo}" </dev/null >/dev/null 2>&1 || return 1
+  mkdir -m 0755 "${repo}/scratch"
+  chmod 0555 "${repo}/scratch"
+  scratch="$("${HOST_GNU_REALPATH}" -m -- "${repo}/scratch")"
+  destination="$("${HOST_GNU_REALPATH}" -m -- "${repo}")"
+  refusal="the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${destination}"
+  refusal+="; set TMPDIR outside the project and its Git folder, then run the installer again"
+  cp -a "${repo}" "${SANDBOX}/project-before"
+
+  TMPDIR="${repo}/scratch" seed --update "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
+  chmod 0755 "${repo}/scratch"
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: ${refusal}" ]] || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
 readonly TESTS=(
   test_seeder_exists
   test_seeds_docs
@@ -3515,6 +3657,13 @@ readonly TESTS=(
   test_seed_installs_beside_an_untracked_file
   test_seed_refuses_when_git_cannot_compare_the_work_tree
   test_help_names_the_clean_tree_rule
+  test_seed_refuses_an_unstaged_change_outside_its_subdirectory_under_diff_relative
+  test_seed_refuses_a_staged_change_outside_its_subdirectory_under_diff_relative
+  test_a_refused_seed_leaves_every_index_as_it_was
+  test_seed_installs_beside_a_submodule_holding_only_untracked_files
+  test_seed_refuses_a_scratch_folder_inside_the_project
+  test_seed_refuses_a_scratch_folder_inside_the_git_folder
+  test_update_refuses_a_scratch_folder_inside_the_project
 )
 
 #######################################

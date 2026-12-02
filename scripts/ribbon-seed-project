@@ -529,7 +529,15 @@ refuse_an_old_git() {
 # diff that fails refuses with a message of its own, after Git's line,
 # which stays on stderr. Runs once per run, after the last question and
 # right before the write block, so a change made while a question waits
-# is caught; --uninstall and --help never reach it.
+# is caught; --uninstall and --help never reach it. Each comparison
+# runs with --no-relative, which keeps the whole work tree in view
+# under diff.relative; with diff.autoRefreshIndex=false and
+# GIT_OPTIONAL_LOCKS=0, which keep Git from rewriting the project's
+# index or a submodule's; and with status.showUntrackedFiles=no, which
+# reaches Git's child status in each submodule, so a submodule's
+# untracked files never count and no ignore file is read there,
+# whatever diff.ignoreSubmodules says. A submodule Git is told to
+# ignore still does not count (HC2.6).
 # Globals:
 #   PROJECT_REPO
 #######################################
@@ -541,12 +549,56 @@ refuse_an_unclean_work_tree() {
     || die "${PROJECT_REPO} is a Git repository without a work tree; run the installer in a checkout of it"
   for comparison in "${comparisons[@]}"; do
     status=0
-    git -C "${PROJECT_REPO}" diff ${comparison:+"${comparison}"} --quiet || status=$?
+    GIT_OPTIONAL_LOCKS=0 git -C "${PROJECT_REPO}" -c diff.autoRefreshIndex=false \
+      -c status.showUntrackedFiles=no diff --no-relative ${comparison:+"${comparison}"} --quiet \
+      || status=$?
     if (( status == 1 )); then
       die "${PROJECT_REPO} has uncommitted changes to tracked files; commit or stash them, then run the installer again"
     fi
     (( status == 0 )) \
       || die "cannot tell whether ${PROJECT_REPO} has uncommitted changes: git diff failed (its message is above)"
+  done
+}
+
+#######################################
+# Refuse a scratch folder inside what the run writes (HC9). The run's
+# scratch is every file mktemp makes and, under Bash older than 5.1,
+# every here-document and here-string Bash writes; both go under TMPDIR
+# when it is set, not empty and a folder, and otherwise under /tmp. So
+# a TMPDIR inside the project or its Git folder would get the run's
+# files made and removed there, before any check of the work tree,
+# which is why this runs before the run's first here-document,
+# here-string or mktemp and writes nothing itself. The destinations
+# are, in order, the project's Git folder and its common folder when
+# the project is an existing folder in Git (git rev-parse; a failure
+# gives none), then the project itself when it is an existing folder;
+# a project that does not exist makes none, and the later checks
+# refuse it as before. Every path is compared canonical: a scratch
+# folder that equals a destination or lies inside one refuses with the
+# first such destination. --uninstall and --help never reach it.
+# Globals:
+#   PROJECT_REPO, GNU_REALPATH
+#######################################
+refuse_scratch_inside_a_destination() {
+  local scratch git_folder common_folder destination
+  if [[ -n "${TMPDIR:-}" && -d "${TMPDIR}" ]]; then
+    scratch="${TMPDIR}"
+  else
+    scratch=/tmp
+  fi
+  [[ -d "${scratch}" ]] || return 0
+  [[ -n "${PROJECT_REPO}" && -d "${PROJECT_REPO}" ]] || return 0
+  scratch="$(canonical_path "${scratch}")"
+  git_folder="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" \
+    || git_folder=''
+  common_folder="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
+    || common_folder=''
+  for destination in "${git_folder}" "${common_folder}" "${PROJECT_REPO}"; do
+    [[ -d "${destination}" ]] || continue
+    destination="$(canonical_path "${destination}")"
+    if [[ "${scratch}" == "${destination}" || "${scratch}" == "${destination%/}/"* ]]; then
+      die "the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${destination}; set TMPDIR outside the project and its Git folder, then run the installer again"
+    fi
   done
 }
 
@@ -3029,6 +3081,7 @@ main() {
     return
   fi
   (( REMOVE_RIBBON == 0 )) || die "--remove-ribbon requires --uninstall"
+  refuse_scratch_inside_a_destination
   if (( UPDATE == 1 )); then
     update_full_install
     return
