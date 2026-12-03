@@ -1,0 +1,393 @@
+"""The lint of the bats suites' known traps (tests/lint/bats_traps.py).
+
+The lint is a black box: it runs as a subprocess under the Python that runs
+pytest, with a suite written under pytest's tmp_path, bytes in and bytes out.
+"""
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+TOOL = Path(__file__).resolve().parents[1] / "lint" / "bats_traps.py"
+SUITE = "suite.bats"
+HELPER = "test_helper/helper.bash"
+
+# The fixture texts are the files as written, here-documents from column 0.
+T1_BATS = r"""@test 'uninstall leaves no AGENTS.local.md' {
+  assert_file_not_exists "${repo}/AGENTS.local.md"
+}
+"""
+
+T2_BATS = r"""@test 'the thing is made' {
+  run make_thing thing
+  assert_success
+}
+"""
+
+# A declaration and a plain assignment, which cannot fail; a shift and three
+# commands that can; then the last one. The quotes around || and && are
+# text: they guard nothing; a comment line says nothing.
+T2_HELPER = r"""make_thing() {
+  local name="$1"
+  shift
+  SANDBOX="${BATS_TEST_TMPDIR}/sandbox"
+  # The single quotes are the point: the file is written literally.
+  mkdir -p "${SANDBOX}"
+  printf '# a || b && c\n' > "${SANDBOX}/${name}"
+  chmod +x "${SANDBOX}/${name}"
+  printf '%s\n' "${SANDBOX}/${name}"
+}
+"""
+
+T3_BATS = r"""@test 'the line after the mark is read' {
+  after="$(grep -A1 -F -- 'mark:' "${file}" | tail -n 1)"
+  assert_success
+}
+"""
+
+T4_BATS = r"""@test 'the receipt is read' {
+  python3 - "${receipt}" <<'PY'
+import sys
+fields = open(sys.argv[1], "rb").read().split(b"\0")
+print("signature:", fields[0].decode())
+PY
+  assert_success
+}
+"""
+
+T5_BATS = r"""@test 'the stand-in is made' {
+  run make_thing 2.56.0
+  assert_success
+  bin="${output}"
+}
+"""
+
+
+def with_lines(text: str, replacements: dict[int, str]) -> str:
+    """Return text with each of its numbered lines (from 1) replaced."""
+    lines = text.splitlines()
+    for number, replacement in replacements.items():
+        lines[number - 1] = replacement
+    return "".join(line + "\n" for line in lines)
+
+
+def ended_with(text: str, lines: list[int], tail: str) -> str:
+    """Return text with tail at the end of each of the numbered lines."""
+    kept = text.splitlines()
+    return with_lines(text, {line: f"{kept[line - 1]}{tail}" for line in lines})
+
+
+def reviewed(text: str, lines: list[int], trap: str) -> str:
+    """Return text with the reviewed exception for trap at the end of each line."""
+    return ended_with(text, lines, f"  # lint: {trap} reviewed")
+
+
+def t1_reason(assertion: str) -> str:
+    return (
+        f"{assertion} tests -f only: compare with the old test's "
+        "predicate, -e, -f or -d"
+    )
+
+
+def t2_reason(helper: str) -> str:
+    return (
+        f"helper {helper}: a command before its last one without || or &&; "
+        "a .bats file runs it (a heuristic over its top-level lines)"
+    )
+
+
+def t5_reason(line: int) -> str:
+    return (
+        "run without --separate-stderr: output is assigned at line "
+        f"{line}, so stderr joins the value"
+    )
+
+
+T3_REASON = (
+    "grep -A1 piped into tail -n 1 gives the line after the last match, not the first"
+)
+T3_FIXED_LINE = (
+    '  after="$(awk \'found { print; exit } /^mark:/ { found = 1 }\' "${file}")"'
+)
+T2_GUARDED_LINES = [3, 6, 7, 8]
+T4_REASON = (
+    "a python here-document prints a decoded value: bytes of a product file "
+    "can forge a fact line"
+)
+
+# Each trap: its text, the lines it is read on, its reason, and the same
+# text with its fix.
+TRAPS = [
+    pytest.param(
+        "T1",
+        {SUITE: T1_BATS},
+        [(SUITE, 2)],
+        t1_reason("assert_file_not_exists"),
+        {
+            SUITE: with_lines(
+                T1_BATS, {2: '  assert_not_exists "${repo}/AGENTS.local.md"'}
+            )
+        },
+        id="T1",
+    ),
+    pytest.param(
+        "T2",
+        {SUITE: T2_BATS, HELPER: T2_HELPER},
+        [(HELPER, line) for line in T2_GUARDED_LINES],
+        t2_reason("make_thing"),
+        {
+            SUITE: T2_BATS,
+            HELPER: ended_with(T2_HELPER, T2_GUARDED_LINES, " || return 1"),
+        },
+        id="T2",
+    ),
+    pytest.param(
+        "T3",
+        {SUITE: T3_BATS},
+        [(SUITE, 2)],
+        T3_REASON,
+        {SUITE: with_lines(T3_BATS, {2: T3_FIXED_LINE})},
+        id="T3",
+    ),
+    pytest.param(
+        "T4",
+        {SUITE: T4_BATS},
+        [(SUITE, 5)],
+        T4_REASON,
+        {
+            SUITE: with_lines(
+                T4_BATS, {5: 'print("signature:", repr(fields[0].decode()))'}
+            )
+        },
+        id="T4",
+    ),
+    pytest.param(
+        "T5",
+        {SUITE: T5_BATS},
+        [(SUITE, 2)],
+        t5_reason(4),
+        {SUITE: with_lines(T5_BATS, {2: "  run --separate-stderr make_thing 2.56.0"})},
+        id="T5",
+    ),
+]
+
+
+@pytest.fixture
+def lint():
+    """A call that runs the lint: on the paths given, else on tests/sh of cwd."""
+
+    def run_lint(*paths, cwd=None):
+        return subprocess.run(
+            [sys.executable, "-B", str(TOOL), *paths],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=20,
+        )
+
+    return run_lint
+
+
+@pytest.fixture
+def write_suite(tmp_path):
+    """A call that writes a suite's files under tests/sh and returns that folder."""
+
+    def write(files: dict[str, str]) -> Path:
+        folder = tmp_path / "tests" / "sh"
+        for name, text in files.items():
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text(text)
+        return folder
+
+    return write
+
+
+def report(trap: str, hits: list[tuple[str, int]], reason: str, at="tests/sh") -> str:
+    """Return what the lint prints for one trap, under the path it was given."""
+    return "".join(
+        f"{Path(at) / path}:{line}: {trap} {reason}\n" for path, line in sorted(hits)
+    )
+
+
+@pytest.mark.parametrize("trap, files, hits, reason, fixed", TRAPS)
+def test_a_trap_is_printed_on_its_line_and_exits_1(
+    lint, write_suite, trap, files, hits, reason, fixed
+):
+    folder = write_suite(files)
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (1, report(trap, hits, reason))
+
+
+@pytest.mark.parametrize("trap, files, hits, reason, fixed", TRAPS)
+def test_the_same_text_with_its_fix_prints_nothing_and_exits_0(
+    lint, write_suite, trap, files, hits, reason, fixed
+):
+    folder = write_suite(fixed)
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (0, "")
+
+
+@pytest.mark.parametrize("trap, files, hits, reason, fixed", TRAPS)
+def test_a_reviewed_exception_on_the_line_hides_its_trap(
+    lint, write_suite, trap, files, hits, reason, fixed
+):
+    lines_of = {}
+    for path, line in hits:
+        lines_of.setdefault(path, []).append(line)
+    folder = write_suite(
+        {
+            name: reviewed(text, lines_of.get(name, []), trap)
+            for name, text in files.items()
+        }
+    )
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (0, "")
+
+
+def test_an_exception_of_another_trap_hides_nothing(lint, write_suite):
+    folder = write_suite({SUITE: reviewed(T3_BATS, [2], "T1")})
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (
+        1,
+        report("T3", [(SUITE, 2)], T3_REASON),
+    )
+
+
+def test_an_exception_without_a_reason_hides_nothing(lint, write_suite):
+    folder = write_suite({SUITE: reviewed(T1_BATS, [2], "T1").replace(" reviewed", "")})
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (
+        1,
+        report("T1", [(SUITE, 2)], t1_reason("assert_file_not_exists")),
+    )
+
+
+def test_a_helper_no_bats_file_runs_is_not_read(lint, write_suite):
+    called = "@test 'the thing is made' {\n  make_thing thing\n  [[ -x thing ]]\n}\n"
+    folder = write_suite({SUITE: called, HELPER: T2_HELPER})
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (0, "")
+
+
+def test_a_comment_line_is_not_read(lint, write_suite):
+    bats = (
+        "@test 'a' {\n"
+        "  # assert_file_exists was the old test's; "
+        "grep -A1 x y | tail -n 1 its reader\n"
+        "  assert_success\n"
+        "}\n"
+    )
+    folder = write_suite({SUITE: bats})
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (0, "")
+
+
+def test_the_lines_of_a_here_document_are_not_a_helpers_commands(lint, write_suite):
+    helper = r"""write_hook() {
+  cat > "${SANDBOX}/hook" <<'EOF'
+#!/bin/sh
+cd "${main}"
+grep -A1 mark "${file}" | tail -n 1
+exit 0
+EOF
+  chmod +x "${SANDBOX}/hook"
+}
+"""
+    bats = "@test 'the hook is written' {\n  run --separate-stderr write_hook\n}\n"
+    folder = write_suite({SUITE: bats, HELPER: helper})
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (
+        1,
+        report("T2", [(HELPER, 2)], t2_reason("write_hook")),
+    )
+
+
+def test_a_guard_is_read_outside_command_substitutions_only(lint, write_suite):
+    helper = r"""where() {
+  place="$(cd "${SANDBOX}" && pwd -P)"
+  mkdir -p "${place}" && printf 'ok\n' > "${place}/file"
+  printf '%s\n' "${place}/file"
+}
+"""
+    folder = write_suite({SUITE: "@test 'x' {\n  run where\n}\n", HELPER: helper})
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (
+        1,
+        report("T2", [(HELPER, 2)], t2_reason("where")),
+    )
+
+
+def test_a_file_given_by_name_is_read_and_its_lines_come_sorted(lint, write_suite):
+    bats = r"""@test 'a' {
+  assert_file_exists "${x}"
+  mode="$(stat -c %a "${sandbox}/hooks/post-checkout.shared.before")"
+  after="$(grep -A1 mark "${file}" | tail -n 1)"
+  run make_thing
+  assert_success
+  bin="${output}"
+  assert_file_exists "${y}"
+}
+"""
+    folder = write_suite({SUITE: bats})
+
+    completed = lint(str(folder / SUITE))
+
+    exists = t1_reason("assert_file_exists")
+    assert completed.returncode == 1
+    assert completed.stdout == (
+        report("T1", [(SUITE, 2)], exists, at=folder)
+        + report("T3", [(SUITE, 4)], T3_REASON, at=folder)
+        + report("T5", [(SUITE, 5)], t5_reason(7), at=folder)
+        + report("T1", [(SUITE, 8)], exists, at=folder)
+    )
+
+
+def test_the_default_paths_leave_the_vendored_folders_out(lint, write_suite):
+    folder = write_suite(
+        {
+            SUITE: "@test 'a' {\n  assert_file_exists \"${x}\"\n}\n",
+            HELPER: 'grep -A1 mark "${file}" | tail -n 1\n',
+            "test_helper/bats-file/test/file.bats": (
+                "@test 'vendored' {\n  assert_file_exists \"${y}\"\n}\n"
+            ),
+            "test_helper/bats-assert/src/assert.bash": (
+                "assert_file_exists() {\n  :\n}\n"
+            ),
+            "notes.txt": 'assert_file_exists "${z}"\n',
+            "test_helper/README.md": "assert_file_exists\n",
+        }
+    )
+
+    completed = lint(cwd=folder.parents[1])
+
+    exists = report("T1", [(SUITE, 2)], t1_reason("assert_file_exists"))
+    assert completed.returncode == 1
+    assert completed.stdout == exists + report("T3", [(HELPER, 1)], T3_REASON)
+
+
+def test_a_path_that_is_not_there_exits_2_and_prints_no_trap(lint, tmp_path):
+    completed = lint("tests/sh/nope", cwd=tmp_path)
+
+    assert (completed.returncode, completed.stdout) == (2, "")
+    assert "tests/sh/nope" in completed.stderr
