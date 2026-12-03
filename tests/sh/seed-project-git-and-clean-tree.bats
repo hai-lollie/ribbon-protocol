@@ -190,7 +190,7 @@ setup() {
   local repo="${SANDBOX}/example-project" bin head
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
   head="$(git -C "${repo}" rev-parse HEAD)"
-  run make_git_stand_in 2.56.0
+  run --separate-stderr make_git_stand_in 2.56.0
   assert_success
   bin="${output}"
 
@@ -217,7 +217,7 @@ setup() {
     number=$((number + 1))
     new_repo "git-${number}"
     repo="${SANDBOX}/example-project"
-    run make_git_stand_in "${version}"
+    run --separate-stderr make_git_stand_in "${version}"
     assert_success
     bin="${output}"
 
@@ -235,7 +235,7 @@ setup() {
   new_repo
   local repo="${SANDBOX}/example-project" bin
   rm -rf "${repo}/.git"
-  run make_git_stand_in 2.56.0
+  run --separate-stderr make_git_stand_in 2.56.0
   assert_success
   bin="${output}"
 
@@ -251,7 +251,7 @@ setup() {
   local repo="${SANDBOX}/example-project" bin
   run --separate-stderr seed "${repo}" </dev/null
   assert_success
-  run make_git_stand_in 2.56.0
+  run --separate-stderr make_git_stand_in 2.56.0
   assert_success
   bin="${output}"
 
@@ -274,7 +274,7 @@ setup() {
   head="$(git -C "${repo}" rev-parse HEAD)"
   ( cd "${repo}" && find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 sha256sum ) \
     > "${SANDBOX}/project-before"
-  run make_git_stand_in 2.56.0
+  run --separate-stderr make_git_stand_in 2.56.0
   assert_success
   bin="${output}"
 
@@ -301,7 +301,7 @@ setup() {
     number=$((number + 1))
     new_repo "unreadable-${number}"
     repo="${SANDBOX}/example-project"
-    run make_git_stand_in_line "${line}"
+    run --separate-stderr make_git_stand_in_line "${line}"
     assert_success
     bin="${output}"
 
@@ -323,7 +323,7 @@ setup() {
     number=$((number + 1))
     new_repo "older-${number}"
     repo="${SANDBOX}/example-project"
-    run make_git_stand_in "${version}"
+    run --separate-stderr make_git_stand_in "${version}"
     assert_success
     bin="${output}"
 
@@ -345,7 +345,7 @@ setup() {
     number=$((number + 1))
     new_repo "vendor-${number}"
     repo="${SANDBOX}/example-project"
-    run make_git_stand_in "${version}"
+    run --separate-stderr make_git_stand_in "${version}"
     assert_success
     bin="${output}"
 
@@ -368,7 +368,7 @@ setup() {
     > "${repo}/AGENTS.md"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
   head="$(git -C "${repo}" rev-parse HEAD)"
-  run make_git_stand_in 2.56.0
+  run --separate-stderr make_git_stand_in 2.56.0
   assert_success
   bin="${output}"
 

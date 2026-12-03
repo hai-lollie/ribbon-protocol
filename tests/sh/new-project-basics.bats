@@ -228,7 +228,8 @@ setup() {
 
   assert_success
   assert_file_exists "${instance}/rules/one.md"
-  assert_file_not_exists "${instance}/rules/two.md"
+  assert_not_exists "${instance}/rules/two.md"
+  assert_link_not_exists "${instance}/rules/two.md"
   assert_not_exists "${repo}/rules"
 }
 
