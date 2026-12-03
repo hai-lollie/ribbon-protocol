@@ -26,9 +26,9 @@ between their marks.
 
 Every LLM agent but the architect starts fresh: a new session that carries no earlier
 conversation. The security engineer starts one for each run, the independent reviewer for each
-review, and a coder for each session of its plan; the handoff carries what the next session
-needs. Whether the architect continues a session or starts a fresh one is the senior
-architect's decision.
+review, and a coder for each card, a revision of that card included; no session is reused for
+other work, and the handoff carries what the next session needs. Whether the architect
+continues a session or starts a fresh one is the senior architect's decision.
 
 Each LLM row of the roster names a vendor and a model, the exact id with its version that a
 harness takes, and may give that model a nickname; a seat takes one row per agent, and a model
@@ -54,7 +54,8 @@ The gate: TODO(belt): the exact commands, in order.
 <!-- ribbon:gate:end -->
 
 - The architect and the reviewer of one plan are different models, from different
-  vendors when possible; they may swap roles between plans, and every plan names both.
+  vendors when possible, and the reviewer is none of the plan's coders' models either;
+  they may swap roles between plans, and every plan names both.
 - Route by task class and risk, never by price: the entry-level coder for low ambiguity
   and a small blast radius, the general coder for multi-file work on known interfaces,
   the architect, before any code, for ambiguous correctness or risky architecture.

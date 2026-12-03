@@ -20,14 +20,14 @@ one instruction per line, exact, no adjectives.
 
 ## A plan
 
-One deliverable, one branch, one coder by default, one architect, one reviewer: a whole story,
-or one phase of a story too large for one review (see "The phases of a story"). Only the Herdr
-overlay may assign several coders, with exclusive file ownership recorded in the
+One deliverable, one branch, one coder session per card, one architect, one reviewer: a whole
+story, or one phase of a story too large for one review (see "The phases of a story"). Only the
+Herdr overlay may assign several coders, with exclusive file ownership recorded in the
 orchestration report. Copy `_template.plan.yaml`. Beside it, `<story-id>.acceptance.yaml` names
 every acceptance test of the story before any code exists: a test name, the input and the expected
 output, in plain English, each tagged with the card that implements it. Copy
-`_template.acceptance.yaml`. The coder implements that list test name for test name,
-and the reviewer and the senior architect check the result against it.
+`_template.acceptance.yaml`. The coders implement that list test name for test name, each card the
+tests it names, and the reviewer and the senior architect check the result against it.
 
 | Field | Required | Meaning |
 |---|---|---|
@@ -47,7 +47,7 @@ and the reviewer and the senior architect check the result against it.
 | `constraints` | yes | what holds across every card |
 | `stop_line` | yes | plan-level stop lines, in addition to each card's |
 | `debt` | no | the findings the last review left open that break none of the five of "Done, and when the loop stops" (the implementation flow): `{finding, line, owner}` rows; the next plan on the same code opens with them |
-| `tasks` | yes | the cards in execution order: `{id, title, size, status}`, `size` copied from the card. Assigned rows are loaded verbatim into each coder's todo tool; outside Herdr, one coder receives the whole list |
+| `tasks` | yes | the cards in execution order: `{id, title, size, status}`, `size` copied from the card. Each card's row is loaded verbatim into its coder's todo tool, one card per coder session; outside Herdr, the plan's cards run in order, each in a fresh session |
 | `status` | yes | `proposed`, `validated`, `in-progress`, `done`, `abandoned` |
 | `validated_by` | yes | empty until the senior architect writes a name and a date |
 
@@ -151,8 +151,8 @@ not when its title needs the next step (move one of two).
   senior architect validates it then, with the review's findings folded into its cards.
   Merging is optional at every `APPROVE`: every phase is a deliverable on its own.
 - **Card:** `todo`, `in-progress`, then `pass`, `blocked` or `escalated`. The architect
-  updates the plan's `tasks` from the reports; the coder's todo tool shows the live
-  state.
+  updates the plan's `tasks` from the reports; each coder's todo tool shows its card's
+  live state.
 - **Revision:** the architect bumps `revision` when a card changes after a note, on the
   story's contract branch, and merges it into the main branch before the coder is told. The
   coder runs preflight again on a revised card, reading it from the main branch when its
@@ -160,8 +160,9 @@ not when its title needs the next step (move one of two).
 
 ## The todo list
 
-At session start the coder loads its assigned rows of `tasks` verbatim into its todo tool, one
-item per card, in order, and marks each card as it starts and ends. Outside Herdr, one coder owns
-the whole list; under the Herdr overlay, the architect distributes the rows and only the architect
-writes an external task system. The coder never adds an item. A step the plan does not list is a
-question, written as a note.
+At session start the coder loads its card's row of `tasks` verbatim into its todo tool and marks
+it as the card starts and ends: a coder session is one card. Outside Herdr, the plan's cards run
+in order, each in a fresh session; under the Herdr overlay, the architect distributes the rows,
+independent cards run at once in their own fresh sessions, and only the architect writes an
+external task system. The coder never adds an item. A step the plan does not list is a question,
+written as a note.

@@ -4884,6 +4884,190 @@ test_update_refuses_a_scratch_folder_inside_the_instance() {
   diff -r "${SANDBOX}/instance-before" "${instance}"
 }
 
+#######################################
+# The project is the filesystem root, /: canonical, it is the one destination
+# that keeps its trailing slash, and every scratch folder lies inside it.
+# With TMPDIR /tmp the run refuses before its first mktemp, exit 1, naming
+# /, as the last line of stderr (HC9). No instance is made.
+# Globals:
+#   HOST_GNU_REALPATH, SANDBOX, PROJECTS
+#######################################
+test_install_refuses_a_scratch_folder_under_a_project_at_the_root() {
+  new_sandbox
+  local scratch project rc=0
+  scratch="$("${HOST_GNU_REALPATH}" -m -- /tmp)" || return 1
+  project="$("${HOST_GNU_REALPATH}" -m -- /)" || return 1
+
+  TMPDIR=/tmp install example-project / > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" \
+    || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${project}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again" ]] \
+    || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+#######################################
+# The project's Git folder is outside the project and its name is metadata
+# followed by a newline, with TMPDIR a folder mode 0555 inside it. Command
+# substitution drops the newlines a path ends with, so a Git folder read that
+# way is another folder and the run goes on. The run refuses before its first
+# mktemp, exit 1, naming that Git folder with its newline kept, as the last
+# line of stderr (HC9). The message keeps that newline, so it ends on three
+# physical lines, compared from a file. The project, its Git folder and the
+# projects folder are as they were; the mode is put back.
+# Globals:
+#   HOST_GNU_REALPATH, SANDBOX, PROJECTS
+#######################################
+test_install_refuses_a_scratch_folder_inside_a_git_folder_whose_name_ends_in_a_newline() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" git_folder scratch rc=0
+  git_folder="${SANDBOX}/git-folders/metadata"$'\n'
+  mkdir -p "${git_folder}" || return 1
+  git --git-dir="${git_folder}" --work-tree="${repo}" init -q || return 1
+  ln -s "${git_folder}" "${repo}/.git" || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  git -C "${repo}" add AGENTS.md || return 1
+  git -C "${repo}" commit -qm init || return 1
+  mkdir "${git_folder}/scratch" || return 1
+  chmod 0555 "${git_folder}/scratch" || return 1
+  git_folder="$("${HOST_GNU_REALPATH}" -m -- "${SANDBOX}/git-folders")/metadata"$'\n' || return 1
+  scratch="${git_folder}/scratch"
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+  cp -a "${git_folder}" "${SANDBOX}/git-folder-before" || return 1
+
+  TMPDIR="${scratch}" install example-project "${repo}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" \
+    || rc=$?
+  chmod 0755 "${git_folder}/scratch" || return 1
+
+  [[ "${rc}" == 1 ]] || return 1
+  printf '%s\n' "ribbon-new-project: the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${git_folder}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again" \
+    > "${SANDBOX}/refusal" || return 1
+  tail -n 3 "${SANDBOX}/stderr" | diff - "${SANDBOX}/refusal" || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  assert_project_unchanged_since "${SANDBOX}/git-folder-before" "${git_folder}" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+#######################################
+# The project's last component is only a newline, and TMPDIR is a folder
+# beside it, writable: the run's own mktemp must succeed for the run to
+# reach its "unsupported character" refusal for the project. A path read
+# without its newlines is the parent, and the scratch folder beside the
+# project lies inside that; read with its newline the project is no
+# destination of the scratch folder. Exit 1, the character refusal as the
+# last line of stderr and no scratch refusal (h-28). Nothing is written: the
+# parent folder is as it was and no instance is made.
+# Globals:
+#   SANDBOX, PROJECTS
+#######################################
+test_install_keeps_the_character_refusal_for_a_project_named_by_a_newline() {
+  new_sandbox
+  local parent="${SANDBOX}/repos" project scratch rc=0
+  project="${parent}/"$'\n'
+  scratch="${parent}/sibling-scratch"
+  mkdir "${project}" "${scratch}" || return 1
+  printf '# example-project AGENTS\n' > "${project}/AGENTS.md" || return 1
+  cp -a "${parent}" "${SANDBOX}/parent-before" || return 1
+
+  TMPDIR="${scratch}" install example-project "${project}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" \
+    || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: unsupported character in the project repo path: ${parent}/\\x0a" ]] \
+    || return 1
+  ! grep -qF "the run's scratch folder" "${SANDBOX}/stderr" || return 1
+  assert_project_unchanged_since "${SANDBOX}/parent-before" "${parent}" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+#######################################
+# A repository Git cannot read: a tracked AGENTS.md changed by hand and the
+# line '[core' appended to .git/config, so rev-parse itself fails (a config
+# Git cannot parse). The project is not one outside Git, so the install
+# refuses before any write (HC2.1 revised): exit 1, a line that begins
+# 'fatal: bad config line ' from Git, then the rev-parse refusal as the last
+# line of stderr; the dirty file is untouched and no instance is made.
+# Globals:
+#   SANDBOX, PROJECTS
+#######################################
+test_install_refuses_a_repository_git_cannot_read() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  make_git_project "${repo}" || return 1
+  printf 'edited by hand\n' >> "${repo}/AGENTS.md" || return 1
+  printf '[core\n' >> "${repo}/.git/config" || return 1
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+
+  install example-project "${repo}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" </dev/null || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -q '^fatal: bad config line ' "${SANDBOX}/stderr" || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: cannot tell whether ${repo} is in a Git repository: git rev-parse failed (its message is above)" ]] \
+    || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+#######################################
+# A .git file naming a folder that does not exist, as a linked worktree whose
+# main repository moved away looks: Git cannot read a repository there, so
+# the install refuses before any write instead of taking the project for one
+# outside Git (HC2.1 revised): exit 1, a line that begins 'fatal: gitfile
+# does not point to a valid repository: ', then the rev-parse refusal as the
+# last line of stderr; the project is as it was and no instance is made.
+# Globals:
+#   SANDBOX, PROJECTS
+#######################################
+test_install_refuses_a_git_file_that_points_to_no_repository() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  printf 'gitdir: %s/missing\n' "${SANDBOX}" > "${repo}/.git" || return 1
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+
+  install example-project "${repo}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" </dev/null || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -q '^fatal: gitfile does not point to a valid repository: ' "${SANDBOX}/stderr" || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: cannot tell whether ${repo} is in a Git repository: git rev-parse failed (its message is above)" ]] \
+    || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+#######################################
+# GIT_DIR names a folder that does not exist, and Git's line for it, 'fatal:
+# not a git repository: <path>', is not the one it prints for a project
+# outside Git. A match looser than that exact prefix would take this project
+# for one outside Git and install: the install refuses before any write
+# (HC2.1 revised): exit 1, that line exactly, then the rev-parse refusal as
+# the last line of stderr; the project is as it was and no instance is made.
+# Globals:
+#   SANDBOX, PROJECTS
+#######################################
+test_install_refuses_a_git_dir_that_names_no_repository() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  make_git_project "${repo}" || return 1
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+
+  GIT_DIR="${SANDBOX}/missing" install example-project "${repo}" \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" </dev/null || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "fatal: not a git repository: '${SANDBOX}/missing'" "${SANDBOX}/stderr" || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: cannot tell whether ${repo} is in a Git repository: git rev-parse failed (its message is above)" ]] \
+    || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
 readonly TESTS=(
   test_installer_exists
   test_creates_layout
@@ -5130,6 +5314,12 @@ readonly TESTS=(
   test_install_refuses_a_scratch_folder_inside_the_project
   test_install_refuses_a_scratch_folder_inside_the_git_folder
   test_update_refuses_a_scratch_folder_inside_the_instance
+  test_install_refuses_a_scratch_folder_under_a_project_at_the_root
+  test_install_refuses_a_scratch_folder_inside_a_git_folder_whose_name_ends_in_a_newline
+  test_install_keeps_the_character_refusal_for_a_project_named_by_a_newline
+  test_install_refuses_a_repository_git_cannot_read
+  test_install_refuses_a_git_file_that_points_to_no_repository
+  test_install_refuses_a_git_dir_that_names_no_repository
 )
 
 #######################################
