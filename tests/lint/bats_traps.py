@@ -6,9 +6,10 @@ Each path is a file or a folder; the default is tests/sh, without its vendored
 bats-* folders. Every *.bats file and every test_helper/*.bash file is read.
 Each trap found prints one line, path:line: T<n> <reason>; the lines are
 sorted by path, line and trap. The exit code is 1 when at least one line was
-printed and 0 when none was. A path that cannot be read is an error, exit 2.
-A line that ends with the comment '# lint: T<n> <reason>' is a reviewed
-exception for that trap, and the trap is not printed for that line.
+printed and 0 when none was. A path that cannot be read is an error, exit 2,
+and so is a path that is not a folder and not a regular file. A line whose
+own comment ends with '# lint: T<n> <reason>' is a reviewed exception for
+that trap, and the trap is not printed for that line.
 
 The traps, each found once by a review or by Copilot on plan C:
 
@@ -56,7 +57,7 @@ FROM_OUTPUT = re.compile(
 )
 PYTHON = re.compile(r"python[0-9.]*")
 HERE_DOCUMENT = re.compile(r"(?<!<)<<(?!<)(-?)")
-DELIMITER = re.compile(r"\s*(['\"]?)([A-Za-z_]\w*)\1")
+DELIMITER_END = frozenset(" \t\n;&|<>()")
 FUNCTION = re.compile(r"^(?:function\s+)?([A-Za-z_]\w*)\s*\(\)\s*\{\s*$")
 ASSIGNMENT = re.compile(
     r"""[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=(?:"[^"]*"|'[^']*'|[^"' \t;|&]+)+"""
@@ -140,6 +141,18 @@ def read_code(line: str, i: int, open_: list[str], out: list[str]) -> int:
     return i + 1
 
 
+def comment_start(line: str, masked: str) -> int | None:
+    """Return where a line's own comment starts, if it has one.
+
+    A # starts a comment at the line's start or after a blank or a separator,
+    as blank() reads it, so a quoted one and an escaped one start nothing.
+    """
+    for position, char in enumerate(masked):
+        if char == "#" and (position == 0 or line[position - 1] in " \t;&|("):
+            return position
+    return None
+
+
 class Statement(NamedTuple):
     """A logical line of shell: its continuations joined, its here-documents aside."""
 
@@ -148,6 +161,11 @@ class Statement(NamedTuple):
     code: str  # its lines blanked, joined by spaces
     own: list[tuple[int, str]]  # each of its lines: its number and its blanked text
     documents: list[tuple[int, str]]  # each here-document: its first line and body
+
+
+def continues(line: str, masked: str) -> bool:
+    """Return True when the line's last backslash is outside its comment."""
+    return line.endswith("\\") and comment_start(line, masked) is None
 
 
 def statements(lines: Sequence[str]) -> Iterator[Statement]:
@@ -174,11 +192,46 @@ def statements(lines: Sequence[str]) -> Iterator[Statement]:
             for operator in HERE_DOCUMENT.finditer(masked):
                 document, number = read_document(lines, number, line, operator)
                 documents.append(document)
-            if not open_ and not line.endswith("\\"):
+            if not open_ and not continues(line, masked):
                 break
         blanked = " ".join(code)
         if blanked.strip() and not blanked.lstrip().startswith("#"):
             yield Statement(start + 1, lines[start], blanked, own, documents)
+
+
+def delimiter(text: str) -> str | None:
+    """Return the word that closes the here-document this text opens.
+
+    The word is read as shell reads it: the blanks before it are skipped, a
+    quote or a backslash makes its character literal, and a blank or a
+    metacharacter ends it. None means that the text holds no word at all.
+    """
+    text = text.lstrip(" \t")
+    if not text:
+        return None
+    word: list[str] = []
+    position = 0
+    while position < len(text):
+        char = text[position]
+        if char in "'\"":
+            end = text.find(char, position + 1)
+            end = len(text) if end < 0 else end
+            word.append(text[position + 1 : end])
+            position = end + 1
+        elif char == "\\":
+            word.append(text[position + 1 : position + 2])
+            position += 2
+        elif char in DELIMITER_END:
+            break
+        else:
+            word.append(char)
+            position += 1
+    return "".join(word)
+
+
+def tab_stripped(line: str, strip: bool) -> str:
+    """Return the line as <<- hands it to its body, without leading tabs."""
+    return line.lstrip("\t") if strip else line
 
 
 def read_document(
@@ -187,16 +240,19 @@ def read_document(
     """Read the here-document that starts at operator.
 
     Return the document, its first line's number and its body, and the index
-    of the line after it.
+    of the line after it. Its word, its quotes removed, ends the body; <<-
+    strips the leading tabs of each line, as Bash does, and a body whose word
+    never comes takes the rest of the file.
     """
-    found = DELIMITER.match(line[operator.end() :])
-    if found is None:
+    word = delimiter(line[operator.end() :])
+    if word is None:
         return (number + 1, ""), number
     first = number
-    tabs = "\t" if operator.group() == "<<-" else ""
-    while number < len(lines) and lines[number].lstrip(tabs) != found.group(2):
+    strip = operator.group() == "<<-"
+    while number < len(lines) and tab_stripped(lines[number], strip) != word:
         number += 1
-    return (first + 1, "\n".join(lines[first:number]) + "\n"), number + 1
+    body = [tab_stripped(body_line, strip) for body_line in lines[first:number]]
+    return (first + 1, "\n".join(body) + "\n"), number + 1
 
 
 def own_lines(
@@ -399,26 +455,50 @@ def is_read(path: str) -> bool:
     )
 
 
+class NotRegularFileError(Exception):
+    """A path the lint reads that is neither a folder nor a regular file."""
+
+    def __init__(self, path: str) -> None:
+        """Keep the path that is not a regular file."""
+        super().__init__(path)
+        self.path = path
+
+
+def stop_on_error(error: OSError) -> None:
+    """Hand os.walk's error on, so a folder it cannot list is an error too."""
+    raise error
+
+
 def read_paths(path: str) -> list[str]:
     """Return the files the lint reads under a path.
 
     A file is the list when the lint reads it. A folder is walked, and a
     bats-* folder inside a test_helper folder is the vendored helpers:
-    nothing in it is read.
+    nothing in it is read. A path that is not a folder and not a regular file
+    is an error, given or met in the walk, found by its type before it is
+    opened.
     """
-    if os.path.isfile(path):
-        return [path] if is_read(path) else []
+    if os.path.isdir(path):
+        return walked(path)
+    if not os.path.isfile(path):
+        raise NotRegularFileError(path)
+    return [path] if is_read(path) else []
+
+
+def walked(folder: str) -> list[str]:
+    """Return the files the lint reads under a folder, and reject the rest."""
     found = []
-    for folder, subfolders, files in os.walk(path):
-        if os.path.basename(folder) == "test_helper":
+    for path, subfolders, files in os.walk(folder, onerror=stop_on_error):
+        if os.path.basename(path) == "test_helper":
             subfolders[:] = [
                 name for name in subfolders if not name.startswith("bats-")
             ]
-        found += [
-            os.path.join(folder, name)
-            for name in sorted(files)
-            if is_read(os.path.join(folder, name))
-        ]
+        for name in sorted(files):
+            file = os.path.join(path, name)
+            if not os.path.isfile(file):
+                raise NotRegularFileError(file)
+            if is_read(file):
+                found.append(file)
     return found
 
 
@@ -428,8 +508,11 @@ def read_lines(path: str) -> list[str]:
 
 
 def reviewed_exception(line: str, trap: int) -> bool:
-    """Return True when the line ends with the reviewed exception for the trap."""
-    found = EXCEPTION.search(line)
+    """Return True when the line's own comment is its reviewed exception."""
+    start = comment_start(line, blank(line, []))
+    if start is None:
+        return False
+    found = EXCEPTION.match(line, start)
     return found is not None and int(found.group(1)) == trap
 
 
@@ -479,6 +562,9 @@ def main(argv: Sequence[str]) -> int:
             if not os.path.exists(path):
                 raise FileNotFoundError(errno.ENOENT, "no such file or folder", path)
         printed = lint(paths)
+    except NotRegularFileError as error:
+        print(f"bats_traps: not a regular file: {error.path}", file=sys.stderr)
+        return 2
     except OSError as error:
         print(
             f"bats_traps: cannot read {error.filename}: {error.strerror}",

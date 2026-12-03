@@ -4,6 +4,7 @@ The lint is a black box: it runs as a subprocess under the Python that runs
 pytest, with a suite written under pytest's tmp_path, bytes in and bytes out.
 """
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -178,14 +179,14 @@ TRAPS = [
 def lint():
     """A call that runs the lint: on the paths given, else on tests/sh of cwd."""
 
-    def run_lint(*paths, cwd=None):
+    def run_lint(*paths, cwd=None, timeout=20):
         return subprocess.run(
             [sys.executable, "-B", str(TOOL), *paths],
             cwd=cwd,
             capture_output=True,
             text=True,
             check=False,
-            timeout=20,
+            timeout=timeout,
         )
 
     return run_lint
@@ -275,6 +276,36 @@ def test_an_exception_without_a_reason_hides_nothing(lint, write_suite):
     )
 
 
+def test_an_escaped_hash_is_not_an_exception(lint, write_suite):
+    bats = r"""@test 'a' {
+  assert_file_not_exists item \# lint: T1 fake
+}
+"""
+    folder = write_suite({SUITE: bats})
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (
+        1,
+        report("T1", [(SUITE, 2)], t1_reason("assert_file_not_exists")),
+    )
+
+
+def test_a_hash_inside_quotes_is_not_an_exception(lint, write_suite):
+    bats = r"""@test 'a' {
+  assert_file_not_exists item; printf '%s\n' '# lint: T1 not a comment'
+}
+"""
+    folder = write_suite({SUITE: bats})
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (
+        1,
+        report("T1", [(SUITE, 2)], t1_reason("assert_file_not_exists")),
+    )
+
+
 def test_a_presence_check_with_f_is_not_flagged(lint, write_suite):
     presence = (
         "@test 'install writes AGENTS.local.md' {\n"
@@ -321,6 +352,87 @@ def test_a_comment_line_is_not_read(lint, write_suite):
         "  assert_success\n"
         "}\n"
     )
+    folder = write_suite({SUITE: bats})
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (0, "")
+
+
+def test_a_comment_that_ends_in_a_backslash_ends_its_line(lint, write_suite):
+    bats = r"""@test 'a' {
+  # a comment ending in a backslash \
+  assert_file_not_exists item
+}
+"""
+    folder = write_suite({SUITE: bats})
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (
+        1,
+        report("T1", [(SUITE, 3)], t1_reason("assert_file_not_exists")),
+    )
+
+
+def test_a_here_document_ends_at_its_whole_word(lint, write_suite):
+    bats = r"""@test 'a' {
+  cat >/dev/null <<END-DATA
+just data
+END-DATA
+  assert_file_not_exists item
+}
+"""
+    folder = write_suite({SUITE: bats})
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (
+        1,
+        report("T1", [(SUITE, 5)], t1_reason("assert_file_not_exists")),
+    )
+
+
+def test_a_quoted_here_document_word_hides_its_body(lint, write_suite):
+    bats = r"""@test 'a' {
+  cat >/dev/null <<'END-DATA'
+assert_file_not_exists item
+END-DATA
+}
+"""
+    folder = write_suite({SUITE: bats})
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (0, "")
+
+
+def test_a_tab_stripped_here_document_body_is_read(lint, write_suite):
+    bats = (
+        "@test 'a' {\n"
+        "  run python3 - <<-'PY'\n"
+        '\tprint(b"\\nfixture fact".decode())\n'
+        "\tPY\n"
+        "}\n"
+    )
+    folder = write_suite({SUITE: bats})
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (
+        1,
+        report("T4", [(SUITE, 3)], T4_REASON),
+    )
+
+
+def test_a_here_document_word_of_no_letters_hides_its_body(lint, write_suite):
+    bats = r"""@test 'a' {
+  cat >/dev/null <<''
+assert_file_not_exists item
+
+  assert_success
+}
+"""
     folder = write_suite({SUITE: bats})
 
     completed = lint(cwd=folder.parents[1])
@@ -392,6 +504,23 @@ def test_a_file_given_by_name_is_read_and_its_lines_come_sorted(lint, write_suit
     )
 
 
+def test_two_files_given_in_reverse_order_print_in_path_order(lint, write_suite):
+    folder = write_suite(
+        {
+            "z.bats": "@test 'z' {\n  assert_file_not_exists item\n}\n",
+            "a.bats": "@test 'a' {\n  assert_file_not_exists item\n}\n",
+        }
+    )
+
+    completed = lint("tests/sh/z.bats", "tests/sh/a.bats", cwd=folder.parents[1])
+
+    absence = t1_reason("assert_file_not_exists")
+    assert completed.returncode == 1
+    assert completed.stdout == (
+        report("T1", [("a.bats", 2)], absence) + report("T1", [("z.bats", 2)], absence)
+    )
+
+
 def test_the_default_paths_leave_the_vendored_folders_out(lint, write_suite):
     folder = write_suite(
         {
@@ -420,3 +549,50 @@ def test_a_path_that_is_not_there_exits_2_and_prints_no_trap(lint, tmp_path):
 
     assert (completed.returncode, completed.stdout) == (2, "")
     assert "tests/sh/nope" in completed.stderr
+
+
+def a_folder_with_a_fifo(folder: Path) -> Path:
+    """Write the tree a FIFO sits in: tests/sh holding a blocked.bats pipe."""
+    suite = folder / "tests" / "sh"
+    suite.mkdir(parents=True)
+    os.mkfifo(suite / "blocked.bats")
+    return suite
+
+
+def test_a_folder_that_cannot_be_listed_exits_2(lint, tmp_path):
+    closed = tmp_path / "tests" / "sh" / "closed"
+    closed.mkdir(parents=True)
+    (closed / "hidden.bats").write_text("assert_file_not_exists item\n")
+    closed.chmod(0)
+
+    try:
+        completed = lint("tests/sh/closed", cwd=tmp_path)
+    finally:
+        closed.chmod(0o700)
+
+    assert (completed.returncode, completed.stdout) == (2, "")
+    assert completed.stderr == (
+        "bats_traps: cannot read tests/sh/closed: Permission denied\n"
+    )
+
+
+def test_a_fifo_given_by_name_is_not_a_regular_file(lint, tmp_path):
+    a_folder_with_a_fifo(tmp_path)
+
+    completed = lint("tests/sh/blocked.bats", cwd=tmp_path)
+
+    assert (completed.returncode, completed.stdout) == (2, "")
+    assert completed.stderr == (
+        "bats_traps: not a regular file: tests/sh/blocked.bats\n"
+    )
+
+
+def test_a_fifo_met_in_a_scan_is_not_a_regular_file(lint, tmp_path):
+    a_folder_with_a_fifo(tmp_path)
+
+    completed = lint("tests/sh", cwd=tmp_path, timeout=5)
+
+    assert (completed.returncode, completed.stdout) == (2, "")
+    assert completed.stderr == (
+        "bats_traps: not a regular file: tests/sh/blocked.bats\n"
+    )
