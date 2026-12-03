@@ -123,6 +123,11 @@ setup() {
   # The mode goes back before any other assertion can stop the test.
   run chmod 0755 "${git_folder}/scratch"
   assert_success
+  # cp -a copied the scratch folder with its 0555 mode, and the snapshot compares
+  # modes: the copy's mode goes back too, so the test compares two trees it made
+  # equal again.
+  run chmod 0755 "${SANDBOX}/git-folder-before/scratch"
+  assert_success
   printf '%s\n' "ribbon-new-project: the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${git_folder}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again" \
     > "${SANDBOX}/refusal"
   # The old test's own pipeline reads the file: its last three lines, against the refusal written above.
