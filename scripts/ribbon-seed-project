@@ -517,6 +517,30 @@ refuse_an_old_git() {
 }
 
 #######################################
+# Refuse a repository Git cannot read (HC2.1). A project is outside Git
+# only when Git says so: git rev-parse --is-inside-work-tree fails and
+# its stderr begins with "fatal: not a git repository (or any ", the
+# start of both of Git's discovery messages. Any other failure, a config
+# Git cannot parse, a .git file whose folder is missing, a GIT_DIR that
+# names nothing, refuses: Git's message on stderr, then the die. The
+# call runs with LC_ALL=C, so Git's message is never translated.
+# Nothing is written and no here-document or mktemp runs, so this may
+# run before the scratch check has passed (HC9).
+# Arguments:
+#   The project's path.
+# Outputs:
+#   Git's message on STDERR, when it refuses.
+#######################################
+refuse_a_repository_git_cannot_read() {
+  local project="$1" message
+  message="$(LC_ALL=C git -C "${project}" rev-parse --is-inside-work-tree 2>&1 >/dev/null)" \
+    && return 0
+  [[ "${message}" == 'fatal: not a git repository (or any '* ]] && return 0
+  printf '%s\n' "${message}" >&2
+  die "cannot tell whether ${project} is in a Git repository: git rev-parse failed (its message is above)"
+}
+
+#######################################
 # Refuse, before the first write of a seed, a rules amendment or
 # --update, a Git repository without a work tree and a tree with an
 # uncommitted change to a tracked file (HC2). A project outside Git
@@ -538,13 +562,18 @@ refuse_an_old_git() {
 # untracked files never count and no ignore file is read there,
 # whatever diff.ignoreSubmodules says. A submodule Git is told to
 # ignore still does not count (HC2.6).
+# A rev-parse that fails goes to refuse_a_repository_git_cannot_read,
+# which returns only when Git's stderr begins with 'fatal: not a git
+# repository (or any ', Git's word for a project outside Git, and
+# refuses any other failure with Git's message first (HC2.1).
 # Globals:
 #   PROJECT_REPO
 #######################################
 refuse_an_unclean_work_tree() {
   local inside status comparison
   local -a comparisons=('' '--cached')
-  inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2>/dev/null)" || return 0
+  inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2>/dev/null)" \
+    || { refuse_a_repository_git_cannot_read "${PROJECT_REPO}"; return 0; }
   [[ "${inside}" == true ]] \
     || die "${PROJECT_REPO} is a Git repository without a work tree; run the installer in a checkout of it"
   for comparison in "${comparisons[@]}"; do
@@ -576,6 +605,10 @@ refuse_an_unclean_work_tree() {
 # refuse it as before. Every path is compared canonical: a scratch
 # folder that equals a destination or lies inside one refuses with the
 # first such destination. --uninstall and --help never reach it.
+# refuse_a_repository_git_cannot_read runs first for a project that is
+# an existing folder (HC2.1): a repository Git cannot read refuses
+# here, before any scratch is made, and the Git folders read below are
+# Git's own, a project outside Git having none.
 # Globals:
 #   PROJECT_REPO, GNU_REALPATH
 #######################################
@@ -588,14 +621,23 @@ refuse_scratch_inside_a_destination() {
   fi
   [[ -d "${scratch}" ]] || return 0
   [[ -n "${PROJECT_REPO}" && -d "${PROJECT_REPO}" ]] || return 0
-  scratch="$(canonical_path "${scratch}")"
-  git_folder="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" \
-    || git_folder=''
-  common_folder="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
-    || common_folder=''
+  refuse_a_repository_git_cannot_read "${PROJECT_REPO}"
+  scratch="$(canonical_path "${scratch}" && printf x)"
+  scratch="${scratch%x}"
+  scratch="${scratch%$'\n'}"
+  git_folder="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute --git-dir 2>/dev/null \
+    && printf x)" || git_folder=''
+  git_folder="${git_folder%x}"
+  git_folder="${git_folder%$'\n'}"
+  common_folder="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null \
+    && printf x)" || common_folder=''
+  common_folder="${common_folder%x}"
+  common_folder="${common_folder%$'\n'}"
   for destination in "${git_folder}" "${common_folder}" "${PROJECT_REPO}"; do
     [[ -d "${destination}" ]] || continue
-    destination="$(canonical_path "${destination}")"
+    destination="$(canonical_path "${destination}" && printf x)"
+    destination="${destination%x}"
+    destination="${destination%$'\n'}"
     if [[ "${scratch}" == "${destination}" || "${scratch}" == "${destination%/}/"* ]]; then
       die "the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${destination}; set TMPDIR outside the project and its Git folder, then run the installer again"
     fi

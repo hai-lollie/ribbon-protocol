@@ -501,10 +501,40 @@ refuse_an_old_git() {
 }
 
 #######################################
+# Refuse a project whose Git repository Git cannot read (HC2.1). A project
+# counts as outside Git only when Git says it found no repository: rev-parse
+# exits non-zero and its stderr begins with Git's own discovery line, 'fatal:
+# not a git repository (or any '. Any other failure (a config Git cannot
+# parse, a repository Git refuses as of dubious ownership, a .git file whose
+# folder is missing, a GIT_DIR that names nothing) refuses before the run's
+# first write, with Git's own line first. Writes nothing and runs no
+# here-document, so it can run before the scratch check has passed.
+# Arguments:
+#   The project path.
+# Outputs:
+#   Writes to STDERR.
+#######################################
+refuse_a_repository_git_cannot_read() {
+  local project="$1" message status=0
+  message="$(LC_ALL=C git -C "${project}" rev-parse --is-inside-work-tree 2>&1 >/dev/null)" \
+    || status=$?
+  if (( status == 0 )); then
+    return 0
+  fi
+  if [[ "${message}" != 'fatal: not a git repository (or any '* ]]; then
+    printf '%s\n' "${message}" >&2
+    die "cannot tell whether ${project} is in a Git repository: git rev-parse failed (its message is above)"
+  fi
+}
+
+#######################################
 # Refuse, before the first write of an install, --force or --update,
 # a Git repository without a work tree and a tree with an
 # uncommitted change to a tracked file (HC2). A project outside Git
-# passes, and nothing else changes for it. Untracked files never count
+# passes, and nothing else changes for it; one whose rev-parse fails for any
+# other reason refuses, through refuse_a_repository_git_cannot_read (HC2.1),
+# so a repository that breaks while a question waits is caught. Untracked
+# files never count
 # and no ignore file is read: the work tree is compared with the index
 # (git diff --quiet), then the index with HEAD (git diff --cached
 # --quiet), so on an unborn branch a staged file refuses and an empty
@@ -528,7 +558,8 @@ refuse_an_old_git() {
 refuse_an_unclean_work_tree() {
   local inside status comparison
   local -a comparisons=('' '--cached')
-  inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2>/dev/null)" || return 0
+  inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2>/dev/null)" \
+    || { refuse_a_repository_git_cannot_read "${PROJECT_REPO}"; return 0; }
   [[ "${inside}" == true ]] \
     || die "${PROJECT_REPO} is a Git repository without a work tree; run the installer in a checkout of it"
   for comparison in "${comparisons[@]}"; do
@@ -545,6 +576,35 @@ refuse_an_unclean_work_tree() {
 }
 
 #######################################
+# Read into a variable the path a command prints on one line, keeping the
+# newlines the path itself ends with. Command substitution drops trailing
+# newlines, so a sentinel follows the command's output inside this function's
+# one substitution; it and exactly the one newline the command added come off
+# the end. The caller assigns no command substitution of its own, which would
+# drop the newlines again. The command's own status is returned and a command
+# that fails leaves the variable empty: a failing Git command gives no folder
+# and a failing canonical_path ends the run, as before.
+# Arguments:
+#   The variable's name, then the command and its arguments.
+# Outputs:
+#   The variable named by the first argument.
+#######################################
+# A nameref to the caller's variable: ShellCheck sees its assignments as unused.
+# shellcheck disable=SC2034
+read_path_keeping_trailing_newlines() {
+  local -n into="$1"
+  local printed status=0
+  shift
+  printed="$("$@"; status=$?; printf '.'; exit "${status}")" || status=$?
+  if (( status != 0 )); then
+    into=''
+    return "${status}"
+  fi
+  printed="${printed%.}"
+  into="${printed%$'\n'}"
+}
+
+#######################################
 # Refuse a run whose scratch would land inside what the run writes (HC9).
 # The scratch folder is TMPDIR when it is set, not empty and a folder, and
 # /tmp otherwise; a scratch folder that is not a folder passes. Bash writes
@@ -557,9 +617,14 @@ refuse_an_unclean_work_tree() {
 # project is the <project-repo-path> argument, or for --update without one
 # the instance's project-repo pointer, read as resolve_repo reads it; a
 # project that is not a folder makes no destination. Every path is compared
-# canonical, so a link into a destination refuses too. A scratch folder
-# that equals a destination or lies inside it refuses with the first such
-# destination. Writes nothing, reads no ignore file, and sets no global.
+# canonical, so a link into a destination refuses too, and read with the
+# newlines it ends with (read_path_keeping_trailing_newlines): read without
+# them, a folder named with a trailing newline is another folder. A scratch
+# folder that equals a destination or lies inside it refuses with the first
+# such destination. Writes nothing, reads no ignore file, and sets no global.
+# The project's repository is asked first, through
+# refuse_a_repository_git_cannot_read, so a repository Git cannot read refuses
+# before any Git folder is read (HC2.1).
 # Globals:
 #   PROJECTS_DIR, PROJECT_NAME, PROJECT_REPO, UPDATE
 #######################################
@@ -572,7 +637,7 @@ refuse_scratch_inside_a_destination() {
     scratch='/tmp'
   fi
   [[ -d "${scratch}" ]] || return 0
-  scratch="$(canonical_path "${scratch}")"
+  read_path_keeping_trailing_newlines scratch canonical_path "${scratch}"
   project="${PROJECT_REPO}"
   if [[ -n "${PROJECTS_DIR}" && -n "${PROJECT_NAME}" ]]; then
     instance="${PROJECTS_DIR}/${PROJECT_NAME}"
@@ -582,9 +647,10 @@ refuse_scratch_inside_a_destination() {
     project="$(cat "${instance}/project-repo")"
   fi
   if [[ -n "${project}" && -d "${project}" ]]; then
-    git_dir="$(git -C "${project}" rev-parse --path-format=absolute --git-dir 2>/dev/null)" \
+    refuse_a_repository_git_cannot_read "${project}"
+    read_path_keeping_trailing_newlines git_dir git -C "${project}" rev-parse --path-format=absolute --git-dir 2>/dev/null \
       || git_dir=''
-    git_common_dir="$(git -C "${project}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
+    read_path_keeping_trailing_newlines git_common_dir git -C "${project}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null \
       || git_common_dir=''
     if [[ -n "${git_dir}" ]]; then destinations+=("${git_dir}"); fi
     if [[ -n "${git_common_dir}" ]]; then destinations+=("${git_common_dir}"); fi
@@ -594,8 +660,8 @@ refuse_scratch_inside_a_destination() {
     destinations+=("${instance}")
   fi
   for destination in ${destinations[@]+"${destinations[@]}"}; do
-    destination="$(canonical_path "${destination}")"
-    if [[ "${scratch}" == "${destination}" || "${scratch}" == "${destination}/"* ]]; then
+    read_path_keeping_trailing_newlines destination canonical_path "${destination}"
+    if [[ "${scratch}" == "${destination}" || "${scratch}" == "${destination%/}/"* ]]; then
       die "the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${destination}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again"
     fi
   done
@@ -3001,9 +3067,9 @@ EOF
 #######################################
 main() {
   parse_args "$@"
-  validate_flags
   find_gnu_realpath
   (( UNINSTALL == 1 )) || refuse_scratch_inside_a_destination
+  validate_flags
   validate_canonical_path 'the template repository' "${RIBBON_HOME}"
   RIBBON_HOME="$(canonical_path "${RIBBON_HOME}")"
   validate_import_rules

@@ -111,9 +111,8 @@ not when it is installed but the current session is outside Herdr. Ordinary rese
 remain read-only everywhere.
 
 Only the architect may write Todoist or another external task system. Each Herdr coder instead
-loads its assigned cards verbatim into its harness task list, in plan order, and keeps that list
-current. It never adds work that the plan does not assign. Research subagents do not write any
-task system.
+loads its card's row verbatim into its harness task list and keeps it current. It never adds
+work that the plan does not assign. Research subagents do not write any task system.
 
 Only existing, connected MCP servers may be used. Remote API and MCP calls are read-only unless
 the senior architect explicitly approves the specific mutation, or AFK mode allows it ("When the
@@ -197,6 +196,10 @@ for a security review and the architect's assignment journal for other work.
 Every coder and reviewer works in its own worktree on its own branch, sequential work included,
 and only the architect changes the local branches ("Who changes a branch, and where"). The rules below decide only whether two such assignments may run at the same time.
 
+When a plan's work can be cut into cards whose repository writes are disjoint, the architect cuts
+it that way and runs those cards at once, one fresh coder per card, as many coders as there are
+such cards.
+
 The architect may run independent cards in parallel only when their repository writes are
 provably disjoint and each coder has an isolated worktree, index and card branch. A file has
 exactly one active coder owner. One coder may own several files from one card, but no two live
@@ -220,11 +223,13 @@ branch one at a time and runs the required checks after each integration. A conf
 out-of-scope change stops integration; parallel agents never resolve it by editing each other's
 files.
 
-The architect names one visible coder as integration owner. Only that coder may write the shared
-`<plan-id>-handoff.md` and `<plan-id>-done.md`, and those paths belong to its ownership set. Its
-last-card assignment includes the boot and the five proofs. Every other coder writes only its own
-card report and evidence and receives no shared-handoff or plan-completion requirement. Better
-sequential and correct than parallel and entangled.
+The architect names the coder of the plan's last card as integration owner. Only that coder may
+write the shared `<plan-id>-done.md` and the plan's last `<plan-id>-handoff.md`, and those paths
+belong to its ownership set. Its card's assignment includes the boot and the five proofs. Until
+that card, the architect rewrites the handoff after each integration, from the card's report, so
+the next card's fresh session reads it current. Every other coder writes only its own card report
+and evidence and receives no shared-handoff or plan-completion requirement. Better sequential and
+correct than parallel and entangled.
 
 ## Spawn and briefing
 
@@ -236,6 +241,10 @@ work; a mismatch stops the assignment. A reviewer receives read-only production 
 access only to its review and permitted evidence. A security engineer has read-only access to what
 the core protocol's "Review and report" lets it read, every file of the briefing's list of ADRs and
 diagrams included, and write access only to its security report and permitted evidence.
+
+Each coder assignment is one card, in a new tab and a new session; a revision of that card, and a
+repair card after a review, get a new tab and a new session too. A coder's tab or session is never
+reused for another card.
 
 The tab label is:
 

@@ -3472,6 +3472,93 @@ test_update_refuses_a_scratch_folder_inside_the_project() {
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"
 }
 
+# A Git folder whose name ends in an LF is a destination too: its path must
+# keep every byte, or the scratch check skips the folder and the run makes
+# its scratch inside it.
+test_seed_refuses_a_scratch_folder_inside_a_git_folder_whose_name_ends_in_a_newline() {
+  new_repo
+  local repo="${SANDBOX}/example-project" sandbox_real git_folder scratch destination refusal rc=0
+  sandbox_real="$("${HOST_GNU_REALPATH}" -m -- "${SANDBOX}")"
+  git_folder="${sandbox_real}/metadata"$'\n'
+  mv "${repo}/.git" "${git_folder}"
+  # Git trims trailing whitespace from a gitfile's path, so the line reaches
+  # the folder through its last component and a trailing slash.
+  printf 'gitdir: %s/.\n' "${git_folder}" > "${repo}/.git"
+  mkdir -m 0755 "${git_folder}/scratch"
+  chmod 0555 "${git_folder}/scratch"
+  scratch="${git_folder}/scratch"
+  destination="${git_folder}"
+  refusal="the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${destination}"
+  refusal+="; set TMPDIR outside the project and its Git folder, then run the installer again"
+  cp -a "${repo}" "${SANDBOX}/project-before"
+  cp -a "${git_folder}" "${SANDBOX}/git-before"
+
+  TMPDIR="${git_folder}/scratch" seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
+  chmod 0755 "${git_folder}/scratch"
+
+  [[ "${rc}" == 1 ]] || return 1
+  printf 'ribbon-seed-project: %s\n' "${refusal}" > "${SANDBOX}/refusal"
+  cmp -s "${SANDBOX}/refusal" "${SANDBOX}/stderr" || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  diff -r "${SANDBOX}/git-before" "${git_folder}" >/dev/null 2>&1
+}
+
+# A line Git cannot parse in the repository's config: Git cannot read the
+# repository, which is not a project outside Git. The tracked file is dirty, so
+# a run that took the failure for "outside Git" would write over it.
+test_seed_refuses_a_repository_git_cannot_read() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0
+  printf 'dirty\n' >> "${repo}/AGENTS.md"
+  printf '[core\n' >> "${repo}/.git/config"
+  cp -a "${repo}" "${SANDBOX}/project-before"
+
+  seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -q '^fatal: bad config line ' "${SANDBOX}/stderr" || return 1
+  [[ "$(line_after 'fatal: bad config line' "${SANDBOX}/stderr")" \
+    == "ribbon-seed-project: cannot tell whether ${repo} is in a Git repository: git rev-parse failed (its message is above)" ]] \
+    || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
+# A .git file whose gitdir names a folder that does not exist: a linked worktree
+# whose main repository moved away looks so. Git names no repository it can read.
+test_seed_refuses_a_git_file_that_points_to_no_repository() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0
+  rm -rf "${repo}/.git"
+  printf 'gitdir: %s/missing\n' "${SANDBOX}" > "${repo}/.git"
+  cp -a "${repo}" "${SANDBOX}/project-before"
+
+  seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -q '^fatal: gitfile does not point to a valid repository: ' "${SANDBOX}/stderr" || return 1
+  [[ "$(line_after 'fatal: gitfile does not point' "${SANDBOX}/stderr")" \
+    == "ribbon-seed-project: cannot tell whether ${repo} is in a Git repository: git rev-parse failed (its message is above)" ]] \
+    || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
+# A GIT_DIR that names nothing. Git's message is 'not a git repository: ...'
+# without '(or any ', so it is not Git's word for a project outside Git.
+test_seed_refuses_a_git_dir_that_names_no_repository() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0
+  cp -a "${repo}" "${SANDBOX}/project-before"
+
+  GIT_DIR="${SANDBOX}/missing" seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "fatal: not a git repository: '${SANDBOX}/missing'" "${SANDBOX}/stderr" || return 1
+  [[ "$(line_after "fatal: not a git repository: '${SANDBOX}/missing'" "${SANDBOX}/stderr")" \
+    == "ribbon-seed-project: cannot tell whether ${repo} is in a Git repository: git rev-parse failed (its message is above)" ]] \
+    || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
 readonly TESTS=(
   test_seeder_exists
   test_seeds_docs
@@ -3664,6 +3751,10 @@ readonly TESTS=(
   test_seed_refuses_a_scratch_folder_inside_the_project
   test_seed_refuses_a_scratch_folder_inside_the_git_folder
   test_update_refuses_a_scratch_folder_inside_the_project
+  test_seed_refuses_a_scratch_folder_inside_a_git_folder_whose_name_ends_in_a_newline
+  test_seed_refuses_a_repository_git_cannot_read
+  test_seed_refuses_a_git_file_that_points_to_no_repository
+  test_seed_refuses_a_git_dir_that_names_no_repository
 )
 
 #######################################

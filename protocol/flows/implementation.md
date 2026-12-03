@@ -25,12 +25,12 @@ fourth cycle; unresolved blocking work needs the senior architect's disposition.
 criteria, executable behavior, the gate and the configured linters and validators define good
 enough; style-only polishing does not justify another cycle.
 
-The coder reads the five too, and answers them first. At the plan's last card it runs
-the boot itself by the entry point a person runs, keeps the command, its output and its
-exit code under `docs/llm-context/evidence/<plan-id>-done/`, and writes
+Every coder reads the five too, and answers them first. The coder of the plan's last card
+runs the boot itself by the entry point a person runs, keeps the command, its output and
+its exit code under `docs/llm-context/evidence/<plan-id>-done/`, and writes
 `docs/llm-context/<plan-id>-done.md` from `_done.md`: the five, each with its evidence,
-and "the reviewer's" for the fifth. A plan whose coder cannot write the five is not ready
-for review; a coder who can is done, and asks for nothing more.
+and "the reviewer's" for the fifth. A plan whose last card's coder cannot write the five
+is not ready for review; a coder who can is done, and asks for nothing more.
 
 The limits, by seat. The coder claims the five with evidence and stops. The reviewer
 verifies the coder's five, reports every finding it can prove, classifies each, runs the
@@ -47,8 +47,8 @@ merges on debt; only recorded non-blocking debt may start a new plan on the same
    ADR they rest on is unaccepted or has a pending open question; the senior architect validates
    the plan. The design and contract steps happen on the story's contract branch, merged into
    `main` at validation ("The branches").
-4. **Execute.** One coder runs the plan, card by card, inside each card's scope, and
-   leaves evidence on disk after every card. Under the Herdr overlay, several visible coders
+4. **Execute.** Fresh coders run the plan, one card each, inside each card's scope, and
+   each leaves evidence on disk for its card. Under the Herdr overlay, several visible coders
    may execute independent cards in parallel only with exclusive file ownership.
 5. **Verify.** The gate runs outside the coder's control; the reviewer reads the commit
    range against the plan and the cards; the senior architect reads verdicts, not diffs.
@@ -68,21 +68,25 @@ architect copies into `context.verified`.
 
 ## A plan and its cards
 
-A plan is a story: one deliverable, one branch, one coder by default, one architect, one
+A plan is a story: one deliverable, one branch, one coder session per card, one architect, one
 reviewer, and under `decisions` the decision-log entries that bind it, which the coder reads and
 no other. Only the Herdr overlay may assign several coders, under its exclusive-ownership rule.
 A card is the smallest change that ends in a green commit. At session start the coder loads its
-assigned rows of the plan's `tasks` verbatim into its todo tool, in order, and marks each card as
-it goes; outside Herdr, its assignment is the whole plan. It never adds an item, since a step the
-plan does not list is a question. `<plan-id>.acceptance.yaml` names every acceptance test before
-any code (the name, the input, the expected output, the card that implements it); the coder implements
-it name for name, and the reviewer checks against it. The schemas, every field explained,
-are `docs/tasks/README.md` and the two `_template` files.
+card's row of the plan's `tasks` verbatim into its todo tool and marks it as the card starts and
+ends; outside Herdr, the plan's cards run in order, each in a fresh session. It never adds an
+item, since a step the plan does not list is a question. `<plan-id>.acceptance.yaml` names every
+acceptance test before any code (the name, the input, the expected output, the card that
+implements it); the coders implement it name for name, each card its own, and the reviewer
+checks against it. The schemas, every field explained, are `docs/tasks/README.md` and the two
+`_template` files.
 
-A session is as many cards as the coder's window holds with the card still in context;
-the senior architect names that number per coder, one at 256K tokens or less. The
-handoff bridges sessions in five lines, rewritten each session: the next session reloads
-the plan and its card, not the history, which is in git.
+A coder session is one card: the next card, and a revision of the same card, start a new
+session with a new briefing, so no card inherits another card's conversation. A repair
+card after a review is a new card, and a new coder takes it, never the session that
+wrote the reviewed card. Independent cards may run at once, each in its own fresh
+session, under the Herdr overlay's exclusive-ownership rule. The handoff bridges
+sessions in five lines, rewritten each session: the next session reloads the plan and
+its card, not the history, which is in git.
 
 A story larger than one review is cut into phases, each a plan with its own branch,
 review and handoff: a phase stays `proposed` until the plan under `after` is `done`, and
@@ -95,13 +99,13 @@ half is a story. The rules are `docs/tasks/README.md`, "The phases of a story".
 
 ## The coder's seven steps, per card
 
-A coder reads its plan, its cards, and what they name: the root `AGENTS.md` once per
+A coder reads its plan, its card, and what they name: the root `AGENTS.md` once per
 session, the five-line handoff, the decision-log entries under the plan's `decisions`,
-each card's `read_first` — which may name `rules/<theme>.md` coding-rule themes —
-and nothing else before the first edit; and never a report, a
-note, a review or a journal. What the architect left undecided is a note for the
-architect, not a guess; what the card's rules and the file answer together is the
-coder's decision, written in the report.
+its card's `read_first` — which may name `rules/<theme>.md` coding-rule themes — and
+nothing else before the first edit; and never a report, a note, a review or a journal.
+What the architect left undecided is a note for the architect, not a guess; what the
+card's rules and the file answer together is the coder's decision, written in the
+report.
 
 1. **Preflight, read only.** Read `context.read_first` in order and nothing else before
    the first edit (a line names a file, with a section or a line range when it is long);
@@ -140,6 +144,7 @@ coder's decision, written in the report.
 6. **Report.** The completion block of `_report.md`: changed files, verified invariants,
    each check with its command, exit code and artifact, the repair count, the failure
    class, the risks, the next owner, and `PASS`, `BLOCKED` or `ESCALATED`.
-7. **Commit and continue.** One code commit per card after its preflight commit, the
-   task id first in the message, the report inside it; then the next card, and at the end
-   of the session the handoff; at the plan's last card, the boot and `<plan-id>-done.md`.
+7. **Commit and hand off.** One code commit per card after its preflight commit, the
+   task id first in the message, the report inside it; then the handoff, and the session
+   ends, since the next card starts a fresh one; at the plan's last card, the boot and
+   `<plan-id>-done.md`.
