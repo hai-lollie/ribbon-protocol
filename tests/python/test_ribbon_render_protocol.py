@@ -6,6 +6,7 @@ values are that suite's literals, never a run of the renderer. The renderer is a
 box: it runs as a subprocess under the Python that runs pytest, bytes in and bytes out.
 """
 
+import errno
 import os
 import re
 import shutil
@@ -46,6 +47,21 @@ def write_piece(protocol):
         return path
 
     return write_piece
+
+
+@pytest.fixture
+def write_piece_with_an_undecodable_name(write_piece):
+    """Write a piece whose name is not UTF-8, skipping a filesystem that refuses it."""
+
+    def write_piece_or_skip(name, body):
+        try:
+            return write_piece(name, body)
+        except OSError as error:
+            if error.errno != errno.EILSEQ:
+                raise
+            pytest.skip("this filesystem refuses a file name that is not UTF-8")
+
+    return write_piece_or_skip
 
 
 @pytest.fixture
@@ -1121,23 +1137,28 @@ def test_del_in_the_template_argument_is_escaped(expect_render_failure):
     ids=["byte 0x80", "byte 0xff"],
 )
 def test_list_refuses_a_canonical_path_with_an_undecodable_byte(
-    protocol, write_piece, expect_render_failure, name, expected
+    protocol,
+    write_piece,
+    write_piece_with_an_undecodable_name,
+    expect_render_failure,
+    name,
+    expected,
 ):
     # The piece is reached through a link: an include line that held the raw byte would
     # make the template itself unreadable. The refusal is one line, never a traceback.
     write_piece("a.md", b"<!-- ribbon:include link.md -->\n")
-    write_piece(os.fsdecode(name), b"piece\n")
+    write_piece_with_an_undecodable_name(os.fsdecode(name), b"piece\n")
     (protocol / "link.md").symlink_to(name)
 
     expect_render_failure(expected, "--list", "a.md")
 
 
 def test_seat_files_refuse_a_file_name_with_an_undecodable_byte(
-    write_piece, expect_render_failure
+    write_piece, write_piece_with_an_undecodable_name, expect_render_failure
 ):
     write_piece("a.md", b"a\n")
     write_piece("c_template.md", b"c template\n")
-    write_piece(os.fsdecode(b"bad\xff.md"), b"bad name\n")
+    write_piece_with_an_undecodable_name(os.fsdecode(b"bad\xff.md"), b"bad name\n")
 
     expect_render_failure(
         "ribbon-render-protocol: cannot list template: bad\\xff.md",
