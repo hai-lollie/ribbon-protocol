@@ -10,9 +10,14 @@
 # A fact the old test read on one stream is asserted on that stream alone: the
 # installer runs with run --separate-stderr wherever its stderr is read, so a
 # refusal on stderr cannot pass for a fact on stdout, nor the other way round.
+# A whole refusal line, a stream that must hold no byte, and a file's lines
+# between two marks are read from a file of the raw stream, by the old test's
+# own predicate: bats 1.14.0's capture trims the ends of a stream and drops a
+# NUL.
 # Each test builds its own throwaway projects dir under its scratch; the real
 # template repo provides the seeds. The installer runs with no terminal on
-# stdin (test_helper/new-project.bash, install).
+# stdin (test_helper/new-project.bash, install); the three tests that run it
+# directly read /dev/null on stdin too.
 # The suite runs twice: as it is, on the host's tools, and with
 # RIBBON_TEST_TOOLS=macos-coreutils, which puts a stock Mac's realpath and
 # Homebrew coreutils' grealpath first on PATH, as the old runner's second run
@@ -146,6 +151,9 @@ setup() {
   local repo="${SANDBOX}/repos/example-project"
   run install example-project "${repo}"
   assert_success
+  # A roster row and the gate, filled before the update: an update keeps them.
+  sed -i 's/| Architect | TODO(belt): a nickname, or nothing | TODO(belt): Anthropic | TODO(belt): claude-opus-5-5 |/| Architect | Kuro-chan | Anthropic | claude-opus-5-5 |/' "${repo}/AGENTS.local.md"
+  sed -i 's/The gate: TODO(belt): the exact commands, in order\./The gate: make check./' "${repo}/AGENTS.local.md"
   sed -i '/ribbon:standalone:start/a dropped line inside the managed block' "${repo}/AGENTS.local.md"
   cp "${repo}/AGENTS.md" "${SANDBOX}/AGENTS.md.before"
   block_outside "${repo}/AGENTS.local.md" "${SANDBOX}/outside.before"
@@ -157,6 +165,10 @@ setup() {
   assert_files_equal "${SANDBOX}/AGENTS.md.before" "${repo}/AGENTS.md"
   block_outside "${repo}/AGENTS.local.md" "${SANDBOX}/outside.after"
   assert_files_equal "${SANDBOX}/outside.before" "${SANDBOX}/outside.after"
+  # The roster row and the gate line are kept inside the replaced block.
+  assert_file_contains "${repo}/AGENTS.local.md" '^| Architect | Kuro-chan |'
+  run --separate-stderr grep -Fxq 'The gate: make check.' "${repo}/AGENTS.local.md"
+  assert_success
 }
 
 @test 'update refuses an older block' {
@@ -303,11 +315,16 @@ EOF
   run --separate-stderr belt_count 'ribbon:belt:end'
   assert_success
   assert_output '1'
-  # Between the belt marks: the roster table's header line, and no heading.
-  run --separate-stderr sed -n '/ribbon:belt:start/,/ribbon:belt:end/p' "${local_md}"
+  # Between the belt marks, as the old test read them, in a file of raw bytes (a
+  # plain run drops a NUL): the roster table's header line, and no heading.
+  # grep answers 1 when no line holds the text, and 2 for a file it cannot read.
+  run run_saving_streams "${SANDBOX}/belt" "${SANDBOX}/belt.stderr" \
+    sed -n '/ribbon:belt:start/,/ribbon:belt:end/p' "${local_md}"
   assert_success
-  assert_line --regexp '^\| Seat \| Nickname \| Vendor \| Model \|$'
-  refute_line --regexp '^## The belt$'
+  run --separate-stderr grep -q '^| Seat | Nickname | Vendor | Model |$' "${SANDBOX}/belt"
+  assert_success
+  run --separate-stderr grep -q '^## The belt$' "${SANDBOX}/belt"
+  assert_failure 1
   run --separate-stderr belt_count 'ribbon:gate:start'
   assert_success
   assert_output '1'
@@ -322,7 +339,8 @@ EOF
 }
 
 @test 'usage without args' {
-  run "${INSTALLER}"
+  # The installer runs directly: it reads /dev/null on stdin, as install has it.
+  run "${INSTALLER}" </dev/null
 
   assert_failure
 }
@@ -354,7 +372,8 @@ EOF
   local repo="${SANDBOX}/repos/example-project"
   ln -s "${repo}" "${SANDBOX}/repo-link"
 
-  run --separate-stderr "${INSTALLER}" --projects "${SANDBOX}/repo-link" example-project "${repo}"
+  # The installer runs directly: it reads /dev/null on stdin, as install has it.
+  run --separate-stderr "${INSTALLER}" --projects "${SANDBOX}/repo-link" example-project "${repo}" </dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/example-project"
@@ -488,10 +507,16 @@ EOF
   ln -sf CLAUDE.local.md "${repo}/AGENTS.local.md"
   printf 'live work\n' > "${live_card}"
 
-  run --separate-stderr install example-project "${repo}" --force --yes
+  # The refusal is compared as one whole line, anchored at both ends, on a file
+  # of the raw stderr, as the old grep read the raw file: a line that merely
+  # holds both names does not pass.
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    install example-project "${repo}" --force --yes
 
   assert_failure 1
-  assert_stderr_line --regexp 'AGENTS\.local\.md.*CLAUDE\.local\.md'
+  run --separate-stderr grep -Exq \
+    '^ribbon-new-project: AGENTS\.local\.md aliases CLAUDE\.local\.md; refusing to write it$' "${SANDBOX}/stderr"
+  assert_success
   assert_files_equal "${SANDBOX}/before" "${repo}/CLAUDE.local.md"
   run --separate-stderr grep -Fxq 'live work' "${live_card}"
   assert_success
@@ -638,7 +663,12 @@ EOF
 
     assert_not_exists "${repo}/${name}"
     assert_not_exists "${repo}/rules"
-    assert_equal "$(readlink "${repo}/${name}")" "rules/${rule}.md"
+    # The alias still names the rule's old path, byte for byte: readlink's own
+    # status, and its output as it is, its one final line feed included (a
+    # plain run drops final line feeds, so a target that ends in one would pass).
+    run --keep-empty-lines readlink "${repo}/${name}"
+    assert_success
+    assert_output "rules/${rule}.md"$'\n'
     assert_files_equal "${origin}" "${instance}/rules/${rule}.md"
     if [[ "${mode}" == update ]]; then
       run --separate-stderr grep -Fxq 'live work' "${instance}/docs/tasks/live-card.yaml"
@@ -675,15 +705,18 @@ EOF
 EOF
   cp "${repo}/AGENTS.local.md" "${SANDBOX}/before"
 
-  run --separate-stderr install example-project "${repo}" --force --yes
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    install example-project "${repo}" --force --yes
 
   assert_failure 1
   assert_files_equal "${SANDBOX}/before" "${repo}/AGENTS.local.md"
   assert_dir_exists "${PROJECTS}/example-project/docs/tasks"
-  assert_stderr_line --partial 'holds an older standalone block'
-  # An older block without belt rows prints nothing on stdout: the refusal
-  # on stderr is the whole of the run's output.
-  refute_output
+  run --separate-stderr grep -Fq 'holds an older standalone block' "${SANDBOX}/stderr"
+  assert_success
+  # An older block without belt rows prints no byte on stdout: the refusal on
+  # stderr is the whole of the run's output. The old test's own check, on the
+  # raw file: a lone line feed is a byte.
+  assert_file_empty "${SANDBOX}/stdout"
 }
 
 @test 'rejects surplus positionals' {
@@ -725,8 +758,9 @@ EOF
   new_sandbox
   local repo="${SANDBOX}/repos/example-project"
 
+  # The installer runs directly: it reads /dev/null on stdin, as install has it.
   run --separate-stderr env PATH="${MACOS_BIN}:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" \
-    example-project "${repo}"
+    example-project "${repo}" </dev/null
 
   assert_failure 1
   assert_not_exists "${PROJECTS}/example-project"
@@ -759,9 +793,15 @@ EOF
   mkdir -p "${HOME}/.claude"
   printf '# x\n' > "${HOME}/.claude/x.md"
 
-  run install example-project "${SANDBOX}/repos/example-project" --import-rules ../x.md
+  # The refusal names the path rule itself, as one whole line of the raw stderr:
+  # a run refused for another reason does not pass for it.
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    install example-project "${SANDBOX}/repos/example-project" --import-rules ../x.md
 
   assert_failure
+  run --separate-stderr grep -Fxq \
+    'ribbon-new-project: --import-rules takes file names, not paths: ../x.md' "${SANDBOX}/stderr"
+  assert_success
   assert_not_exists "${SANDBOX}/repos/example-project/AGENTS.local.md"
   assert_not_exists "${SANDBOX}/repos/example-project/x.md"
 }
