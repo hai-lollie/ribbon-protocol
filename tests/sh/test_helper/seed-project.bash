@@ -234,3 +234,45 @@ create_older_full_install() {
     printf 'block\0AGENTS.md\0%s\0' "$(sha256sum < "${block}" | cut -d' ' -f1)"
   } > "${repo}/docs/.ribbon-full-install-receipt"
 }
+
+#######################################
+# Run a command with stdin on a pseudo-terminal, answering its questions
+# with the given answer lines in order. Its stdout is dropped and its stderr
+# is printed on this helper's stdout, so a `run` captures the questions and
+# the picker's menu, which the seeder writes on stderr. The status is the
+# command's own: the command runs in its own session and gets at most 60
+# seconds, and on timeout its whole process group is killed and this helper
+# exits 124.
+# Arguments:
+#   The answer lines, then --, then the command and its arguments.
+#######################################
+run_on_a_terminal() {
+  python3 - "$@" <<'PY'
+import os
+import pty
+import signal
+import subprocess
+import sys
+
+separator = sys.argv.index("--")
+answers, command = sys.argv[1:separator], sys.argv[separator + 1:]
+master, slave = pty.openpty()
+process = subprocess.Popen(command, stdin=slave,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                           start_new_session=True)
+os.close(slave)
+for answer in answers:
+    os.write(master, answer.encode() + b"\n")
+try:
+    _, stderr = process.communicate(timeout=60)
+except subprocess.TimeoutExpired:
+    os.killpg(process.pid, signal.SIGKILL)
+    _, stderr = process.communicate()
+    os.close(master)
+    sys.stdout.buffer.write(stderr)
+    sys.exit(124)
+os.close(master)
+sys.stdout.buffer.write(stderr)
+sys.exit(process.returncode)
+PY
+}
