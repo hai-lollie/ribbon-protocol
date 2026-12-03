@@ -125,19 +125,19 @@ ribbon-protocol/
 ├── protocol/                                  the protocol pieces, one file per rule: an install renders its block and seat files from
 │                                              them; README.md says what each holds and how to render it; rules/ holds the coding
 │                                              rules an install offers a project
-├── scripts/                                   the installers, the renderer and their tests
+├── scripts/                                   the installers and the renderer
 │   ├── ribbon-link-worktree                   links the local files into a worktree that no hook reached
 │   ├── ribbon-new-project                     unpacks or updates a per-project standalone instance
 │   ├── ribbon-render-protocol                 renders a structure file of protocol/ and the pieces that it includes
 │   ├── ribbon-seed-project                    the full install into a project repository
-│   ├── ribbon-worktree-links                  links the local files into a new worktree; the installer's Git hook runs it
-│   ├── test-ribbon-new-project.sh             the standalone installer's test suite
-│   └── test-ribbon-seed-project.sh            the full installer's test suite
+│   └── ribbon-worktree-links                  links the local files into a new worktree; the installer's Git hook runs it
 ├── tests/                                     the suites under bats and pytest
 │   ├── python/
 │   │   └── test_ribbon_render_protocol.py     the renderer's and the pieces' test suite (pytest)
 │   └── sh/
 │       ├── bash-versions.bats                 both installers under real bash 3.2 and 4.4 (opt-in, needs podman)
+│       ├── new-project-*.bats                 the standalone installer's suites
+│       ├── seed-project-*.bats                the full installer's suites
 │       ├── test_helper/                       common.bash, a helper per suite and the three vendored bats helpers
 │       └── worktree-links-*.bats              the worktree links' suites: the hook script, the link command, both installers' hooks
 ├── .gitignore                                 the tools' caches and a virtual environment, kept out of Git
@@ -483,8 +483,8 @@ implement routing. Organisational security policy always overrides personal work
 
 ## Run the repository's checks 🧪
 
-A change to this repository passes every check below, run from its root. The bash suites
-need what the installers need, and the bats suites need bats-core (`brew install bats-core`,
+A change to this repository passes every check below, run from its root. The bats suites
+need what the installers need, and bats-core (`brew install bats-core`,
 `apt install bats`, or `npm install -g bats`). The shell lint needs ShellCheck (`brew install
 shellcheck` on macOS). The renderer's suite and the linter need Python 3.9 or newer and the
 pinned tools of `requirements-dev.txt`, installed once into a virtual environment:
@@ -500,17 +500,13 @@ Then:
 .venv/bin/python -m pytest tests/python/
 .venv/bin/ruff check
 .venv/bin/ruff format --check
-bash scripts/test-ribbon-seed-project.sh
-bash scripts/test-ribbon-new-project.sh
 bats tests/sh/worktree-links-*.bats
 bats tests/sh/bash-versions.bats
-bats tests/sh/seed-project-seed.bats
-RIBBON_TEST_TOOLS=macos-coreutils bats tests/sh/seed-project-seed.bats
-bats tests/sh/seed-project-lifecycle.bats
-RIBBON_TEST_TOOLS=macos-coreutils bats tests/sh/seed-project-lifecycle.bats
-bats tests/sh/new-project-basics.bats
-RIBBON_TEST_TOOLS=macos-coreutils bats tests/sh/new-project-basics.bats
-shellcheck scripts/ribbon-seed-project scripts/ribbon-new-project scripts/test-ribbon-*.sh
+bats tests/sh/seed-project-*.bats
+RIBBON_TEST_TOOLS=macos-coreutils bats tests/sh/seed-project-*.bats
+bats tests/sh/new-project-*.bats
+RIBBON_TEST_TOOLS=macos-coreutils bats tests/sh/new-project-*.bats
+shellcheck scripts/ribbon-seed-project scripts/ribbon-new-project
 shellcheck tests/sh/*.bats tests/sh/test_helper/*.bash
 shellcheck -s sh scripts/ribbon-worktree-links scripts/ribbon-link-worktree
 git diff --check HEAD
