@@ -191,7 +191,16 @@ project_unchanged_since() {
 #   That line on STDOUT.
 #######################################
 line_after() {
-  grep -A1 -F -- "$1" "$2" | tail -n 1
+  # The text reaches awk through the environment, taken as it is: -v would read
+  # a backslash in it as an escape.
+  LINE_AFTER_START="$1" awk '
+    index($0, ENVIRON["LINE_AFTER_START"]) == 1 {
+      matched = $0
+      if ((getline following) == 1) print following
+      else print matched
+      exit
+    }
+  ' "$2"
 }
 
 #######################################

@@ -94,7 +94,7 @@ setup() {
   grep -Fq 'note: 2 coding rule(s) not installed (not interactive): run in a terminal, or pass --rule NAME or --import-rules FILE' \
     "${SANDBOX}/stderr"
   assert_file_exists "${SANDBOX}/example-project/rules/README.md"
-  assert_file_not_exists "${SANDBOX}/example-project/rules/testing.md"
+  assert_not_exists "${SANDBOX}/example-project/rules/testing.md"
   run --separate-stderr git -C "${SANDBOX}/example-project" ls-files --error-unmatch rules/README.md
   assert_success
 }
