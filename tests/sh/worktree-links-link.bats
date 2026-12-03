@@ -26,9 +26,13 @@ setup() {
   git -C "${WT}" checkout -q late
   # No hook is in place, so only the command can link the worktree.
   [[ ! -e "${WT}/AGENTS.local.md" ]]
-  run "${SCRIPT_DIR}/ribbon-link-worktree" "${WT}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    "${SCRIPT_DIR}/ribbon-link-worktree" "${WT}"
   assert_success
-  assert_output "${WT}: worktree links ensured"
+  # The fact is stdout's alone, byte for byte: the raw file, as the old test's
+  # own string comparison read it.
+  printf '%s\n' "${WT}: worktree links ensured" > "${BATS_TEST_TMPDIR}/expected"
+  assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/stdout"
   assert_linked AGENTS.local.md CLAUDE.md
 }
 
@@ -52,10 +56,13 @@ setup() {
   git -C "${SANDBOX}/elsewhere" -c user.name='Ribbon Test' \
     -c user.email='ribbon@test.invalid' worktree add -q -b decoy \
     "${SANDBOX}/elsewhere/wt"
-  run bash -c 'cd "$1" && CDPATH="$2" "$3" wt' _ "${SANDBOX}" \
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    bash -c 'cd "$1" && CDPATH="$2" "$3" wt' _ "${SANDBOX}" \
     "${SANDBOX}/elsewhere" "${SCRIPT_DIR}/ribbon-link-worktree"
   assert_success
-  assert_output "${WT}: worktree links ensured"
+  # The fact is stdout's alone, byte for byte: the raw file.
+  printf '%s\n' "${WT}: worktree links ensured" > "${BATS_TEST_TMPDIR}/expected"
+  assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/stdout"
   assert_linked AGENTS.local.md CLAUDE.md
   [[ ! -e "${SANDBOX}/elsewhere/wt/AGENTS.local.md" \
     && ! -L "${SANDBOX}/elsewhere/wt/AGENTS.local.md" ]]
@@ -101,10 +108,13 @@ setup() {
   # The command is named by a relative path, from the repository's root, which
   # is not the worktree: it enters the worktree before it runs the script that
   # sits beside it.
-  run bash -c 'cd "$1" && "$2" "$3"' _ "${SCRIPT_DIR}/.." \
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    bash -c 'cd "$1" && "$2" "$3"' _ "${SCRIPT_DIR}/.." \
     scripts/ribbon-link-worktree "${WT}"
   assert_success
-  assert_output "${WT}: worktree links ensured"
+  # The fact is stdout's alone, byte for byte: the raw file.
+  printf '%s\n' "${WT}: worktree links ensured" > "${BATS_TEST_TMPDIR}/expected"
+  assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/stdout"
   assert_linked AGENTS.local.md CLAUDE.md
 }
 
@@ -116,10 +126,13 @@ setup() {
   local name=$'wt\n'
   WT="${SANDBOX}/${name}"
   gitc worktree add -q -b newline-root "${WT}"
-  run "${SCRIPT_DIR}/ribbon-link-worktree" "${WT}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    "${SCRIPT_DIR}/ribbon-link-worktree" "${WT}"
   assert_success
-  # The success line names the root as it is, its newline kept.
-  assert_output "${WT}: worktree links ensured"
+  # The success line names the root as it is, its newline kept: from the raw
+  # stdout file, so that the newline itself is compared.
+  printf '%s\n' "${WT}: worktree links ensured" > "${BATS_TEST_TMPDIR}/expected"
+  assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/stdout"
   assert_linked AGENTS.local.md CLAUDE.md
 }
 
@@ -134,11 +147,14 @@ setup() {
   gitc worktree add -q -b outside "${SANDBOX}/outside/wt"
   gitc worktree add -q -b beside "${SANDBOX}/other/wt"
   ln -s ../outside/child "${SANDBOX}/other/jump"
-  run "${SCRIPT_DIR}/ribbon-link-worktree" "${SANDBOX}/other/jump/../wt"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    "${SCRIPT_DIR}/ribbon-link-worktree" "${SANDBOX}/other/jump/../wt"
   assert_success
-  # The success line names outside/wt, and the links are there.
+  # The success line names outside/wt, and the links are there. The fact is
+  # the raw stdout file's, byte for byte.
   WT="${SANDBOX}/outside/wt"
-  assert_output "${WT}: worktree links ensured"
+  printf '%s\n' "${WT}: worktree links ensured" > "${BATS_TEST_TMPDIR}/expected"
+  assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/stdout"
   assert_linked AGENTS.local.md CLAUDE.md
   # other/wt, which the path names only when it is entered logically, gets none.
   WT="${SANDBOX}/other/wt"
@@ -151,13 +167,15 @@ setup() {
   printf '# claude\n' > "${PROJ}/CLAUDE.md"
   WT="${SANDBOX}/wt"
   gitc worktree add -q -b outside "${WT}"
-  run --separate-stderr "${SCRIPT_DIR}/ribbon-link-worktree" "${WT}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    "${SCRIPT_DIR}/ribbon-link-worktree" "${WT}"
   assert_failure 1
-  # The script's own line on stderr, and no success line.
-  assert_output ''
+  # The script's own line on stderr, and nothing on stdout: the raw files,
+  # byte for byte, as the old test's cmp compared them.
+  [[ ! -s "${BATS_TEST_TMPDIR}/stdout" ]]
   local expected="ribbon-worktree-links: Git names no main checkout here (${SANDBOX}/git metadata); a checkout whose Git folder lies outside it is not supported"
-  assert_stderr "${expected}"
-  [[ "${#stderr_lines[@]}" -eq 1 ]]
+  printf '%s\n' "${expected}" > "${BATS_TEST_TMPDIR}/expected"
+  assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/stderr"
 }
 
 @test 'link worktree finds its script through a logical path' {
@@ -196,9 +214,13 @@ setup() {
 @test 'link worktree says main checkout where its path ends with a newline' {
   new_sandbox
   newline_main_checkout_beside_another_repository
-  run "${SCRIPT_DIR}/ribbon-link-worktree" "${CHECKOUT_LF}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    "${SCRIPT_DIR}/ribbon-link-worktree" "${CHECKOUT_LF}"
   assert_success
-  assert_output "${CHECKOUT_LF}: main checkout, nothing to link"
+  # The line names the root as it is, its newline kept: the raw stdout file.
+  printf '%s\n' "${CHECKOUT_LF}: main checkout, nothing to link" \
+    > "${BATS_TEST_TMPDIR}/expected"
+  assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/stdout"
   [[ ! -e "${CHECKOUT_LF}/AGENTS.local.md" && ! -L "${CHECKOUT_LF}/AGENTS.local.md" ]]
 }
 
@@ -208,13 +230,15 @@ setup() {
   WT="${SANDBOX}/wt"
   git -C "${CHECKOUT_LF}" -c user.name='Ribbon Test' \
     -c user.email='ribbon@test.invalid' worktree add -q -b linked "${WT}"
-  run --separate-stderr "${SCRIPT_DIR}/ribbon-link-worktree" "${WT}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    "${SCRIPT_DIR}/ribbon-link-worktree" "${WT}"
   assert_failure 1
-  # The script's line on stderr, and no success line.
-  assert_output ''
+  # The script's line on stderr, and nothing on stdout: the raw files, byte
+  # for byte, as the old test's cmp compared them.
+  [[ ! -s "${BATS_TEST_TMPDIR}/stdout" ]]
   local expected="ribbon-worktree-links: Git names a main checkout of another repository here (${SANDBOX}/checkout); a main checkout whose path holds a newline is not supported"
-  assert_stderr "${expected}"
-  [[ "${#stderr_lines[@]}" -eq 1 ]]
+  printf '%s\n' "${expected}" > "${BATS_TEST_TMPDIR}/expected"
+  assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/stderr"
 }
 
 @test 'link worktree links the named worktree under another git dir' {
@@ -238,9 +262,12 @@ setup() {
   [[ ! -e "${wtb}/AGENTS.local.md" ]]
   # The caller's environment holds the GIT_DIR of another repository, a, as a
   # Git command can export it to what it starts.
-  run env GIT_DIR="${a}/.git" "${SCRIPT_DIR}/ribbon-link-worktree" "${wtb}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    env GIT_DIR="${a}/.git" "${SCRIPT_DIR}/ribbon-link-worktree" "${wtb}"
   assert_success
-  assert_output "${wtb}: worktree links ensured"
+  # The success line is stdout's alone, byte for byte: the raw file.
+  printf '%s\n' "${wtb}: worktree links ensured" > "${BATS_TEST_TMPDIR}/expected"
+  assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/stdout"
   [[ -L "${wtb}/AGENTS.local.md" ]]
   [[ "$(readlink "${wtb}/AGENTS.local.md")" = "${b}/AGENTS.local.md" ]]
 }

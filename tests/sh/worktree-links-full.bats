@@ -194,9 +194,13 @@ setup() {
   ln "${PROJ}/CLAUDE.md" "${copy}"
   cp "${PROJ}/CLAUDE.md" "${SANDBOX}/claude.before"
   head="$(gitc rev-parse HEAD)"
-  run --separate-stderr seed_install "${PROJ}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    seed_install "${PROJ}"
   assert_failure 1
-  assert_stderr_line "ribbon-seed-project: ${copy} would overwrite CLAUDE.md; refusing to continue"
+  # The refusal's whole line, read raw: bats' capture would drop a trailing
+  # space after 'continue'.
+  grep -Fxq "ribbon-seed-project: ${copy} would overwrite CLAUDE.md; refusing to continue" \
+    "${BATS_TEST_TMPDIR}/stderr"
   assert_files_equal "${PROJ}/CLAUDE.md" "${SANDBOX}/claude.before"
   [[ "$(stat -c %h "${copy}")" -eq 2 ]]
   run gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
@@ -216,9 +220,12 @@ setup() {
   # The template lacks the script the seed installs as the hook's copy.
   assert_not_exists "${template}/scripts/ribbon-worktree-links"
   head="$(gitc rev-parse HEAD)"
-  run --separate-stderr seed_install --ribbon-home "${template}" "${PROJ}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    seed_install --ribbon-home "${template}" "${PROJ}"
   assert_failure 1
-  assert_stderr_line "ribbon-seed-project: template not found: ${template}/scripts/ribbon-worktree-links (point --ribbon-home at the template repo)"
+  # The refusal's whole line, read raw.
+  grep -Fxq "ribbon-seed-project: template not found: ${template}/scripts/ribbon-worktree-links (point --ribbon-home at the template repo)" \
+    "${BATS_TEST_TMPDIR}/stderr"
   [[ ! -e "${PROJ}/docs" && ! -e "${PROJ}/rules" && ! -e "${PROJ}/.ribbon" ]]
   run gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
   assert_failure
@@ -241,9 +248,12 @@ setup() {
   cp -R "${PROJ}/.ribbon/protocol" "${SANDBOX}/seats.before"
   cp "${PROJ}/.git/config" "${SANDBOX}/config.before"
   head="$(gitc rev-parse HEAD)"
-  run --separate-stderr seed_update --ribbon-home "${template}" "${PROJ}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    seed_update --ribbon-home "${template}" "${PROJ}"
   assert_failure 1
-  assert_stderr_line "ribbon-seed-project: template not found: ${template}/scripts/ribbon-worktree-links (point --ribbon-home at the template repo)"
+  # The refusal's whole line, read raw.
+  grep -Fxq "ribbon-seed-project: template not found: ${template}/scripts/ribbon-worktree-links (point --ribbon-home at the template repo)" \
+    "${BATS_TEST_TMPDIR}/stderr"
   assert_files_equal "${PROJ}/docs/.ribbon-full-install-receipt" "${SANDBOX}/receipt.before"
   assert_project_unchanged_since "${SANDBOX}/seats.before" "${PROJ}/.ribbon/protocol"
   assert_files_equal "${PROJ}/.git/config" "${SANDBOX}/config.before"
@@ -403,9 +413,13 @@ setup() {
   cp -p "${PROJ}/.git/config" "${SANDBOX}/config.before"
   cp -p "${PROJ}/.git/ribbon/worktree-links" "${SANDBOX}/copy.before"
   : > "${PROJ}/.git/config.lock"
-  run --separate-stderr seed_uninstall --remove-ribbon --yes "${PROJ}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    seed_uninstall --remove-ribbon --yes "${PROJ}"
   assert_failure 1
-  assert_stderr_line "ribbon-seed-project: the local Git config is locked (${PROJ}/.git/config.lock exists); nothing removed"
+  # The refusal's whole line, read raw: bats' capture would drop a trailing
+  # space after 'removed'.
+  grep -Fxq "ribbon-seed-project: the local Git config is locked (${PROJ}/.git/config.lock exists); nothing removed" \
+    "${BATS_TEST_TMPDIR}/stderr"
   assert_files_equal "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
   assert_files_equal "${SANDBOX}/readme.before" "${PROJ}/docs/README.md"
   assert_files_equal "${SANDBOX}/config.before" "${PROJ}/.git/config"
@@ -433,4 +447,398 @@ setup() {
   assert_files_equal "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
   assert_not_exists "${PROJ}/docs/.ribbon-full-install-receipt"
   assert_not_exists "${PROJ}/.git/ribbon"
+}
+
+@test 'full uninstall removes nothing when the ribbon folder gains a file at the prompt' {
+  new_sandbox
+  local folder="${PROJ}/.git/ribbon"
+  seed_install "${PROJ}"
+  cp -p "${folder}/worktree-links" "${SANDBOX}/copy.before"
+  cp -p "${PROJ}/docs/README.md" "${SANDBOX}/readme.before"
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before"
+  prompt_fixture
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_COMMON="${PROJ}/.git" RIBBON_TEST_ANSWER=note \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    "${FULL_INSTALLER}" --uninstall --remove-ribbon "${PROJ}"
+  assert_failure 1
+  # The prompt's own last character is not a newline, so the refusal follows
+  # it on the same text line: the refusal's whole text is matched in the raw
+  # stderr, as the old test's grep did.
+  grep -Fq -- "ribbon-seed-project: path changed since preview: ${folder} (empty folder); nothing removed" \
+    "${BATS_TEST_TMPDIR}/stderr"
+  run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
+  assert_success
+  assert_files_equal "${SANDBOX}/readme.before" "${PROJ}/docs/README.md"
+  assert_files_equal "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
+  assert_files_equal "${SANDBOX}/copy.before" "${folder}/worktree-links"
+  assert_file_exists "${folder}/notes.md"
+}
+
+@test 'full uninstall removes nothing when the ribbon folder becomes a link at the prompt' {
+  new_sandbox
+  local folder="${PROJ}/.git/ribbon" moved="${PROJ}/.git/ribbon-away"
+  seed_install "${PROJ}"
+  printf 'mine\n' > "${folder}/notes.md"
+  cp -p "${folder}/worktree-links" "${SANDBOX}/copy.before"
+  cp -p "${PROJ}/docs/README.md" "${SANDBOX}/readme.before"
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before"
+  prompt_fixture
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_COMMON="${PROJ}/.git" RIBBON_TEST_ANSWER=link \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    "${FULL_INSTALLER}" --uninstall --remove-ribbon "${PROJ}"
+  assert_failure 1
+  grep -Fq -- "ribbon-seed-project: path changed since preview: ${folder}/worktree-links; nothing removed" \
+    "${BATS_TEST_TMPDIR}/stderr"
+  run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
+  assert_success
+  assert_files_equal "${SANDBOX}/readme.before" "${PROJ}/docs/README.md"
+  assert_files_equal "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
+  assert_files_equal "${SANDBOX}/copy.before" "${moved}/worktree-links"
+}
+
+@test 'full uninstall in a linked worktree plans no worktree hook' {
+  new_sandbox
+  local linked="${SANDBOX}/linked-wt"
+  gitc worktree add -q -b linked "${linked}"
+  seed_install "${PROJ}"
+  seed_install "${linked}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/main.out" "${BATS_TEST_TMPDIR}/main.err" \
+    seed_uninstall "${PROJ}"
+  assert_success
+  grep -Fxq -- "  ${PROJ}/.git/config (hook.ribbon-worktree-links section)" \
+    "${BATS_TEST_TMPDIR}/main.out"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/linked.out" "${BATS_TEST_TMPDIR}/linked.err" \
+    seed_uninstall "${linked}"
+  assert_success
+  # The absence facts are read over both of the preview's streams, as the old
+  # test read its merged capture.
+  run ! grep -qF -- '(hook.ribbon-worktree-links section)' \
+    "${BATS_TEST_TMPDIR}/linked.out" "${BATS_TEST_TMPDIR}/linked.err"
+  run ! grep -qF -- '/ribbon/worktree-links' \
+    "${BATS_TEST_TMPDIR}/linked.out" "${BATS_TEST_TMPDIR}/linked.err"
+  grep -Fxq -- '  docs/.ribbon-full-install-receipt' "${BATS_TEST_TMPDIR}/linked.out"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/apply.out" "${BATS_TEST_TMPDIR}/apply.err" \
+    seed_uninstall --remove-ribbon --yes "${linked}"
+  assert_success
+  assert_not_exists "${linked}/docs/.ribbon-full-install-receipt"
+  run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
+  assert_success
+  assert_file_exists "${PROJ}/.git/ribbon/worktree-links"
+}
+
+@test 'full uninstall without a worktree hook previews as before' {
+  # A full install outside Git plans no hook, so its preview is the base's
+  # preview, byte for byte. The expected bytes are the receipt's, read by the
+  # base's own rule, never the program's output.
+  SANDBOX="$(mktemp -d "${BATS_TEST_TMPDIR}/sandbox.XXXXXX")"
+  SANDBOX="$(cd -P "${SANDBOX}" && pwd -P)"
+  mkdir -p "${SANDBOX}/repos/example-project"
+  printf '# example-project AGENTS\n' > "${SANDBOX}/repos/example-project/AGENTS.md"
+  PROJ="${SANDBOX}/repos/example-project"
+  seed_install "${PROJ}"
+  python3 - "${PROJ}/docs/.ribbon-full-install-receipt" > "${BATS_TEST_TMPDIR}/expected" <<'PY'
+import sys
+fields = open(sys.argv[1], "rb").read().split(b"\0")
+print("Would remove Ribbon-owned paths or blocks:")
+for index in range(1, len(fields) - 1, 3):
+    kind, name, _ = fields[index:index + 3]
+    print("  " + name.decode() + (" (Ribbon block only)" if kind == b"block" else ""))
+print("  docs/.ribbon-full-install-receipt")
+print("Dry run only; use --uninstall --remove-ribbon to apply.")
+PY
+  run run_saving_report "${BATS_TEST_TMPDIR}/preview" seed_uninstall "${PROJ}"
+  assert_success
+  assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/preview"
+}
+
+@test 'full uninstall removes nothing when the ribbon folder is not writable' {
+  new_sandbox
+  local copy="${PROJ}/.git/ribbon/worktree-links" mode
+  seed_install "${PROJ}"
+  cp -p "${copy}" "${SANDBOX}/copy.before"
+  cp -p "${PROJ}/docs/README.md" "${SANDBOX}/readme.before"
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before"
+  mode="$(stat -c %a "${PROJ}/.git/ribbon")"
+  chmod 0555 "${PROJ}/.git/ribbon"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    seed_uninstall --remove-ribbon --yes "${PROJ}"
+  # The mode is given back, whatever the assertions find.
+  chmod "${mode}" "${PROJ}/.git/ribbon"
+  assert_failure 1
+  grep -Fxq -- "ribbon-seed-project: permission denied: ${copy}; nothing removed" \
+    "${BATS_TEST_TMPDIR}/stderr"
+  run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
+  assert_success
+  assert_files_equal "${SANDBOX}/copy.before" "${copy}"
+  assert_files_equal "${SANDBOX}/readme.before" "${PROJ}/docs/README.md"
+  assert_files_equal "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
+}
+
+@test 'full uninstall removes nothing when the git folder is not writable' {
+  new_sandbox
+  local copy="${PROJ}/.git/ribbon/worktree-links" mode
+  seed_install "${PROJ}"
+  cp -p "${copy}" "${SANDBOX}/copy.before"
+  cp -p "${PROJ}/docs/README.md" "${SANDBOX}/readme.before"
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before"
+  mode="$(stat -c %a "${PROJ}/.git")"
+  chmod 0555 "${PROJ}/.git"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    seed_uninstall --remove-ribbon --yes "${PROJ}"
+  chmod "${mode}" "${PROJ}/.git"
+  assert_failure 1
+  grep -Fxq -- "ribbon-seed-project: permission denied: ${PROJ}/.git/config (hook.ribbon-worktree-links section); nothing removed" \
+    "${BATS_TEST_TMPDIR}/stderr"
+  run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
+  assert_success
+  assert_files_equal "${SANDBOX}/copy.before" "${copy}"
+  assert_files_equal "${SANDBOX}/readme.before" "${PROJ}/docs/README.md"
+  assert_files_equal "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
+}
+
+@test 'full uninstall without a section removes nothing when the git folder is not writable' {
+  new_sandbox
+  local copy="${PROJ}/.git/ribbon/worktree-links" mode
+  seed_install "${PROJ}"
+  run --separate-stderr gitc config --local --remove-section hook.ribbon-worktree-links
+  assert_success
+  cp -p "${copy}" "${SANDBOX}/copy.before"
+  cp -p "${PROJ}/docs/README.md" "${SANDBOX}/readme.before"
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before"
+  mode="$(stat -c %a "${PROJ}/.git")"
+  chmod 0555 "${PROJ}/.git"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    seed_uninstall --remove-ribbon --yes "${PROJ}"
+  chmod "${mode}" "${PROJ}/.git"
+  assert_failure 1
+  grep -Fxq -- "ribbon-seed-project: permission denied: ${PROJ}/.git/ribbon (empty folder); nothing removed" \
+    "${BATS_TEST_TMPDIR}/stderr"
+  assert_files_equal "${SANDBOX}/copy.before" "${copy}"
+  assert_files_equal "${SANDBOX}/readme.before" "${PROJ}/docs/README.md"
+  assert_files_equal "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
+}
+
+@test 'full install leaves the hook when its ribbon folder is a link' {
+  new_sandbox
+  local tool_hooks="${SANDBOX}/tool-hooks" global="${SANDBOX}/global-config"
+  local note="  worktrees:      ${PROJ}/.git/ribbon is not a real folder — worktree hook left as is"
+  mkdir -p "${tool_hooks}"
+  printf '#!/bin/sh\n# the other tool owns this folder\nexit 0\n' > "${tool_hooks}/post-checkout"
+  chmod 0755 "${tool_hooks}/post-checkout"
+  cp -p "${tool_hooks}/post-checkout" "${SANDBOX}/hook.before"
+  printf '[core]\n\thooksPath = %s\n' "${tool_hooks}" > "${global}"
+  ln -s "${tool_hooks}" "${PROJ}/.git/ribbon"
+  GIT_CONFIG_GLOBAL="${global}" \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    seed_install "${PROJ}"
+  assert_success
+  grep -Fxq -- "${note}" "${BATS_TEST_TMPDIR}/stdout"
+  assert_files_equal "${tool_hooks}/post-checkout" "${SANDBOX}/hook.before"
+  [[ "$(ls -A "${tool_hooks}")" = post-checkout ]]
+  run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
+  assert_failure
+  [[ -L "${PROJ}/.git/ribbon" && "$(readlink "${PROJ}/.git/ribbon")" = "${tool_hooks}" ]]
+}
+
+@test 'full update leaves the hook when its ribbon folder is a link' {
+  new_sandbox
+  seed_install "${PROJ}"
+  local tool_hooks="${SANDBOX}/tool-hooks" global="${SANDBOX}/global-config"
+  local away="${SANDBOX}/ribbon-away"
+  local note="  worktrees:      ${PROJ}/.git/ribbon is not a real folder — worktree hook left as is"
+  mkdir -p "${tool_hooks}"
+  printf '#!/bin/sh\n# the other tool owns this folder\nexit 0\n' > "${tool_hooks}/post-checkout"
+  chmod 0755 "${tool_hooks}/post-checkout"
+  cp -p "${tool_hooks}/post-checkout" "${SANDBOX}/hook.before"
+  printf '[core]\n\thooksPath = %s\n' "${tool_hooks}" > "${global}"
+  mv "${PROJ}/.git/ribbon" "${away}"
+  ln -s "${tool_hooks}" "${PROJ}/.git/ribbon"
+  GIT_CONFIG_GLOBAL="${global}" \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    seed_update "${PROJ}"
+  assert_success
+  grep -Fxq -- "${note}" "${BATS_TEST_TMPDIR}/stdout"
+  assert_files_equal "${tool_hooks}/post-checkout" "${SANDBOX}/hook.before"
+  [[ "$(ls -A "${tool_hooks}")" = post-checkout ]]
+  run --separate-stderr gitc config --local --get hook.ribbon-worktree-links.event
+  assert_success
+  assert_output post-checkout
+  run --separate-stderr gitc config --local --get hook.ribbon-worktree-links.command
+  assert_success
+  assert_output 'sh "$(git rev-parse --git-common-dir)/ribbon/worktree-links"'
+  assert_files_equal "${away}/worktree-links" "${HOOK_TEMPLATE}"
+}
+
+@test 'full uninstall removes nothing when the receipt changes at the prompt' {
+  new_sandbox
+  local copy="${PROJ}/.git/ribbon/worktree-links"
+  local receipt="${PROJ}/docs/.ribbon-full-install-receipt"
+  seed_install "${PROJ}"
+  cp -p "${copy}" "${SANDBOX}/copy.before"
+  cp -p "${PROJ}/docs/README.md" "${SANDBOX}/readme.before"
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before"
+  prompt_fixture
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_RECEIPT="${receipt}" RIBBON_TEST_ANSWER=receipt \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    "${FULL_INSTALLER}" --uninstall --remove-ribbon "${PROJ}"
+  assert_failure 1
+  # The prompt's own last character is not a newline, so the refusal follows
+  # it on the same text line: the refusal's whole text is matched in the raw
+  # stderr, as the old test's grep did.
+  grep -Fq -- 'ribbon-seed-project: path changed since preview: docs/.ribbon-full-install-receipt; nothing removed' \
+    "${BATS_TEST_TMPDIR}/stderr"
+  run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
+  assert_success
+  assert_files_equal "${SANDBOX}/readme.before" "${PROJ}/docs/README.md"
+  assert_files_equal "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
+  assert_files_equal "${SANDBOX}/copy.before" "${copy}"
+}
+
+@test 'full uninstall removes nothing when the git folder is not readable' {
+  new_sandbox
+  local copy="${PROJ}/.git/ribbon/worktree-links" mode
+  seed_install "${PROJ}"
+  run --separate-stderr gitc config --local --remove-section hook.ribbon-worktree-links
+  assert_success
+  cp -p "${copy}" "${SANDBOX}/copy.before"
+  cp -p "${PROJ}/docs/README.md" "${SANDBOX}/readme.before"
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before"
+  mode="$(stat -c %a "${PROJ}/.git")"
+  chmod 0300 "${PROJ}/.git"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    seed_uninstall --remove-ribbon --yes "${PROJ}"
+  chmod "${mode}" "${PROJ}/.git"
+  assert_failure 1
+  grep -Fxq -- "ribbon-seed-project: permission denied: ${PROJ}/.git/ribbon (empty folder); nothing removed" \
+    "${BATS_TEST_TMPDIR}/stderr"
+  assert_files_equal "${SANDBOX}/copy.before" "${copy}"
+  assert_files_equal "${SANDBOX}/readme.before" "${PROJ}/docs/README.md"
+  assert_files_equal "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
+}
+
+@test 'full seed of a bare repository refuses before any write' {
+  # A bare repository is a Git repository with no work tree, so nothing in it
+  # can be committed: the seed refuses before anything is written.
+  SANDBOX="$(mktemp -d "${BATS_TEST_TMPDIR}/sandbox.XXXXXX")"
+  SANDBOX="$(cd -P "${SANDBOX}" && pwd -P)"
+  PROJ="${SANDBOX}/bare"
+  mkdir -p "${PROJ}"
+  printf '# bare AGENTS\n' > "${PROJ}/AGENTS.md"
+  git -C "${PROJ}" init -q --bare -b main
+  cp -a "${PROJ}" "${SANDBOX}/bare.before"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    seed_install "${PROJ}"
+  assert_failure 1
+  [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stderr")" \
+    = "ribbon-seed-project: ${PROJ} ${NO_WORK_TREE_REFUSAL}" ]]
+  run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
+  assert_failure
+  assert_project_unchanged_since "${SANDBOX}/bare.before" "${PROJ}"
+}
+
+@test 'full update of a bare repository refuses before any write' {
+  SANDBOX="$(mktemp -d "${BATS_TEST_TMPDIR}/sandbox.XXXXXX")"
+  SANDBOX="$(cd -P "${SANDBOX}" && pwd -P)"
+  PROJ="${SANDBOX}/bare"
+  local seat="${PROJ}/.ribbon/protocol/flows/adr.md"
+  mkdir -p "${PROJ}"
+  printf '# bare AGENTS\n' > "${PROJ}/AGENTS.md"
+  seed_install "${PROJ}"
+  printf 'edited by hand\n' >> "${seat}"
+  git -C "${PROJ}" init -q --bare -b main
+  cp -a "${PROJ}" "${SANDBOX}/bare.before"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    seed_update "${PROJ}"
+  assert_failure 1
+  [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stderr")" \
+    = "ribbon-seed-project: ${PROJ} ${NO_WORK_TREE_REFUSAL}" ]]
+  [[ "$(tail -n 1 "${seat}")" = 'edited by hand' ]]
+  assert_project_unchanged_since "${SANDBOX}/bare.before" "${PROJ}"
+}
+
+@test 'rules amendment of a bare repository refuses before any write' {
+  SANDBOX="$(mktemp -d "${BATS_TEST_TMPDIR}/sandbox.XXXXXX")"
+  SANDBOX="$(cd -P "${SANDBOX}" && pwd -P)"
+  PROJ="${SANDBOX}/bare"
+  mkdir -p "${PROJ}/docs"
+  printf 'Seeded from the Ribbon Protocol, ribbon 1.\n' > "${PROJ}/docs/README.md"
+  printf '# rules\n<!-- ribbon:full-install:start -->\nprotocol text\n<!-- ribbon:full-install:end -->\n' \
+    > "${PROJ}/AGENTS.md"
+  git -C "${PROJ}" init -q --bare -b main
+  cp -a "${PROJ}" "${SANDBOX}/bare.before"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    seed_install "${PROJ}"
+  assert_failure 1
+  [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stderr")" \
+    = "ribbon-seed-project: ${PROJ} ${NO_WORK_TREE_REFUSAL}" ]]
+  run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
+  assert_failure
+  assert_project_unchanged_since "${SANDBOX}/bare.before" "${PROJ}"
+}
+
+@test 'full uninstall removes nothing when the local config moves at the prompt' {
+  new_sandbox
+  local copy="${PROJ}/.git/ribbon/worktree-links"
+  local away="${SANDBOX}/external-config"
+  seed_install "${PROJ}"
+  cp -p "${copy}" "${SANDBOX}/copy.before"
+  cp -p "${PROJ}/docs/README.md" "${SANDBOX}/readme.before"
+  cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before"
+  prompt_fixture
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_COMMON="${PROJ}/.git" RIBBON_TEST_AWAY="${away}" \
+    RIBBON_TEST_ANSWER=config \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    "${FULL_INSTALLER}" --uninstall --remove-ribbon "${PROJ}"
+  assert_failure 1
+  # The prompt's own last character is not a newline, so the refusal follows
+  # it on the same text line: the refusal's whole text is matched in the raw
+  # stderr, as the old test's grep did.
+  grep -Fq -- "ribbon-seed-project: path changed since preview: ${PROJ}/.git/config (hook.ribbon-worktree-links section); nothing removed" \
+    "${BATS_TEST_TMPDIR}/stderr"
+  run --separate-stderr git config --file "${away}" --get hook.ribbon-worktree-links.event
+  assert_success
+  assert_output post-checkout
+  run --separate-stderr git config --file "${away}" --get hook.ribbon-worktree-links.command
+  assert_success
+  assert_output 'sh "$(git rev-parse --git-common-dir)/ribbon/worktree-links"'
+  assert_files_equal "${SANDBOX}/copy.before" "${copy}"
+  assert_files_equal "${SANDBOX}/readme.before" "${PROJ}/docs/README.md"
+  assert_files_equal "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
+}
+
+@test 'full uninstall removes a linked config whose name ends in a space' {
+  new_sandbox
+  local target="${SANDBOX}/external-config "
+  seed_install "${PROJ}"
+  mv "${PROJ}/.git/config" "${target}"
+  ln -s "${target}" "${PROJ}/.git/config"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    seed_uninstall --remove-ribbon --yes "${PROJ}"
+  assert_success
+  grep -Fxq -- "  ${target} (hook.ribbon-worktree-links section)" "${BATS_TEST_TMPDIR}/stdout"
+  # The target is read below, so it must still be there: a vanished file would
+  # satisfy the assertion without saying anything about the section.
+  assert_file_exists "${target}"
+  run --separate-stderr git config --file "${target}" --get-regexp '^hook\.ribbon-worktree-links\.'
+  assert_failure
+}
+
+@test 'full seed refuses a change made at the prompt' {
+  new_sandbox
+  local edit='changed while the prompt was open'
+  cp -a "${PROJ}" "${SANDBOX}/project.before"
+  GIT_AUTHOR_NAME='Ribbon Test' GIT_AUTHOR_EMAIL='ribbon@test.invalid' \
+  GIT_COMMITTER_NAME='Ribbon Test' GIT_COMMITTER_EMAIL='ribbon@test.invalid' \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    run_a_command_editing_a_file_at_the_prompt "${PROJ}/AGENTS.md" \
+    "${FULL_INSTALLER}" --rule testing "${PROJ}"
+  assert_failure 1
+  # The question's last character is not a newline, so the refusal follows it
+  # on the same text line: the line's whole text is asserted here.
+  [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stdout")" \
+    = "About to write Ribbon files into ${PROJ}. Proceed? [y/N] ribbon-seed-project: ${PROJ} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
+  [[ "$(tail -n 1 "${PROJ}/AGENTS.md")" = "${edit}" ]]
+  [[ "$(gitc diff --numstat -- AGENTS.md)" = $'1\t0\tAGENTS.md' ]]
+  [[ "$(diff -rq "${SANDBOX}/project.before" "${PROJ}")" \
+    = "Files ${SANDBOX}/project.before/AGENTS.md and ${PROJ}/AGENTS.md differ" ]]
 }

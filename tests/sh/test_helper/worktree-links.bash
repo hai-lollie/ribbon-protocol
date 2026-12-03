@@ -1,6 +1,7 @@
-# tests/sh/test_helper/worktree-links.bash — the creation methods of the
+# tests/sh/test_helper/worktree-links.bash — the shared helpers of the
 # worktree-links suites (worktree-links-script.bats, worktree-links-link.bats,
-# worktree-links-standalone.bats and worktree-links-full.bats).
+# worktree-links-standalone.bats and worktree-links-full.bats): their creation
+# methods, and the two runners that save a command's streams to files.
 # Each test builds its own throwaway sandbox under BATS_TEST_TMPDIR: a projects
 # dir plus one project repository with a minimal committed AGENTS.md. Bats
 # removes the sandbox, so there is no cleanup trap. The Git environment is
@@ -39,6 +40,27 @@ WORKTREES_UNWRITABLE_LINE="  worktrees:      worktree hook could not be written 
 readonly INSTALLER FULL_INSTALLER HOOK_TEMPLATE UNCOMMITTED_CHANGES_REFUSAL NO_WORK_TREE_REFUSAL \
   WORKTREES_INSTALLED_LINE WORKTREES_NO_GIT_LINE WORKTREES_NOT_MAIN_LINE \
   WORKTREES_GIT_FOLDER_OUTSIDE_LINE WORKTREES_UNWRITABLE_LINE
+
+# Run a command with its stdout and its stderr saved to two per-test files,
+# byte for byte, and return the command's own status. Bats' run reads each
+# stream back into a shell variable with read -d '', which trims the final
+# line's whitespace: a refusal's last bytes survive only in a file
+# (review-c-p7-1.md F1). Call it as run run_saving_streams <out> <err>
+# <command...>, so the status is run's to assert.
+run_saving_streams() {
+  local out="$1" err="$2"
+  shift 2
+  "$@" > "${out}" 2> "${err}"
+}
+
+# Run a command with both its streams saved to one file in the order it wrote
+# them, for the one preview the old test compared with cmp, and return the
+# command's own status. Call it as run run_saving_report <file> <command...>.
+run_saving_report() {
+  local file="$1"
+  shift
+  "$@" > "${file}" 2>&1
+}
 
 #######################################
 # Replace the sandbox with a fresh one: projects dir plus one project repo
@@ -259,15 +281,17 @@ shared_hooks_folder() {
 
 #######################################
 # Run one install mode with the shared hooks folder in place, ribbon 2's
-# bytes in .git/hooks as an older install left them.
+# bytes in .git/hooks as an older install left them. Bats' run turns errexit
+# off for what it runs, so each step before the installer is guarded: a
+# failed fixture step must not hide behind the installer's own success.
 # Arguments:
 #   The mode: install, force or update.
 # Globals:
 #   INSTALLER, PROJECTS, PROJ, SHARED_GLOBAL
 #######################################
 install_with_a_shared_hooks_folder() {
-  mkdir -p "${PROJ}/.git/hooks"
-  write_ribbon_2s_hook "${PROJ}/.git/hooks/post-checkout"
+  mkdir -p "${PROJ}/.git/hooks" || return 1
+  write_ribbon_2s_hook "${PROJ}/.git/hooks/post-checkout" || return 1
   # The shared folder, not the repository's own, is the hooks folder of this
   # machine: every run below reads that configuration, as a user's Git would.
   case "$1" in
@@ -383,7 +407,10 @@ PY
 # confirmation question is open: stderr is read until it holds the question,
 # then the hooks folder is moved aside, a link to the shared folder takes its
 # place, and the answer 'y' goes in. The exit code is the command's, and its
-# stderr is printed on stdout. The command runs in its own session and gets
+# stderr is printed on stdout. A stderr that ends before the question is no
+# answer at all: the command is reaped, and the helper exits 125, printing
+# what it read and then the line 'the question never came', whatever the
+# command's own status. The command runs in its own session and gets
 # at most 60 seconds for the question and 60 for the rest; on timeout its
 # whole process group is killed, and the helper exits 124.
 # Arguments:
@@ -425,8 +452,8 @@ while question not in seen:
         stop(124, seen)
     chunk = os.read(process.stderr.fileno(), 4096)
     if not chunk:
-        _, rest = process.communicate()
-        stop(process.returncode, seen, rest)
+        process.communicate()
+        stop(125, seen, b"the question never came\n")
     seen += chunk
 os.rename(hooks, hooks + ".away")
 os.symlink(shared, hooks)
@@ -446,7 +473,10 @@ PY
 # its confirmation question is open: stderr is read until it holds the
 # question, then the line goes at the end of the file, and the answer 'y'
 # goes in. The exit code is the command's, and its stderr is printed on
-# stdout. The command runs in its own session and gets at most 60 seconds
+# stdout. A stderr that ends before the question is no answer at all: the
+# command is reaped, and the helper exits 125, printing what it read and
+# then the line 'the question never came', whatever the command's own
+# status. The command runs in its own session and gets at most 60 seconds
 # for the question and 60 for the rest; on timeout its whole process group
 # is killed, and the helper exits 124.
 # Arguments:
@@ -487,8 +517,8 @@ while question not in seen:
         stop(124, seen)
     chunk = os.read(process.stderr.fileno(), 4096)
     if not chunk:
-        _, rest = process.communicate()
-        stop(process.returncode, seen, rest)
+        process.communicate()
+        stop(125, seen, b"the question never came\n")
     seen += chunk
 with open(target, "a") as stream:
     stream.write("changed while the prompt was open\n")
