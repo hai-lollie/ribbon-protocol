@@ -1,0 +1,663 @@
+#!/usr/bin/env bats
+# The full installer's suite: scripts/ribbon-seed-project. This file holds the
+# first forty tests of scripts/test-ribbon-seed-project.sh, in its order. Each
+# old test function is one test here, named by its function's name without
+# test_ and with underscores as spaces, so a reviewer maps old to new one to
+# one; every assertion of an old test is one assertion here, as strict or
+# stricter. Each test seeds its own throwaway git repository; the real
+# template repo provides the seeds.
+# The suite runs twice: as it is, on the host's tools, and with
+# RIBBON_TEST_TOOLS=macos-coreutils, which puts a stock Mac's realpath and
+# Homebrew coreutils' grealpath first on PATH, as the old runner's second run
+# did. The next comment line is that second run's marker: the gate reads it.
+# ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
+# Each test runs in its own process, where the sandbox's home is HOME: new_repo
+# sets it in test_helper/seed-project.bash, and one test sets it itself.
+# ShellCheck reads the whole file as one script, and takes that for a change
+# lost with a subshell.
+# shellcheck disable=SC2030,SC2031
+
+setup_file() {
+  load 'test_helper/common'
+  load 'test_helper/seed-project'
+  find_host_gnu_realpath
+  make_stock_macos
+  make_homebrew_coreutils
+  apply_the_tool_set
+}
+
+setup() {
+  load 'test_helper/common'
+  load 'test_helper/seed-project'
+}
+
+@test 'seeder exists' {
+  assert_file_executable "${SEEDER}"
+}
+
+@test 'seeds docs' {
+  new_repo
+
+  run seed "${SANDBOX}/example-project"
+
+  assert_success
+  assert_file_exists "${SANDBOX}/example-project/docs/README.md"
+  assert_file_exists "${SANDBOX}/example-project/docs/tasks/_template.plan.yaml"
+  assert_file_exists "${SANDBOX}/example-project/docs/llm-context/_report.md"
+  assert_file_exists "${SANDBOX}/example-project/docs/field-guide.md"
+}
+
+@test 'stamps version' {
+  new_repo
+  local repo="${SANDBOX}/example-project" stamp
+  stamp="Seeded from the Ribbon Protocol, $(template_version)."
+
+  run seed "${repo}"
+
+  assert_success
+  run --separate-stderr head -n 1 "${repo}/docs/README.md"
+  assert_success
+  assert_output "${stamp}"
+  run --separate-stderr git -C "${repo}" show HEAD:docs/.ribbon-full-install
+  assert_success
+  assert_output "${stamp}"
+}
+
+@test 'appends protocol preserving content' {
+  new_repo
+  local repo="${SANDBOX}/example-project" bytes
+  printf '# Our house rules\r\nNo trailing newline' > "${SANDBOX}/before"
+  cp "${SANDBOX}/before" "${repo}/AGENTS.md"
+  bytes="$(wc -c < "${SANDBOX}/before")"
+  git -C "${repo}" commit -qm "house rules" -- AGENTS.md
+
+  run seed "${repo}"
+
+  assert_success
+  # The file opens with the house rules exactly as they were, end of line and
+  # missing final newline included.
+  head -c "$((bytes))" "${repo}/AGENTS.md" > "${SANDBOX}/opening-bytes"
+  assert_files_equal "${SANDBOX}/before" "${SANDBOX}/opening-bytes"
+  assert_file_contains "${repo}/AGENTS.md" 'multi-LLM engineering belt'
+  run --separate-stderr grep -c 'ribbon:full-install:start' "${repo}/AGENTS.md"
+  assert_success
+  assert_output '1'
+}
+
+@test 'seeds rules' {
+  new_repo
+
+  run --separate-stderr seed "${SANDBOX}/example-project" </dev/null
+
+  assert_success
+  assert_stderr --partial \
+    'note: 2 coding rule(s) not installed (not interactive): run in a terminal, or pass --rule NAME or --import-rules FILE'
+  assert_file_exists "${SANDBOX}/example-project/rules/README.md"
+  assert_file_not_exists "${SANDBOX}/example-project/rules/testing.md"
+  run --separate-stderr git -C "${SANDBOX}/example-project" ls-files --error-unmatch rules/README.md
+  assert_success
+}
+
+@test 'amends pre rules project' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  mkdir -p "${repo}/docs"
+  printf 'Seeded from the Ribbon Protocol, ribbon 1.\n' > "${repo}/docs/README.md"
+  printf '# rules\n<!-- ribbon:full-install:start -->\nprotocol text\n<!-- ribbon:full-install:end -->\n' \
+    > "${repo}/AGENTS.md"
+  git -C "${repo}" commit -qm "before rules" -- AGENTS.md
+  printf 'unrelated\n' > "${repo}/app.js"
+
+  run seed "${repo}"
+
+  assert_success
+  assert_file_exists "${repo}/rules/README.md"
+  run --separate-stderr grep -c 'ribbon:full-install:start' "${repo}/AGENTS.md"
+  assert_success
+  assert_output '1'
+  run --separate-stderr git -C "${repo}" log --oneline
+  assert_success
+  assert_line --partial 'Add Ribbon coding rules'
+  run --separate-stderr git -C "${repo}" show --name-only --format= HEAD
+  assert_success
+  refute_line 'app.js'
+  run --separate-stderr git -C "${repo}" ls-files -- app.js
+  assert_success
+  refute_output
+}
+
+@test 'import rules flag' {
+  new_repo
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# one\n' > "${HOME}/.claude/rules/one.md"
+  printf '# two\n' > "${HOME}/.claude/rules/two.md"
+
+  run seed "${SANDBOX}/example-project" --import-rules one.md
+
+  assert_success
+  assert_file_exists "${SANDBOX}/example-project/rules/one.md"
+  assert_file_not_exists "${SANDBOX}/example-project/rules/two.md"
+  run --separate-stderr git -C "${SANDBOX}/example-project" ls-files --error-unmatch rules/one.md
+  assert_success
+}
+
+@test 'import rules missing file fails' {
+  new_repo
+
+  run seed "${SANDBOX}/example-project" --import-rules nope.md
+
+  assert_failure
+}
+
+@test 'non interactive imports nothing' {
+  new_repo
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# one\n' > "${HOME}/.claude/rules/one.md"
+
+  run seed "${SANDBOX}/example-project" </dev/null
+
+  assert_success
+  assert_not_exists "${SANDBOX}/example-project/rules/one.md"
+  assert_not_exists "${SANDBOX}/example-project/rules/testing.md"
+}
+
+@test 'leaves missing claude files absent' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+
+  run seed "${repo}"
+
+  assert_success
+  assert_not_exists "${repo}/CLAUDE.md"
+  [[ ! -L "${repo}/CLAUDE.md" ]]
+  assert_not_exists "${repo}/CLAUDE.local.md"
+  [[ ! -L "${repo}/CLAUDE.local.md" ]]
+}
+
+@test 'commits seed' {
+  new_repo
+
+  run seed "${SANDBOX}/example-project"
+
+  assert_success
+  run --separate-stderr git -C "${SANDBOX}/example-project" log --oneline
+  assert_success
+  assert_line --partial "Seed the Ribbon Protocol, $(template_version)"
+}
+
+@test 'refuses reseed' {
+  new_repo
+
+  run seed "${SANDBOX}/example-project"
+  assert_success
+
+  run seed "${SANDBOX}/example-project"
+  assert_failure
+}
+
+@test 'preserves existing claude files byte for byte' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  printf '# Existing shared Claude rules\r\nNo trailing newline' > "${SANDBOX}/CLAUDE.md"
+  printf '# Existing local Claude rules' > "${SANDBOX}/CLAUDE.local.md"
+  cp "${SANDBOX}/CLAUDE.md" "${SANDBOX}/CLAUDE.local.md" "${repo}/"
+
+  run seed "${repo}"
+
+  assert_success
+  assert_files_equal "${SANDBOX}/CLAUDE.md" "${repo}/CLAUDE.md"
+  assert_files_equal "${SANDBOX}/CLAUDE.local.md" "${repo}/CLAUDE.local.md"
+}
+
+@test 'warns for unlinked claude files after seeding' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  printf '# Shared Claude rules\n' > "${repo}/CLAUDE.md"
+  printf '# Local Claude rules\n' > "${repo}/CLAUDE.local.md"
+  printf '# Local agent notes\n' > "${repo}/AGENTS.local.md"
+
+  run --separate-stderr seed "${repo}"
+
+  assert_success
+  assert_stderr --partial 'warning: CLAUDE.md does not point to AGENTS.md'
+  assert_stderr --partial 'warning: CLAUDE.local.md does not point to AGENTS.local.md'
+}
+
+@test 'respects a claude symlink to agents' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  ln -s AGENTS.md "${repo}/CLAUDE.md"
+
+  run --separate-stderr seed "${repo}"
+
+  assert_success
+  assert_equal "$(readlink "${repo}/CLAUDE.md")" 'AGENTS.md'
+  assert_file_not_contains "${repo}/AGENTS.md" '@herdr-config.md'
+  refute_stderr --partial 'warning: CLAUDE.md'
+}
+
+@test 'rejects an agents hardlink to claude before seeding' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  printf '# Claude owns this file\r\n' > "${repo}/CLAUDE.md"
+  cp "${repo}/CLAUDE.md" "${SANDBOX}/before"
+  ln -f "${repo}/CLAUDE.md" "${repo}/AGENTS.md"
+
+  run --separate-stderr seed "${repo}"
+
+  assert_failure 1
+  assert_not_exists "${repo}/docs"
+  assert_stderr_line --regexp 'AGENTS\.md.*CLAUDE\.md'
+  assert_files_equal "${SANDBOX}/before" "${repo}/CLAUDE.md"
+}
+
+@test 'seeding rejects dangling instruction aliases before writing' {
+  # One sandbox per row, named by the row's number, so a failure's paths name
+  # the row.
+  local number=0 row mode name destination repo head
+  local -a flags
+  for row in \
+      'seed CLAUDE.md .ribbon/protocol/actors/architect.md' \
+      'seed AGENTS.local.md .ribbon/protocol/flows/adr.md' \
+      'seed CLAUDE.md docs/.ribbon-full-install' \
+      'seed CLAUDE.local.md docs/tasks/_template.task.yaml' \
+      'amend CLAUDE.md rules/testing.md' \
+      'amend CLAUDE.local.md rules/personal.md'; do
+    number=$((number + 1))
+    read -r mode name destination <<< "${row}"
+    new_repo "alias-${number}"
+    repo="${SANDBOX}/example-project"
+    head="$(git -C "${repo}" rev-parse HEAD)"
+    flags=()
+    if [[ "${mode}" == amend ]]; then
+      mkdir "${repo}/docs"
+      printf 'Seeded from the Ribbon Protocol, ribbon 1.\n' > "${repo}/docs/README.md"
+      cp "${repo}/docs/README.md" "${SANDBOX}/before-docs"
+    fi
+    if [[ "${destination}" == rules/personal.md ]]; then
+      mkdir -p "${HOME}/.claude/rules"
+      printf '# Personal rule\n' > "${HOME}/.claude/rules/personal.md"
+      flags=(--import-rules personal.md)
+    fi
+    if [[ "${destination}" == rules/testing.md ]]; then
+      flags=(--rule testing)
+    fi
+    ln -s "${destination}" "${repo}/${name}"
+    cp "${repo}/AGENTS.md" "${SANDBOX}/before-agents"
+
+    run --separate-stderr seed "${flags[@]}" "${repo}"
+
+    assert_failure 1
+    assert_not_exists "${repo}/${destination}"
+    assert_not_exists "${repo}/rules"
+    assert_stderr --partial "${destination} aliases ${name}"
+    assert_files_equal "${SANDBOX}/before-agents" "${repo}/AGENTS.md"
+    assert_equal "$(readlink "${repo}/${name}")" "${destination}"
+    run --separate-stderr git -C "${repo}" rev-parse HEAD
+    assert_success
+    assert_output "${head}"
+    if [[ "${mode}" == amend ]]; then
+      assert_files_equal "${SANDBOX}/before-docs" "${repo}/docs/README.md"
+    else
+      assert_not_exists "${repo}/docs"
+    fi
+  done
+}
+
+@test 'creates agents md when missing' {
+  new_repo
+  git -C "${SANDBOX}/example-project" rm -q AGENTS.md
+  git -C "${SANDBOX}/example-project" commit -qm "no AGENTS.md"
+
+  run seed "${SANDBOX}/example-project"
+
+  assert_success
+  assert_file_contains "${SANDBOX}/example-project/AGENTS.md" 'multi-LLM engineering belt'
+}
+
+@test 'rejects missing directory' {
+  new_repo
+
+  run seed "${SANDBOX}/nope"
+
+  assert_failure
+}
+
+@test 'rejects unwritable repo' {
+  new_repo
+  chmod 0555 "${SANDBOX}/example-project"
+
+  run seed "${SANDBOX}/example-project"
+  # The mode goes back at once, before any assertion can stop the test, so the
+  # scratch can be removed.
+  chmod 0700 "${SANDBOX}/example-project"
+
+  assert_failure
+}
+
+@test 'usage without args' {
+  run "${SEEDER}"
+
+  assert_failure
+}
+
+@test 'refuses home directory' {
+  export HOME="${BATS_TEST_TMPDIR}/home"
+  mkdir "${HOME}"
+  printf '# home AGENTS\n' > "${HOME}/AGENTS.md"
+
+  run --separate-stderr seed "${HOME}"
+
+  assert_failure 1
+  assert_not_exists "${HOME}/docs"
+  assert_not_exists "${HOME}/rules"
+  assert_stderr --partial 'refusing to seed your home directory'
+}
+
+@test 'refuses template as project repo' {
+  new_repo
+
+  run --separate-stderr seed "${RIBBON_HOME}"
+
+  assert_failure 1
+  assert_stderr --partial 'refusing to seed the template repository itself'
+}
+
+# A stock Mac's BSD realpath has no -m, so nothing resolves a path that does
+# not exist yet: the seeder stops before any write or commit and names the fix.
+@test 'refuses without gnu realpath' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+
+  run --separate-stderr env PATH="${MACOS_BIN}:${PATH}" "${SEEDER}" "${repo}"
+
+  assert_failure 1
+  assert_not_exists "${repo}/docs"
+  assert_not_exists "${repo}/rules"
+  assert_stderr --partial 'brew install coreutils'
+  run --separate-stderr git -C "${repo}" rev-list --count HEAD
+  assert_success
+  assert_output '1'
+}
+
+@test 'seed commit includes docs subdirs' {
+  new_repo
+
+  run seed "${SANDBOX}/example-project"
+
+  assert_success
+  run --separate-stderr git -C "${SANDBOX}/example-project" ls-files --error-unmatch docs/adrs/README.md
+  assert_success
+  run --separate-stderr git -C "${SANDBOX}/example-project" ls-files --error-unmatch docs/adrs/_template.md
+  assert_success
+}
+
+@test 'seeder merges into existing rules' {
+  new_repo
+  mkdir -p "${SANDBOX}/example-project/rules"
+  printf 'house rules\n' > "${SANDBOX}/example-project/rules/house.md"
+
+  run seed --rule testing "${SANDBOX}/example-project"
+
+  assert_success
+  run --separate-stderr cat "${SANDBOX}/example-project/rules/house.md"
+  assert_success
+  assert_output 'house rules'
+  assert_file_exists "${SANDBOX}/example-project/rules/testing.md"
+  assert_dir_not_exists "${SANDBOX}/example-project/rules/rules"
+}
+
+@test 'seeder merges into existing docs' {
+  new_repo
+  mkdir -p "${SANDBOX}/example-project/docs"
+  printf 'my notes\n' > "${SANDBOX}/example-project/docs/notes.md"
+
+  run seed "${SANDBOX}/example-project"
+
+  assert_success
+  run --separate-stderr cat "${SANDBOX}/example-project/docs/notes.md"
+  assert_success
+  assert_output 'my notes'
+  assert_file_exists "${SANDBOX}/example-project/docs/README.md"
+  assert_dir_not_exists "${SANDBOX}/example-project/docs/docs"
+}
+
+@test 'seed preserves existing docs readme byte for byte' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  mkdir "${repo}/docs"
+  printf '# My API documentation\r\nNo trailing newline' > "${SANDBOX}/before"
+  cp "${SANDBOX}/before" "${repo}/docs/README.md"
+
+  run seed "${repo}"
+
+  assert_success
+  assert_files_equal "${SANDBOX}/before" "${repo}/docs/README.md"
+  assert_file_exists "${repo}/docs/tasks/_template.plan.yaml"
+  run --separate-stderr git -C "${repo}" show HEAD:docs/.ribbon-full-install
+  assert_success
+  assert_output "Seeded from the Ribbon Protocol, $(template_version)."
+  run --separate-stderr git -C "${repo}" cat-file -e HEAD:docs/README.md
+  assert_failure
+  run --separate-stderr git -C "${repo}" ls-files -- docs/README.md
+  assert_success
+  refute_output
+}
+
+@test 'seed refuses to change a readme linked to agents' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  mkdir "${repo}/docs"
+  ln "${repo}/AGENTS.md" "${repo}/docs/README.md"
+  cp "${repo}/docs/README.md" "${SANDBOX}/before"
+
+  run --separate-stderr seed "${repo}"
+
+  assert_failure 1
+  assert_not_exists "${repo}/docs/tasks"
+  assert_not_exists "${repo}/rules"
+  assert_stderr --partial 'would change existing project path: docs/README.md'
+  assert_files_equal "${SANDBOX}/before" "${repo}/docs/README.md"
+  [[ "${repo}/docs/README.md" -ef "${repo}/AGENTS.md" ]]
+}
+
+@test 'seed rejects nested project directory links before appending' {
+  new_repo
+  local repo="${SANDBOX}/example-project" outside="${SANDBOX}/outside"
+  mkdir "${repo}/docs" "${outside}"
+  ln -s "${outside}" "${repo}/docs/reference"
+  ln -s "${repo}/AGENTS.md" "${outside}/README.md"
+  cp "${outside}/README.md" "${SANDBOX}/before"
+
+  run --separate-stderr seed "${repo}"
+
+  assert_failure 1
+  assert_not_exists "${repo}/docs/.ribbon-full-install"
+  assert_not_exists "${repo}/rules"
+  assert_stderr --partial 'unsafe project directory link'
+  assert_files_equal "${SANDBOX}/before" "${outside}/README.md"
+}
+
+@test 'seed keeps a link to a missing docs directory dangling' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  mkdir "${repo}/docs"
+  ln -s tasks "${repo}/docs/README.md"
+  cp "${repo}/AGENTS.md" "${SANDBOX}/before"
+
+  run --separate-stderr seed "${repo}"
+
+  assert_failure 1
+  assert_not_exists "${repo}/docs/tasks"
+  assert_not_exists "${repo}/rules"
+  assert_stderr --partial 'would change existing project path: docs/README.md'
+  assert_equal "$(readlink "${repo}/docs/README.md")" 'tasks'
+  assert_files_equal "${SANDBOX}/before" "${repo}/AGENTS.md"
+}
+
+@test 'seed does not complete a missing symlink traversal' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  mkdir "${repo}/docs"
+  printf 'Existing project content\n' > "${repo}/docs/original.md"
+  ln -s tasks/../original.md "${repo}/docs/README.md"
+  # What the case rests on: the link does not resolve, so a write through it
+  # would create its path.
+  assert_not_exists "${repo}/docs/README.md"
+
+  run --separate-stderr seed "${repo}"
+
+  assert_failure 1
+  assert_not_exists "${repo}/docs/tasks"
+  assert_not_exists "${repo}/docs/README.md"
+  assert_stderr --partial 'would change existing project path: docs/README.md'
+  assert_equal "$(readlink "${repo}/docs/README.md")" 'tasks/../original.md'
+}
+
+@test 'seed allows an unrelated missing symlink traversal' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  mkdir "${repo}/docs"
+  printf 'Existing project content\n' > "${repo}/docs/original.md"
+  ln -s archive/../original.md "${repo}/docs/README.md"
+
+  run seed "${repo}"
+
+  assert_success
+  assert_file_exists "${repo}/docs/tasks/_template.plan.yaml"
+  assert_not_exists "${repo}/docs/README.md"
+  assert_equal "$(readlink "${repo}/docs/README.md")" 'archive/../original.md'
+}
+
+@test 'seed detection does not require a ribbon readme' {
+  new_repo
+  local repo="${SANDBOX}/example-project" head
+  mkdir "${repo}/docs"
+  printf '# Project docs\n' > "${repo}/docs/README.md"
+  run seed "${repo}"
+  assert_success
+  head="$(git -C "${repo}" rev-parse HEAD)"
+
+  run --separate-stderr seed "${repo}"
+
+  assert_failure 1
+  assert_stderr --partial 'already full-installed'
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  assert_output "${head}"
+}
+
+@test 'similar readme text does not select legacy amendment' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  mkdir "${repo}/docs"
+  printf 'Seeded from the Ribbon Protocol, ribbon notes for an unrelated project.\n' > "${SANDBOX}/before"
+  cp "${SANDBOX}/before" "${repo}/docs/README.md"
+
+  run seed "${repo}"
+
+  assert_success
+  assert_files_equal "${SANDBOX}/before" "${repo}/docs/README.md"
+  assert_file_exists "${repo}/docs/tasks/_template.plan.yaml"
+  assert_file_exists "${repo}/docs/.ribbon-full-install"
+}
+
+@test 'seed refuses an unrelated existing seed record' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  mkdir "${repo}/docs"
+  printf 'project-owned bytes\r\n' > "${SANDBOX}/before"
+  cp "${SANDBOX}/before" "${repo}/docs/.ribbon-full-install"
+
+  run --separate-stderr seed "${repo}"
+
+  assert_failure 1
+  assert_not_exists "${repo}/docs/README.md"
+  assert_not_exists "${repo}/rules"
+  assert_files_equal "${SANDBOX}/before" "${repo}/docs/.ribbon-full-install"
+  assert_stderr --partial 'reserved seed record'
+}
+
+@test 'seed record is generated not copied from the source' {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
+  mkdir "${template}"
+  cp -R "${RIBBON_HOME}/docs" "${RIBBON_HOME}/protocol" "${template}/"
+  mkdir "${template}/scripts"
+  cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${RIBBON_HOME}/scripts/ribbon-worktree-links" \
+    "${template}/scripts/"
+  cp "${RIBBON_HOME}/VERSION" "${template}/"
+  printf 'Seeded from the Ribbon Protocol, ribbon 999.\n' > "${template}/docs/.ribbon-full-install"
+
+  run seed --ribbon-home "${template}" "${repo}"
+
+  assert_success
+  run --separate-stderr git -C "${repo}" show HEAD:docs/.ribbon-full-install
+  assert_success
+  assert_output "Seeded from the Ribbon Protocol, $(template_version)."
+}
+
+@test 'ignored seed record blocks full install before writes' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  printf 'docs/.*\n' > "${repo}/.gitignore"
+  cp "${repo}/AGENTS.md" "${SANDBOX}/before"
+
+  run --separate-stderr seed "${repo}"
+
+  assert_failure 1
+  assert_not_exists "${repo}/docs"
+  assert_not_exists "${repo}/rules"
+  assert_stderr --partial 'seed record is ignored by Git'
+  assert_files_equal "${SANDBOX}/before" "${repo}/AGENTS.md"
+}
+
+@test 'seed skips dangling docs and rule entries' {
+  new_repo
+  local repo="${SANDBOX}/example-project" path
+  mkdir -p "${repo}/docs/tasks" "${repo}/rules" "${HOME}/.claude/rules"
+  printf 'import candidate\n' > "${HOME}/.claude/rules/personal.md"
+  for path in docs/tasks/README.md rules/testing.md rules/personal.md; do
+    ln -s "${SANDBOX}/missing-target" "${repo}/${path}"
+  done
+
+  run seed "${repo}" --rule testing --import-rules personal.md
+
+  assert_success
+  for path in docs/tasks/README.md rules/testing.md rules/personal.md; do
+    assert_equal "$(readlink "${repo}/${path}")" "${SANDBOX}/missing-target"
+    assert_not_exists "${repo}/${path}"
+  done
+  assert_file_exists "${repo}/docs/tasks/_template.plan.yaml"
+  assert_file_exists "${repo}/rules/README.md"
+  run --separate-stderr git -C "${repo}" ls-tree -r --name-only HEAD -- \
+    docs/tasks/README.md rules/testing.md rules/personal.md
+  assert_success
+  refute_output
+}
+
+@test 'seed rejects unsafe project directory before writing' {
+  # One sandbox per kind, named by it, so a failure's paths name the kind.
+  local kind repo
+  for kind in symlink file; do
+    new_repo "docs-tasks-${kind}"
+    repo="${SANDBOX}/example-project"
+    mkdir "${repo}/docs" "${SANDBOX}/outside"
+    if [[ "${kind}" == symlink ]]; then
+      ln -s "${SANDBOX}/outside" "${repo}/docs/tasks"
+    else
+      printf 'project task index\n' > "${repo}/docs/tasks"
+    fi
+
+    run --separate-stderr seed "${repo}"
+
+    assert_failure 1
+    assert_not_exists "${repo}/docs/adrs"
+    assert_not_exists "${repo}/docs/README.md"
+    assert_not_exists "${repo}/rules"
+    assert_stderr --partial 'unsafe project directory'
+    run --separate-stderr ls -A "${SANDBOX}/outside"
+    assert_success
+    refute_output
+  done
+}
