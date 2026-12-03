@@ -184,13 +184,19 @@ project_unchanged_since() {
 #######################################
 # The line that follows the first line of a file that starts with the given
 # text. It is the line itself when nothing follows it, and nothing when no
-# line of the file starts with the text.
+# line of the file starts with the text. A file that holds a NUL anywhere is
+# refused before awk runs: bash's read finds one wherever it is, and this then
+# writes nothing on STDOUT and one line on STDERR naming the file and the NUL.
 # Arguments:
 #   1: the start of the line, 2: the file.
 # Outputs:
 #   That line on STDOUT.
 #######################################
 line_after() {
+  while IFS= read -r -d '' _; do
+    printf 'line_after: %s holds a NUL byte; no line is handed on\n' "$2" >&2
+    return 1
+  done < "$2"
   # The text reaches awk through the environment, taken as it is: -v would read
   # a backslash in it as an escape.
   LINE_AFTER_START="$1" awk '
