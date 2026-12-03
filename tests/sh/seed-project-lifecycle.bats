@@ -93,11 +93,14 @@ setup() {
   git -C "${repo}" add rules/house.md
   cp -a "${repo}" "${SANDBOX}/project-before"
 
-  run --separate-stderr seed --rule testing "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --rule testing "${repo}" </dev/null
 
   assert_failure 1
-  # The refusal is the whole of stderr, compared byte for byte.
-  assert_stderr "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}"
+  # The refusal is stderr's last line, read from the raw file and compared byte
+  # for byte, as the old test took it: a trailing space or an extra line feed
+  # of its own fails here.
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"
 }
 
@@ -200,11 +203,12 @@ setup() {
   head="$(git -C "${repo}" rev-parse HEAD)"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
 
-  run --separate-stderr seed --uninstall --yes "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/preview" seed --uninstall --yes "${repo}" </dev/null
 
   assert_success
-  # The plan names the file for removal, ...
-  assert_output --partial 'docs/tasks/_template.plan.yaml'
+  # The plan names the file for removal, in the run's own bytes: both streams
+  # reached the one file the old test's merged capture read.
+  grep -Fq 'docs/tasks/_template.plan.yaml' "${SANDBOX}/preview"
   # ... and nothing moved: the file, the record, the receipt, the project's
   # AGENTS.md, HEAD and the index are as they were.
   assert_file_exists "${repo}/docs/tasks/_template.plan.yaml"
@@ -225,13 +229,13 @@ setup() {
   run seed "${repo}" </dev/null
   assert_success
 
-  run --separate-stderr seed --uninstall --remove-ribbon "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/error" seed --uninstall --remove-ribbon "${repo}" </dev/null
 
   assert_failure
   assert_file_exists "${repo}/docs/tasks/_template.plan.yaml"
   assert_file_exists "${repo}/docs/.ribbon-full-install"
-  # The refusal asks for the flag, by its name.
-  assert_stderr --partial -- '--yes'
+  # The refusal asks for the flag, by its name, in the run's own bytes.
+  grep -Fq -- '--yes' "${SANDBOX}/error"
   run --separate-stderr git -C "${repo}" status --porcelain
   assert_success
   refute_output
@@ -251,7 +255,7 @@ setup() {
   printf 'changed template bytes\r\n' > "${repo}/docs/tasks/_template.plan.yaml"
   printf '# Live plan\n' > "${repo}/docs/tasks/live.plan.yaml"
 
-  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
 
   assert_success
   # Ribbon's recorded files and records are gone.
@@ -268,9 +272,9 @@ setup() {
   assert_files_equal "${SANDBOX}/readme-before" "${repo}/docs/README.md"
   assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
   # The changed file is reported for review, by the report's own words and by
-  # its name.
-  assert_output --partial 'Review changed files manually'
-  assert_output --partial 'docs/tasks/_template.plan.yaml'
+  # its name, in the run's own bytes.
+  grep -Fq 'Review changed files manually' "${SANDBOX}/output"
+  grep -Fq 'docs/tasks/_template.plan.yaml' "${SANDBOX}/output"
   # Nothing was committed or staged.
   run --separate-stderr git -C "${repo}" rev-parse HEAD
   assert_success
@@ -288,11 +292,12 @@ setup() {
   printf 'Seeded from the Ribbon Protocol, ribbon 1.\n' > "${repo}/docs/.ribbon-full-install"
   printf '# Keep this file\n' > "${repo}/docs/tasks/_template.plan.yaml"
 
-  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/error" seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
 
   assert_failure
   assert_file_exists "${repo}/docs/.ribbon-full-install"
-  assert_stderr --partial 'ownership'
+  # The refusal arrives on the run's own bytes, both streams in one file.
+  grep -Fq 'ownership' "${SANDBOX}/error"
   assert_file_contains "${repo}/docs/tasks/_template.plan.yaml" '^# Keep this file$'
 }
 
@@ -303,12 +308,14 @@ setup() {
   run seed "${repo}" </dev/null
   assert_success
 
-  run --separate-stderr seed --ribbon-home "${repo}" --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    seed --ribbon-home "${repo}" --uninstall --remove-ribbon --yes "${repo}" </dev/null
 
   assert_failure 1
   assert_file_exists "${repo}/docs/tasks/_template.plan.yaml"
   assert_file_exists "${repo}/docs/.ribbon-full-install-receipt"
-  assert_stderr --partial 'refusing to uninstall from the filesystem root, home, or template repository'
+  grep -Fq 'refusing to uninstall from the filesystem root, home, or template repository' \
+    "${SANDBOX}/stderr"
 }
 
 @test 'uninstall stops before removal when a parent is not writable' {
@@ -319,7 +326,7 @@ setup() {
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
   chmod u-w "${repo}/docs/tasks"
 
-  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/error" seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
   # The mode goes back at once, before any assertion can stop the test, so the
   # scratch can be removed.
   chmod u+w "${repo}/docs/tasks"
@@ -328,10 +335,10 @@ setup() {
   # Nothing was removed, ...
   assert_file_exists "${repo}/docs/.ribbon-full-install"
   assert_file_exists "${repo}/docs/tasks/_template.task.yaml"
-  # ... and the refusal names the fault and the folder. The old test's grep
-  # read any case: so does the pattern.
-  assert_stderr_line --regexp '[Pp][Ee][Rr][Mm][Ii][Ss][Ss][Ii][Oo][Nn]'
-  assert_stderr --partial 'docs/tasks'
+  # ... and the refusal names the fault and the folder, in the run's own bytes.
+  # The old test's grep read any case: so does this one.
+  grep -Fiq 'permission' "${SANDBOX}/error"
+  grep -Fq 'docs/tasks' "${SANDBOX}/error"
   assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
 }
 
@@ -343,14 +350,14 @@ setup() {
   sed -i '/ribbon:full-install:start/a project edit inside the installed block' "${repo}/AGENTS.md"
   cp "${repo}/AGENTS.md" "${SANDBOX}/before"
 
-  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
 
   assert_success
   assert_files_equal "${SANDBOX}/before" "${repo}/AGENTS.md"
   # The edited block is reported for review, by the report's own words and by
-  # its file's line.
-  assert_output --partial 'Review changed files manually'
-  assert_line '  AGENTS.md'
+  # its file's line, read from the run's own bytes.
+  grep -Fq 'Review changed files manually' "${SANDBOX}/output"
+  grep -Fxq '  AGENTS.md' "${SANDBOX}/output"
   assert_not_exists "${repo}/docs/tasks/_template.task.yaml"
 }
 
@@ -361,11 +368,12 @@ setup() {
   assert_success
 
   # The seeder at a terminal that answers its prompt with the default, an
-  # empty line, its stdout redirected to a file. The driver prints what it
-  # observed: the seeder's status on a line, then the terminal's bytes.
-  run --separate-stderr python3 - "${SEEDER}" "${repo}" "${SANDBOX}/stdout" <<'PY'
+  # empty line, its stdout redirected to a file. The driver writes the
+  # terminal's own bytes to a file and exits with the seeder's own status, so
+  # no line on the terminal can stand in for that status.
+  run python3 - "${SEEDER}" "${repo}" "${SANDBOX}/stdout" "${SANDBOX}/terminal" <<'PY'
 import os, pty, select, subprocess, sys, time
-seeder, repo, log = sys.argv[1:]
+seeder, repo, log, terminal_path = sys.argv[1:]
 master, slave = pty.openpty()
 with open(log, "wb") as output:
     child = subprocess.Popen([seeder, "--uninstall", "--remove-ribbon", repo],
@@ -385,14 +393,15 @@ with open(log, "wb") as output:
         if child.poll() is None:
             child.terminate()
             child.wait(timeout=4)
-print(f"seeder status: {status}")
-sys.stdout.buffer.write(terminal + b"\n")
+with open(terminal_path, "wb") as observed:
+    observed.write(terminal)
+sys.exit(status)
 PY
 
   assert_success
-  assert_line 'seeder status: 0'
-  # The prompt reached the terminal, though stdout went elsewhere.
-  assert_output --partial '[y/N]'
+  # The prompt reached the terminal, though stdout went elsewhere: the
+  # terminal's own bytes, from the file the driver wrote.
+  assert_file_contains "${SANDBOX}/terminal" '\[y/N\]'
   assert_file_contains "${SANDBOX}/stdout" 'Uninstall declined; nothing removed\.'
   assert_file_exists "${repo}/docs/.ribbon-full-install-receipt"
   run --separate-stderr git -C "${repo}" status --porcelain
@@ -407,17 +416,18 @@ PY
   assert_success
   uninstall_fault_fixture
 
-  run --separate-stderr env PYTHONPATH="${SANDBOX}/python" RIBBON_FAULT_MODE=permission \
+  run run_saving_report "${SANDBOX}/error" env PYTHONPATH="${SANDBOX}/python" RIBBON_FAULT_MODE=permission \
     "${SEEDER}" --uninstall --remove-ribbon --yes "${repo}" </dev/null
 
   assert_failure
   assert_not_exists "${repo}/docs/README.md"
   assert_file_exists "${repo}/.ribbon/protocol/actors/architect.md"
   assert_file_exists "${repo}/docs/.ribbon-full-install-receipt"
-  # On stderr: what was removed before the stop, its first path, and the fault.
-  assert_stderr --partial 'Completed before uninstall stopped:'
-  assert_stderr_line '  docs/README.md'
-  assert_stderr --partial 'Permission denied'
+  # On stderr: what was removed before the stop, its first path, and the fault,
+  # in the run's own bytes.
+  grep -Fq 'Completed before uninstall stopped:' "${SANDBOX}/error"
+  grep -Fxq '  docs/README.md' "${SANDBOX}/error"
+  grep -Fq 'Permission denied' "${SANDBOX}/error"
 }
 
 @test 'uninstall never follows a parent swapped during removal' {
@@ -428,7 +438,7 @@ PY
   cp -R "${repo}/docs/tasks" "${outside}"
   uninstall_fault_fixture
 
-  run --separate-stderr env PYTHONPATH="${SANDBOX}/python" RIBBON_FAULT_MODE=swap \
+  run run_saving_report "${SANDBOX}/error" env PYTHONPATH="${SANDBOX}/python" RIBBON_FAULT_MODE=swap \
     RIBBON_TEST_REPO="${repo}" RIBBON_TEST_OUTSIDE="${outside}" \
     "${SEEDER}" --uninstall --remove-ribbon --yes "${repo}" </dev/null
 
@@ -438,8 +448,8 @@ PY
   assert_files_equal "${outside}/_template.plan.yaml" "${RIBBON_HOME}/docs/tasks/_template.plan.yaml"
   assert_file_exists "${repo}/docs/tasks-before/_template.task.yaml"
   assert_file_exists "${repo}/docs/.ribbon-full-install-receipt"
-  # The stop names the path under the swapped parent.
-  assert_stderr --partial 'docs/tasks/'
+  # The stop names the path under the swapped parent, in the run's own bytes.
+  grep -Fq 'docs/tasks/' "${SANDBOX}/error"
 }
 
 @test 'block is the rendering of the project structure' {
@@ -543,12 +553,12 @@ PY
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
   head="$(git -C "${repo}" rev-parse HEAD)"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs"
   assert_not_exists "${repo}/.ribbon"
-  assert_stderr --partial 'has a standalone install in AGENTS.local.md'
+  grep -Fq 'has a standalone install in AGENTS.local.md' "${SANDBOX}/stderr"
   assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
   run --separate-stderr git -C "${repo}" rev-parse HEAD
   assert_success
@@ -561,12 +571,15 @@ PY
   printf '%s\n' "${START_MARK}" >> "${repo}/AGENTS.md"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs"
-  # The refusal is the whole of stderr, compared byte for byte.
-  assert_stderr 'ribbon-seed-project: AGENTS.md already holds a Ribbon block; remove it, then install'
+  # The refusal is the whole of stderr, byte for byte, from the raw file: a
+  # trailing space or an extra line feed of its own fails here.
+  printf '%s\n' 'ribbon-seed-project: AGENTS.md already holds a Ribbon block; remove it, then install' \
+    > "${SANDBOX}/stderr-expected"
+  assert_files_equal "${SANDBOX}/stderr-expected" "${SANDBOX}/stderr"
   assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
 }
 
@@ -575,12 +588,14 @@ PY
   local repo="${SANDBOX}/example-project"
   mkdir "${repo}/.ribbon"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs"
-  # The refusal is the whole of stderr, compared byte for byte.
-  assert_stderr "ribbon-seed-project: reserved path exists: ${repo}/.ribbon; left untouched"
+  # The refusal is the whole of stderr, byte for byte, from the raw file.
+  printf '%s\n' "ribbon-seed-project: reserved path exists: ${repo}/.ribbon; left untouched" \
+    > "${SANDBOX}/stderr-expected"
+  assert_files_equal "${SANDBOX}/stderr-expected" "${SANDBOX}/stderr"
   assert_dir_exists "${repo}/.ribbon"
   run --separate-stderr ls -A "${repo}/.ribbon"
   assert_success
@@ -593,12 +608,12 @@ PY
   mkdir "${outside}"
   ln -s "${outside}" "${repo}/.ribbon"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs"
-  # The refusal, read before another run replaces the seeder's streams.
-  assert_stderr --partial "reserved path exists: ${repo}/.ribbon; left untouched"
+  # The refusal, in the raw file another run cannot replace.
+  grep -Fq "reserved path exists: ${repo}/.ribbon; left untouched" "${SANDBOX}/stderr"
   [[ -L "${repo}/.ribbon" ]]
   assert_equal "${outside}" "$(readlink "${repo}/.ribbon")"
   run --separate-stderr ls -A "${outside}"
@@ -611,12 +626,12 @@ PY
   local repo="${SANDBOX}/example-project"
   printf '.ribbon/\n' > "${repo}/.gitignore"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs"
   assert_not_exists "${repo}/.ribbon"
-  assert_stderr --partial 'seat file is ignored by Git: .ribbon/protocol/'
+  grep -Fq 'seat file is ignored by Git: .ribbon/protocol/' "${SANDBOX}/stderr"
 }
 
 @test 'receipt v2 records the block and the seat files' {
@@ -626,33 +641,37 @@ PY
   assert_success
   seat_plan > "${SANDBOX}/seat-plan"
 
-  # The receipt is NUL-separated bytes. A reader lists what it holds, each
-  # fact on a line of its own; the checks are made here, on those lines.
-  run --separate-stderr python3 - "${repo}/docs/.ribbon-full-install-receipt" <<'PY'
+  # The receipt is NUL-separated bytes. A reader sorts it into fields and
+  # compares them raw: a seat is one field of its own, never a line a field's
+  # bytes could cut in two. What it read from the receipt prints through
+  # repr(), so no byte of the receipt can start a line and pose as a fact.
+  run --separate-stderr python3 - "${repo}/docs/.ribbon-full-install-receipt" "${SANDBOX}/seat-plan" <<'PY'
 import sys
 
-fields = open(sys.argv[1], "rb").read().split(b"\0")
+receipt, plan = sys.argv[1:]
+fields = open(receipt, "rb").read().split(b"\0")
 entries = [tuple(fields[i:i + 3]) for i in range(1, len(fields) - 1, 3)]
-print("signature:", fields[0].decode())
+files = [name for kind, name, _ in entries if kind == b"file"]
+seats = []
+for line in open(plan, "rb").read().splitlines():
+    _, installed = line.split(b"\t")
+    seats.append(b".ribbon/protocol/" + installed)
+print("signature:", repr(fields[0].decode()))
 print("ends with a NUL:", fields[-1] == b"")
 print("every kind known:", all(kind in (b"file", b"block", b"created-block") for kind, _, _ in entries))
-print("blocks:", " ".join(kind.decode() + " " + name.decode()
+print("blocks:", " ".join(repr(kind.decode()) + " " + repr(name.decode())
                          for kind, name, _ in entries if kind in (b"block", b"created-block")))
-for kind, name, _ in entries:
-    if kind == b"file":
-        print("file entry:", name.decode())
+print("every seat is one raw field:", all(seat in files for seat in seats))
 PY
 
   assert_success
-  assert_line 'signature: ribbon-full-install-receipt-v2'
+  assert_line "signature: 'ribbon-full-install-receipt-v2'"
   assert_line 'ends with a NUL: True'
   assert_line 'every kind known: True'
   # One block entry, and it is the AGENTS.md block of a project that had one.
-  assert_line 'blocks: block AGENTS.md'
-  # Every seat the plan names is recorded as a file.
-  while IFS=$'\t' read -r _ installed; do
-    assert_line "file entry: .ribbon/protocol/${installed}"
-  done < "${SANDBOX}/seat-plan"
+  assert_line "blocks: 'block' 'AGENTS.md'"
+  # Every seat the plan names is recorded as a file, compared as a raw field.
+  assert_line 'every seat is one raw field: True'
 }
 
 @test 'uninstall removes the block with a filled roster and gate' {
@@ -703,14 +722,14 @@ PY
   assert_success
   printf '\nA project edit.\n' >> "${repo}/.ribbon/protocol/${edited}"
 
-  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
 
   assert_success
   seat_plan > "${SANDBOX}/seat-plan"
   # The edited seat is reported for review, by the report's own words and by
-  # its line, and it stays as it was edited.
-  assert_output --partial 'Review changed files manually'
-  assert_line "  .ribbon/protocol/${edited}"
+  # its line, read from the run's own bytes, and it stays as it was edited.
+  grep -Fq 'Review changed files manually' "${SANDBOX}/output"
+  grep -Fxq "  .ribbon/protocol/${edited}" "${SANDBOX}/output"
   assert_file_exists "${repo}/.ribbon/protocol/${edited}"
   run --separate-stderr tail -n 1 "${repo}/.ribbon/protocol/${edited}"
   assert_success

@@ -133,12 +133,13 @@ PY
   create_older_full_install "${repo}"
   rm "${repo}/AGENTS.md"
 
-  run --separate-stderr seed --update "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" </dev/null
 
   assert_failure 1
-  assert_stderr --partial 'holds an older full install'
-  # The old install has no block to print the belt rows of: stdout stays empty.
-  assert_output ''
+  grep -Fq 'holds an older full install' "${SANDBOX}/stderr"
+  # The old install has no block to print the belt rows of: stdout's raw file
+  # stays empty, a lone line feed inside it failing here.
+  [[ ! -s "${SANDBOX}/stdout" ]]
 }
 
 @test 'update refuses an invalid carried receipt entry' {
@@ -158,10 +159,10 @@ PY
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
   head="$(git -C "${repo}" rev-parse HEAD)"
 
-  run --separate-stderr seed --update "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" </dev/null
 
   assert_failure 1
-  assert_stderr --partial 'invalid full-install ownership receipt; nothing changed'
+  grep -Fq 'invalid full-install ownership receipt; nothing changed' "${SANDBOX}/stderr"
   assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
   run --separate-stderr git -C "${repo}" rev-parse HEAD
   assert_success
@@ -178,10 +179,10 @@ PY
   weird="${repo}"$'\n'
   mkdir -p "${weird}"
 
-  run --separate-stderr seed --update "${weird}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${weird}" </dev/null
 
   assert_failure 1
-  assert_stderr --partial 'unsupported character in the project repo path:'
+  grep -Fq 'unsupported character in the project repo path:' "${SANDBOX}/stderr"
   assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
 }
 
@@ -194,12 +195,13 @@ PY
   printf '\nUser edit.\n' >> "${repo}/.ribbon/protocol/flows/adr.md"
   cp -a "${repo}" "${SANDBOX}/project-before"
 
-  run --separate-stderr seed --update "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" </dev/null
 
   assert_failure 1
-  # The refusal is stderr's last line, compared byte for byte.
-  assert_stderr_line --index "$(( ${#stderr_lines[@]} - 1 ))" \
-    "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}"
+  # The refusal is stderr's last line, read from the raw file and compared byte
+  # for byte, as the old test took it.
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
   run --separate-stderr tail -n 1 "${repo}/.ribbon/protocol/flows/adr.md"
   assert_success
   assert_output 'User edit.'
@@ -215,10 +217,10 @@ PY
   git -C "${repo}" commit -qm 'ignore a rule seed'
   head="$(git -C "${repo}" rev-parse HEAD)"
 
-  run --separate-stderr seed --rule testing "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --rule testing "${repo}" </dev/null
 
   assert_failure 1
-  assert_stderr --partial 'rules/testing.md is ignored by Git; allow it before installing'
+  grep -Fq 'rules/testing.md is ignored by Git; allow it before installing' "${SANDBOX}/stderr"
   assert_not_exists "${repo}/docs"
   assert_not_exists "${repo}/.ribbon"
   run --separate-stderr git -C "${repo}" rev-parse HEAD
@@ -270,10 +272,11 @@ PY
   rm "${template}/protocol/handlers/herdr_template.md"
   sed -i '/handlers\/herdr.md/d' "${template}/protocol/seats.md"
 
-  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    seed --update --ribbon-home "${template}" "${repo}" </dev/null
 
   assert_failure 1
-  assert_stderr --partial "unsafe destination: ${retired}"
+  grep -Fq "unsafe destination: ${retired}" "${SANDBOX}/stderr"
   assert_files_equal "${SANDBOX}/herdr.before" "${SANDBOX}/outside-handlers/herdr.md"
   assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
   run --separate-stderr git -C "${repo}" rev-parse HEAD
@@ -305,10 +308,10 @@ PY
   mkdir "${SANDBOX}/proj" "${SANDBOX}/proj"$'\n'
   ln -s "proj"$'\n' "${SANDBOX}/link"
 
-  run --separate-stderr seed "${SANDBOX}/link" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${SANDBOX}/link" </dev/null
 
   assert_failure 1
-  assert_stderr --partial 'unsupported character in the project repo path:'
+  grep -Fq 'unsupported character in the project repo path:' "${SANDBOX}/stderr"
   run --separate-stderr ls -A "${SANDBOX}/proj"
   assert_success
   refute_output
@@ -327,10 +330,10 @@ PY
   cp "${SANDBOX}/proj/docs/.ribbon-full-install" "${SANDBOX}/record-before"
   ln -s "proj"$'\n' "${SANDBOX}/link"
 
-  run --separate-stderr seed --update "${SANDBOX}/link" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${SANDBOX}/link" </dev/null
 
   assert_failure 1
-  assert_stderr --partial 'unsupported character in the project repo path:'
+  grep -Fq 'unsupported character in the project repo path:' "${SANDBOX}/stderr"
   assert_files_equal "${SANDBOX}/agents-before" "${SANDBOX}/proj/AGENTS.md"
   assert_files_equal "${SANDBOX}/record-before" "${SANDBOX}/proj/docs/.ribbon-full-install"
 }
@@ -345,10 +348,10 @@ PY
   cp "${SANDBOX}/proj/docs/.ribbon-full-install" "${SANDBOX}/record-before"
   ln -s "proj"$'\n' "${SANDBOX}/link"
 
-  run --separate-stderr seed --uninstall "${SANDBOX}/link" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --uninstall "${SANDBOX}/link" </dev/null
 
   assert_failure 1
-  assert_stderr --partial 'unsupported character in the project repo path:'
+  grep -Fq 'unsupported character in the project repo path:' "${SANDBOX}/stderr"
   assert_files_equal "${SANDBOX}/agents-before" "${SANDBOX}/proj/AGENTS.md"
   assert_files_equal "${SANDBOX}/record-before" "${SANDBOX}/proj/docs/.ribbon-full-install"
 }
@@ -368,10 +371,11 @@ PY
   rm "${template}/protocol/handlers/herdr_template.md"
   sed -i '/handlers\/herdr.md/d' "${template}/protocol/seats.md"
 
-  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    seed --update --ribbon-home "${template}" "${repo}" </dev/null
 
   assert_failure 1
-  assert_stderr --partial "${retired} aliases CLAUDE.local.md; refusing to write it"
+  grep -Fq "${retired} aliases CLAUDE.local.md; refusing to write it" "${SANDBOX}/stderr"
   assert_files_equal "${SANDBOX}/herdr-before" "${repo}/${retired}"
   assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
   run --separate-stderr git -C "${repo}" rev-parse HEAD
@@ -392,10 +396,11 @@ PY
   copy_template "${template}"
   printf 'ribbon 2\n' > "${template}/VERSION"
 
-  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    seed --update --ribbon-home "${template}" "${repo}" </dev/null
 
   assert_failure 1
-  assert_stderr --partial "${record} aliases CLAUDE.local.md; refusing to write it"
+  grep -Fq "${record} aliases CLAUDE.local.md; refusing to write it" "${SANDBOX}/stderr"
   assert_files_equal "${SANDBOX}/record-before" "${repo}/${record}"
   run --separate-stderr git -C "${repo}" rev-parse HEAD
   assert_success
@@ -421,13 +426,16 @@ EOF
   run --separate-stderr grep -Fq '<!-- ribbon:belt:start -->' "${repo}/${seat}"
   assert_success
 
-  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
   assert_success
 
-  assert_line "  ${seat}"
+  # The preview and the report are the run's own bytes, both streams in one
+  # file in their order, as the old test's merged capture read them.
+  grep -Fxq "  ${seat}" "${SANDBOX}/output"
   assert_not_exists "${repo}/${seat}"
-  refute_output --partial 'Review changed files manually'
-  assert_output --partial 'Full-install removal complete'
+  run grep -Fq 'Review changed files manually' "${SANDBOX}/output"
+  assert_failure
+  grep -Fq 'Full-install removal complete' "${SANDBOX}/output"
 }
 
 @test 'rule flag installs a template rule' {
@@ -451,10 +459,11 @@ EOF
   head="$(git -C "${repo}" rev-parse HEAD)"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
 
-  run --separate-stderr seed --rule nope "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --rule nope "${repo}" </dev/null
 
   assert_failure 1
-  assert_stderr --partial -- '--rule: no such template rule: nope (one of: testing, xunit-patterns)'
+  grep -Fq -- '--rule: no such template rule: nope (one of: testing, xunit-patterns)' \
+    "${SANDBOX}/stderr"
   assert_not_exists "${repo}/docs"
   assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
   run --separate-stderr git -C "${repo}" rev-parse HEAD
@@ -466,10 +475,10 @@ EOF
   new_repo
   local repo="${SANDBOX}/example-project"
 
-  run --separate-stderr seed --rule ../x "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --rule ../x "${repo}" </dev/null
 
   assert_failure 1
-  assert_stderr --partial -- '--rule takes rule names, not paths: ../x'
+  grep -Fq -- '--rule takes rule names, not paths: ../x' "${SANDBOX}/stderr"
   assert_not_exists "${repo}/docs"
 }
 
@@ -477,10 +486,10 @@ EOF
   new_repo
   local repo="${SANDBOX}/example-project"
 
-  run --separate-stderr seed "${repo}" --rule </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" --rule </dev/null
 
   assert_failure 1
-  assert_stderr --partial -- '--rule takes exactly one rule name (repeat the flag for more)'
+  grep -Fq -- '--rule takes exactly one rule name (repeat the flag for more)' "${SANDBOX}/stderr"
   assert_not_exists "${repo}/docs"
 }
 
@@ -491,16 +500,18 @@ EOF
   mkdir -p "${HOME}/.claude/rules"
   printf '# Clojure preferences\n' > "${HOME}/.claude/rules/clojure-preferences.md"
 
-  run --separate-stderr run_on_a_terminal 'y' '1 3' 'd' -- "${SEEDER}" "${repo}"
+  run run_saving_report "${SANDBOX}/menu" run_on_a_terminal 'y' '1 3' 'd' -- "${SEEDER}" "${repo}"
   assert_success
 
-  # The menu is the terminal run's stdout, asserted before any later run.
-  assert_line 'Choose the coding rules to write into rules/ (only those the project lacks are listed):'
-  assert_line '  [ ] 1) testing  (Ribbon Protocol)'
-  assert_line '  [ ] 2) xunit-patterns  (Ribbon Protocol)'
-  assert_line '  [ ] 3) clojure-preferences.md  (~/.claude/rules)'
-  assert_line '  [x] 1) testing  (Ribbon Protocol)'
-  assert_line '  [x] 3) clojure-preferences.md  (~/.claude/rules)'
+  # The menu is the terminal run's stdout, kept in a file as the run wrote it,
+  # whole lines compared.
+  grep -Fxq 'Choose the coding rules to write into rules/ (only those the project lacks are listed):' \
+    "${SANDBOX}/menu"
+  grep -Fxq '  [ ] 1) testing  (Ribbon Protocol)' "${SANDBOX}/menu"
+  grep -Fxq '  [ ] 2) xunit-patterns  (Ribbon Protocol)' "${SANDBOX}/menu"
+  grep -Fxq '  [ ] 3) clojure-preferences.md  (~/.claude/rules)' "${SANDBOX}/menu"
+  grep -Fxq '  [x] 1) testing  (Ribbon Protocol)' "${SANDBOX}/menu"
+  grep -Fxq '  [x] 3) clojure-preferences.md  (~/.claude/rules)' "${SANDBOX}/menu"
   assert_file_exists "${repo}/rules/testing.md"
   assert_file_exists "${repo}/rules/clojure-preferences.md"
   assert_not_exists "${repo}/rules/xunit-patterns.md"
@@ -517,11 +528,13 @@ EOF
   mkdir -p "${repo}/rules"
   printf 'my own testing rules\n' > "${repo}/rules/testing.md"
 
-  run --separate-stderr run_on_a_terminal 'y' 'd' -- "${SEEDER}" "${repo}"
+  run run_saving_report "${SANDBOX}/menu" run_on_a_terminal 'y' 'd' -- "${SEEDER}" "${repo}"
   assert_success
 
-  assert_line '  [ ] 1) xunit-patterns  (Ribbon Protocol)'
-  refute_output --partial 'testing  (Ribbon Protocol)'
+  # The menu, in the file as the run wrote it.
+  grep -Fxq '  [ ] 1) xunit-patterns  (Ribbon Protocol)' "${SANDBOX}/menu"
+  run grep -Fq 'testing  (Ribbon Protocol)' "${SANDBOX}/menu"
+  assert_failure
   run --separate-stderr cat "${repo}/rules/testing.md"
   assert_success
   assert_output 'my own testing rules'
@@ -531,14 +544,18 @@ EOF
   new_repo
   local repo="${SANDBOX}/example-project"
 
-  run --separate-stderr run_on_a_terminal -- "${SEEDER}" --yes "${repo}"
+  run run_saving_report "${SANDBOX}/menu" run_on_a_terminal -- "${SEEDER}" --yes "${repo}"
   assert_success
 
   assert_file_exists "${repo}/rules/README.md"
   assert_not_exists "${repo}/rules/testing.md"
   assert_not_exists "${repo}/rules/xunit-patterns.md"
-  refute_output --partial 'Choose the coding rules'
-  assert_line 'note: 2 coding rule(s) not installed (not interactive): run in a terminal, or pass --rule NAME or --import-rules FILE'
+  # Neither the picker nor its absence is a matter of the captured variable:
+  # both facts are read from the file as the run wrote it.
+  run grep -Fq 'Choose the coding rules' "${SANDBOX}/menu"
+  assert_failure
+  grep -Fq 'note: 2 coding rule(s) not installed (not interactive): run in a terminal, or pass --rule NAME or --import-rules FILE' \
+    "${SANDBOX}/menu"
 }
 
 @test 'update adds a named rule and commits it' {
@@ -548,10 +565,11 @@ EOF
   run --separate-stderr seed "${repo}" </dev/null
   assert_success
 
-  run --separate-stderr seed --update --rule xunit-patterns "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --update --rule xunit-patterns "${repo}" </dev/null
   assert_success
 
-  assert_line '  rules/          wrote rules/xunit-patterns.md'
+  # The summary's line is the run's own bytes, both streams in one file.
+  grep -Fxq '  rules/          wrote rules/xunit-patterns.md' "${SANDBOX}/output"
   assert_files_equal "${RIBBON_HOME}/protocol/rules/xunit-patterns_rule.md" \
     "${repo}/rules/xunit-patterns.md"
   run --separate-stderr git -C "${repo}" show -s --format=%s HEAD
@@ -572,12 +590,13 @@ EOF
   git -C "${repo}" add rules/testing.md
   git -C "${repo}" commit -qm 'user edit'
 
-  run --separate-stderr seed --update --rule testing "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --update --rule testing "${repo}" </dev/null
   assert_success
 
   assert_file_contains "${repo}/rules/testing.md" 'User edit\.'
-  assert_line "Nothing to update: ${repo} already holds the current rendering."
-  assert_output --partial 'kept 1 existing'
+  # The two summary facts, read raw from the merged run.
+  grep -Fxq "Nothing to update: ${repo} already holds the current rendering." "${SANDBOX}/output"
+  grep -Fq 'kept 1 existing' "${SANDBOX}/output"
 }
 
 @test 'update import rules writes a user rule' {
@@ -590,10 +609,10 @@ EOF
   run --separate-stderr seed "${repo}" </dev/null
   assert_success
 
-  run --separate-stderr seed --update --import-rules one.md "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --update --import-rules one.md "${repo}" </dev/null
   assert_success
 
-  assert_output --partial 'wrote rules/one.md'
+  grep -Fq 'wrote rules/one.md' "${SANDBOX}/output"
   assert_file_exists "${repo}/rules/one.md"
   run --separate-stderr git -C "${repo}" show --name-only --format= HEAD
   assert_success
