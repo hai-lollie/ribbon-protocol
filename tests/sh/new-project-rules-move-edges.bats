@@ -163,8 +163,9 @@ setup() {
   mkdir -p "${standin}"
   # The single quotes are the point: the stand-in is a script, written literally.
   # shellcheck disable=SC2016
-  printf '#!/usr/bin/env bash\nlast=""\nfor a in "$@"; do last="${a}"; done\ncase "${1}" in */rules/house.md) printf "other bytes\\n" > "${last}"; exit 0 ;; esac\nexec %q "$@"\n' \
-    "$(command -v cp)" > "${standin}/cp"
+  printf '#!/usr/bin/env bash\nlast=""\nfor a in "$@"; do last="${a}"; done\ncase "${1}" in */rules/house.md) printf "other bytes\\n" > "${last}"; printf "%%s\\n" "${last}" >> %q; exit 0 ;; esac\nexec %q "$@"\n' \
+    "${SANDBOX}/faulty-copies" "$(command -v cp)" > "${standin}/cp"
+  : > "${SANDBOX}/faulty-copies"
   chmod +x "${standin}/cp"
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
@@ -178,6 +179,12 @@ setup() {
     "ribbon-new-project: the copy of rules/house.md differs from the project's; nothing was removed" \
     "${SANDBOX}/stderr"
   assert_success
+  # The refusal is for the copy the stand-in falsified: exactly one, at the top of the move's
+  # staging folder in the instance, under the entry's own name, where the installer compares.
+  mapfile -t faulty_copies < "${SANDBOX}/faulty-copies"
+  assert_equal "${#faulty_copies[@]}" 1
+  assert_equal "${faulty_copies[0]%/*/*}" "${instance}"
+  assert_regex "${faulty_copies[0]#"${instance}/"}" '^\.rules-move\.[^/]+/house\.md$'
   assert_files_equal "${SANDBOX}/house.md" "${repo}/rules/house.md"
   assert_not_exists "${instance}/rules/house.md"
   assert_link_not_exists "${instance}/rules/house.md"
@@ -617,8 +624,9 @@ setup() {
   mkdir -p "${standin}"
   # The single quotes are the point: the stand-in is a script, written literally.
   # shellcheck disable=SC2016
-  printf '#!/usr/bin/env bash\nlast=""\nfor a in "$@"; do last="${a}"; done\ncase "${1}" in */rules/B.md) printf "other bytes\\n" > "${last}"; exit 0 ;; esac\nexec %q "$@"\n' \
-    "$(command -v cp)" > "${standin}/cp"
+  printf '#!/usr/bin/env bash\nlast=""\nfor a in "$@"; do last="${a}"; done\ncase "${1}" in */rules/B.md) printf "other bytes\\n" > "${last}"; printf "%%s\\n" "${last}" >> %q; exit 0 ;; esac\nexec %q "$@"\n' \
+    "${SANDBOX}/faulty-copies" "$(command -v cp)" > "${standin}/cp"
+  : > "${SANDBOX}/faulty-copies"
   chmod +x "${standin}/cp"
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
@@ -632,6 +640,12 @@ setup() {
     "ribbon-new-project: the copy of rules/B.md differs from the project's; nothing was removed" \
     "${SANDBOX}/stderr"
   assert_success
+  # The refusal is for the copy the stand-in falsified: exactly one, at the top of the move's
+  # staging folder in the instance, under the entry's own name, where the installer compares.
+  mapfile -t faulty_copies < "${SANDBOX}/faulty-copies"
+  assert_equal "${#faulty_copies[@]}" 1
+  assert_equal "${faulty_copies[0]%/*/*}" "${instance}"
+  assert_regex "${faulty_copies[0]#"${instance}/"}" '^\.rules-move\.[^/]+/B\.md$'
   # The instance's rules are listed again, and the two listings are compared byte for byte.
   find "${instance}/rules" -mindepth 1 -maxdepth 1 > "${SANDBOX}/instance-rules-after"
   assert_files_equal "${SANDBOX}/instance-rules-before" "${SANDBOX}/instance-rules-after"
