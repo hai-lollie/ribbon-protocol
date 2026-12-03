@@ -1,109 +1,27 @@
 # tests/sh/test_helper/seed-project.bash — creation methods for the
-# seed-project suites (tests/sh/seed-project-*.bats): the two tool sets that
-# stand in for a Mac, a project repository to seed, and the seeder itself.
+# seed-project suites (tests/sh/seed-project-*.bats): a project repository to
+# seed, and the seeder itself. The lifecycle suites (seed-project-lifecycle)
+# also find here the template's renderer, their oracle for the block and the
+# seat files, and two assertions an uninstall's result is checked with.
 # A suite runs twice: as it is, and with RIBBON_TEST_TOOLS=macos-coreutils,
-# which its setup_file turns into the old runner's stand-ins, first on PATH.
+# which its setup_file turns into the old runner's stand-ins, first on PATH
+# (test_helper/macos-tools, loaded here).
 # Load it after test_helper/common, which sets RIBBON_HOME.
 
+load 'test_helper/macos-tools'
+
 SEEDER="${RIBBON_HOME}/scripts/ribbon-seed-project"
-MACOS_BIN="${BATS_FILE_TMPDIR}/macos-bin"
-COREUTILS_BIN="${BATS_FILE_TMPDIR}/coreutils-bin"
 
-#######################################
-# Find the host's GNU realpath, which both stand-ins resolve with: realpath
-# on Linux, grealpath on a Mac with Homebrew coreutils. Run it before any
-# tool set is put first on PATH.
-# Globals:
-#   HOST_GNU_REALPATH (set)
-#######################################
-find_host_gnu_realpath() {
-  local candidate
-  for candidate in realpath grealpath; do
-    if "${candidate}" -m -- / >/dev/null 2>&1; then
-      HOST_GNU_REALPATH="$(command -v "${candidate}")"
-      return 0
-    fi
-  done
-  printf 'seed-project: needs GNU realpath on the host; on macOS: brew install coreutils\n' >&2
-  return 1
-}
-
-#######################################
-# Put a stand-in for a stock Mac's realpath in MACOS_BIN. Its realpath is
-# BSD's: it takes only -q, rejects every other option with BSD's message and
-# fails on a path that does not exist (the host's GNU realpath -e resolves).
-# Its grealpath is missing, since Homebrew's coreutils is not installed.
-# Globals:
-#   HOST_GNU_REALPATH
-#   MACOS_BIN (the folder this fills)
-#######################################
-make_stock_macos() {
-  mkdir -p "${MACOS_BIN}"
-  {
-    printf '#!/usr/bin/env bash\ngnu_realpath=%q\n' "${HOST_GNU_REALPATH}"
-    cat <<'EOF'
-quiet=0
-while getopts ':q' flag; do
-  case "${flag}" in
-    q) quiet=1 ;;
-    *) printf 'realpath: illegal option -- %s\nusage: realpath [-q] [path ...]\n' "${OPTARG}" >&2
-       exit 1 ;;
-  esac
-done
-shift $((OPTIND - 1))
-(( $# > 0 )) || set -- .
-status=0
-for path in "$@"; do
-  if (( quiet )); then
-    "${gnu_realpath}" -e -- "${path}" 2>/dev/null || status=1
-  else
-    "${gnu_realpath}" -e -- "${path}" || status=1
-  fi
-done
-exit "${status}"
-EOF
-  } > "${MACOS_BIN}/realpath"
-  cat > "${MACOS_BIN}/grealpath" <<'EOF'
-#!/usr/bin/env bash
-printf 'grealpath: command not found\n' >&2
-exit 127
-EOF
-  chmod +x "${MACOS_BIN}/realpath" "${MACOS_BIN}/grealpath"
-}
-
-#######################################
-# Put Homebrew coreutils' grealpath, which is GNU realpath, in COREUTILS_BIN.
-# Globals:
-#   HOST_GNU_REALPATH
-#   COREUTILS_BIN (the folder this fills)
-#######################################
-make_homebrew_coreutils() {
-  mkdir -p "${COREUTILS_BIN}"
-  printf '#!/usr/bin/env bash\nexec %q "$@"\n' "${HOST_GNU_REALPATH}" > "${COREUTILS_BIN}/grealpath"
-  chmod +x "${COREUTILS_BIN}/grealpath"
-}
-
-#######################################
-# Put the tool set RIBBON_TEST_TOOLS names first on PATH, for a suite's
-# setup_file, after the two stand-ins are made: with nothing, or an empty
-# value, the host's own tools serve, as in the old runner's first run; with
-# macos-coreutils, Homebrew coreutils' grealpath and a stock Mac's realpath
-# come first, as in its second run. Any other value names no tool set.
-# Globals:
-#   RIBBON_TEST_TOOLS, COREUTILS_BIN, MACOS_BIN
-#   PATH (set)
-#######################################
-apply_the_tool_set() {
-  case "${RIBBON_TEST_TOOLS:-}" in
-    '') ;;
-    macos-coreutils) export PATH="${COREUTILS_BIN}:${MACOS_BIN}:${PATH}" ;;
-    *)
-      printf 'seed-project: RIBBON_TEST_TOOLS=%s names no tool set; use nothing, or macos-coreutils\n' \
-        "${RIBBON_TEST_TOOLS}" >&2
-      return 1
-      ;;
-  esac
-}
+START_MARK='<!-- ribbon:full-install:start -->'
+END_MARK='<!-- ribbon:full-install:end -->'
+# Read by the suites that load this file, not here.
+# shellcheck disable=SC2034
+STANDALONE_MARK='<!-- ribbon:standalone:start -->'
+# The installer's refusal of a tree with uncommitted changes to tracked files, as the contract
+# words it; its name and the project's path come before it, on stderr's last line.
+# Read by the suites that load this file, not here.
+# shellcheck disable=SC2034
+UNCOMMITTED_CHANGES_REFUSAL='has uncommitted changes to tracked files; commit or stash them, then run the installer again'
 
 #######################################
 # Replace the sandbox with a fresh one under the test's own scratch: a home,
@@ -145,4 +63,174 @@ seed() {
 #######################################
 template_version() {
   head -1 "${RIBBON_HOME}/VERSION"
+}
+
+#######################################
+# The template's renderer, the oracle for the block and the seat files.
+# Arguments:
+#   The renderer's arguments.
+#######################################
+render_protocol() {
+  "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
+    --protocol "${RIBBON_HOME}/protocol" \
+    --set PROTOCOL_DIR=.ribbon/protocol "$@"
+}
+
+#######################################
+# The seat plan of a full install: '<piece><TAB><installed path>' lines.
+#######################################
+seat_plan() {
+  render_protocol --seat-files project-structure.md
+}
+
+#######################################
+# The full-install block of I6, byte for byte.
+#######################################
+expected_block() {
+  printf '\n%s\n' "${START_MARK}"
+  render_protocol project-structure.md
+  printf '%s\n' "${END_MARK}"
+}
+
+#######################################
+# Copy the template checkout into a sandbox directory, so a test can change it.
+# Arguments:
+#   The destination directory.
+#######################################
+copy_template() {
+  local target="$1"
+  mkdir -p "${target}/scripts"
+  cp -R "${RIBBON_HOME}/docs" "${RIBBON_HOME}/protocol" "${target}/"
+  cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${RIBBON_HOME}/scripts/ribbon-worktree-links" \
+    "${target}/scripts/"
+  cp "${RIBBON_HOME}/VERSION" "${target}/"
+}
+
+#######################################
+# The renderer of a copied template, the oracle for a changed template.
+# Arguments:
+#   The template directory, then the renderer's arguments.
+#######################################
+render_with_template() {
+  local template="$1"
+  shift
+  "${template}/scripts/ribbon-render-protocol" --protocol "${template}/protocol" \
+    --set PROTOCOL_DIR=.ribbon/protocol "$@"
+}
+
+#######################################
+# The full-install block of a file, from the start mark's line through the
+# end mark's line.
+# Arguments:
+#   The file.
+#######################################
+extract_block() {
+  awk -v start_mark="${START_MARK}" -v end_mark="${END_MARK}" '
+    $0 == start_mark { inside = 1 }
+    inside { print }
+    $0 == end_mark { inside = 0 }
+  ' "$1"
+}
+
+#######################################
+# Assert that <project>/.ribbon is what an uninstall keeps: a real directory
+# tmp whose only entry is a regular .gitignore of '*' and a newline. The first
+# check that fails stops the test.
+# Arguments:
+#   The project.
+#######################################
+only_the_temporary_directory_remains() {
+  local ribbon="$1/.ribbon" temporary="$1/.ribbon/tmp"
+  assert_dir_exists "${ribbon}"
+  [[ ! -L "${ribbon}" ]]
+  run --separate-stderr ls -A "${ribbon}"
+  assert_success
+  assert_output 'tmp'
+  assert_dir_exists "${temporary}"
+  [[ ! -L "${temporary}" ]]
+  run --separate-stderr ls -A "${temporary}"
+  assert_success
+  assert_output '.gitignore'
+  assert_file_exists "${temporary}/.gitignore"
+  [[ ! -L "${temporary}/.gitignore" ]]
+  printf '*\n' > "${BATS_TEST_TMPDIR}/gitignore-expected"
+  assert_files_equal "${BATS_TEST_TMPDIR}/gitignore-expected" "${temporary}/.gitignore"
+}
+
+#######################################
+# Assert that a project is exactly as a copy of it taken before a run: every
+# file, the index and HEAD included, nothing added and nothing removed. The
+# copy and the project are compared tree against tree; no Git runs here.
+# Arguments:
+#   The copy, the project.
+#######################################
+project_unchanged_since() {
+  run --separate-stderr diff -r "$1" "$2"
+  assert_success
+}
+
+#######################################
+# Put the fault fixture of an uninstall: a sitecustomize.py that a run finds
+# first on PYTHONPATH, and that fails one removal for the seeder to report.
+# RIBBON_FAULT_MODE names the fault: 'permission' refuses the removal of one
+# seat file; 'swap' replaces a parent by a link during the removal.
+# Globals:
+#   SANDBOX
+#######################################
+uninstall_fault_fixture() {
+  mkdir "${SANDBOX}/python"
+  cat > "${SANDBOX}/python/sitecustomize.py" <<'PY'
+import errno, os
+from pathlib import Path
+
+real_unlink = os.unlink
+real_rmdir = os.rmdir
+first = True
+
+def rmdir(path, *args, **kwargs):
+    name = os.path.basename(os.fsdecode(path))
+    if os.environ.get("RIBBON_FAULT_MODE") == "rmdir-permission" and name == "protocol":
+        raise PermissionError(errno.EACCES, "Permission denied", path)
+    return real_rmdir(path, *args, **kwargs)
+
+def unlink(path, *args, **kwargs):
+    global first
+    name = os.path.basename(os.fsdecode(path))
+    mode = os.environ["RIBBON_FAULT_MODE"]
+    if mode == "permission" and name == "architect.md":
+        raise PermissionError(errno.EACCES, "Permission denied", path)
+    result = real_unlink(path, *args, **kwargs)
+    if mode == "swap" and first and name == "README.md":
+        first = False
+        docs = Path(os.environ["RIBBON_TEST_REPO"]) / "docs"
+        (docs / "tasks").rename(docs / "tasks-before")
+        (docs / "tasks").symlink_to(os.environ["RIBBON_TEST_OUTSIDE"], target_is_directory=True)
+    return result
+
+os.unlink = unlink
+os.rmdir = rmdir
+PY
+}
+
+#######################################
+# Build a v1 full install by hand: ribbon 1's line-oriented block, the seed
+# record and a v1 receipt whose digests match the bytes on disk.
+# Arguments:
+#   The project repository.
+# Globals:
+#   START_MARK, END_MARK, SANDBOX
+#######################################
+create_older_full_install() {
+  local repo="$1" body="${2:-old protocol text}"
+  local block="${SANDBOX}/older-block" record="${SANDBOX}/older-record"
+  mkdir -p "${repo}/docs"
+  printf 'Seeded from the Ribbon Protocol, ribbon 1.\n' > "${record}"
+  cp "${record}" "${repo}/docs/.ribbon-full-install"
+  printf '\n%s\n%s\n%s\n' "${START_MARK}" "${body}" "${END_MARK}" > "${block}"
+  cat "${block}" >> "${repo}/AGENTS.md"
+  {
+    printf 'ribbon-full-install-receipt-v1\0'
+    printf 'file\0docs/.ribbon-full-install\0%s\0' "$(sha256sum < "${record}" | cut -d' ' -f1)"
+    printf 'block\0AGENTS.md\0%s\0' "$(sha256sum < "${block}" | cut -d' ' -f1)"
+  } > "${repo}/docs/.ribbon-full-install-receipt"
 }

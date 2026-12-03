@@ -506,6 +506,10 @@ bats tests/sh/worktree-links-*.bats
 bats tests/sh/bash-versions.bats
 bats tests/sh/seed-project-seed.bats
 RIBBON_TEST_TOOLS=macos-coreutils bats tests/sh/seed-project-seed.bats
+bats tests/sh/seed-project-lifecycle.bats
+RIBBON_TEST_TOOLS=macos-coreutils bats tests/sh/seed-project-lifecycle.bats
+bats tests/sh/new-project-basics.bats
+RIBBON_TEST_TOOLS=macos-coreutils bats tests/sh/new-project-basics.bats
 shellcheck scripts/ribbon-seed-project scripts/ribbon-new-project scripts/test-ribbon-*.sh
 shellcheck tests/sh/*.bats tests/sh/test_helper/*.bash
 shellcheck -s sh scripts/ribbon-worktree-links scripts/ribbon-link-worktree
