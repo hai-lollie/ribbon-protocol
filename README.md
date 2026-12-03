@@ -33,7 +33,7 @@ authorship and the later implementation-review assignment.
 | Architect | resolves semantics and risk; writes one ADR per design problem; cuts a plan into cards with contracts and dependency order | ADRs, plans, cards |
 | Security engineer | questions the draft ADR's security, attack surface and design gaps; returns labelled findings to the architect, each a question with where to look | a security report, not ADR approval |
 | Independent reviewer | reads the commit range against the plan and the cards; writes findings with counterexamples | a review with verdicts |
-| General coder | implements one plan, card by card, inside each card's scope; leaves evidence after every card | patches, reports |
+| General coder | implements one card per session, inside its scope; leaves evidence for its card | patches, reports |
 | Entry-level coder | small mechanical patches inside an allowlist | small patches, reports |
 | Trusted verifier | runs the gate outside the coder's control | machine PASS or FAIL |
 
@@ -132,14 +132,14 @@ ribbon-protocol/
 │   ├── ribbon-seed-project                    the full install into a project repository
 │   ├── ribbon-worktree-links                  links the local files into a new worktree; the installer's Git hook runs it
 │   ├── test-ribbon-new-project.sh             the standalone installer's test suite
-│   ├── test-ribbon-seed-project.sh            the full installer's test suite
-│   └── test-ribbon-worktree-links.sh          the worktree links' test suite
+│   └── test-ribbon-seed-project.sh            the full installer's test suite
 ├── tests/                                     the suites under bats and pytest
 │   ├── python/
 │   │   └── test_ribbon_render_protocol.py     the renderer's and the pieces' test suite (pytest)
 │   └── sh/
 │       ├── bash-versions.bats                 both installers under real bash 3.2 and 4.4 (opt-in, needs podman)
-│       └── test_helper/                       common.bash, bash-versions.bash and the three vendored bats helpers
+│       ├── test_helper/                       common.bash, a helper per suite and the three vendored bats helpers
+│       └── worktree-links-*.bats              the worktree links' suites: the hook script, the link command, both installers' hooks
 ├── .gitignore                                 the tools' caches and a virtual environment, kept out of Git
 ├── VERSION                                    "ribbon N"
 ├── pyproject.toml                             ruff's settings for the repository's Python
@@ -502,7 +502,7 @@ Then:
 .venv/bin/ruff format --check
 bash scripts/test-ribbon-seed-project.sh
 bash scripts/test-ribbon-new-project.sh
-bash scripts/test-ribbon-worktree-links.sh
+bats tests/sh/worktree-links-*.bats
 bats tests/sh/bash-versions.bats
 bats tests/sh/seed-project-seed.bats
 RIBBON_TEST_TOOLS=macos-coreutils bats tests/sh/seed-project-seed.bats

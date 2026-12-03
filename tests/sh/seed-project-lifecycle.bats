@@ -643,7 +643,8 @@ PY
 
   # The receipt is NUL-separated bytes. A reader sorts it into fields and
   # compares them raw: a seat is one field of its own, never a line a field's
-  # bytes could cut in two.
+  # bytes could cut in two. What it read from the receipt prints through
+  # repr(), so no byte of the receipt can start a line and pose as a fact.
   run --separate-stderr python3 - "${repo}/docs/.ribbon-full-install-receipt" "${SANDBOX}/seat-plan" <<'PY'
 import sys
 
@@ -655,20 +656,20 @@ seats = []
 for line in open(plan, "rb").read().splitlines():
     _, installed = line.split(b"\t")
     seats.append(b".ribbon/protocol/" + installed)
-print("signature:", fields[0].decode())
+print("signature:", repr(fields[0].decode()))
 print("ends with a NUL:", fields[-1] == b"")
 print("every kind known:", all(kind in (b"file", b"block", b"created-block") for kind, _, _ in entries))
-print("blocks:", " ".join(kind.decode() + " " + name.decode()
+print("blocks:", " ".join(repr(kind.decode()) + " " + repr(name.decode())
                          for kind, name, _ in entries if kind in (b"block", b"created-block")))
 print("every seat is one raw field:", all(seat in files for seat in seats))
 PY
 
   assert_success
-  assert_line 'signature: ribbon-full-install-receipt-v2'
+  assert_line "signature: 'ribbon-full-install-receipt-v2'"
   assert_line 'ends with a NUL: True'
   assert_line 'every kind known: True'
   # One block entry, and it is the AGENTS.md block of a project that had one.
-  assert_line 'blocks: block AGENTS.md'
+  assert_line "blocks: 'block' 'AGENTS.md'"
   # Every seat the plan names is recorded as a file, compared as a raw field.
   assert_line 'every seat is one raw field: True'
 }
