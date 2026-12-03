@@ -3503,6 +3503,62 @@ test_seed_refuses_a_scratch_folder_inside_a_git_folder_whose_name_ends_in_a_newl
   diff -r "${SANDBOX}/git-before" "${git_folder}" >/dev/null 2>&1
 }
 
+# A line Git cannot parse in the repository's config: Git cannot read the
+# repository, which is not a project outside Git. The tracked file is dirty, so
+# a run that took the failure for "outside Git" would write over it.
+test_seed_refuses_a_repository_git_cannot_read() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0
+  printf 'dirty\n' >> "${repo}/AGENTS.md"
+  printf '[core\n' >> "${repo}/.git/config"
+  cp -a "${repo}" "${SANDBOX}/project-before"
+
+  seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -q '^fatal: bad config line ' "${SANDBOX}/stderr" || return 1
+  [[ "$(line_after 'fatal: bad config line' "${SANDBOX}/stderr")" \
+    == "ribbon-seed-project: cannot tell whether ${repo} is in a Git repository: git rev-parse failed (its message is above)" ]] \
+    || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
+# A .git file whose gitdir names a folder that does not exist: a linked worktree
+# whose main repository moved away looks so. Git names no repository it can read.
+test_seed_refuses_a_git_file_that_points_to_no_repository() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0
+  rm -rf "${repo}/.git"
+  printf 'gitdir: %s/missing\n' "${SANDBOX}" > "${repo}/.git"
+  cp -a "${repo}" "${SANDBOX}/project-before"
+
+  seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -q '^fatal: gitfile does not point to a valid repository: ' "${SANDBOX}/stderr" || return 1
+  [[ "$(line_after 'fatal: gitfile does not point' "${SANDBOX}/stderr")" \
+    == "ribbon-seed-project: cannot tell whether ${repo} is in a Git repository: git rev-parse failed (its message is above)" ]] \
+    || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
+# A GIT_DIR that names nothing. Git's message is 'not a git repository: ...'
+# without '(or any ', so it is not Git's word for a project outside Git.
+test_seed_refuses_a_git_dir_that_names_no_repository() {
+  new_repo
+  local repo="${SANDBOX}/example-project" rc=0
+  cp -a "${repo}" "${SANDBOX}/project-before"
+
+  GIT_DIR="${SANDBOX}/missing" seed "${repo}" </dev/null >/dev/null 2> "${SANDBOX}/stderr" || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "fatal: not a git repository: '${SANDBOX}/missing'" "${SANDBOX}/stderr" || return 1
+  [[ "$(line_after "fatal: not a git repository: '${SANDBOX}/missing'" "${SANDBOX}/stderr")" \
+    == "ribbon-seed-project: cannot tell whether ${repo} is in a Git repository: git rev-parse failed (its message is above)" ]] \
+    || return 1
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
 readonly TESTS=(
   test_seeder_exists
   test_seeds_docs
@@ -3696,6 +3752,9 @@ readonly TESTS=(
   test_seed_refuses_a_scratch_folder_inside_the_git_folder
   test_update_refuses_a_scratch_folder_inside_the_project
   test_seed_refuses_a_scratch_folder_inside_a_git_folder_whose_name_ends_in_a_newline
+  test_seed_refuses_a_repository_git_cannot_read
+  test_seed_refuses_a_git_file_that_points_to_no_repository
+  test_seed_refuses_a_git_dir_that_names_no_repository
 )
 
 #######################################
