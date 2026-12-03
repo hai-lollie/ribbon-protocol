@@ -86,8 +86,8 @@ def reviewed(text: str, lines: list[int], trap: str) -> str:
 
 def t1_reason(assertion: str) -> str:
     return (
-        f"{assertion} tests -f only: compare with the old test's "
-        "predicate, -e, -f or -d"
+        f"{assertion} tests -f only: an absence lets a folder or a link "
+        "stand where nothing may, so compare with the old test's -e, -f or -d"
     )
 
 
@@ -275,6 +275,35 @@ def test_an_exception_without_a_reason_hides_nothing(lint, write_suite):
     )
 
 
+def test_a_presence_check_with_f_is_not_flagged(lint, write_suite):
+    presence = (
+        "@test 'install writes AGENTS.local.md' {\n"
+        '  assert_file_exists "${repo}/AGENTS.local.md"\n'
+        "}\n"
+    )
+    folder = write_suite({SUITE: presence})
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (0, "")
+
+
+def test_the_alias_of_the_absence_check_is_flagged(lint, write_suite):
+    alias = (
+        "@test 'uninstall leaves no AGENTS.local.md' {\n"
+        '  assert_file_not_exist "${repo}/AGENTS.local.md"\n'
+        "}\n"
+    )
+    folder = write_suite({SUITE: alias})
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (
+        1,
+        report("T1", [(SUITE, 2)], t1_reason("assert_file_not_exist")),
+    )
+
+
 def test_a_helper_no_bats_file_runs_is_not_read(lint, write_suite):
     called = "@test 'the thing is made' {\n  make_thing thing\n  [[ -x thing ]]\n}\n"
     folder = write_suite({SUITE: called, HELPER: T2_HELPER})
@@ -287,7 +316,7 @@ def test_a_helper_no_bats_file_runs_is_not_read(lint, write_suite):
 def test_a_comment_line_is_not_read(lint, write_suite):
     bats = (
         "@test 'a' {\n"
-        "  # assert_file_exists was the old test's; "
+        "  # assert_file_not_exists was the old test's; "
         "grep -A1 x y | tail -n 1 its reader\n"
         "  assert_success\n"
         "}\n"
@@ -340,50 +369,50 @@ def test_a_guard_is_read_outside_command_substitutions_only(lint, write_suite):
 
 def test_a_file_given_by_name_is_read_and_its_lines_come_sorted(lint, write_suite):
     bats = r"""@test 'a' {
-  assert_file_exists "${x}"
+  assert_file_not_exists "${x}"
   mode="$(stat -c %a "${sandbox}/hooks/post-checkout.shared.before")"
   after="$(grep -A1 mark "${file}" | tail -n 1)"
   run make_thing
   assert_success
   bin="${output}"
-  assert_file_exists "${y}"
+  assert_file_not_exists "${y}"
 }
 """
     folder = write_suite({SUITE: bats})
 
     completed = lint(str(folder / SUITE))
 
-    exists = t1_reason("assert_file_exists")
+    absence = t1_reason("assert_file_not_exists")
     assert completed.returncode == 1
     assert completed.stdout == (
-        report("T1", [(SUITE, 2)], exists, at=folder)
+        report("T1", [(SUITE, 2)], absence, at=folder)
         + report("T3", [(SUITE, 4)], T3_REASON, at=folder)
         + report("T5", [(SUITE, 5)], t5_reason(7), at=folder)
-        + report("T1", [(SUITE, 8)], exists, at=folder)
+        + report("T1", [(SUITE, 8)], absence, at=folder)
     )
 
 
 def test_the_default_paths_leave_the_vendored_folders_out(lint, write_suite):
     folder = write_suite(
         {
-            SUITE: "@test 'a' {\n  assert_file_exists \"${x}\"\n}\n",
+            SUITE: "@test 'a' {\n  assert_file_not_exists \"${x}\"\n}\n",
             HELPER: 'grep -A1 mark "${file}" | tail -n 1\n',
             "test_helper/bats-file/test/file.bats": (
-                "@test 'vendored' {\n  assert_file_exists \"${y}\"\n}\n"
+                "@test 'vendored' {\n  assert_file_not_exists \"${y}\"\n}\n"
             ),
             "test_helper/bats-assert/src/assert.bash": (
-                "assert_file_exists() {\n  :\n}\n"
+                "assert_file_not_exists() {\n  :\n}\n"
             ),
-            "notes.txt": 'assert_file_exists "${z}"\n',
-            "test_helper/README.md": "assert_file_exists\n",
+            "notes.txt": 'assert_file_not_exists "${z}"\n',
+            "test_helper/README.md": "assert_file_not_exists\n",
         }
     )
 
     completed = lint(cwd=folder.parents[1])
 
-    exists = report("T1", [(SUITE, 2)], t1_reason("assert_file_exists"))
+    absence = report("T1", [(SUITE, 2)], t1_reason("assert_file_not_exists"))
     assert completed.returncode == 1
-    assert completed.stdout == exists + report("T3", [(HELPER, 1)], T3_REASON)
+    assert completed.stdout == absence + report("T3", [(HELPER, 1)], T3_REASON)
 
 
 def test_a_path_that_is_not_there_exits_2_and_prints_no_trap(lint, tmp_path):

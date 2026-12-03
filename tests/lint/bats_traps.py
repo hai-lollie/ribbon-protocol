@@ -12,8 +12,9 @@ exception for that trap, and the trap is not printed for that line.
 
 The traps, each found once by a review or by Copilot on plan C:
 
-T1  assert_file_exists and assert_file_not_exists test -f only, where the
-    old test may have tested -e.
+T1  assert_file_not_exists and its alias assert_file_not_exist test -f only,
+    where the old test may have tested -e: an absence that tests -f lets a
+    folder or a link stand where nothing may.
 T2  a helper that a .bats file calls through run runs a command before its
     last one that no || or && guards: run turns errexit off, so a failed
     fixture hides behind the last command's success.
@@ -43,7 +44,7 @@ from typing import NamedTuple
 
 Hit = tuple[int, int, str]  # a line, the number of a trap, its reason
 
-FILE_PREDICATE = re.compile(r"\bassert_file_(?:not_)?exists?\b")
+FILE_PREDICATE = re.compile(r"\bassert_file_not_exists?\b")
 AFTER_CONTEXT = re.compile(
     r"\bgrep\b[^|\n]*?-[A-Za-z]*A\s*1(?![0-9])[^|\n]*\|\s*tail\s+(?:-n\s*)?1\b"
 )
@@ -63,7 +64,10 @@ ASSIGNMENT = re.compile(
 DECLARATIONS = frozenset({"local", "declare", "typeset", "readonly", "export"})
 COMPOUNDS = frozenset({"if", "case", "for", "while", "until", "{", "("})
 NESTED_OR_CLOSING = frozenset({"then", "else", "elif", "do", "fi", "esac", "done", "}"})
-WEAKER_PREDICATE = "tests -f only: compare with the old test's predicate, -e, -f or -d"
+WEAKER_PREDICATE = (
+    "tests -f only: an absence lets a folder or a link stand where nothing may, "
+    "so compare with the old test's -e, -f or -d"
+)
 LAST_MATCH_REASON = (
     "grep -A1 piped into tail -n 1 gives the line after the last match, not the first"
 )
