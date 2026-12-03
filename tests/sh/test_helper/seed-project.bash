@@ -9,6 +9,7 @@
 # Load it after test_helper/common, which sets RIBBON_HOME.
 
 load 'test_helper/macos-tools'
+load 'test_helper/git-stand-in'
 
 SEEDER="${RIBBON_HOME}/scripts/ribbon-seed-project"
 
@@ -17,6 +18,16 @@ END_MARK='<!-- ribbon:full-install:end -->'
 # Read by the suites that load this file, not here.
 # shellcheck disable=SC2034
 STANDALONE_MARK='<!-- ribbon:standalone:start -->'
+# The summary lines of the temporary directory, as the contract words them.
+# Read by the suites that load this file, not here.
+# shellcheck disable=SC2034
+TEMPORARY_DIRECTORY_LINE="  .ribbon/tmp/    the architect's and the coders' scratch, ignored by Git; kept by --uninstall"
+# Read by the suites that load this file, not here.
+# shellcheck disable=SC2034
+TEMPORARY_DIRECTORY_UNIGNORED_LINE="  .ribbon/tmp/    the architect's and the coders' scratch; Git may not ignore it: its .gitignore is not Ribbon's; kept by --uninstall"
+# Read by the suites that load this file, not here.
+# shellcheck disable=SC2034
+TEMPORARY_DIRECTORY_NOT_MADE_LINE="  .ribbon/tmp/    not made: this is a linked worktree, and the temporary directory is the main checkout's"
 # The installer's refusal of a tree with uncommitted changes to tracked files, as the contract
 # words it; its name and the project's path come before it, on stderr's last line.
 # Read by the suites that load this file, not here.
@@ -167,6 +178,19 @@ only_the_temporary_directory_remains() {
 project_unchanged_since() {
   run --separate-stderr diff -r "$1" "$2"
   assert_success
+}
+
+#######################################
+# The line that follows the first line of a file that starts with the given
+# text. It is the line itself when nothing follows it, and nothing when no
+# line of the file starts with the text.
+# Arguments:
+#   1: the start of the line, 2: the file.
+# Outputs:
+#   That line on STDOUT.
+#######################################
+line_after() {
+  grep -A1 -F -- "$1" "$2" | tail -n 1
 }
 
 #######################################
