@@ -10,6 +10,11 @@
 load 'test_helper/macos-tools'
 
 INSTALLER="${RIBBON_HOME}/scripts/ribbon-new-project"
+# The installer's refusal, before any write, of a Git work tree with an
+# uncommitted change to a tracked file (HC2): the installer's name and the
+# project's path come before the message. The tests read it; this file does not.
+# shellcheck disable=SC2034
+UNCOMMITTED_CHANGES_REFUSAL='has uncommitted changes to tracked files; commit or stash them, then run the installer again'
 
 #######################################
 # Make the sandbox under the test's own scratch: a home, which becomes HOME,
@@ -85,6 +90,52 @@ process = subprocess.Popen(command, stdin=slave,
                            start_new_session=True)
 os.close(slave)
 os.write(master, answer.encode() + b"\n")
+try:
+    _, stderr = process.communicate(timeout=60)
+except subprocess.TimeoutExpired:
+    os.killpg(process.pid, signal.SIGKILL)
+    _, stderr = process.communicate()
+    os.close(master)
+    sys.stdout.buffer.write(stderr)
+    sys.exit(124)
+os.close(master)
+sys.stdout.buffer.write(stderr)
+sys.exit(process.returncode)
+PY
+}
+
+#######################################
+# Run a command with stdin on a pseudo-terminal, answering its questions
+# with the given lines in order: the installer asks its questions of a
+# terminal and waits, as install and uninstall never let it. The exit code
+# is the command's, and its stderr is printed on stdout, so a test calls
+# this through run and reads the questions and the rules picker on stdout,
+# on no other stream. The command runs in its own session and gets at most
+# 60 seconds; on timeout its whole process group is killed, and the helper
+# exits 124.
+# Arguments:
+#   The answer lines, each ending in a newline, then the command and its
+#   arguments.
+# Outputs:
+#   The command's stderr on STDOUT.
+#######################################
+run_on_a_terminal_answers() {
+  local answers="$1"
+  shift
+  python3 - "${answers}" "$@" <<'PY'
+import os
+import pty
+import signal
+import subprocess
+import sys
+
+answers, command = sys.argv[1], sys.argv[2:]
+master, slave = pty.openpty()
+process = subprocess.Popen(command, stdin=slave,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                           start_new_session=True)
+os.close(slave)
+os.write(master, answers.encode())
 try:
     _, stderr = process.communicate(timeout=60)
 except subprocess.TimeoutExpired:
@@ -258,4 +309,22 @@ for number, (have, want) in enumerate(
         sys.exit(1)
 PY
 )" || fail "${difference}"
+}
+
+#######################################
+# Fail the test unless a project is exactly as a copy of it taken before
+# a run: every file, the index and HEAD included, nothing added and nothing
+# removed. The failure message names the copy, the project and every line
+# diff -r prints. A test calls it as it calls an assertion, never in a
+# condition, where its failure would not stop the test.
+# Arguments:
+#   1: The copy.
+#   2: The project.
+#######################################
+assert_project_unchanged_since() {
+  local copy="$1" project="$2" differences status=0
+  differences="$(diff -r "${copy}" "${project}" 2>&1)" || status=$?
+  (( status == 0 )) && return 0
+  fail "the project ${project} is not as the copy ${copy} took before the run (diff -r exit ${status}):" \
+    $'\n'"${differences}"
 }
