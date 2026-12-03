@@ -281,15 +281,17 @@ shared_hooks_folder() {
 
 #######################################
 # Run one install mode with the shared hooks folder in place, ribbon 2's
-# bytes in .git/hooks as an older install left them.
+# bytes in .git/hooks as an older install left them. Bats' run turns errexit
+# off for what it runs, so each step before the installer is guarded: a
+# failed fixture step must not hide behind the installer's own success.
 # Arguments:
 #   The mode: install, force or update.
 # Globals:
 #   INSTALLER, PROJECTS, PROJ, SHARED_GLOBAL
 #######################################
 install_with_a_shared_hooks_folder() {
-  mkdir -p "${PROJ}/.git/hooks"
-  write_ribbon_2s_hook "${PROJ}/.git/hooks/post-checkout"
+  mkdir -p "${PROJ}/.git/hooks" || return 1
+  write_ribbon_2s_hook "${PROJ}/.git/hooks/post-checkout" || return 1
   # The shared folder, not the repository's own, is the hooks folder of this
   # machine: every run below reads that configuration, as a user's Git would.
   case "$1" in
@@ -405,7 +407,10 @@ PY
 # confirmation question is open: stderr is read until it holds the question,
 # then the hooks folder is moved aside, a link to the shared folder takes its
 # place, and the answer 'y' goes in. The exit code is the command's, and its
-# stderr is printed on stdout. The command runs in its own session and gets
+# stderr is printed on stdout. A stderr that ends before the question is no
+# answer at all: the command is reaped, and the helper exits 125, printing
+# what it read and then the line 'the question never came', whatever the
+# command's own status. The command runs in its own session and gets
 # at most 60 seconds for the question and 60 for the rest; on timeout its
 # whole process group is killed, and the helper exits 124.
 # Arguments:
@@ -447,8 +452,8 @@ while question not in seen:
         stop(124, seen)
     chunk = os.read(process.stderr.fileno(), 4096)
     if not chunk:
-        _, rest = process.communicate()
-        stop(process.returncode, seen, rest)
+        process.communicate()
+        stop(125, seen, b"the question never came\n")
     seen += chunk
 os.rename(hooks, hooks + ".away")
 os.symlink(shared, hooks)
@@ -468,7 +473,10 @@ PY
 # its confirmation question is open: stderr is read until it holds the
 # question, then the line goes at the end of the file, and the answer 'y'
 # goes in. The exit code is the command's, and its stderr is printed on
-# stdout. The command runs in its own session and gets at most 60 seconds
+# stdout. A stderr that ends before the question is no answer at all: the
+# command is reaped, and the helper exits 125, printing what it read and
+# then the line 'the question never came', whatever the command's own
+# status. The command runs in its own session and gets at most 60 seconds
 # for the question and 60 for the rest; on timeout its whole process group
 # is killed, and the helper exits 124.
 # Arguments:
@@ -509,8 +517,8 @@ while question not in seen:
         stop(124, seen)
     chunk = os.read(process.stderr.fileno(), 4096)
     if not chunk:
-        _, rest = process.communicate()
-        stop(process.returncode, seen, rest)
+        process.communicate()
+        stop(125, seen, b"the question never came\n")
     seen += chunk
 with open(target, "a") as stream:
     stream.write("changed while the prompt was open\n")
