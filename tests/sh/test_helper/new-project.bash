@@ -50,3 +50,40 @@ install() {
 block_count() {
   grep -c 'ribbon:standalone:start' "${SANDBOX}/repos/example-project/AGENTS.local.md"
 }
+
+#######################################
+# Count the belt marks in the project AGENTS.local.md. The status is grep's
+# own, so a test asserts it: 1 when the file holds no such mark.
+# Arguments:
+#   1: the belt mark text to count.
+# Outputs:
+#   The mark count on stdout.
+#######################################
+belt_count() {
+  grep -c "$1" "${SANDBOX}/repos/example-project/AGENTS.local.md"
+}
+
+#######################################
+# Write to a file the bytes of an AGENTS.local.md outside the standalone
+# block: the prefix before the start mark, a NUL, the suffix after the end
+# mark. Two such files of one project are equal, byte for byte, when a run
+# changed nothing outside the block. The bytes go to a file, never through
+# `run`: a shell variable cannot hold the NUL, and a command substitution
+# trims the newlines the file ends with.
+# Arguments:
+#   1: the AGENTS.local.md to read.
+#   2: the file to write.
+#######################################
+block_outside() {
+  python3 - "$1" "$2" <<'PY'
+import sys
+
+source, target = sys.argv[1:3]
+data = open(source, "rb").read()
+start = b"<!-- ribbon:standalone:start -->"
+end = b"<!-- ribbon:standalone:end -->"
+pre = data.split(start, 1)[0]
+post = data.split(end, 1)[1]
+open(target, "wb").write(pre + b"\x00" + post)
+PY
+}
