@@ -4984,6 +4984,90 @@ test_install_keeps_the_character_refusal_for_a_project_named_by_a_newline() {
   [[ ! -e "${PROJECTS}/example-project" ]]
 }
 
+#######################################
+# A repository Git cannot read: a tracked AGENTS.md changed by hand and the
+# line '[core' appended to .git/config, so rev-parse itself fails (a config
+# Git cannot parse). The project is not one outside Git, so the install
+# refuses before any write (HC2.1 revised): exit 1, a line that begins
+# 'fatal: bad config line ' from Git, then the rev-parse refusal as the last
+# line of stderr; the dirty file is untouched and no instance is made.
+# Globals:
+#   SANDBOX, PROJECTS
+#######################################
+test_install_refuses_a_repository_git_cannot_read() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  make_git_project "${repo}" || return 1
+  printf 'edited by hand\n' >> "${repo}/AGENTS.md" || return 1
+  printf '[core\n' >> "${repo}/.git/config" || return 1
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+
+  install example-project "${repo}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" </dev/null || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -q '^fatal: bad config line ' "${SANDBOX}/stderr" || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: cannot tell whether ${repo} is in a Git repository: git rev-parse failed (its message is above)" ]] \
+    || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+#######################################
+# A .git file naming a folder that does not exist, as a linked worktree whose
+# main repository moved away looks: Git cannot read a repository there, so
+# the install refuses before any write instead of taking the project for one
+# outside Git (HC2.1 revised): exit 1, a line that begins 'fatal: gitfile
+# does not point to a valid repository: ', then the rev-parse refusal as the
+# last line of stderr; the project is as it was and no instance is made.
+# Globals:
+#   SANDBOX, PROJECTS
+#######################################
+test_install_refuses_a_git_file_that_points_to_no_repository() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  printf 'gitdir: %s/missing\n' "${SANDBOX}" > "${repo}/.git" || return 1
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+
+  install example-project "${repo}" > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" </dev/null || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -q '^fatal: gitfile does not point to a valid repository: ' "${SANDBOX}/stderr" || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: cannot tell whether ${repo} is in a Git repository: git rev-parse failed (its message is above)" ]] \
+    || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
+#######################################
+# GIT_DIR names a folder that does not exist, and Git's line for it, 'fatal:
+# not a git repository: <path>', is not the one it prints for a project
+# outside Git. A match looser than that exact prefix would take this project
+# for one outside Git and install: the install refuses before any write
+# (HC2.1 revised): exit 1, that line exactly, then the rev-parse refusal as
+# the last line of stderr; the project is as it was and no instance is made.
+# Globals:
+#   SANDBOX, PROJECTS
+#######################################
+test_install_refuses_a_git_dir_that_names_no_repository() {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" rc=0
+  make_git_project "${repo}" || return 1
+  cp -a "${repo}" "${SANDBOX}/project-before" || return 1
+
+  GIT_DIR="${SANDBOX}/missing" install example-project "${repo}" \
+    > "${SANDBOX}/stdout" 2> "${SANDBOX}/stderr" </dev/null || rc=$?
+
+  [[ "${rc}" == 1 ]] || return 1
+  grep -Fxq "fatal: not a git repository: '${SANDBOX}/missing'" "${SANDBOX}/stderr" || return 1
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
+    == "ribbon-new-project: cannot tell whether ${repo} is in a Git repository: git rev-parse failed (its message is above)" ]] \
+    || return 1
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}" || return 1
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
 readonly TESTS=(
   test_installer_exists
   test_creates_layout
@@ -5233,6 +5317,9 @@ readonly TESTS=(
   test_install_refuses_a_scratch_folder_under_a_project_at_the_root
   test_install_refuses_a_scratch_folder_inside_a_git_folder_whose_name_ends_in_a_newline
   test_install_keeps_the_character_refusal_for_a_project_named_by_a_newline
+  test_install_refuses_a_repository_git_cannot_read
+  test_install_refuses_a_git_file_that_points_to_no_repository
+  test_install_refuses_a_git_dir_that_names_no_repository
 )
 
 #######################################

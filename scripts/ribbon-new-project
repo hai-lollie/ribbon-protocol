@@ -501,10 +501,40 @@ refuse_an_old_git() {
 }
 
 #######################################
+# Refuse a project whose Git repository Git cannot read (HC2.1). A project
+# counts as outside Git only when Git says it found no repository: rev-parse
+# exits non-zero and its stderr begins with Git's own discovery line, 'fatal:
+# not a git repository (or any '. Any other failure (a config Git cannot
+# parse, a repository Git refuses as of dubious ownership, a .git file whose
+# folder is missing, a GIT_DIR that names nothing) refuses before the run's
+# first write, with Git's own line first. Writes nothing and runs no
+# here-document, so it can run before the scratch check has passed.
+# Arguments:
+#   The project path.
+# Outputs:
+#   Writes to STDERR.
+#######################################
+refuse_a_repository_git_cannot_read() {
+  local project="$1" message status=0
+  message="$(LC_ALL=C git -C "${project}" rev-parse --is-inside-work-tree 2>&1 >/dev/null)" \
+    || status=$?
+  if (( status == 0 )); then
+    return 0
+  fi
+  if [[ "${message}" != 'fatal: not a git repository (or any '* ]]; then
+    printf '%s\n' "${message}" >&2
+    die "cannot tell whether ${project} is in a Git repository: git rev-parse failed (its message is above)"
+  fi
+}
+
+#######################################
 # Refuse, before the first write of an install, --force or --update,
 # a Git repository without a work tree and a tree with an
 # uncommitted change to a tracked file (HC2). A project outside Git
-# passes, and nothing else changes for it. Untracked files never count
+# passes, and nothing else changes for it; one whose rev-parse fails for any
+# other reason refuses, through refuse_a_repository_git_cannot_read (HC2.1),
+# so a repository that breaks while a question waits is caught. Untracked
+# files never count
 # and no ignore file is read: the work tree is compared with the index
 # (git diff --quiet), then the index with HEAD (git diff --cached
 # --quiet), so on an unborn branch a staged file refuses and an empty
@@ -528,7 +558,8 @@ refuse_an_old_git() {
 refuse_an_unclean_work_tree() {
   local inside status comparison
   local -a comparisons=('' '--cached')
-  inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2>/dev/null)" || return 0
+  inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2>/dev/null)" \
+    || { refuse_a_repository_git_cannot_read "${PROJECT_REPO}"; return 0; }
   [[ "${inside}" == true ]] \
     || die "${PROJECT_REPO} is a Git repository without a work tree; run the installer in a checkout of it"
   for comparison in "${comparisons[@]}"; do
@@ -591,6 +622,9 @@ read_path_keeping_trailing_newlines() {
 # them, a folder named with a trailing newline is another folder. A scratch
 # folder that equals a destination or lies inside it refuses with the first
 # such destination. Writes nothing, reads no ignore file, and sets no global.
+# The project's repository is asked first, through
+# refuse_a_repository_git_cannot_read, so a repository Git cannot read refuses
+# before any Git folder is read (HC2.1).
 # Globals:
 #   PROJECTS_DIR, PROJECT_NAME, PROJECT_REPO, UPDATE
 #######################################
@@ -613,6 +647,7 @@ refuse_scratch_inside_a_destination() {
     project="$(cat "${instance}/project-repo")"
   fi
   if [[ -n "${project}" && -d "${project}" ]]; then
+    refuse_a_repository_git_cannot_read "${project}"
     read_path_keeping_trailing_newlines git_dir git -C "${project}" rev-parse --path-format=absolute --git-dir 2>/dev/null \
       || git_dir=''
     read_path_keeping_trailing_newlines git_common_dir git -C "${project}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null \
