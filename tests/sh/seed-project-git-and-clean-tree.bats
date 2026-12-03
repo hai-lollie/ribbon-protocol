@@ -28,6 +28,8 @@
 # sets it in test_helper/seed-project.bash. HOST_GNU_REALPATH is found before
 # the tool set goes first on PATH and exported, as the old runner found it once
 # at startup and used it to word a refusal.
+# The old suite these tests come from was removed at 097cd35; read it with
+# git show 097cd35^:scripts/test-ribbon-seed-project.sh.
 
 setup_file() {
   bats_require_minimum_version 1.5.0

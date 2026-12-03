@@ -48,6 +48,8 @@
 # Homebrew coreutils' grealpath first on PATH, as the old runner's second run
 # did. The next comment line is that second run's marker: the gate reads it.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
+# The old suite these tests come from was removed at 097cd35; read it with
+# git show 097cd35^:scripts/test-ribbon-new-project.sh.
 
 setup_file() {
   bats_require_minimum_version 1.5.0

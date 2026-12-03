@@ -138,7 +138,8 @@ ribbon-protocol/
 │       ├── bash-versions.bats                 both installers under real bash 3.2 and 4.4 (opt-in, needs podman)
 │       ├── new-project-*.bats                 the standalone installer's suites
 │       ├── seed-project-*.bats                the full installer's suites
-│       ├── test_helper/                       common.bash, a helper per suite and the three vendored bats helpers
+│       ├── test_helper/                       common.bash, a helper per suite, the shared streams.bash, git-stand-in.bash and
+│       │                                      macos-tools.bash, and the three vendored bats helpers
 │       └── worktree-links-*.bats              the worktree links' suites: the hook script, the link command, both installers' hooks
 ├── .gitignore                                 the tools' caches and a virtual environment, kept out of Git
 ├── VERSION                                    "ribbon N"
