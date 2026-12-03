@@ -151,6 +151,13 @@ setup() {
   local repo="${SANDBOX}/repos/example-project"
   run install example-project "${repo}"
   assert_success
+  # The user's own notes, before the block and after it: the update keeps both.
+  {
+    printf '# my local notes\n\n'
+    cat "${repo}/AGENTS.local.md"
+    printf '\ntrailing local content\n'
+  } > "${SANDBOX}/with-notes.md"
+  cp "${SANDBOX}/with-notes.md" "${repo}/AGENTS.local.md"
   # A roster row and the gate, filled before the update: an update keeps them.
   sed -i 's/| Architect | TODO(belt): a nickname, or nothing | TODO(belt): Anthropic | TODO(belt): claude-opus-5-5 |/| Architect | Kuro-chan | Anthropic | claude-opus-5-5 |/' "${repo}/AGENTS.local.md"
   sed -i 's/The gate: TODO(belt): the exact commands, in order\./The gate: make check./' "${repo}/AGENTS.local.md"
