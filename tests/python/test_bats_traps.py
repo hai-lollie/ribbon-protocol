@@ -596,3 +596,180 @@ def test_a_fifo_met_in_a_scan_is_not_a_regular_file(lint, tmp_path):
     assert completed.stderr == (
         "bats_traps: not a regular file: tests/sh/blocked.bats\n"
     )
+
+
+def probe(body: str) -> str:
+    """Return a suite whose one test holds body, as the review's probes wrote it."""
+    return f"@test 'probe' {{\n{body}\n}}\n"
+
+
+# The review's helper whose failed step hides under run.
+FAILED_STEP_HELPER = r"""make_thing() {
+  false
+  printf '%s\n' ok
+}
+"""
+
+
+def failed_step_suite(call: str) -> str:
+    """Return the review's suite that calls the helper through call, one form of run."""
+    return (
+        "load test_helper/helper\n"
+        "@test 'failed step is hidden under run' {\n"
+        "  bats_require_minimum_version 1.5.0\n"
+        f"  {call}\n"
+        '  [[ "$status" = 0 && "$output" = ok ]]\n'
+        "}\n"
+    )
+
+
+def reading(label: str, files: dict[str, str], printed: str):
+    """Return one row of READ_AS_BASH: a probe, its files and what the lint prints."""
+    return pytest.param(label, files, printed, id=label)
+
+
+T1_AS_READ = report("T1", [(SUITE, 2)], t1_reason("assert_file_not_exists"))
+T3_AS_READ = report("T3", [(SUITE, 2)], T3_REASON)
+
+# The review's probes of cycle 1, each as the lint reads it once it reads a line and
+# its command words as Bash does: what a comment or single quotes hold is no call,
+# lines Bash reads as one are read as one, a grep stopped at its first match is
+# not read, and a run is forgotten where its capture ends. The last four read
+# as before.
+READ_AS_BASH = [
+    reading(
+        "t1-inline-comment", {SUITE: probe("  true # assert_file_not_exists item")}, ""
+    ),
+    reading(
+        "t1-quoted-data",
+        {SUITE: probe(r"  printf '%s\n' 'assert_file_not_exist item'")},
+        "",
+    ),
+    reading(
+        "t3-quoted-data",
+        {SUITE: probe(r"  printf '%s\n' 'grep -A1 marker input | tail -n 1'")},
+        "",
+    ),
+    reading(
+        "t3-inline-comment",
+        {SUITE: probe("  true # grep -A1 marker input | tail -n 1")},
+        "",
+    ),
+    reading(
+        "t5-quoted-data", {SUITE: probe("  run printf hello\n  bin='${output}'")}, ""
+    ),
+    reading(
+        "t1-continued-command",
+        {SUITE: probe("  assert_file_not_ex\\\nists item")},
+        T1_AS_READ,
+    ),
+    reading(
+        "t3-continued",
+        {SUITE: probe("  grep -A1 marker input \\\n    | tail -n 1")},
+        T3_AS_READ,
+    ),
+    reading(
+        "t3-pipe-continuation",
+        {SUITE: probe("  grep -A1 marker input |\n    tail -n 1")},
+        T3_AS_READ,
+    ),
+    reading(
+        "t2-run-continued",
+        {
+            SUITE: failed_step_suite("run --separate-stderr \\\n    make_thing"),
+            HELPER: FAILED_STEP_HELPER,
+        },
+        report("T2", [(HELPER, 2)], t2_reason("make_thing")),
+    ),
+    reading(
+        "t2-run-quoted",
+        {SUITE: failed_step_suite('run "make_thing"'), HELPER: FAILED_STEP_HELPER},
+        report("T2", [(HELPER, 2)], t2_reason("make_thing")),
+    ),
+    reading(
+        "t5-same-line",
+        {SUITE: probe('  run printf hello; bin="${output}"')},
+        report("T5", [(SUITE, 2)], t5_reason(2)),
+    ),
+    reading(
+        "t5-continued-option",
+        {
+            SUITE: probe(
+                '  run \\\n    --separate-stderr printf hello\n  bin="${output}" '
+            )
+        },
+        "",
+    ),
+    reading(
+        "t3-already-first",
+        {SUITE: probe("  grep -m 1 -A1 marker input | tail -n 1")},
+        "",
+    ),
+    reading(
+        "t3-already-first-m1",
+        {SUITE: probe("  grep -m1 -A1 marker input | tail -n 1")},
+        "",
+    ),
+    reading(
+        "t3-already-first-max-count-equals-1",
+        {SUITE: probe("  grep --max-count=1 -A1 marker input | tail -n 1")},
+        "",
+    ),
+    reading(
+        "t3-already-first-max-count-1",
+        {SUITE: probe("  grep --max-count 1 -A1 marker input | tail -n 1")},
+        "",
+    ),
+    reading(
+        "t5-cross-test",
+        {
+            SUITE: (
+                "@test 'first' {\n"
+                "  run printf one\n"
+                "}\n"
+                "@test 'second' {\n"
+                "  output=two\n"
+                '  named="${output}"\n'
+                '  [[ "$named" = two ]]\n'
+                "}\n"
+            )
+        },
+        "",
+    ),
+    reading(
+        "t5-output-reassigned",
+        {SUITE: probe('  run printf one\n  output=two\n  named="${output}"')},
+        "",
+    ),
+    reading(
+        "t1-quoted-command",
+        {SUITE: probe("  'assert_file_not_exists' item")},
+        T1_AS_READ,
+    ),
+    reading(
+        "t1-run-command",
+        {SUITE: probe("  run assert_file_not_exists item")},
+        T1_AS_READ,
+    ),
+    reading(
+        "t3-bash-c",
+        {SUITE: probe("  bash -c 'grep -A1 marker input | tail -n 1'")},
+        T3_AS_READ,
+    ),
+    reading(
+        "t3-bash-pipefail-c",
+        {SUITE: probe("  bash -o pipefail -c 'grep -A1 marker input | tail -n 1'")},
+        T3_AS_READ,
+    ),
+]
+
+
+@pytest.mark.parametrize("label, files, printed", READ_AS_BASH)
+def test_a_probe_of_the_review_is_read_as_bash_reads_it(
+    lint, write_suite, label, files, printed
+):
+    folder = write_suite(files)
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (1 if printed else 0, printed)

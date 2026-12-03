@@ -13,18 +13,25 @@ that trap, and the trap is not printed for that line.
 
 The traps, each found once by a review or by Copilot on plan C:
 
-T1  assert_file_not_exists and its alias assert_file_not_exist test -f only,
-    where the old test may have tested -e: an absence that tests -f lets a
-    folder or a link stand where nothing may.
+T1  a call of assert_file_not_exists or of its alias assert_file_not_exist,
+    as a command word or as the command of run: it tests -f only, where the
+    old test may have tested -e, so an absence lets a folder or a link
+    stand where nothing may.
 T2  a helper that a .bats file calls through run runs a command before its
     last one that no || or && guards: run turns errexit off, so a failed
     fixture hides behind the last command's success.
-T3  grep -A1 ... | tail -n 1 gives the line after the last match, not the
-    first.
+T3  grep -A1 piped straight into tail -n 1 gives the line after the last
+    match, not the first. It is read outside quotes and comments, inside a
+    command substitution and inside the command string of bash -c too.
+    Three things are not read: a grep stopped at its first match (-m 1); a
+    pipeline with a command between grep and tail; an option the rule does
+    not know, one in a variable, --after-context or an -m inside a cluster.
 T4  a python here-document of a .bats file prints a value that .decode()
     gave: bytes of a product file beside fact lines can forge one.
-T5  run without --separate-stderr, then an assignment from ${output}: the
-    command's stderr joins the value.
+T5  run without --separate-stderr, then a later assignment in the same
+    @test or function from ${output}, outside single quotes: the command's
+    stderr joins the value. A line that opens a @test or a function, or
+    one that assigns to output itself, forgets the run.
 
 T2 is a heuristic over the helper's top-level lines. A declaration is not a
 command there, a bare assignment is one when a command substitution runs in
@@ -38,10 +45,10 @@ import errno
 import os
 import re
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from itertools import takewhile
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Union
 
 Hit = tuple[int, int, str]  # a line, the number of a trap, its reason
 
@@ -50,11 +57,10 @@ AFTER_CONTEXT = re.compile(
     r"\bgrep\b[^|\n]*?-[A-Za-z]*A\s*1(?![0-9])[^|\n]*\|\s*tail\s+(?:-n\s*)?1\b"
 )
 EXCEPTION = re.compile(r"#\s*lint:\s*T(\d)\s+(\S.*?)\s*$")
-ASSIGNED = re.compile(r"\w+=")
-FROM_OUTPUT = re.compile(
-    r"^\s*(?:(?:local|declare|typeset|readonly|export)\s+)?"
-    r"[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=.*(?:\$\{output\}|\$output(?!\w))"
-)
+# How a word that assigns starts, as Bash reads it: an unquoted name, a
+# subscript of one element or none, then += or =.
+ASSIGNING = re.compile(r"([A-Za-z_]\w*)(\[[^\]]*\])?\+?=")
+FROM_OUTPUT = re.compile(r"\$\{output\}|\$output(?!\w)")
 PYTHON = re.compile(r"python[0-9.]*")
 HERE_DOCUMENT = re.compile(r"(?<!<)<<(?!<)(-?)")
 DELIMITER_END = frozenset(" \t\n;&|<>()")
@@ -63,8 +69,16 @@ ASSIGNMENT = re.compile(
     r"""[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=(?:"[^"]*"|'[^']*'|[^"' \t;|&]+)+"""
 )
 DECLARATIONS = frozenset({"local", "declare", "typeset", "readonly", "export"})
+RESERVED = frozenset(
+    {"!", "if", "then", "elif", "else", "do", "while", "until", "time", "{"}
+)
 COMPOUNDS = frozenset({"if", "case", "for", "while", "until", "{", "("})
 NESTED_OR_CLOSING = frozenset({"then", "else", "elif", "do", "fi", "esac", "done", "}"})
+SHELLS = frozenset({"bash", "sh"})
+# The option of bash and of sh whose next word is commands: -c, or -ec and such.
+COMMAND_STRING = re.compile(r"-[A-Za-z]*c")
+# The ways grep stops at its first match, each as the words that spell it.
+FIRST_MATCH = (("-m", "1"), ("-m1",), ("--max-count=1",), ("--max-count", "1"))
 WEAKER_PREDICATE = (
     "tests -f only: an absence lets a folder or a link stand where nothing may, "
     "so compare with the old test's -e, -f or -d"
@@ -84,12 +98,18 @@ def blank(line: str, open_: list[str]) -> str:
     open_ holds what closes each quote or command substitution open at the
     line's start, and on return what is open at its end. A hidden character
     becomes x; the quote marks and the # of a comment stay, so a quoted word
-    is still one word and a comment is still seen.
+    is still one word and a comment is still seen. Each character of the
+    line keeps its place in the mask, and a backslash that ends the line
+    outside single quotes and its comment stays as itself: the line joins
+    the next.
     """
     out: list[str] = []
     i = 0
     while i < len(line):
-        if open_ and open_[-1] != ")":
+        if i == len(line) - 1 and line[i] == "\\" and open_[-1:] != ["'"]:
+            out.append("\\")  # nothing follows on the line: it joins the next
+            i += 1
+        elif open_ and open_[-1] != ")":
             i = read_quoted(line, i, open_, out)
         elif line[i] == "#" and (i == 0 or line[i - 1] in " \t;&|("):
             out.append("#" + "x" * (len(line) - i - 1))  # the rest is a comment
@@ -141,6 +161,280 @@ def read_code(line: str, i: int, open_: list[str], out: list[str]) -> int:
     return i + 1
 
 
+class Word(NamedTuple):
+    """A word of shell as Bash reads it on a logical line.
+
+    value is the word with its quotes and its backslashes removed.
+    expanding is its text with what single quotes and a backslash hide
+    blanked: an expansion reads what is left, at the place it has in text.
+    group is where the parenthesis or the backtick around the word stands,
+    None at the top level.
+    """
+
+    text: str  # as written
+    value: str
+    expanding: str
+    start: int  # where it starts in the text it was read from
+    end: int  # where the character after it stands
+    line: int  # the physical line it starts on, from 1
+    group: int | None
+
+
+class Operator(NamedTuple):
+    """An operator of shell: it ends the simple command before it."""
+
+    text: str  # ; & | ( ) && || or the newline that ended a command
+    group: int | None  # where the parenthesis or the backtick around it stands
+
+
+Tokens = Sequence[Union[Word, Operator]]  # what a logical line reads into
+Words = Sequence[Word]  # what a simple command is made of
+
+
+class Reader:
+    """Reads one logical line as Bash reads it: its words and its operators.
+
+    A quote, a backslash, a command substitution in $(...) or in backticks,
+    an arithmetic expansion and the parentheses of an assignment are read
+    as parts of the word they stand in. A command substitution and a
+    parenthesis open a group: what it holds is read too, as tokens of that
+    group. A comment ends at its newline. A redirection is passed over with
+    the word it reads or writes. No backslash of the text ends a line, since
+    statements joined those: outside single quotes, a backslash hides the
+    character after it. gone holds the places of the characters a value
+    loses, the quote marks and such a backslash; shut holds the places of
+    the characters no expansion reads, those in single quotes and those a
+    backslash hides.
+    """
+
+    def __init__(self, text: str, first: int) -> None:
+        """Keep text to read, whose first line is number first; nothing is read yet."""
+        self.text = text
+        self.first = first
+        self.at = 0  # where the next character stands
+        self.group: int | None = None
+        self.closer: str | None = None  # what closes the group read now; None at top
+        self.tokens: list[Word | Operator] = []
+        self.gone: set[int] = set()
+        self.shut: set[int] = set()
+
+    def read(self) -> list[Word | Operator]:
+        """Return the words and the operators of the whole text."""
+        self.until(None)
+        return self.tokens
+
+    def until(self, closer: str | None) -> None:
+        """Read on to closer and past it, or to the end when closer is None."""
+        text = self.text
+        while self.at < len(text):
+            char = text[self.at]
+            if char == closer:
+                self.at += 1
+                return
+            if char in " \t":
+                self.at += 1
+            elif char == "\n":
+                self.end_command()
+            elif char == "#":
+                self.comment()
+            elif char in "()":
+                self.parenthesis()
+            elif char in ";|&<>":
+                self.operator()
+            else:
+                self.begin_word()
+
+    def end_command(self) -> None:
+        """Read a newline: it ends a command begun since the last operator."""
+        self.at += 1
+        last = self.tokens[-1] if self.tokens else None
+        if isinstance(last, Word) and last.group == self.group:
+            self.tokens.append(Operator("\n", self.group))
+
+    def comment(self) -> None:
+        """Pass over the comment the # at self.at starts.
+
+        A # that starts no comment begins a word instead.
+        """
+        if self.at and self.text[self.at - 1] not in " \t\n;&|(":
+            self.begin_word()
+            return
+        end = self.text.find("\n", self.at)
+        self.at = len(self.text) if end < 0 else end
+
+    def parenthesis(self) -> None:
+        """Read the parenthesis at self.at: a ( opens a group, a ) is kept."""
+        if self.text[self.at] == "(":
+            self.tokens.append(Operator("(", self.group))
+            self.within(")")
+        else:
+            self.tokens.append(Operator(")", self.group))
+            self.at += 1
+
+    def operator(self) -> None:
+        """Read the operator at self.at.
+
+        ; & | && || are kept as they are; a redirection is passed over
+        with the word it reads or writes.
+        """
+        text = self.text
+        if text.startswith("&>", self.at) or text[self.at] in "<>":
+            self.redirection()
+            return
+        width = 2 if text.startswith(("&&", "||"), self.at) else 1
+        self.tokens.append(Operator(text[self.at : self.at + width], self.group))
+        self.at += width
+
+    def redirection(self) -> None:
+        """Pass over the redirection at self.at: its operator and the word after it."""
+        self.skip("<>&|")
+        self.skip(" \t")
+        if self.at < len(self.text) and self.text[self.at] not in "\n;|&()<>":
+            self.word()
+
+    def skip(self, chars: str) -> None:
+        """Pass over the characters of chars that stand at self.at."""
+        while self.at < len(self.text) and self.text[self.at] in chars:
+            self.at += 1
+
+    def begin_word(self) -> None:
+        """Read the word that starts at self.at and keep it.
+
+        A word that is only digits is dropped when a redirection follows
+        it: it numbers the stream the redirection moves.
+        """
+        word = self.word()
+        if word.text.isdigit() and self.text.startswith(("<", ">"), self.at):
+            self.redirection()
+        else:
+            self.tokens.append(word)
+
+    def word(self) -> Word:
+        """Read the word at self.at, up to a blank, an operator or a redirection."""
+        text = self.text
+        start = self.at
+        while self.at < len(text):
+            char = text[self.at]
+            if char in "\"'":
+                self.quoted(char)
+            elif char == self.closer:
+                break
+            elif char == "\\" and self.at + 1 < len(text):
+                self.escape()
+            elif self.opens_expansion():
+                self.expansion()
+            elif char == "(" and ASSIGNING.fullmatch(text[start : self.at]):
+                self.within(")")  # the values of an array: arr=( ... ) is one word
+            elif char in " \t\n;|&()<>":
+                break
+            else:
+                self.at += 1
+        return self.word_ended(start)
+
+    def word_ended(self, start: int) -> Word:
+        """Return the word that started at start and ends where self.at stands now."""
+        value: list[str] = []
+        expanding: list[str] = []
+        for place in range(start, self.at):
+            if place in self.gone:
+                continue
+            char = self.text[place]
+            value.append(char)
+            expanding.append(" " if place in self.shut else char)
+        return Word(
+            self.text[start : self.at],
+            "".join(value),
+            "".join(expanding),
+            start,
+            self.at,
+            self.first + self.text.count("\n", 0, start),
+            self.group,
+        )
+
+    def quoted(self, quote: str) -> None:
+        """Read from the quote mark at self.at to the one that closes it."""
+        text = self.text
+        self.gone.add(self.at)
+        self.at += 1
+        while self.at < len(text) and text[self.at] != quote:
+            if self.opens_expansion():
+                self.expansion()
+            elif quote == '"' and self.escapes():
+                self.escape()
+            else:
+                if quote == "'":
+                    self.shut.add(self.at)
+                self.at += 1
+        self.gone.add(self.at)
+        self.at += 1
+
+    def opens_expansion(self) -> bool:
+        """Return True when $( or a backtick stands at self.at: an expansion starts."""
+        return self.text.startswith("$(", self.at) or self.text[self.at] == "`"
+
+    def escapes(self) -> bool:
+        """Return True when the backslash at self.at hides the character after it.
+
+        In double quotes a backslash hides $, a backtick, a quote mark, a
+        backslash or a newline, and nothing else.
+        """
+        pair = self.text[self.at : self.at + 2]
+        return len(pair) == 2 and pair[0] == "\\" and pair[1] in '$`"\\\n'
+
+    def escape(self) -> None:
+        """Read the backslash at self.at and the character it hides after it."""
+        self.gone.add(self.at)
+        self.shut.add(self.at + 1)
+        self.at += 2
+
+    def expansion(self) -> None:
+        """Read the command substitution or the arithmetic expansion at self.at.
+
+        Both are read as part of the word they stand in.
+        """
+        text = self.text
+        if text.startswith("$((", self.at):
+            end = self.arithmetic_end()
+            if end is not None:
+                self.at = end
+                return
+            self.at += 1
+        if text.startswith("$(", self.at):
+            self.at += 1
+            self.within(")")
+        else:
+            self.within("`")
+
+    def arithmetic_end(self) -> int | None:
+        """Return where the arithmetic expansion at self.at ends.
+
+        None when $( opens a command there instead, as in $( ( ... ) ).
+        """
+        text = self.text
+        if text[self.at + 3 :].lstrip(" \t").startswith("("):
+            return None
+        depth = 0
+        for place in range(self.at + 3, len(text)):
+            if text[place] == "(":
+                depth += 1
+            elif text[place] == ")" and not depth:
+                return place + 2
+            elif text[place] == ")":
+                depth -= 1
+        return None
+
+    def within(self, closer: str) -> None:
+        """Read the group that opens at self.at, up to the character that closes it.
+
+        What the group holds is read as tokens of the group.
+        """
+        self.group, outer = self.at, self.group
+        self.closer, closed_by = closer, self.closer
+        self.at += 1
+        self.until(closer)
+        self.group, self.closer = outer, closed_by
+
+
 def comment_start(line: str, masked: str) -> int | None:
     """Return where a line's own comment starts, if it has one.
 
@@ -154,31 +448,45 @@ def comment_start(line: str, masked: str) -> int | None:
 
 
 class Statement(NamedTuple):
-    """A logical line of shell: its continuations joined, its here-documents aside."""
+    """A logical line of shell as Bash reads it, its here-documents aside.
+
+    raw is its lines as written and code its lines blanked, each joined as
+    Bash joins the lines: with nothing between where a backslash joined
+    them, elsewhere with a newline in raw and a blank in code. Each place
+    of raw is the same place in code. tokens are its words and operators.
+    """
 
     number: int  # the line it starts on, from 1
     line: str  # that line, as written
-    code: str  # its lines blanked, joined by spaces
+    code: str
     own: list[tuple[int, str]]  # each of its lines: its number and its blanked text
     documents: list[tuple[int, str]]  # each here-document: its first line and body
+    raw: str
+    tokens: list[Word | Operator]
 
 
-def continues(line: str, masked: str) -> bool:
-    """Return True when the line's last backslash is outside its comment."""
-    return line.endswith("\\") and comment_start(line, masked) is None
+def unfinished(masked: str) -> bool:
+    """Return True when the code of the line ends in |, && or ||: Bash reads on."""
+    start = comment_start(masked, masked)
+    code = (masked if start is None else masked[:start]).rstrip()
+    return code.endswith(("|", "&&"))
 
 
 def statements(lines: Sequence[str]) -> Iterator[Statement]:
     """Yield the statements of a shell text, leaving out what says nothing.
 
-    A statement is one logical line: a line that ends in a backslash, or that
-    a quote or a command substitution keeps open, continues on the next line,
-    and the body of a here-document is not part of the statement that starts
-    it. A blank statement, or one that is only a comment, is left out.
+    A statement is one logical line, as Bash reads it. A line joins the
+    next with nothing between when its last character is a backslash
+    outside single quotes and its comment; it joins it with a blank when a
+    quote or a command substitution is open at its end, or its code ends
+    in |, && or ||. The body of a here-document is not part of the
+    statement that starts it. A blank statement, or one that is only a
+    comment, is left out.
     """
     number = 0
     while number < len(lines):
         start = number
+        written: list[str] = []
         code: list[str] = []
         own: list[tuple[int, str]] = []
         documents: list[tuple[int, str]] = []
@@ -187,16 +495,25 @@ def statements(lines: Sequence[str]) -> Iterator[Statement]:
             line = lines[number]
             masked = blank(line, open_)
             own.append((number + 1, masked))
-            code.append(masked)
             number += 1
             for operator in HERE_DOCUMENT.finditer(masked):
                 document, number = read_document(lines, number, line, operator)
                 documents.append(document)
-            if not open_ and not continues(line, masked):
+            joined = masked.endswith("\\")
+            written.append(line[:-1] if joined else line)
+            code.append(masked[:-1] if joined else masked)
+            if not open_ and not joined and not unfinished(masked):
                 break
-        blanked = " ".join(code)
+            if not joined:
+                written.append("\n")
+                code.append(" ")
+        raw = "".join(written)
+        blanked = "".join(code)
         if blanked.strip() and not blanked.lstrip().startswith("#"):
-            yield Statement(start + 1, lines[start], blanked, own, documents)
+            tokens = Reader(raw, start + 1).read()
+            yield Statement(
+                start + 1, lines[start], blanked, own, documents, raw, tokens
+            )
 
 
 def delimiter(text: str) -> str | None:
@@ -255,25 +572,104 @@ def read_document(
     return (first + 1, "\n".join(body) + "\n"), number + 1
 
 
-def own_lines(
-    lines: Sequence[str], statement: Statement
-) -> Iterator[tuple[int, str, str]]:
-    """Yield each line of a statement: its number, as written and blanked."""
-    for number, masked in statement.own:
-        yield number, lines[number - 1], masked
+def weaker_absence_checks(tokens: Tokens) -> set[Hit]:
+    """Return T1: each call of assert_file_not_exists or of its alias.
+
+    A call is a command word, or the command of run.
+    """
+    found: set[Hit] = set()
+    for words in simple_commands(tokens, None):
+        call = run_call(words)
+        called = command_word(words) if call is None else call[2]
+        if called is not None and FILE_PREDICATE.fullmatch(called.value):
+            found.add((called.line, 1, f"{called.value} {WEAKER_PREDICATE}"))
+    return found
 
 
-def line_traps(lines: Sequence[str], statement: Statement) -> set[Hit]:
-    """Return T1 and T3, the two traps read on a line outside a comment."""
-    found = set()
-    for number, line, masked in own_lines(lines, statement):
-        if masked.lstrip().startswith("#"):
-            continue
-        assertion = FILE_PREDICATE.search(line)
-        if assertion is not None:
-            found.add((number, 1, f"{assertion.group()} {WEAKER_PREDICATE}"))
-        if AFTER_CONTEXT.search(line) is not None:
-            found.add((number, 3, LAST_MATCH_REASON))
+def pipelines(tokens: Tokens) -> Iterator[tuple[list[Word], list[Word]]]:
+    """Yield each pipe with the simple commands on its left and on its right."""
+    for place, pipe in enumerate(tokens):
+        if isinstance(pipe, Operator) and pipe.text == "|":
+            yield (
+                side(reversed(tokens[:place]), pipe.group)[::-1],
+                side(tokens[place + 1 :], pipe.group),
+            )
+
+
+def side(tokens: Iterable[Word | Operator], group: int | None) -> Words:
+    """Return the words of group that start tokens, up to one that is none of them."""
+    return list(
+        takewhile(
+            lambda token: isinstance(token, Word) and token.group == group, tokens
+        )
+    )
+
+
+def stops_at_first(options: Words) -> bool:
+    """Return True when grep's words hold one of FIRST_MATCH before the |."""
+    values = [word.value for word in options]
+    return any(
+        values[place : place + len(form)] == list(form)
+        for form in FIRST_MATCH
+        for place in range(len(values))
+    )
+
+
+def last_match_pipeline(left: Words, right: Words, code: str) -> Word | None:
+    """Return the grep of a pipeline that reads the line after its last match.
+
+    None when the pipeline is none of T3.
+    """
+    grep = command_word(left)
+    if grep is None or not right or os.path.basename(grep.value) != "grep":
+        return None
+    read = code[left[0].start : right[-1].end]
+    options = left[left.index(grep) + 1 :]
+    if stops_at_first(options) or AFTER_CONTEXT.search(read) is None:
+        return None
+    return grep
+
+
+def command_string(words: Words) -> tuple[str, int] | None:
+    """Return the string that bash -c or sh -c reads as commands, and its line.
+
+    None when the command is neither shell's.
+    """
+    shell = command_word(words)
+    if shell is None or os.path.basename(shell.value) not in SHELLS:
+        return None
+    after = words[words.index(shell) :]
+    for option, string in zip(after, after[1:]):
+        if COMMAND_STRING.fullmatch(option.value):
+            return string.value, string.line
+    return None
+
+
+def command_strings(text: Sequence[Statement]) -> Iterator[tuple[str, int]]:
+    """Yield each command string bash -c or sh -c reads in a text, with its line."""
+    for statement in text:
+        tokens = statement.tokens
+        for group in dict.fromkeys(token.group for token in tokens):
+            for words in simple_commands(tokens, group):
+                read = command_string(words)
+                if read is not None:
+                    yield read
+
+
+def last_match_reads(text: Sequence[Statement]) -> set[Hit]:
+    """Return T3: each grep -A1 piped straight into tail -n 1.
+
+    The command strings that bash -c and sh -c read are read the same way.
+    """
+    found: set[Hit] = set()
+    for statement in text:
+        for left, right in pipelines(statement.tokens):
+            grep = last_match_pipeline(left, right, statement.code)
+            if grep is not None:
+                found.add((grep.line, 3, LAST_MATCH_REASON))
+    for string, line in command_strings(text):
+        inner = last_match_reads(statements(string.split("\n")))
+        found |= {(line, trap, reason) for _, trap, reason in inner}
     return found
 
 
@@ -318,59 +714,158 @@ def forged_facts(statement: Statement) -> set[Hit]:
     return found
 
 
-def is_flag(word: str) -> bool:
-    """Return True for one of run's own arguments: ! or an option."""
-    return word == "!" or word.startswith("-")
+def simple_commands(tokens: Tokens, group: int | None) -> Iterator[Words]:
+    """Yield the simple commands of one group: the words between its operators."""
+    words: list[Word] = []
+    for token in tokens:
+        if token.group != group:
+            continue
+        if isinstance(token, Word):
+            words.append(token)
+        elif words:
+            yield words
+            words = []
+    if words:
+        yield words
 
 
-def run_call(masked: str) -> tuple[list[str], list[str]] | None:
-    """Return run's options and the command it runs.
+def command_starts(words: Words) -> int:
+    """Return where a simple command's command word stands.
 
-    Return None when the line does not call run: its first word, after the
-    assignments that may come before, is not run. The words are read on the
-    blanked line, where a quoted value is still one word.
+    The reserved words and the assignments that come first are passed
+    over; len(words) when no word follows them.
     """
-    words = masked.split()
-    while words and ASSIGNED.match(words[0]):
-        words.pop(0)
-    if not words or words[0] != "run":
+    position = 0
+    while position < len(words) and (
+        words[position].value in RESERVED or ASSIGNING.match(words[position].text)
+    ):
+        position += 1
+    return position
+
+
+def command_word(words: Words) -> Word | None:
+    """Return the word that names the command of a simple command, or None."""
+    position = command_starts(words)
+    return None if position == len(words) else words[position]
+
+
+def is_flag(value: str) -> bool:
+    """Return True for one of run's own arguments: ! or an option."""
+    return value == "!" or value.startswith("-")
+
+
+def run_call(words: Words) -> tuple[Word, list[str], Word | None] | None:
+    """Return run's word, its options and the word of the command it runs.
+
+    None when the simple command is no run: its command word is not run.
+    The options are the values of the words after run that are ! or start
+    with -, up to the first that is neither. The command is the word after
+    them, None when there is none.
+    """
+    start = command_starts(words)
+    if start == len(words) or words[start].value != "run":
         return None
-    options = list(takewhile(is_flag, words[1:]))
-    return options, words[1 + len(options) :]
+    options = list(takewhile(is_flag, (word.value for word in words[start + 1 :])))
+    after = start + 1 + len(options)
+    return words[start], options, words[after] if after < len(words) else None
 
 
-def stderr_joined(lines: Sequence[str], text: Sequence[Statement]) -> set[Hit]:
-    """Return T5: a run without --separate-stderr, its output assigned later."""
+def assignments(words: Words) -> list[tuple[Word, re.Match[str]]]:
+    """Return each assignment a simple command makes, with what ASSIGNING matched.
+
+    The assignments before the command word belong to it, and so do the
+    ones after a declaration (local, declare, typeset, readonly, export). A
+    word after another command, env's for one, hands it a value and assigns
+    nothing.
+    """
+    start = command_starts(words)
+    declaring = start < len(words) and words[start].value in DECLARATIONS
+    made = []
+    for position, word in enumerate(words):
+        match = ASSIGNING.match(word.text)
+        if match is not None and (position < start or declaring):
+            made.append((word, match))
+    return made
+
+
+def expanding_output(words: Words) -> Word | None:
+    """Return the first word through which a simple command assigns a value.
+
+    The value expands output; None when no word of the command does.
+    """
+    return next(
+        (
+            word
+            for word, match in assignments(words)
+            if FROM_OUTPUT.search(word.expanding, match.end())
+        ),
+        None,
+    )
+
+
+def assigns_output_itself(words: Words) -> bool:
+    """Return True when a simple command assigns to output itself.
+
+    An element of output does not count: what a run captured is gone only
+    when output as a whole is assigned.
+    """
+    return any(
+        match.group(1) == "output" and match.group(2) is None
+        for _, match in assignments(words)
+    )
+
+
+def opens_scope(code: str) -> bool:
+    """Return True when a statement opens a @test or a function.
+
+    What ran before it ran in another.
+    """
+    code = code.strip()
+    return code.startswith("@test") or FUNCTION.match(code) is not None
+
+
+def stderr_joined(text: Sequence[Statement]) -> set[Hit]:
+    """Return T5: a run without --separate-stderr whose output is assigned later.
+
+    Later is in the same @test or function: on a later line, or after the
+    run on the same line.
+    """
     found: dict[int, Hit] = {}
     last_run: tuple[int, bool] | None = None
     for statement in text:
-        for number, line, masked in own_lines(lines, statement):
-            call = run_call(masked)
+        if opens_scope(statement.code):
+            last_run = None
+        for words in simple_commands(statement.tokens, None):
+            call = run_call(words)
             if call is not None:
-                last_run = (number, "--separate-stderr" in call[0])
-            elif last_run is not None and not last_run[1] and FROM_OUTPUT.match(line):
-                found.setdefault(
-                    last_run[0],
-                    (
+                last_run = (call[0].line, "--separate-stderr" in call[1])
+            elif assigns_output_itself(words):
+                last_run = None
+            elif last_run is not None and not last_run[1]:
+                assigned = expanding_output(words)
+                if assigned is not None:
+                    found.setdefault(
                         last_run[0],
-                        5,
                         (
-                            "run without --separate-stderr: output is assigned at "
-                            f"line {number}, so stderr joins the value"
+                            last_run[0],
+                            5,
+                            (
+                                "run without --separate-stderr: output is assigned at "
+                                f"line {assigned.line}, so stderr joins the value"
+                            ),
                         ),
-                    ),
-                )
+                    )
     return set(found.values())
 
 
-def ran_helpers(lines: Sequence[str], text: Sequence[Statement]) -> set[str]:
+def ran_helpers(text: Sequence[Statement]) -> set[str]:
     """Return the names of the helpers a suite calls through run."""
     names = set()
     for statement in text:
-        for _, _, masked in own_lines(lines, statement):
-            call = run_call(masked)
-            if call is not None and call[1]:
-                names.add(call[1][0])
+        for words in simple_commands(statement.tokens, None):
+            call = run_call(words)
+            if call is not None and call[2] is not None:
+                names.add(call[2].value)
     return names
 
 
@@ -516,14 +1011,12 @@ def reviewed_exception(line: str, trap: int) -> bool:
     return found is not None and int(found.group(1)) == trap
 
 
-def traps_of(
-    file: str, lines: Sequence[str], text: Sequence[Statement], run_names: set[str]
-) -> set[Hit]:
+def traps_of(file: str, text: Sequence[Statement], run_names: set[str]) -> set[Hit]:
     """Return the traps of one file, a suite's or a helper file's."""
     is_suite = file.endswith(".bats")
-    found = stderr_joined(lines, text)
+    found = stderr_joined(text) | last_match_reads(text)
     for statement in text:
-        found |= line_traps(lines, statement)
+        found |= weaker_absence_checks(statement.tokens)
         if is_suite:
             found |= forged_facts(statement)
     if not is_suite:
@@ -541,11 +1034,11 @@ def lint(paths: Sequence[str]) -> list[str]:
     run_names: set[str] = set()
     for file, text in text_of.items():
         if file.endswith(".bats"):
-            run_names |= ran_helpers(lines_of[file], text)
+            run_names |= ran_helpers(text)
     hits = []
     for file, text in text_of.items():
         lines = lines_of[file]
-        for number, trap, reason in sorted(traps_of(file, lines, text, run_names)):
+        for number, trap, reason in sorted(traps_of(file, text, run_names)):
             if not reviewed_exception(lines[number - 1], trap):
                 hits.append((file, number, trap, reason))
     return [
