@@ -159,12 +159,15 @@ setup() {
   gitc worktree add -q -b read-only "${WT}"
   # A worktree this user cannot write into: the script's ln fails there.
   chmod 0555 "${WT}"
-  run --separate-stderr bash -c 'cd "$1" && exec "$2"' _ "${WT}" \
-    "${SCRIPT_DIR}/ribbon-worktree-links"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
   chmod 0755 "${WT}"
   assert_failure
-  assert_output ''
-  assert_stderr_line --regexp '^ln: '
+  # Nothing on stdout, and ln's own message at the start of stderr's first
+  # line: the raw files, as the old test's own readers saw them. A leading
+  # space, which bats' capture drops from the variable, fails here.
+  [[ ! -s "${BATS_TEST_TMPDIR}/stdout" ]]
+  grep -q '^ln: ' "${BATS_TEST_TMPDIR}/stderr"
   [[ ! -e "${WT}/AGENTS.local.md" && ! -L "${WT}/AGENTS.local.md" ]]
 }
 
@@ -417,14 +420,15 @@ setup() {
   printf '# claude\n' > "${PROJ}/CLAUDE.md"
   WT="${SANDBOX}/wt"
   gitc worktree add -q -b outside "${WT}"
-  run --separate-stderr bash -c 'cd "$1" && exec "$2"' _ "${WT}" \
-    "${SCRIPT_DIR}/ribbon-worktree-links"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
   assert_failure 1
-  # Nothing on stdout, and exactly the one line on stderr, naming the folder.
-  assert_output ''
+  # Nothing on stdout, and exactly the one line on stderr, naming the folder:
+  # the raw streams, byte for byte, as the old test's cmp compared them.
+  [[ ! -s "${BATS_TEST_TMPDIR}/stdout" ]]
   local expected="ribbon-worktree-links: Git names no main checkout here (${SANDBOX}/git metadata); a checkout whose Git folder lies outside it is not supported"
-  assert_stderr "${expected}"
-  [[ "${#stderr_lines[@]}" -eq 1 ]]
+  printf '%s\n' "${expected}" > "${BATS_TEST_TMPDIR}/expected"
+  assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/stderr"
   [[ ! -e "${WT}/CLAUDE.md" && ! -L "${WT}/CLAUDE.md" ]]
 }
 
@@ -443,13 +447,15 @@ setup() {
   WT="${SANDBOX}/wt"
   git -C "${CHECKOUT_LF}" -c user.name='Ribbon Test' \
     -c user.email='ribbon@test.invalid' worktree add -q -b linked "${WT}"
-  run --separate-stderr bash -c 'cd "$1" && exec "$2"' _ "${WT}" \
-    "${SCRIPT_DIR}/ribbon-worktree-links"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
   assert_failure 1
-  assert_output ''
+  # Nothing on stdout, and the refusal's one line on stderr, byte for byte,
+  # as the old test's cmp compared them.
+  [[ ! -s "${BATS_TEST_TMPDIR}/stdout" ]]
   local expected="ribbon-worktree-links: Git names a main checkout of another repository here (${SANDBOX}/checkout); a main checkout whose path holds a newline is not supported"
-  assert_stderr "${expected}"
-  [[ "${#stderr_lines[@]}" -eq 1 ]]
+  printf '%s\n' "${expected}" > "${BATS_TEST_TMPDIR}/expected"
+  assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/stderr"
   [[ ! -e "${WT}/AGENTS.local.md" && ! -L "${WT}/AGENTS.local.md" ]]
 }
 
@@ -462,13 +468,16 @@ setup() {
   # A checkout or a switch in the worktree runs the hook with the worktree's
   # GIT_DIR exported. Git then answers for this worktree wherever it runs, so
   # the first path must be asked without what was exported.
-  run --separate-stderr bash -c 'cd "$1" && GIT_DIR="$2" GIT_WORK_TREE="$3" "$4"' \
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    bash -c 'cd "$1" && GIT_DIR="$2" GIT_WORK_TREE="$3" "$4"' \
     _ "${WT}" "${CHECKOUT_LF}/.git/worktrees/wt" "${WT}" \
     "${SCRIPT_DIR}/ribbon-worktree-links"
   assert_failure 1
-  assert_output ''
+  # Nothing on stdout, and the refusal's one line on stderr, byte for byte,
+  # as the old test's cmp compared them.
+  [[ ! -s "${BATS_TEST_TMPDIR}/stdout" ]]
   local expected="ribbon-worktree-links: Git names a main checkout of another repository here (${SANDBOX}/checkout); a main checkout whose path holds a newline is not supported"
-  assert_stderr "${expected}"
-  [[ "${#stderr_lines[@]}" -eq 1 ]]
+  printf '%s\n' "${expected}" > "${BATS_TEST_TMPDIR}/expected"
+  assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/stderr"
   [[ ! -e "${WT}/AGENTS.local.md" && ! -L "${WT}/AGENTS.local.md" ]]
 }

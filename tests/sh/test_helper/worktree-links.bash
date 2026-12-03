@@ -1,6 +1,7 @@
-# tests/sh/test_helper/worktree-links.bash — the creation methods of the
-# worktree-links suites (worktree-links-script.bats, worktree-links-link.bats
-# and worktree-links-standalone.bats).
+# tests/sh/test_helper/worktree-links.bash — the shared helpers of the
+# worktree-links suites (worktree-links-script.bats, worktree-links-link.bats,
+# worktree-links-standalone.bats and worktree-links-full.bats): their creation
+# methods, and the two runners that save a command's streams to files.
 # Each test builds its own throwaway sandbox under BATS_TEST_TMPDIR: a projects
 # dir plus one project repository with a minimal committed AGENTS.md. Bats
 # removes the sandbox, so there is no cleanup trap. The Git environment is
@@ -16,18 +17,50 @@ export GIT_CONFIG_NOSYSTEM=1
 SCRIPT_DIR="${RIBBON_HOME}/scripts"
 readonly SCRIPT_DIR
 
-# The two scripts of that folder the tests run or compare against: the
-# installer, whose hook the standalone tests install, update and uninstall,
-# and the worktree-links script, the bytes its config hook runs. The
-# standalone suite's tests read HOOK_TEMPLATE; no function of this file does.
+# The three scripts of that folder the tests run or compare against: the
+# standalone installer, whose hook its tests install, update and uninstall; the
+# full installer, whose seed, --update and --uninstall the full suite's tests
+# run; and the worktree-links script, the bytes both hooks' copies hold. The
+# .bats files read HOOK_TEMPLATE; no function of this file does.
 INSTALLER="${SCRIPT_DIR}/ribbon-new-project"
+FULL_INSTALLER="${SCRIPT_DIR}/ribbon-seed-project"
 HOOK_TEMPLATE="${SCRIPT_DIR}/ribbon-worktree-links"
 # The two refusals this suite's tests quote, word for word as the installer
 # prints them; the .bats file reads them and no function of this file does.
 UNCOMMITTED_CHANGES_REFUSAL="has uncommitted changes to tracked files; commit or stash them, then run the installer again"
 NO_WORK_TREE_REFUSAL="is a Git repository without a work tree; run the installer in a checkout of it"
+# The full installer's worktrees lines, as the contract words them: two spaces,
+# the label, six spaces, then the note. The full suite's tests read them.
+WORKTREES_INSTALLED_LINE="  worktrees:      a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree"
+WORKTREES_NO_GIT_LINE="  worktrees:      no git repository — worktree hook not installed"
+WORKTREES_NOT_MAIN_LINE="  worktrees:      not the repository's main worktree — worktree hook not installed"
+WORKTREES_GIT_FOLDER_OUTSIDE_LINE="  worktrees:      this checkout's Git folder lies outside it (git init --separate-git-dir) — worktree hook not installed"
+WORKTREES_UNWRITABLE_LINE="  worktrees:      worktree hook could not be written — left as is"
 # shellcheck disable=SC2034
-readonly INSTALLER HOOK_TEMPLATE UNCOMMITTED_CHANGES_REFUSAL NO_WORK_TREE_REFUSAL
+readonly INSTALLER FULL_INSTALLER HOOK_TEMPLATE UNCOMMITTED_CHANGES_REFUSAL NO_WORK_TREE_REFUSAL \
+  WORKTREES_INSTALLED_LINE WORKTREES_NO_GIT_LINE WORKTREES_NOT_MAIN_LINE \
+  WORKTREES_GIT_FOLDER_OUTSIDE_LINE WORKTREES_UNWRITABLE_LINE
+
+# Run a command with its stdout and its stderr saved to two per-test files,
+# byte for byte, and return the command's own status. Bats' run reads each
+# stream back into a shell variable with read -d '', which trims the final
+# line's whitespace: a refusal's last bytes survive only in a file
+# (review-c-p7-1.md F1). Call it as run run_saving_streams <out> <err>
+# <command...>, so the status is run's to assert.
+run_saving_streams() {
+  local out="$1" err="$2"
+  shift 2
+  "$@" > "${out}" 2> "${err}"
+}
+
+# Run a command with both its streams saved to one file in the order it wrote
+# them, for the one preview the old test compared with cmp, and return the
+# command's own status. Call it as run run_saving_report <file> <command...>.
+run_saving_report() {
+  local file="$1"
+  shift
+  "$@" > "${file}" 2>&1
+}
 
 #######################################
 # Replace the sandbox with a fresh one: projects dir plus one project repo
@@ -76,6 +109,40 @@ gitc() {
 #######################################
 install() {
   "${SCRIPT_DIR}/ribbon-new-project" --projects "${PROJECTS}" "$@" </dev/null
+}
+
+#######################################
+# Run the full installer (ribbon-seed-project) against a sandbox project.
+# Its --yes keeps both its confirmation and its rule picker from waiting for
+# a terminal, whatever runs the suite. The commit identity is pinned for the
+# commits the full install makes, as gitc pins its own.
+# Arguments:
+#   Remaining installer arguments.
+#######################################
+seed_install() {
+  GIT_AUTHOR_NAME='Ribbon Test' GIT_AUTHOR_EMAIL='ribbon@test.invalid' \
+  GIT_COMMITTER_NAME='Ribbon Test' GIT_COMMITTER_EMAIL='ribbon@test.invalid' \
+    "${FULL_INSTALLER}" --yes "$@"
+}
+
+#######################################
+# Run the full installer's --update against a sandbox project, with the --yes
+# and the commit identity seed_install gives it.
+# Arguments:
+#   Remaining installer arguments.
+#######################################
+seed_update() {
+  seed_install --update "$@"
+}
+
+#######################################
+# Run the full installer's --uninstall against a sandbox project, with the
+# --yes and the commit identity seed_install gives it.
+# Arguments:
+#   Remaining installer arguments.
+#######################################
+seed_uninstall() {
+  seed_install --uninstall "$@"
 }
 
 #######################################
@@ -214,15 +281,17 @@ shared_hooks_folder() {
 
 #######################################
 # Run one install mode with the shared hooks folder in place, ribbon 2's
-# bytes in .git/hooks as an older install left them.
+# bytes in .git/hooks as an older install left them. Bats' run turns errexit
+# off for what it runs, so each step before the installer is guarded: a
+# failed fixture step must not hide behind the installer's own success.
 # Arguments:
 #   The mode: install, force or update.
 # Globals:
 #   INSTALLER, PROJECTS, PROJ, SHARED_GLOBAL
 #######################################
 install_with_a_shared_hooks_folder() {
-  mkdir -p "${PROJ}/.git/hooks"
-  write_ribbon_2s_hook "${PROJ}/.git/hooks/post-checkout"
+  mkdir -p "${PROJ}/.git/hooks" || return 1
+  write_ribbon_2s_hook "${PROJ}/.git/hooks/post-checkout" || return 1
   # The shared folder, not the repository's own, is the hooks folder of this
   # machine: every run below reads that configuration, as a user's Git would.
   case "$1" in
@@ -338,7 +407,10 @@ PY
 # confirmation question is open: stderr is read until it holds the question,
 # then the hooks folder is moved aside, a link to the shared folder takes its
 # place, and the answer 'y' goes in. The exit code is the command's, and its
-# stderr is printed on stdout. The command runs in its own session and gets
+# stderr is printed on stdout. A stderr that ends before the question is no
+# answer at all: the command is reaped, and the helper exits 125, printing
+# what it read and then the line 'the question never came', whatever the
+# command's own status. The command runs in its own session and gets
 # at most 60 seconds for the question and 60 for the rest; on timeout its
 # whole process group is killed, and the helper exits 124.
 # Arguments:
@@ -380,8 +452,8 @@ while question not in seen:
         stop(124, seen)
     chunk = os.read(process.stderr.fileno(), 4096)
     if not chunk:
-        _, rest = process.communicate()
-        stop(process.returncode, seen, rest)
+        process.communicate()
+        stop(125, seen, b"the question never came\n")
     seen += chunk
 os.rename(hooks, hooks + ".away")
 os.symlink(shared, hooks)
@@ -401,7 +473,10 @@ PY
 # its confirmation question is open: stderr is read until it holds the
 # question, then the line goes at the end of the file, and the answer 'y'
 # goes in. The exit code is the command's, and its stderr is printed on
-# stdout. The command runs in its own session and gets at most 60 seconds
+# stdout. A stderr that ends before the question is no answer at all: the
+# command is reaped, and the helper exits 125, printing what it read and
+# then the line 'the question never came', whatever the command's own
+# status. The command runs in its own session and gets at most 60 seconds
 # for the question and 60 for the rest; on timeout its whole process group
 # is killed, and the helper exits 124.
 # Arguments:
@@ -442,8 +517,8 @@ while question not in seen:
         stop(124, seen)
     chunk = os.read(process.stderr.fileno(), 4096)
     if not chunk:
-        _, rest = process.communicate()
-        stop(process.returncode, seen, rest)
+        process.communicate()
+        stop(125, seen, b"the question never came\n")
     seen += chunk
 with open(target, "a") as stream:
     stream.write("changed while the prompt was open\n")
