@@ -3,7 +3,7 @@
 # One test per old test function, named by its name without test_ and with underscores as spaces.
 # Every old assertion is kept, as strict or stricter; each command's status is asserted as measured.
 # The seeder runs with </dev/null on stdin: it asks its questions of a terminal, and waits.
-# A fact is read where it is written: a refusal on stderr, a menu on stdout, a file's bytes raw.
+# Read a fact where it is written: a refusal on stderr, the menu on the helper's stdout, raw bytes.
 # The three picker tests answer through run_on_a_terminal, whose status is the seeder's own.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
 # The old suite was removed at 097cd35: git show 097cd35^:scripts/test-ribbon-seed-project.sh
@@ -176,7 +176,7 @@ PY
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" </dev/null
 
   assert_failure 1
-  # The refusal is stderr's last line, read from the raw file and compared byte for byte.
+  # The refusal is stderr's last line, raw in the file; as text, a final newline or NUL is lost.
   [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
     == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
   run --separate-stderr tail -n 1 "${repo}/.ribbon/protocol/flows/adr.md"

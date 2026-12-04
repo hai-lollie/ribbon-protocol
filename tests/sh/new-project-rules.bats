@@ -189,8 +189,14 @@ setup() {
     install example-project "${repo}" --yes
 
   assert_failure 1
-  run --separate-stderr grep -Fxq \
-    'ribbon-new-project: cannot move rules/AGENTS.local.md: AGENTS.local.md links to it' "${SANDBOX}/stderr"
+  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
+  printf '%s\n' \
+    'ribbon-new-project: cannot move rules/AGENTS.local.md: AGENTS.local.md links to it' \
+    > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash \
+    "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
   assert_files_equal "${SANDBOX}/rule-before" "${repo}/rules/AGENTS.local.md"
   assert_link_exists "${repo}/AGENTS.local.md"
@@ -220,8 +226,14 @@ setup() {
     install example-project "${repo}" --force --yes
 
   assert_failure 1
-  run --separate-stderr grep -Fxq \
-    'ribbon-new-project: cannot move rules/AGENTS.local.md: AGENTS.local.md links to it' "${SANDBOX}/stderr"
+  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
+  printf '%s\n' \
+    'ribbon-new-project: cannot move rules/AGENTS.local.md: AGENTS.local.md links to it' \
+    > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash \
+    "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
   assert_files_equal "${SANDBOX}/rule-before" "${repo}/rules/AGENTS.local.md"
   assert_link_exists "${repo}/AGENTS.local.md"
@@ -252,8 +264,14 @@ setup() {
     install example-project "${repo}" --update --yes
 
   assert_failure 1
-  run --separate-stderr grep -Fxq \
-    'ribbon-new-project: cannot move rules/AGENTS.local.md: AGENTS.local.md links to it' "${SANDBOX}/stderr"
+  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
+  printf '%s\n' \
+    'ribbon-new-project: cannot move rules/AGENTS.local.md: AGENTS.local.md links to it' \
+    > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash \
+    "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
   assert_files_equal "${SANDBOX}/rule-before" "${repo}/rules/AGENTS.local.md"
   assert_link_exists "${repo}/AGENTS.local.md"
@@ -401,9 +419,10 @@ setup() {
   # The summary is read from the raw stdout, by the old test's own greps.
   run --separate-stderr grep -Fxq '  rules:           wrote rules/README.md, rules/testing.md' "${SANDBOX}/stdout"
   assert_success
-  # The single quotes are the point: the inner shell expands the arguments, not this one.
+  # The quotes keep this shell out; pipefail fails on the first grep, so the last must read all.
   # shellcheck disable=SC2016
-  run --separate-stderr bash -c 'grep -A1 -- "$1" "$2" | grep -Fxq -- "$3"' _ '^  rules:' \
+  run --separate-stderr bash -o pipefail -c \
+    'grep -A1 -- "$1" "$2" | grep -Fx -- "$3" > /dev/null' _ '^  rules:' \
     "${SANDBOX}/stdout" \
     "  moved rules:     1 file(s) from the project into ${instance}/rules; not a git repository, nothing committed"
   assert_success

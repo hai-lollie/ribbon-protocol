@@ -103,7 +103,7 @@ worktree_with_own_file() {
   gitc worktree add -q "${WT}" "$1"
 }
 
-# Git's list drops the newline and names the ordinary repository instead.
+# Git's porcelain list's first-line reader cuts at the newline, naming the ordinary repository.
 newline_main_checkout_beside_another_repository() {
   CHECKOUT_LF="${SANDBOX}/checkout"$'\n'
   local other="${SANDBOX}/checkout"

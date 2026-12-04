@@ -171,7 +171,12 @@ setup() {
     install --ribbon-home "${fake}" example-project --update
 
   assert_failure 1
-  run --separate-stderr grep -Fxq 'ribbon-new-project: cannot render the protocol: boom' "${SANDBOX}/stderr"
+  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
+  printf '%s\n' 'ribbon-new-project: cannot render the protocol: boom' > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash \
+    "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
   assert_files_equal "${SANDBOX}/before-local" "${repo}/AGENTS.local.md"
   assert_files_equal "${SANDBOX}/before-readme" "${instance}/docs/README.md"
@@ -329,8 +334,10 @@ setup() {
 
   assert_success
   assert_files_equal "${SANDBOX}/hook.expected" "${hook}"
-  # Its mode stays with its bytes.
+  # Its mode stays with its bytes: the hook is a regular file, 755, as the fixture wrote it.
   assert_file_executable "${hook}"
+  hook_kind_mode="$(stat -c '%F %a' "${hook}")"
+  assert_equal 'regular file 755' "${hook_kind_mode}"
   assert_line --partial "${repo}/.git/hooks/post-checkout (not Ribbon's hook)"
 }
 
@@ -340,7 +347,7 @@ setup() {
   run install example-project "${repo}"
   assert_success
 
-  # Both streams in one file: the message must be the last line printed, a NUL after it included.
+  # Both streams in one file; the last line compared as text, so a NUL after it is dropped.
   run run_saving_report "${SANDBOX}/report" uninstall example-project --remove-ribbon --yes
 
   assert_success

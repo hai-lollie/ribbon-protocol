@@ -9,8 +9,7 @@
 # HOST_GNU_REALPATH is found in setup_file before the tool set goes first on PATH, and exported.
 # The gate reads the next line and runs the suite again with RIBBON_TEST_TOOLS=macos-coreutils.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
-# The old suite these tests come from was removed at 097cd35; read it with
-# git show 097cd35^:scripts/test-ribbon-new-project.sh.
+# The old suite was removed at 097cd35: git show 097cd35^:scripts/test-ribbon-new-project.sh
 
 setup_file() {
   bats_require_minimum_version 1.5.0
@@ -52,10 +51,19 @@ setup() {
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${SANDBOX}/repos/example-project" </dev/null
 
   assert_success
-  # The line after the first working files line; the old test read the one after the last.
-  run --separate-stderr awk '/^  working files:/ { getline; print; exit }' "${SANDBOX}/summary"
+  # One working files line, exactly: a second one would hide the line after it from the reader.
+  run --separate-stderr grep -c '^  working files:' "${SANDBOX}/summary"
   assert_success
-  assert_output "  temporary dir:   ${instance}/tmp — the architect's and the coders' scratch; kept by --force and --uninstall"
+  assert_output 1
+  # Stdout goes to a file as written; the single quotes let bash -c expand "$@" and "$0".
+  # shellcheck disable=SC2016
+  run bash -c 'exec "$@" >"$0"' "${SANDBOX}/temporary-dir-line" \
+    sed -n '/^  working files:/{n;p;q;}' "${SANDBOX}/summary"
+  assert_success
+  # The temporary dir line as bytes, its line feed included, against the expected line.
+  printf '%s\n' "  temporary dir:   ${instance}/tmp — the architect's and the coders' scratch; kept by --force and --uninstall" \
+    > "${SANDBOX}/temporary-dir-expected"
+  assert_files_equal "${SANDBOX}/temporary-dir-expected" "${SANDBOX}/temporary-dir-line"
 }
 
 @test 'update creates a missing temporary directory' {
@@ -546,7 +554,7 @@ setup() {
 
 @test 'install refuses a scratch folder inside the project' {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project" scratch project
+  local repo="${SANDBOX}/repos/example-project" scratch project scratch_mode
   run make_git_project "${repo}"
   assert_success
   run mkdir "${repo}/scratch"
@@ -568,15 +576,23 @@ setup() {
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
 
   assert_failure 1
+  # The mode as the run left it, read before the restore; a failed read reads as empty.
+  scratch_mode="$(stat -c %a "${repo}/scratch" 2>/dev/null || true)"
   # The mode goes back before any other assertion can stop the test.
   run chmod 0755 "${repo}/scratch"
   assert_success
   # The snapshot compares modes: cp -a copied the folder's 0555, so the copy's mode goes back too.
   run chmod 0755 "${SANDBOX}/project-before/scratch"
   assert_success
-  run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
+  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
+  printf '%s\n' "ribbon-new-project: the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${project}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again" \
+    > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
-  assert_output "ribbon-new-project: the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${project}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again"
+  # Still 0555, as the fixture set it: an installer that changed the mode fails here.
+  assert_equal "${scratch_mode}" 555
   assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}"
   assert_not_exists "${PROJECTS}/example-project"
   assert_link_not_exists "${PROJECTS}/example-project"
@@ -584,7 +600,7 @@ setup() {
 
 @test 'install refuses a scratch folder inside the git folder' {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project" git_folder scratch
+  local repo="${SANDBOX}/repos/example-project" git_folder scratch scratch_mode
   run make_git_project "${repo}"
   assert_success
   run mkdir "${repo}/.git/scratch"
@@ -606,15 +622,23 @@ setup() {
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
 
   assert_failure 1
+  # The mode as the run left it, read before the restore; a failed read reads as empty.
+  scratch_mode="$(stat -c %a "${repo}/.git/scratch" 2>/dev/null || true)"
   # The mode goes back before any other assertion can stop the test.
   run chmod 0755 "${repo}/.git/scratch"
   assert_success
   # The snapshot compares modes: cp -a copied the folder's 0555, so the copy's mode goes back too.
   run chmod 0755 "${SANDBOX}/project-before/.git/scratch"
   assert_success
-  run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
+  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
+  printf '%s\n' "ribbon-new-project: the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${git_folder}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again" \
+    > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
-  assert_output "ribbon-new-project: the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${git_folder}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again"
+  # Still 0555, as the fixture set it: an installer that changed the mode fails here.
+  assert_equal "${scratch_mode}" 555
   assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}"
   assert_not_exists "${PROJECTS}/example-project"
   assert_link_not_exists "${PROJECTS}/example-project"
@@ -623,7 +647,7 @@ setup() {
 @test 'update refuses a scratch folder inside the instance' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
-  local destination scratch
+  local destination scratch scratch_mode
   run make_git_project "${repo}"
   assert_success
   run install example-project "${repo}" --yes
@@ -653,15 +677,23 @@ setup() {
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
 
   assert_failure 1
+  # The mode as the run left it, read before the restore; a failed read reads as empty.
+  scratch_mode="$(stat -c %a "${instance}/scratch" 2>/dev/null || true)"
   # The mode goes back before any other assertion can stop the test.
   run chmod 0755 "${instance}/scratch"
   assert_success
   # The snapshot compares modes: cp -a copied the folder's 0555, so the copy's mode goes back too.
   run chmod 0755 "${SANDBOX}/instance-before/scratch"
   assert_success
-  run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
+  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
+  printf '%s\n' "ribbon-new-project: the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${destination}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again" \
+    > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
-  assert_output "ribbon-new-project: the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${destination}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again"
+  # Still 0555, as the fixture set it: an installer that changed the mode fails here.
+  assert_equal "${scratch_mode}" 555
   assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}"
   assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
 }

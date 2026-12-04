@@ -171,7 +171,7 @@ def test_placeholder_in_an_included_piece_takes_its_value(write_piece, expect_re
 def test_value_is_inserted_literally(write_piece, expect_render):
     write_piece("a.md", b"x {{V}} y\n")
 
-    # The value stays literal: no expansion of &, \, or $HOME, no {{OTHER}}.
+    # The value stays literal: no &, \, or $HOME expansion; {{OTHER}} stays literal.
     expect_render(
         "x a&b\\c\\1$HOME{{OTHER}} y",
         "--set",

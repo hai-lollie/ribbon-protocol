@@ -8,6 +8,7 @@
 # shellcheck disable=SC2030,SC2031
 
 setup_file() {
+  bats_require_minimum_version 1.5.0
   load 'test_helper/common'
   load 'test_helper/seed-project'
   find_host_gnu_realpath

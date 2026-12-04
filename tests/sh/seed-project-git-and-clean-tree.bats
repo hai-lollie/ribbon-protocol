@@ -233,7 +233,7 @@ setup() {
     seed --uninstall --yes "${repo}" </dev/null
 
   assert_success
-  # The preview's line, from the one file as the old test's merged capture read it.
+  # The preview line, raw: a stray NUL fails grep -Fq, while bats' capture would drop it and match.
   grep -Fq 'Dry run only; use --uninstall --remove-ribbon to apply.' "${SANDBOX}/preview"
 }
 

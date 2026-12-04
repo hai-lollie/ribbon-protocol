@@ -9,8 +9,7 @@
 # HOST_GNU_REALPATH is found in setup_file before the tool set goes first on PATH, and exported.
 # The gate reads the next line and runs the suite again with RIBBON_TEST_TOOLS=macos-coreutils.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
-# The old suite these tests come from was removed at 097cd35; read it with
-# git show 097cd35^:scripts/test-ribbon-new-project.sh.
+# The old suite was removed at 097cd35: git show 097cd35^:scripts/test-ribbon-new-project.sh
 
 setup_file() {
   bats_require_minimum_version 1.5.0
@@ -45,16 +44,19 @@ setup() {
     "${INSTALLER}" --projects "${PROJECTS}" example-project / </dev/null
 
   assert_failure 1
-  # The old test's own tail reads the file: its last line.
-  run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
+  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
+  printf '%s\n' "ribbon-new-project: the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${project}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again" \
+    > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
-  assert_output "ribbon-new-project: the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${project}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again"
   assert_not_exists "${PROJECTS}/example-project"
 }
 
 @test 'install refuses a scratch folder inside a git folder whose name ends in a newline' {
   new_sandbox
-  local repo="${SANDBOX}/repos/example-project" git_folder scratch
+  local repo="${SANDBOX}/repos/example-project" git_folder scratch scratch_mode
   git_folder="${SANDBOX}/git-folders/metadata"$'\n'
   run mkdir -p "${git_folder}"
   assert_success
@@ -90,6 +92,8 @@ setup() {
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
 
   assert_failure 1
+  # The mode as the run left it, read before the restore; a failed read reads as empty.
+  scratch_mode="$(stat -c %a "${git_folder}/scratch" 2>/dev/null || true)"
   # The mode goes back before any other assertion can stop the test.
   run chmod 0755 "${git_folder}/scratch"
   assert_success
@@ -102,6 +106,8 @@ setup() {
   # shellcheck disable=SC2016
   run bash -o pipefail -c 'tail -n 3 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
+  # Still 0555, as the fixture set it: an installer that changed the mode fails here.
+  assert_equal "${scratch_mode}" 555
   assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}"
   assert_project_unchanged_since "${SANDBOX}/git-folder-before" "${git_folder}"
   assert_not_exists "${PROJECTS}/example-project"

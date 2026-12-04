@@ -59,6 +59,20 @@ setup() {
   assert_output "${head_before}"
   assert_not_exists "${PROJECTS}/example-project"
   assert_link_not_exists "${PROJECTS}/example-project"
+
+  # The same question answered y moves the rules and commits their removal.
+  run --separate-stderr run_on_a_terminal_answers $'y\ny\nd\n' \
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}"
+
+  assert_success
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  refute_output "${head_before}"
+  run --separate-stderr git -C "${repo}" show --format= --name-status HEAD
+  assert_success
+  assert_output $'D\trules/house.md'
+  assert_files_equal "${SANDBOX}/house.md" "${PROJECTS}/example-project/rules/house.md"
+  assert_not_exists "${repo}/rules"
 }
 
 @test 'move refuses an instruction link to its instance destination' {
@@ -121,9 +135,9 @@ setup() {
   cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
   local standin="${SANDBOX}/cp-standin"
   mkdir -p "${standin}"
-  # The single quotes are the point: the stand-in is a script, written literally.
+  # The single quotes write the stand-in literally; a failed write must fail it before a false log.
   # shellcheck disable=SC2016
-  printf '#!/usr/bin/env bash\nlast=""\nfor a in "$@"; do last="${a}"; done\ncase "${1}" in */rules/house.md) printf "other bytes\\n" > "${last}"; printf "%%s\\n" "${last}" >> %q; exit 0 ;; esac\nexec %q "$@"\n' \
+  printf '#!/usr/bin/env bash\nlast=""\nfor a in "$@"; do last="${a}"; done\ncase "${1}" in */rules/house.md) printf "other bytes\\n" > "${last}" || exit 1; printf "%%s\\n" "${last}" >> %q; exit 0 ;; esac\nexec %q "$@"\n' \
     "${SANDBOX}/faulty-copies" "$(command -v cp)" > "${standin}/cp"
   : > "${SANDBOX}/faulty-copies"
   chmod +x "${standin}/cp"
@@ -282,6 +296,7 @@ setup() {
 @test 'move refuses a fifo instance destination' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  local scratch="${SANDBOX}/scratch"
   run install example-project "${repo}"
   assert_success
   cp "${repo}/AGENTS.local.md" "${SANDBOX}/before-block"
@@ -290,10 +305,11 @@ setup() {
   cp "${repo}/rules/B.md" "${SANDBOX}/house.md"
   run mkfifo "${instance}/rules/B.md"
   assert_success
+  mkdir -p "${scratch}"
 
-  # A regression that reads the FIFO fails in 30 seconds instead of hanging the suite.
+  # A FIFO read fails in 30 seconds, not by hanging; a killed run's scratch stays there, not TMPDIR.
   # shellcheck disable=SC2016
-  run run_bounded 30 bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
+  run run_bounded 30 env TMPDIR="${scratch}" bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" --update --yes example-project "${repo}"
 
   assert_failure 1
@@ -572,9 +588,9 @@ setup() {
   cp -R "${instance}/rules" "${SANDBOX}/rules-before"
   local standin="${SANDBOX}/cp-standin"
   mkdir -p "${standin}"
-  # The single quotes are the point: the stand-in is a script, written literally.
+  # The single quotes write the stand-in literally; a failed write must fail it before a false log.
   # shellcheck disable=SC2016
-  printf '#!/usr/bin/env bash\nlast=""\nfor a in "$@"; do last="${a}"; done\ncase "${1}" in */rules/B.md) printf "other bytes\\n" > "${last}"; printf "%%s\\n" "${last}" >> %q; exit 0 ;; esac\nexec %q "$@"\n' \
+  printf '#!/usr/bin/env bash\nlast=""\nfor a in "$@"; do last="${a}"; done\ncase "${1}" in */rules/B.md) printf "other bytes\\n" > "${last}" || exit 1; printf "%%s\\n" "${last}" >> %q; exit 0 ;; esac\nexec %q "$@"\n' \
     "${SANDBOX}/faulty-copies" "$(command -v cp)" > "${standin}/cp"
   : > "${SANDBOX}/faulty-copies"
   chmod +x "${standin}/cp"
@@ -668,6 +684,66 @@ EOF
   run --separate-stderr grep -Fxq "rm: cannot remove '${repo}/rules/B.md': Permission denied" \
     "${SANDBOX}/stderr"
   assert_success
+}
+
+@test 'every removal that fails commits nothing' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" head_before
+  run git -C "${repo}" init -q
+  assert_success
+  run git -C "${repo}" config user.email test@example.com
+  assert_success
+  run git -C "${repo}" config user.name test
+  assert_success
+  run install example-project "${repo}"
+  assert_success
+  mkdir -p "${repo}/rules"
+  printf '# first convention\n' > "${repo}/rules/A.md"
+  printf '# second convention\n' > "${repo}/rules/B.md"
+  cp "${repo}/rules/A.md" "${SANDBOX}/A.md"
+  cp "${repo}/rules/B.md" "${SANDBOX}/B.md"
+  run git -C "${repo}" add rules
+  assert_success
+  run git -C "${repo}" commit -q -m 'Add the house rules'
+  assert_success
+  head_before="$(git -C "${repo}" rev-parse HEAD)"
+  local standin="${SANDBOX}/rm-standin"
+  mkdir -p "${standin}"
+  # The stand-in speaks as a real rm does: its own error line on stderr, then exit 1.
+  {
+    printf '#!/usr/bin/env bash\nreal_rm=%q\n' "$(command -v rm)"
+    cat <<'EOF'
+last=""
+for a in "$@"; do last="${a}"; done
+case "${last}" in
+  */rules/A.md|*/rules/B.md) printf "rm: cannot remove '%s': Permission denied\n" "${last}" >&2; exit 1 ;;
+esac
+exec "${real_rm}" "$@"
+EOF
+  } > "${standin}/rm"
+  chmod +x "${standin}/rm"
+
+  # The summary is on stdout, rm's errors on stderr, each kept in a file: bats' capture drops a NUL.
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" env PATH="${standin}:${PATH}" \
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+
+  assert_success
+  # The note and the list of what stays, as 9d17f41's installer prints them (report).
+  run --separate-stderr grep -Fxq \
+    "  moved rules:     2 file(s) from the project into ${instance}/rules; nothing to commit (untracked files)" \
+    "${SANDBOX}/stdout"
+  assert_success
+  run --separate-stderr grep -Fxq \
+    "  not removed:     rules/A.md, rules/B.md (each is in ${instance}/rules; remove it, then commit the removal)" \
+    "${SANDBOX}/stdout"
+  assert_success
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  assert_output "${head_before}"
+  assert_files_equal "${SANDBOX}/A.md" "${repo}/rules/A.md"
+  assert_files_equal "${SANDBOX}/B.md" "${repo}/rules/B.md"
+  assert_files_equal "${SANDBOX}/A.md" "${instance}/rules/A.md"
+  assert_files_equal "${SANDBOX}/B.md" "${instance}/rules/B.md"
 }
 
 @test 'a later run finishes a removal that failed' {

@@ -157,8 +157,10 @@ setup() {
   assert_files_equal "${SANDBOX}/AGENTS.md.before" "${repo}/AGENTS.md"
   block_outside "${repo}/AGENTS.local.md" "${SANDBOX}/outside.after"
   assert_files_equal "${SANDBOX}/outside.before" "${SANDBOX}/outside.after"
-  # The roster row and the gate line are kept inside the replaced block.
-  assert_file_contains "${repo}/AGENTS.local.md" '^| Architect | Kuro-chan |'
+  # The roster row is kept whole inside the replaced block, and the gate line with it.
+  run --separate-stderr grep -Fxq '| Architect | Kuro-chan | Anthropic | claude-opus-5-5 |' \
+    "${repo}/AGENTS.local.md"
+  assert_success
   run --separate-stderr grep -Fxq 'The gate: make check.' "${repo}/AGENTS.local.md"
   assert_success
 }
@@ -196,13 +198,25 @@ trailing local content
 EOF
   cp "${local_md}" "${SANDBOX}/before"
 
-  run --separate-stderr install example-project --update
+  # Both streams go to files as they are: the capture of a stream drops a NUL.
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    install example-project --update
 
   assert_failure 1
   assert_files_equal "${SANDBOX}/before" "${local_md}"
-  # The refusal is on stderr; the older block's belt rows, printed to carry over, are on stdout.
-  assert_stderr_line --partial 'holds an older standalone block'
-  assert_line '| Senior architect | Ana | human | the problem | nothing |'
+  # The older block's belt rows are on stdout: the roster row is a whole line of the raw file.
+  run --separate-stderr grep -Fxq '| Senior architect | Ana | human | the problem | nothing |' \
+    "${SANDBOX}/stdout"
+  assert_success
+  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
+  printf '%s\n' \
+    'ribbon-new-project: AGENTS.local.md holds an older standalone block; uninstall it (ribbon-new-project --uninstall), then install' \
+    > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash \
+    "${SANDBOX}/stderr" "${SANDBOX}/refusal"
+  assert_success
 }
 
 @test 'force replaces the block and keeps the roster' {
@@ -694,7 +708,8 @@ EOF
   assert_dir_exists "${PROJECTS}/example-project/docs/tasks"
   run --separate-stderr grep -Fq 'holds an older standalone block' "${SANDBOX}/stderr"
   assert_success
-  # No byte on stdout (a lone line feed is one): the old test's own check, on the raw file.
+  # A lone line feed is a byte: stdout is empty, and the empty check would pass on a missing file.
+  assert_file_exists "${SANDBOX}/stdout"
   assert_file_empty "${SANDBOX}/stdout"
 }
 
@@ -776,8 +791,13 @@ EOF
     install example-project "${SANDBOX}/repos/example-project" --import-rules ../x.md
 
   assert_failure
-  run --separate-stderr grep -Fxq \
-    'ribbon-new-project: --import-rules takes file names, not paths: ../x.md' "${SANDBOX}/stderr"
+  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
+  printf '%s\n' 'ribbon-new-project: --import-rules takes file names, not paths: ../x.md' \
+    > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash \
+    "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
   assert_not_exists "${SANDBOX}/repos/example-project/AGENTS.local.md"
   assert_not_exists "${SANDBOX}/repos/example-project/x.md"

@@ -255,7 +255,7 @@ setup() {
 }
 
 @test 'update preserves existing project rules byte for byte' {
-  # No README.md among the project's files: the instance has held the guide since the install.
+  # The fixture omits rules/README.md: a differing guide takes the conflict path, not this update.
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   local name listing
@@ -293,8 +293,13 @@ setup() {
     install example-project "${repo}" --update
 
   assert_failure 1
-  run --separate-stderr grep -Fxq \
-    'ribbon-new-project: cannot move rules/testing.md: it has other hard links' "${SANDBOX}/stderr"
+  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
+  printf '%s\n' 'ribbon-new-project: cannot move rules/testing.md: it has other hard links' \
+    > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash \
+    "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
   assert_files_equal "${SANDBOX}/before" "${repo}/AGENTS.md"
   [[ "${repo}/AGENTS.md" -ef "${repo}/rules/testing.md" ]]
@@ -314,8 +319,13 @@ setup() {
     install example-project "${repo}" --rule testing --import-rules personal.md
 
   assert_failure 1
-  run --separate-stderr grep -Fxq \
-    'ribbon-new-project: cannot move rules/personal.md: not a regular file' "${SANDBOX}/stderr"
+  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
+  printf '%s\n' 'ribbon-new-project: cannot move rules/personal.md: not a regular file' \
+    > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash \
+    "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
   for name in testing.md personal.md; do
     assert_equal "$(readlink "${repo}/rules/${name}")" "${SANDBOX}/missing-target"

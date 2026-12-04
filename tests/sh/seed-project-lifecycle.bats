@@ -79,7 +79,7 @@ setup() {
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --rule testing "${repo}" </dev/null
 
   assert_failure 1
-  # The refusal is stderr's last line, read from the raw file and compared byte for byte.
+  # The refusal is stderr's last line, raw in the file; as text, a final newline or NUL is lost.
   [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
     == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"
@@ -588,7 +588,7 @@ PY
   assert_success
   seat_plan > "${SANDBOX}/seat-plan"
 
-  # The receipt is NUL-separated bytes: a seat is one field of its own, never a line.
+  # NUL-separated receipt fields; a seat is one field, and repr keeps a name's newline on one line.
   run --separate-stderr python3 - "${repo}/docs/.ribbon-full-install-receipt" "${SANDBOX}/seat-plan" <<'PY'
 import sys
 
