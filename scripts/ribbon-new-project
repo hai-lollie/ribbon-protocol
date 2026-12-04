@@ -361,7 +361,7 @@ in_a_git_work_tree() {
   [[ "${inside}" == true ]]
 }
 
-# Git 2.56.1 or newer for the worktree hook (H1); an unreadable version is refused, never guessed.
+# Git 2.56.1+ for the worktree hook, checked before any write; unreadable refused, never guessed.
 refuse_an_old_git() {
   in_a_git_work_tree || return 0
   local output version numbers rest major=0 minor=0 patch=0
@@ -991,7 +991,7 @@ for match in re.finditer(r"`([^`]*)`", text):
 PY
 }
 
-# Each folder below the instance is real, not a link; the leaf is a regular file with one hard link.
+# Folders below it are real, not links; an existing leaf is a regular file with one hard link.
 validate_seat_files() {
   python3 - "${INSTANCE}" "${SEAT_LIST_FILE}" <<'PY'
 import os
