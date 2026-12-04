@@ -1,34 +1,12 @@
 #!/usr/bin/env bats
 # The standalone installer's suite: scripts/ribbon-new-project. This file holds
-# the suite's tests 113 to 135 of scripts/test-ribbon-new-project.sh, in its
-# order: the uninstall's refusals and its question on a terminal, --force's
-# version refusals, what --update writes and the refusals before any of it, an
-# AGENTS.local.md link chain refused, and the absolute paths a relative
-# --projects or --ribbon-home renders. Each old test function is one test here,
-# named by its function's name without test_ and with underscores as spaces, so
-# a reviewer maps old to new one to one; every assertion of an old test is one
-# assertion here, as strict or stricter, and every command run here has its own
-# status asserted.
-# A fact the old test read on one stream is asserted on that stream alone: the
-# installer runs with run --separate-stderr wherever its stderr is read, so a
-# refusal on stderr cannot pass for a fact on stdout, nor the other way round.
-# An old test that read two streams together, through one file, reads its
-# stdout here, where what it looked for is printed.
-# The installer runs with no terminal on stdin (test_helper/new-project.bash,
-# install and uninstall); where a test runs it directly, its run line reads
-# /dev/null too, except through run_on_a_terminal, whose run reads a terminal.
-# A file the old test compared as raw bytes, a CR LF line or an empty one, is
-# compared as a file here, never as captured output, which loses a stream's
-# final newlines.
-# A whole refusal line is compared on a file of the raw stderr, by the old
-# test's own grep: bats 1.14.0's $stderr loses the whitespace at the stream's
-# two edges.
-# Each test builds its own throwaway projects dir under its scratch; the real
-# template repo provides the seeds.
-# The suite runs twice: as it is, on the host's tools, and with
-# RIBBON_TEST_TOOLS=macos-coreutils, which puts a stock Mac's realpath and
-# Homebrew coreutils' grealpath first on PATH, as the old runner's second run
-# did. The next comment line is that second run's marker: the gate reads it.
+# the suite's tests 113 to 135 of scripts/test-ribbon-new-project.sh, in its order:
+# the uninstall's refusals and its terminal question, --force's version refusals,
+# what --update writes and the refusals before it, an AGENTS.local.md link chain
+# refused, and the absolute paths a relative --projects or --ribbon-home renders.
+# One test per old test function, named after it; every old assertion kept, as strict or stricter.
+# Under bats 1.14.0, $stderr loses a stream's edge whitespace, so a refusal line is read raw.
+# The gate reads the next line and runs the suite again with RIBBON_TEST_TOOLS=macos-coreutils.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
 # The old suite these tests come from was removed at 097cd35; read it with
 # git show 097cd35^:scripts/test-ribbon-new-project.sh.
@@ -135,9 +113,7 @@ EOF
     --uninstall --remove-ribbon example-project
   assert_success
   assert_line --partial '[y/N]'
-  # The uninstall removed AGENTS.local.md altogether, as it held the block and
-  # nothing else: grep fails for the missing file as it fails for a missing
-  # mark, as in the old test. A check of the file's lines would need the file.
+  # The file is gone (it held the block and nothing else): grep fails for it as for a missing mark.
   run --separate-stderr grep -q 'ribbon:standalone:start' "${repo}/AGENTS.local.md"
   assert_failure
 }
@@ -149,8 +125,7 @@ EOF
   git -C "${repo}" init -q
   run install example-project "${repo}"
   assert_success
-  # An older install's hook file sits in the hooks folder, which this user
-  # cannot write into: the plan is refused before anything is removed.
+  # An older install's hook file sits in the hooks folder, which this user cannot write into.
   cat > "${hook}" <<'EOF'
 #!/bin/sh
 # ribbon:standalone:post-checkout
@@ -168,8 +143,7 @@ for f in AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
 done
 exit 0
 EOF
-  # The fixture guard: the file is Ribbon's own hook of ribbon 2, which the
-  # installer knows by the SHA-256 of its bytes.
+  # The fixture guard: the file is Ribbon's own hook of ribbon 2, known by the SHA-256 of its bytes.
   assert_equal '74821b0b6d525fa382265d29c6558075d38ed1924e83df1b2844d57c24c4fbf2' \
     "$(sha256sum "${hook}" | cut -d' ' -f1)"
   cp "${repo}/AGENTS.local.md" "${SANDBOX}/local.before"
@@ -244,8 +218,7 @@ PY
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   run install example-project "${repo}"
   assert_success
-  # The witness file, and a copy of its bytes as they are now: the run must
-  # leave them exactly as they are, not only keep their one line.
+  # The witness file, with a copy of its bytes now: the run must leave them exactly as they are.
   printf 'witness\n' > "${SANDBOX}/witness.expected"
   cp "${SANDBOX}/witness.expected" "${SANDBOX}/witness.md"
   ln -s "${SANDBOX}/witness.md" "${instance}/.ribbon/protocol/actors/architect.md.ribbon-new"
@@ -255,8 +228,7 @@ PY
   assert_success
 
   assert_files_equal "${SANDBOX}/witness.expected" "${SANDBOX}/witness.md"
-  # The seat list comes from the renderer: each row names a template and the
-  # seat file the instance holds it as.
+  # The seat list comes from the renderer: each row names a template and the seat file for it.
   render_standalone --seat-files standalone-structure.md > "${SANDBOX}/seats"
   local -a seats
   local seat installed
@@ -295,8 +267,7 @@ PY
   assert_success
   local wt="${SANDBOX}/wt"
   git -C "${repo}" worktree add -q -b linked "${wt}"
-  # The fixture guard: the worktree hook linked the main checkout's
-  # AGENTS.local.md into the worktree.
+  # Fixture guard: the worktree hook linked the main checkout's AGENTS.local.md into the worktree.
   assert_link_exists "${wt}/AGENTS.local.md"
   local fake="${SANDBOX}/edited-template"
   mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/scripts"
@@ -333,9 +304,7 @@ PY
 @test 'relative projects render absolute seat paths' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project"
-  # The installer runs from the sandbox, so --projects is relative; it reads
-  # /dev/null on stdin here too, as it does through install. The single quotes
-  # are the point: the inner shell expands the arguments, not this one.
+  # The single quotes are the point: the inner shell expands the arguments, not this one.
   # shellcheck disable=SC2016
   run --separate-stderr bash -c \
     'cd "${1}" && exec "${2}" --projects ribbon-projects example-project "${3}"' \
@@ -398,8 +367,7 @@ PY
   chmod u+w "${instance}/.ribbon/protocol/flows"
 
   assert_failure 1
-  # The refusal is a whole line of the raw stderr, and it names the folder
-  # that is not writable: a refusal that names another path does not pass.
+  # A whole raw stderr line names the folder that is not writable: no other path passes.
   run --separate-stderr grep -Fxq \
     "ribbon-new-project: not writable: ${instance}/.ribbon/protocol/flows" "${SANDBOX}/stderr"
   assert_success
@@ -420,8 +388,7 @@ PY
   chmod u+w "${instance}/rules"
 
   assert_failure 1
-  # The refusal is a whole line of the raw stderr, and it names the folder
-  # that is not writable: a refusal that names another path does not pass.
+  # A whole raw stderr line names the folder that is not writable: no other path passes.
   run --separate-stderr grep -Fxq "ribbon-new-project: not writable: ${instance}/rules" "${SANDBOX}/stderr"
   assert_success
   assert_not_exists "${instance}/rules/testing.md"
@@ -434,8 +401,7 @@ PY
   mkdir -p "${SANDBOX}/real\`tick-projects"
   ln -s "${SANDBOX}/real\`tick-projects" "${SANDBOX}/projects-link"
 
-  # The installer runs directly; it reads /dev/null on stdin here too, as it
-  # does through install.
+  # The installer runs directly: it reads /dev/null on stdin, as install has it.
   run --separate-stderr "${INSTALLER}" --projects "${SANDBOX}/projects-link" \
     example-project "${repo}" </dev/null
 
@@ -448,10 +414,7 @@ PY
 @test 'relative ribbon home renders an absolute field guide path' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project"
-  # The installer runs from the folder that holds the template, so
-  # --ribbon-home is relative; it reads /dev/null on stdin here too, as it
-  # does through install. The single quotes are the point: the inner shell
-  # expands the arguments, not this one.
+  # The single quotes are the point: the inner shell expands the arguments, not this one.
   # shellcheck disable=SC2016
   run --separate-stderr bash -c \
     'cd "${1}" && exec "${2}" --projects "${3}" --ribbon-home "${4}" example-project "${5}"' \
@@ -554,8 +517,7 @@ PY
   assert_success
   local wt="${SANDBOX}/wt"
   git -C "${repo}" worktree add -q -b linked "${wt}"
-  # The fixture guard: the worktree hook linked the main checkout's
-  # AGENTS.local.md into the worktree.
+  # Fixture guard: the worktree hook linked the main checkout's AGENTS.local.md into the worktree.
   assert_link_exists "${wt}/AGENTS.local.md"
   cp "${instance}/docs/README.md" "${SANDBOX}/readme.before"
   cp "${instance}/project-repo" "${SANDBOX}/pointer.before"
@@ -574,8 +536,7 @@ PY
   chmod u+w "${repo}"
 
   assert_failure 1
-  # The refusal names the main checkout itself, as a whole line of the raw
-  # stderr: the same path and a file under it is another path.
+  # The refusal names the main checkout itself, as a whole line of the raw stderr.
   run --separate-stderr grep -Fxq "ribbon-new-project: not writable: ${repo}" "${SANDBOX}/stderr"
   assert_success
   assert_files_equal "${SANDBOX}/readme.before" "${instance}/docs/README.md"

@@ -1,38 +1,12 @@
 #!/usr/bin/env bats
 # The standalone installer's suite: scripts/ribbon-new-project. This file holds
-# the suite's tests 210 to 222 of scripts/test-ribbon-new-project.sh, in its
-# order: a rule Git holds unmerged; an index Git cannot read; a rule staged on
-# an unborn branch; a failed copy; an empty rules/ that cannot be removed; and
-# the Git version check, older in a work tree, 2.56.1 and newer accepted, a
-# project outside Git, --uninstall, --update, a version it cannot read, older by
-# its minor or major number, and a newer version with a vendor suffix.
-# Each old test function is one test here, named by its function's name without
-# test_ and with underscores as spaces, so a reviewer maps old to new one to
-# one; every assertion of an old test is one assertion here, as strict or
-# stricter, and every command run here has its own status asserted. A fixture
-# command an old test guarded with `|| return 1` runs under run here, and its
-# status is asserted. A fixture loop over cases gives each case its own sandbox,
-# named by the case's number, so a failure's paths name the row.
-# A fact the old test read on one stream is asserted on that stream alone: the
-# uninstall preview's line and the moved-rules summary line are read on a file
-# of the run's stdout, where the installer prints them, and a git stand-in
-# helper's path on its stdout alone.
-# A whole refusal line, or the last line of stderr, is compared on a file of the
-# raw stream, by the old test's own grep or tail: bats 1.14.0's captures drop a
-# NUL and lose the whitespace at the stream's two edges, and a refusal can be
-# the only line or the last one. Such a test saves the stream through
-# run_saving_streams, or runs the installer through bash -c, which puts its
-# stderr in that file; the status is the installer's own, and that direct run
-# reads /dev/null on stdin, as install does.
-# A test that gives a cp or an rmdir stand-in first on PATH gives it to that one
-# run alone, on that run's line: env for the installer, the PATH assignment
-# before run for the helper that calls it.
-# Each test builds its own throwaway projects dir under its scratch; the real
-# template repo provides the seeds.
-# The suite runs twice: as it is, on the host's tools, and with
-# RIBBON_TEST_TOOLS=macos-coreutils, which puts a stock Mac's realpath and
-# Homebrew coreutils' grealpath first on PATH, as the old runner's second run
-# did. The next comment line is that second run's marker: the gate reads it.
+# the suite's tests 210 to 222 of scripts/test-ribbon-new-project.sh, in its order:
+# a rule Git holds unmerged; an index Git cannot read; a rule staged on an unborn
+# branch; a failed copy; an empty rules/ that cannot be removed; and the Git
+# version check.
+# One test per old test function, named after it; every old assertion kept, as strict or stricter.
+# The capture of bats 1.14.0 trims a stream's ends and drops a NUL, so raw bytes come from a file.
+# The gate reads the next line and runs the suite again with RIBBON_TEST_TOOLS=macos-coreutils.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
 # The old suite these tests come from was removed at 097cd35; read it with
 # git show 097cd35^:scripts/test-ribbon-new-project.sh.
@@ -93,8 +67,7 @@ setup() {
   assert_success
   index_before="${output}"
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
@@ -146,8 +119,7 @@ setup() {
   assert_success
   head_before="${output}"
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
@@ -182,8 +154,7 @@ setup() {
   run cp -a "${repo}" "${SANDBOX}/project-before"
   assert_success
 
-  # HC2's message is the last line of stderr: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # HC2's message is stderr's last line; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes </dev/null
@@ -216,8 +187,7 @@ setup() {
   PATH="${standin}:${PATH}" run --separate-stderr install example-project "${repo}" --yes
 
   assert_failure 1
-  # The run stops at the copy, before any comparison: the comparison's own
-  # message names a copy that differs, which this run never reaches.
+  # The run stops at the copy, before any comparison, whose message this run never reaches.
   refute_stderr_line --partial "differs from the project's"
   assert_not_exists "${instance}/rules"
   assert_link_not_exists "${instance}/rules"
@@ -262,15 +232,11 @@ EOF
   } > "${standin}/rmdir"
   chmod +x "${standin}/rmdir"
 
-  # The summary is compared on a file of the run's stdout and rmdir's error on
-  # stderr, in a file as it is.
+  # The summary is compared on a file of the run's stdout, rmdir's error on a file of its stderr.
   run run_saving_streams "${SANDBOX}/summary" "${SANDBOX}/stderr" \
     env PATH="${standin}:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
 
   assert_success
-  # The summary is compared on a file of the run's stdout, byte for byte, as
-  # the old test grepped its file: the not-removed line is the one after the
-  # moved rules line.
   # The single quotes are the point: the bash -c expands "$1" and "$2" itself.
   # shellcheck disable=SC2016
   run --separate-stderr bash -o pipefail -c 'grep -A1 -E "^  moved rules:" "$1" | grep -Fxq -- "$2"' bash \
@@ -302,8 +268,7 @@ EOF
   assert_success
   bin="${output}"
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run env PATH="${bin}:${PATH}" bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
@@ -369,8 +334,7 @@ EOF
   PATH="${bin}:${PATH}" run run_saving_streams "${SANDBOX}/preview" "${SANDBOX}/stderr" uninstall example-project
 
   assert_success
-  # The preview line is compared on a file of the run's stdout, byte for byte,
-  # as the old test grepped its file.
+  # The preview line is compared on a file of the run's stdout, byte for byte, as the old test did.
   run --separate-stderr grep -Fq 'Dry run only; use --uninstall --remove-ribbon to apply.' "${SANDBOX}/preview"
   assert_success
 }
@@ -382,9 +346,7 @@ EOF
   assert_success
   run install example-project "${repo}" --yes
   assert_success
-  # The instance's files, byte for byte, before the refused update: pipefail
-  # makes a failing find fail the comparison rather than yield an empty list.
-  # The single quotes are the point: the bash -c expands "$1" and "$2" itself.
+  # With pipefail a failing find fails the run; the single quotes let bash -c expand "$1" and "$2".
   # shellcheck disable=SC2016
   run bash -o pipefail -c 'cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum > "$2"' _ \
     "${instance}" "${SANDBOX}/instance-before"
@@ -394,8 +356,7 @@ EOF
   assert_success
   bin="${output}"
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run env PATH="${bin}:${PATH}" bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project --update --yes </dev/null
@@ -425,8 +386,7 @@ EOF
     assert_success
     bin="${output}"
 
-    # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-    # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+    # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
     # shellcheck disable=SC2016
     run env PATH="${bin}:${PATH}" bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
       "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
@@ -456,8 +416,7 @@ EOF
     assert_success
     bin="${output}"
 
-    # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-    # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+    # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
     # shellcheck disable=SC2016
     run env PATH="${bin}:${PATH}" bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
       "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
