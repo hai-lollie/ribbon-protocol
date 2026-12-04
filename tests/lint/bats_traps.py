@@ -46,6 +46,8 @@ T2  a helper behind env or bash -c, or named by a variable, is not bound
 T3  a grep stopped at its first match (-m 1) is not read
 T3  a command between grep and tail is not read
 T3  an option the rule does not know, or one in a variable, is not read
+T3  an ANSI-C quoted command string ($'...') is not read
+T3  GNU grep's option order is assumed, with POSIXLY_CORRECT unset
 T4  an interpreter in a variable or behind env, exec or command is not read
 T4  a starred argument is not followed
 T4  a value is not followed through a loop, attribute, return, tuple or += assignment
@@ -709,6 +711,8 @@ def last_line(words: Words) -> bool:
         return False
     position = next(index for index, word in enumerate(words) if word is tail)
     arguments = [word.value for word in words[position + 1 :]]
+    if "--" in arguments:
+        arguments = arguments[: arguments.index("--")]
     return any(
         arguments[place : place + len(form)] == list(form)
         for form in LAST_LINE
@@ -761,6 +765,7 @@ def command_strings(text: Sequence[Statement]) -> Iterator[tuple[str, int]]:
 def last_match_reads(text: Sequence[Statement]) -> set[Hit]:
     """Return T3: grep -A1 piped into tail -n 1, not with -m 1; bash -c strings too."""
     found: set[Hit] = set()
+    text = list(text)  # both loops read the same statements
     for statement in text:
         for left, right in pipelines(statement.tokens):
             grep = last_match_pipeline(left, right)
@@ -785,15 +790,22 @@ def decoded(node: ast.AST, names: set[str], joined: bool = False) -> bool:
     return any(decoded(child, names, joined) for child in ast.iter_child_nodes(node))
 
 
+def join_writes_separator(elements: ast.expr | None) -> bool:
+    """Return True unless join gets a literal tuple or list of fewer than two."""
+    if isinstance(elements, (ast.Tuple, ast.List)):
+        return len(elements.elts) >= 2
+    return True
+
+
 def call_decodes(node: ast.Call, names: set[str], joined: bool) -> bool:
     """Return True when a call's result holds a decoded value."""
     function = node.func
     if isinstance(function, ast.Attribute) and function.attr == "decode":
         return True
     if isinstance(function, ast.Attribute) and function.attr == "join":
-        return decoded(function.value, names) or any(
-            decoded(arg, names, True) for arg in node.args
-        )
+        elements = node.args[0] if node.args else None
+        separator = join_writes_separator(elements) and decoded(function.value, names)
+        return separator or any(decoded(arg, names, True) for arg in node.args)
     if isinstance(function, ast.Name) and function.id not in FOLLOWED_CALLS:
         return False
     return any(decoded(child, names, joined) for child in ast.iter_child_nodes(node))
@@ -863,17 +875,35 @@ def forged_facts(statement: Statement) -> set[Hit]:
     return found
 
 
-def simple_commands(tokens: Tokens, group: int | None) -> Iterator[Words]:
-    """Yield the simple commands of one group: the words between its operators."""
-    words: list[Word] = []
-    for token in tokens:
+def ends_a_case_pattern(tokens: Tokens, index: int, group: int | None) -> bool:
+    """Return True when the | at index leads to a case pattern's ) at once."""
+    for token in tokens[index + 1 :]:
         if token.group != group:
             continue
         if isinstance(token, Word):
-            words.append(token)
+            continue
+        if token.text == "|":
+            continue
+        return token.text == ")"
+    return False
+
+
+def simple_commands(tokens: Tokens, group: int | None) -> Iterator[Words]:
+    """Yield the simple commands of one group: the words between its operators."""
+    words: list[Word] = []
+    pattern = False
+    for index, token in enumerate(tokens):
+        if token.group != group:
+            continue
+        if isinstance(token, Word):
+            if not pattern:
+                words.append(token)
+        elif token.text == ")":
+            pattern, words = False, []
+        elif token.text == "|" and ends_a_case_pattern(tokens, index, group):
+            pattern, words = True, []
         elif words:
-            if token.text != ")":  # a case pattern list before its branch's )
-                yield words
+            yield words
             words = []
     if words:
         yield words
@@ -938,9 +968,17 @@ def around(tokens: Tokens, group: int | None, position: int) -> list[Word]:
 
 def is_python(words: Words) -> bool:
     """Return True when a command runs python on its here-document, not -c code."""
-    if not words or PYTHON.fullmatch(os.path.basename(words[0].value)) is None:
+    start = command_starts(words)
+    if start == len(words):
         return False
-    return not any(COMMAND_STRING.fullmatch(word.value) for word in words[1:])
+    if PYTHON.fullmatch(os.path.basename(words[start].value)) is None:
+        return False
+    for word in words[start + 1 :]:
+        if word.value == "-" or not word.value.startswith("-"):
+            return True  # the document holds its program
+        if COMMAND_STRING.fullmatch(word.value):
+            return False
+    return True
 
 
 def assignments(words: Words) -> list[tuple[Word, re.Match[str]]]:
@@ -967,6 +1005,18 @@ def expanding_output(words: Words) -> Word | None:
     )
 
 
+def is_zero_index(subscript: str | None) -> bool:
+    """Return True when Bash evaluates an output subscript to element zero."""
+    if subscript is None:
+        return True
+    text = subscript.strip("[]").strip()
+    if re.fullmatch(r"0[xX][0-9a-fA-F]+", text):
+        return int(text, 16) == 0
+    if re.fullmatch(r"0[0-7]*", text):
+        return int(text, 8) == 0
+    return text.isdigit() and int(text) == 0
+
+
 def replaces_output(words: Words) -> bool:
     """Return True when a simple command replaces output or its element zero."""
     start = command_starts(words)
@@ -977,7 +1027,7 @@ def replaces_output(words: Words) -> bool:
             continue
         if position < start and start < len(words) and not declaring:
             continue  # an environment prefix for the command it precedes
-        if match.group(2) not in (None, "[0]"):
+        if not is_zero_index(match.group(2)):
             continue
         if not word.text[: match.end()].endswith("+="):
             return True
@@ -996,7 +1046,7 @@ def opens_scope(code: str) -> bool:
 
 
 def stderr_joined(text: Sequence[Statement]) -> set[Hit]:
-    """Return T5: a run without --separate-stderr whose @test assigns output later."""
+    """Return T5: run without --separate-stderr, output read in its @test/function."""
     found: dict[int, Hit] = {}
     last_run: tuple[int, bool] | None = None
     for statement in text:
@@ -1104,8 +1154,18 @@ def step_of(
     return Step(words[0].line, code, words, guarded, is_command(code, words))
 
 
-def advance_depth(word: Word, depth: int) -> int:
-    """Return the compound depth after the word at a helper's top level."""
+def in_command_position(words: Sequence[Word]) -> bool:
+    """Return True when the word that follows these words starts their command."""
+    return all(
+        ASSIGNING.match(word.text) is not None or word.value in RESERVED
+        for word in words
+    )
+
+
+def advance_depth(word: Word, words: Sequence[Word], depth: int) -> int:
+    """Return the depth after a word: a compound only in command position."""
+    if not in_command_position(words):
+        return depth
     if word.value in OPENING_COMPOUNDS:
         return depth + 1
     if word.value in CLOSING_COMPOUNDS:
@@ -1115,7 +1175,7 @@ def advance_depth(word: Word, depth: int) -> int:
 
 def starts_with_redirection(code: str) -> bool:
     """Return True when a statement's code starts with a redirection."""
-    return code.lstrip().startswith(("<", ">"))
+    return re.match(r"\d*(?:<|>)", code.lstrip()) is not None
 
 
 def redirection_step(statement: Statement) -> Step:
@@ -1129,6 +1189,7 @@ def top_level_steps(statement: Statement, depth: int) -> tuple[list[Step], int]:
         return [redirection_step(statement)], depth
     steps: list[Step] = []
     words: list[Word] = []
+    command: list[Word] = []
     guard = False
     began = depth
     for token in [*statement.tokens, None]:
@@ -1137,13 +1198,18 @@ def top_level_steps(statement: Statement, depth: int) -> tuple[list[Step], int]:
                 continue
             if not words:
                 began = depth
+            depth = advance_depth(token, command, depth)
             words.append(token)
-            depth = advance_depth(token, depth)
-        elif is_step_break(token) and depth == 0:
-            if words and not guard and began == 0:
-                steps.append(step_of(statement, words, token))
-            guard = token is not None and token.text == "||"
-            words = []
+            command.append(token)
+        else:
+            if token is not None and token.group is not None:
+                continue
+            if is_step_break(token) and depth == 0:
+                if words and not guard and began == 0:
+                    steps.append(step_of(statement, words, token))
+                guard = token is not None and token.text == "||"
+                words = []
+            command = []
     return steps, depth
 
 
@@ -1212,7 +1278,7 @@ def walked(folder: str) -> list[str]:
             if not os.path.isfile(file):
                 raise NotRegularFileError(file)
             if is_read(file):
-                found.append(os.path.normpath(file))  # a scan of . drops its ./
+                found.append(read_name(file))
         subfolders[:] = [
             name
             for name in subfolders
@@ -1221,9 +1287,14 @@ def walked(folder: str) -> list[str]:
     return found
 
 
+def read_name(file: str) -> str:
+    """Return the lint's spelling of a file; a scan of '.' drops its './'."""
+    return file.removeprefix("./")
+
+
 def leads_back(child: str, parent: str) -> bool:
     """Return True when a folder leads back to itself or one above it."""
-    return child == parent or parent.startswith(child + os.sep)
+    return os.path.commonpath([child, parent]) == child
 
 
 def read_lines(path: str) -> list[str]:

@@ -1134,6 +1134,11 @@ OPTION_PATTERN_INPUT = (
     "after-last > input\n"
 )
 MARKED_ASSERT = '  [[ "$after" = after-last ]]'
+# The review's join fixture, run by its lint row and by the test that prints its lines.
+JOIN_FIXTURE = (
+    'xs = [b"record", b"\\nfixture fact"]\n'
+    "print(' '.join([x.decode() for x in xs]))\n"
+)
 
 CYCLE_3_PROBES = [
     reading(
@@ -1241,13 +1246,7 @@ CYCLE_3_PROBES = [
     ),
     reading(
         "t4-join-is-the-exception",
-        {
-            SUITE: probe(
-                "  python3 - <<'PY'\n"
-                'xs = [b"record", b"\\nfixture fact"]\n'
-                "print(' '.join([x.decode() for x in xs]))\nPY"
-            )
-        },
+        {SUITE: probe("  python3 - <<'PY'\n" + JOIN_FIXTURE + "PY")},
         report("T4", [(SUITE, 4)], T4_REASON),
     ),
     reading(
@@ -1698,6 +1697,246 @@ def test_a_t3_t4_t5_limit_is_read_as_bash_reads_it(
     completed = lint(cwd=folder.parents[1])
 
     assert (completed.returncode, completed.stdout) == (1 if printed else 0, printed)
+
+
+# The adjacent valid inputs the cycle-1 review found, each from its own fixture.
+ADJACENT_REPAIRS = [
+    reading(
+        "case-alternative-pattern-is-not-a-call",
+        {
+            SUITE: probe(
+                "  case word in\n"
+                "    assert_file_not_exists | other) return 17 ;;\n"
+                "    word) : ;;\n"
+                "  esac"
+            ),
+            HELPER: CASE_BRANCH_HELPER,
+        },
+        "",
+    ),
+    reading(
+        "reserved-word-as-an-argument-is-a-word",
+        {
+            SUITE: failed_step_suite("run --separate-stderr make_thing"),
+            HELPER: "make_thing() {\n  printf '%s\\n' if\n  false\n  printf ok\n}\n",
+        },
+        report("T2", [(HELPER, 2), (HELPER, 3)], t2_reason("make_thing")),
+    ),
+    reading(
+        "file-descriptor-redirection-only-step-is-a-step",
+        {
+            SUITE: failed_step_suite("run --separate-stderr make_thing"),
+            HELPER: "make_thing() {\n  2> absent/file\n  printf ok\n}\n",
+        },
+        report("T2", [(HELPER, 2)], t2_reason("make_thing")),
+    ),
+    reading(
+        "tail-options-after-double-dash-are-files",
+        {
+            SUITE: probe(
+                "  printf 'marker\\nfirst\\nmarker\\nlast\\n' > input\n"
+                "  printf 'from-dash-n\\n' > ./-n\n"
+                "  printf 'from-one\\n' > ./1\n"
+                "  selected=$(grep -A1 marker input | tail -- -n 1)\n"
+                "  [[ $selected == *from-dash-n* && $selected == *from-one* ]]"
+            )
+        },
+        "",
+    ),
+    reading(
+        "python-dash-then-c-is-an-argument",
+        {
+            SUITE: probe(
+                "  run python3 - -c <<'PY'\n"
+                'print(b"record\\nfixture fact".decode())\n'
+                "PY\n"
+                "  [[ $status == 0 && $output == $'record\\nfixture fact' ]]"
+            )
+        },
+        report("T4", [(SUITE, 3)], T4_REASON),
+    ),
+    reading(
+        "python-environment-prefix-leaves-the-document",
+        {
+            SUITE: probe(
+                "  FIXTURE_ENCODING=utf-8 python3 - <<'PY'\n"
+                'print(b"record\\nfixture fact".decode())\n'
+                "PY"
+            )
+        },
+        report("T4", [(SUITE, 3)], T4_REASON),
+    ),
+    reading(
+        "output-index-zero-with-leading-zero",
+        {
+            SUITE: probe(
+                '  run bash -c \'printf "path\\n"; printf "note\\n" >&2\'\n'
+                "  output[00]=replacement\n"
+                '  selected="${output}"\n'
+                "  [[ $selected == replacement ]]"
+            )
+        },
+        "",
+    ),
+    reading(
+        "output-index-hex-zero",
+        {
+            SUITE: probe(
+                '  run bash -c \'printf "path\\n"; printf "note\\n" >&2\'\n'
+                "  output[0x0]=replacement\n"
+                '  selected="${output}"\n'
+                "  [[ $selected == replacement ]]"
+            )
+        },
+        "",
+    ),
+    reading(
+        "join-one-value-emits-no-separator",
+        {
+            SUITE: probe(
+                "  run python3 - <<'PY'\n"
+                'print(b"\\n".decode().join(("record",)))\n'
+                "PY\n"
+                "  [[ $status == 0 && $output == record ]]"
+            )
+        },
+        "",
+    ),
+    reading(
+        "join-zero-values-emits-no-separator",
+        {
+            SUITE: probe(
+                "  run python3 - <<'PY'\n"
+                'print(b"\\n".decode().join(()), end="")\n'
+                "PY\n"
+                "  [[ $status == 0 && $output == '' ]]"
+            )
+        },
+        "",
+    ),
+    reading(
+        "nested-bash-command-string",
+        {
+            SUITE: probe(
+                "  printf 'marker\\nfirst\\nmarker\\nlast\\n' > input\n"
+                "  selected=$(bash -c 'bash -c \"grep -A1 marker input "
+                "| tail -n 1\"')\n"
+                "  [[ $selected == last ]]"
+            )
+        },
+        report("T3", [(SUITE, 3)], T3_REASON),
+    ),
+]
+
+
+@pytest.mark.parametrize("label, files, printed", ADJACENT_REPAIRS)
+def test_an_adjacent_fixture_of_the_review_is_read_as_bash_reads_it(
+    lint, write_suite, label, files, printed
+):
+    folder = write_suite(files)
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (1 if printed else 0, printed)
+
+
+# Three shapes beside the review's fixtures, for the coverage their controls need.
+OWN_SHAPES = [
+    reading(
+        "case-three-alternatives-is-not-a-call",
+        {
+            SUITE: probe(
+                "  case word in\n"
+                "    assert_file_not_exists | other | third) : ;;\n"
+                "  esac"
+            ),
+            HELPER: CASE_BRANCH_HELPER,
+        },
+        "",
+    ),
+    reading(
+        "python-option-without-a-script-reads-the-document",
+        {
+            SUITE: probe(
+                "  run python3 -u <<'PY'\n"
+                'print(b"record\\nfixture fact".decode())\n'
+                "PY"
+            )
+        },
+        report("T4", [(SUITE, 3)], T4_REASON),
+    ),
+    reading(
+        "here-document-with-no-command-is-not-python",
+        {SUITE: probe("  <<'PY'\nprint(b\"record\\nfixture fact\".decode())\nPY")},
+        "",
+    ),
+]
+
+
+@pytest.mark.parametrize("label, files, printed", OWN_SHAPES)
+def test_a_shape_beside_the_review_fixtures_is_read_as_bash_reads_it(
+    lint, write_suite, label, files, printed
+):
+    folder = write_suite(files)
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (1 if printed else 0, printed)
+
+
+def test_the_join_fixture_runs_its_python_and_prints_two_lines():
+    """Run the review's join program, so a lost xs binding fails this test."""
+    completed = subprocess.run(
+        [sys.executable, "-B", "-c", JOIN_FIXTURE],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=20,
+    )
+
+    assert completed.returncode == 0
+    assert completed.stdout.splitlines() == ["record ", "fixture fact"]
+
+
+def symlinked_scan_through_dotdot(tmp_path: Path) -> Path:
+    """Write a tree where link/../actual reaches the suite through the link."""
+    actual = tmp_path / "target-parent" / "actual" / "tests" / "sh"
+    (actual / "test_helper").mkdir(parents=True)
+    (actual / "test_helper" / "helper.bash").write_text(CASE_BRANCH_HELPER)
+    (actual / SUITE).write_text(
+        "load test_helper/helper\n"
+        "@test 'probe' {\n"
+        "  assert_file_not_exists item\n"
+        "  [[ $called == yes ]]\n"
+        "}\n"
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "link").symlink_to("../target-parent/actual", target_is_directory=True)
+    return work
+
+
+def test_a_walked_symlink_keeps_the_spelling_its_argument_gave(lint, tmp_path):
+    work = symlinked_scan_through_dotdot(tmp_path)
+    path = "link/../actual/tests/sh"
+
+    completed = lint(path, cwd=work)
+
+    assert (completed.returncode, completed.stdout) == (
+        1,
+        report("T1", [(SUITE, 3)], T1_REASON, at=path),
+    )
+
+
+def test_a_walk_never_enters_a_link_to_its_own_parent(lint, tmp_path):
+    scan = tmp_path / "scan"
+    (scan / "sub").mkdir(parents=True)
+    (scan / SUITE).write_text("@test 'a' {\n  :\n}\n")
+    (scan / "sub" / "up").symlink_to("..", target_is_directory=True)
+
+    completed = lint(".", cwd=scan)
+
+    assert (completed.returncode, completed.stdout) == (0, "")
 
 
 def test_a_quoted_close_parenthesis_is_data(lint, write_suite):
