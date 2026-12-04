@@ -40,21 +40,14 @@ Known limits, by trap:
 
 T1  a call behind env, command, exec or builtin is not read (T3 too)
 T1  a call in a bash -c string or a command substitution is not read
-T1  a case pattern such as assert_file_not_exists) is read as a call
-T1  a here-document word continued by a backslash hides the next command
-T1  an escaped blank before # is read as a waiver
 T2  a command in a declaration's substitution or in an if, case or loop is not a step
 T2  a same-named helper in a file no suite loads is bound too
 T2  a helper behind env or bash -c, or named by a variable, is not bound
-T2  an over-indented or redirection-only step is not read
-T2  the siblings of a one-line compound are not read
-T2  a symlinked helper folder is marked by the spelling seen first
 T3  a grep stopped at its first match (-m 1) is not read
 T3  a command between grep and tail is not read
 T3  an option the rule does not know, or one in a variable, is not read
 T3  a quoted grep word, as in $('grep' -A1 ...), is not read
 T3  a bare tail 1 is read as -n 1, but it names a file
-T3  a line ending in |& does not join a tail on the next line
 T3  the argument of -e is searched as an option word
 T3  GNU grep's option after the pattern is read as an operand
 T3  a script's -c argument is searched as a bash command string
@@ -76,6 +69,7 @@ import errno
 import os
 import re
 import sys
+from bisect import bisect_right
 from collections.abc import Iterable, Iterator, Sequence
 from itertools import takewhile
 from pathlib import Path
@@ -103,7 +97,9 @@ RESERVED = frozenset(
     {"!", "if", "then", "elif", "else", "do", "while", "until", "time", "{"}
 )
 COMPOUNDS = frozenset({"if", "case", "for", "while", "until", "{", "("})
-NESTED_OR_CLOSING = frozenset({"then", "else", "elif", "do", "fi", "esac", "done", "}"})
+# The words that open one of a helper's compounds, and those that close it.
+OPENING_COMPOUNDS = COMPOUNDS - {"("}
+CLOSING_COMPOUNDS = frozenset({"fi", "esac", "done", "}"})
 # What ends one of a helper's top-level commands.
 STEP_OPERATORS = frozenset({";", "&", "&&", "||", "|", "|&", "\n"})
 SHELLS = frozenset({"bash", "sh"})
@@ -163,18 +159,33 @@ def blank(line: str, open_: list[str]) -> str:
     """Blank what quotes and a comment hide in one line of shell."""
     out: list[str] = []
     i = 0
+    escaped = False
     while i < len(line):
         if i == len(line) - 1 and line[i] == "\\" and open_[-1:] != ["'"]:
             out.append("\\")  # nothing follows on the line: it joins the next
             i += 1
         elif open_ and open_[-1] != ")":
             i = read_quoted(line, i, open_, out)
-        elif line[i] == "#" and (i == 0 or line[i - 1] in " \t;&|("):
+            escaped = False
+        elif line[i] == "#" and not escaped and (i == 0 or line[i - 1] in " \t;&|("):
             out.append("#" + "x" * (len(line) - i - 1))  # the rest is a comment
             break
         else:
+            escaped = line[i] == "\\"
             i = read_code(line, i, open_, out)
     return "".join(out)
+
+
+def arithmetic_span(line: str, i: int) -> int | None:
+    """Return where the arithmetic that starts at i ends, past its )), or None."""
+    if line.startswith("$((", i):
+        start = i + 3
+    elif line.startswith("((", i) and (i == 0 or line[i - 1] in " \t;&|({"):
+        start = i + 2
+    else:
+        return None
+    end = line.find("))", start)
+    return None if end < 0 else end + 2
 
 
 def read_quoted(line: str, i: int, open_: list[str], out: list[str]) -> int:
@@ -185,6 +196,10 @@ def read_quoted(line: str, i: int, open_: list[str], out: list[str]) -> int:
         open_.pop()
         out.append(quote)
     elif quote == '"' and line.startswith("$(", i):
+        end = arithmetic_span(line, i)
+        if end is not None:
+            out.append("x" * (end - i))
+            return end
         open_.append(")")
         out.append("$(")
         return i + 2
@@ -192,7 +207,7 @@ def read_quoted(line: str, i: int, open_: list[str], out: list[str]) -> int:
         out.append("xx")
         return i + 2
     elif char == ")" and quote == '"':
-        out.append(")")  # the second ) of "$((...))" stays: the parens balance
+        out.append(")")  # a ) inside quotes is data, not a group's close
     else:
         out.append("x")
     return i + 1
@@ -201,6 +216,10 @@ def read_quoted(line: str, i: int, open_: list[str], out: list[str]) -> int:
 def read_code(line: str, i: int, open_: list[str], out: list[str]) -> int:
     """Read one character of code, at top level or inside $(...)."""
     char = line[i]
+    end = arithmetic_span(line, i) if char in "$(" else None
+    if end is not None:
+        out.append("x" * (end - i))
+        return end
     if char == "$" and line.startswith("$(", i):
         open_.append(")")
         out.append("$(")
@@ -245,10 +264,11 @@ Words = Sequence[Word]  # what a simple command is made of
 class Reader:
     """Reads one logical line as Bash reads it: its words and its operators."""
 
-    def __init__(self, text: str, first: int) -> None:
-        """Keep text to read, whose first line is number first; nothing is read yet."""
+    def __init__(self, text: str, first: int, breaks: Sequence[int] = ()) -> None:
+        """Keep text to read, its first line, and where a joined newline stood."""
         self.text = text
         self.first = first
+        self.breaks = list(breaks)
         self.at = 0  # where the next character stands
         self.group: int | None = None
         self.closer: str | None = None  # what closes the group read now; None at top
@@ -374,7 +394,9 @@ class Reader:
             "".join(expanding),
             start,
             self.at,
-            self.first + self.text.count("\n", 0, start),
+            self.first
+            + self.text.count("\n", 0, start)
+            + bisect_right(self.breaks, start),
             self.group,
         )
 
@@ -449,10 +471,10 @@ class Reader:
         self.group, self.closer = outer, closed_by
 
 
-def comment_start(line: str, masked: str) -> int | None:
+def comment_start(masked: str) -> int | None:
     """Return where a line's own comment starts, if it has one."""
     for position, char in enumerate(masked):
-        if char == "#" and (position == 0 or line[position - 1] in " \t;&|("):
+        if char == "#" and (position == 0 or masked[position - 1] in " \t;&|("):
             return position
     return None
 
@@ -478,10 +500,45 @@ class Statement(NamedTuple):
 
 
 def unfinished(masked: str) -> bool:
-    """Return True when the code of the line ends in |, && or ||: Bash reads on."""
-    start = comment_start(masked, masked)
+    """Return True when the code of the line ends in |, && or |&: Bash reads on."""
+    start = comment_start(masked)
     code = (masked if start is None else masked[:start]).rstrip()
-    return code.endswith(("|", "&&"))
+    return code.endswith(("|", "&&", "|&"))
+
+
+class Logical(NamedTuple):
+    """One logical line of shell, as Bash joins its physical lines."""
+
+    after: int  # the line index after its last physical line
+    raw: str  # its text, a joining newline removed
+    code: str  # its mask, the same length as raw
+    own: list[tuple[int, str]]  # each physical line: its number and its mask
+    breaks: list[int]  # where a joining newline stood in raw
+
+
+def logical_line(lines: Sequence[str], number: int) -> Logical:
+    """Return the logical line at number and the line after its last one."""
+    written: list[str] = []
+    code: list[str] = []
+    own: list[tuple[int, str]] = []
+    breaks: list[int] = []
+    open_: list[str] = []
+    while number < len(lines):
+        line = lines[number]
+        masked = blank(line, open_)
+        own.append((number + 1, masked))
+        number += 1
+        joined = masked.endswith("\\")
+        written.append(line[:-1] if joined else line)
+        code.append(masked[:-1] if joined else masked)
+        if joined:
+            breaks.append(sum(len(part) for part in written))
+        if not open_ and not joined and not unfinished(masked):
+            break
+        if not joined:
+            written.append("\n")
+            code.append(" ")
+    return Logical(number, "".join(written), "".join(code), own, breaks)
 
 
 def statements(lines: Sequence[str]) -> Iterator[Statement]:
@@ -489,37 +546,27 @@ def statements(lines: Sequence[str]) -> Iterator[Statement]:
     number = 0
     while number < len(lines):
         start = number
-        written: list[str] = []
-        code: list[str] = []
-        own: list[tuple[int, str]] = []
+        logical = logical_line(lines, number)
+        number = logical.after
         documents: list[tuple[int, tuple[int, str]]] = []
-        open_: list[str] = []
-        while number < len(lines):
-            line = lines[number]
-            masked = blank(line, open_)
-            own.append((number + 1, masked))
-            number += 1
-            place = sum(len(part) for part in code)
-            for operator in HERE_DOCUMENT.finditer(masked):
-                document, number = read_document(lines, number, line, operator)
-                documents.append((place + operator.start(), document))
-            joined = masked.endswith("\\")
-            written.append(line[:-1] if joined else line)
-            code.append(masked[:-1] if joined else masked)
-            if not open_ and not joined and not unfinished(masked):
-                break
-            if not joined:
-                written.append("\n")
-                code.append(" ")
-        raw = "".join(written)
-        blanked = "".join(code)
-        if blanked.strip() and not blanked.lstrip().startswith("#"):
-            tokens = Reader(raw, start + 1).read()
+        for operator in HERE_DOCUMENT.finditer(logical.code):
+            document, number = read_document(lines, number, logical.raw, operator)
+            documents.append((operator.start(), document))
+        if logical.code.strip() and not logical.code.lstrip().startswith("#"):
+            tokens = Reader(logical.raw, start + 1, logical.breaks).read()
             held = [
                 Document(first, body, document_command(tokens, place))
                 for place, (first, body) in documents
             ]
-            yield Statement(start + 1, lines[start], blanked, own, held, raw, tokens)
+            yield Statement(
+                start + 1,
+                lines[start],
+                logical.code,
+                logical.own,
+                held,
+                logical.raw,
+                tokens,
+            )
 
 
 def delimiter(text: str) -> str | None:
@@ -553,10 +600,10 @@ def tab_stripped(line: str, strip: bool) -> str:
 
 
 def read_document(
-    lines: Sequence[str], number: int, line: str, operator: re.Match[str]
+    lines: Sequence[str], number: int, text: str, operator: re.Match[str]
 ) -> tuple[tuple[int, str], int]:
-    """Read the here-document that starts at operator."""
-    word = delimiter(line[operator.end() :])
+    """Read the here-document that starts at operator in a logical line's text."""
+    word = delimiter(text[operator.end() :])
     if word is None:
         return (number + 1, ""), number
     first = number
@@ -748,8 +795,8 @@ def sink_values(call: ast.Call) -> list[ast.expr] | None:
 def printed_decodings(body: str) -> list[int]:
     """Return the lines of a python text where a sink writes a decoded value."""
     try:
-        tree = ast.parse(body)
-    except SyntaxError:
+        tree = ast.parse(body.encode("utf-8", "surrogateescape"))
+    except (SyntaxError, UnicodeError, ValueError):
         return []
     names = decoded_names(tree)
     return [
@@ -781,7 +828,8 @@ def simple_commands(tokens: Tokens, group: int | None) -> Iterator[Words]:
         if isinstance(token, Word):
             words.append(token)
         elif words:
-            yield words
+            if token.text != ")":  # a case pattern list before its branch's )
+                yield words
             words = []
     if words:
         yield words
@@ -945,11 +993,6 @@ def helper_bodies(text: Sequence[Statement]) -> Iterator[tuple[str, list[Stateme
             body.append(statement)
 
 
-def indentation(line: str) -> int:
-    """Return how many characters of line come before its first word."""
-    return len(line) - len(line.lstrip())
-
-
 def runs_substitution(words: Words) -> bool:
     """Return True when a command substitution runs in one of the words."""
     return any("$(" in word.expanding or "`" in word.expanding for word in words)
@@ -994,38 +1037,56 @@ def step_of(
     return Step(words[0].line, code, words, guarded, is_command(code, words))
 
 
-def top_level_steps(statement: Statement) -> list[Step]:
-    """Return the commands a helper statement runs at its top level."""
-    if statement.code.split()[0] in COMPOUNDS:
-        return [Step(statement.number, statement.code, [], False, False)]
+def advance_depth(word: Word, depth: int) -> int:
+    """Return the compound depth after the word at a helper's top level."""
+    if word.value in OPENING_COMPOUNDS:
+        return depth + 1
+    if word.value in CLOSING_COMPOUNDS:
+        return depth - 1
+    return depth
+
+
+def starts_with_redirection(code: str) -> bool:
+    """Return True when a statement's code starts with a redirection."""
+    return code.lstrip().startswith(("<", ">"))
+
+
+def redirection_step(statement: Statement) -> Step:
+    """Return the step a redirection-only command makes."""
+    return Step(statement.number, statement.code.strip(), [], False, True)
+
+
+def top_level_steps(statement: Statement, depth: int) -> tuple[list[Step], int]:
+    """Return the commands a helper statement runs, and the depth after it."""
+    if depth == 0 and not statement.tokens and starts_with_redirection(statement.code):
+        return [redirection_step(statement)], depth
     steps: list[Step] = []
     words: list[Word] = []
     guard = False
+    began = depth
     for token in [*statement.tokens, None]:
         if isinstance(token, Word):
-            if token.group is None:
-                words.append(token)
-        elif is_step_break(token):
-            if words and not guard:
+            if token.group is not None:
+                continue
+            if not words:
+                began = depth
+            words.append(token)
+            depth = advance_depth(token, depth)
+        elif is_step_break(token) and depth == 0:
+            if words and not guard and began == 0:
                 steps.append(step_of(statement, words, token))
             guard = token is not None and token.text == "||"
             words = []
-    return steps
+    return steps, depth
 
 
 def unguarded_steps(name: str, body: Sequence[Statement]) -> list[Hit]:
     """Return T2: each unguarded command a helper runs before its last step."""
-    if not body:
-        return []
-    units: list[list[Statement]] = []
-    base = min(indentation(statement.line) for statement in body)
+    steps: list[Step] = []
+    depth = 0
     for statement in body:
-        nested = statement.code.split()[0] in NESTED_OR_CLOSING
-        if units and (nested or indentation(statement.line) > base):
-            units[-1].append(statement)
-        else:
-            units.append([statement])
-    steps = [step for unit in units for step in top_level_steps(unit[0])]
+        found, depth = top_level_steps(statement, depth)
+        steps.extend(found)
     reason = (
         f"helper {name}: a command before its last one without ||; a .bats "
         "file runs it (a heuristic over its top-level lines)"
@@ -1069,17 +1130,12 @@ def read_paths(path: str) -> list[str]:
 
 
 def walked(folder: str) -> list[str]:
-    """Return the lint's files under a folder, each real folder walked once."""
+    """Return the lint's files under a folder, a cycle not followed."""
     found = []
-    seen: set[str] = set()
     for path, subfolders, files in os.walk(
         folder, onerror=stop_on_error, followlinks=True
     ):
         real = os.path.realpath(path)
-        if real in seen:
-            subfolders[:] = []
-            continue
-        seen.add(real)
         if os.path.basename(path) == "test_helper":
             subfolders[:] = [
                 name for name in subfolders if not name.startswith("bats-")
@@ -1089,13 +1145,18 @@ def walked(folder: str) -> list[str]:
             if not os.path.isfile(file):
                 raise NotRegularFileError(file)
             if is_read(file):
-                found.append(file)
+                found.append(os.path.normpath(file))  # a scan of . drops its ./
         subfolders[:] = [
             name
             for name in subfolders
-            if os.path.realpath(os.path.join(path, name)) not in seen
+            if not leads_back(os.path.realpath(os.path.join(path, name)), real)
         ]
     return found
+
+
+def leads_back(child: str, parent: str) -> bool:
+    """Return True when a folder leads back to itself or one above it."""
+    return child == parent or parent.startswith(child + os.sep)
 
 
 def read_lines(path: str) -> list[str]:
@@ -1105,7 +1166,7 @@ def read_lines(path: str) -> list[str]:
 
 def reviewed_exception(line: str, trap: int) -> bool:
     """Return True when the line's own comment is its reviewed exception."""
-    start = comment_start(line, blank(line, []))
+    start = comment_start(blank(line, []))
     if start is None:
         return False
     found = EXCEPTION.match(line, start)

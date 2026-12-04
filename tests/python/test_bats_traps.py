@@ -563,9 +563,13 @@ def test_a_folder_that_cannot_be_listed_exits_2(lint, tmp_path):
     closed.chmod(0)
 
     try:
-        completed = lint("tests/sh/closed", cwd=tmp_path)
+        readable = os.access(closed, os.R_OK)
+        completed = None if readable else lint("tests/sh/closed", cwd=tmp_path)
     finally:
         closed.chmod(0o700)
+
+    if readable:
+        pytest.skip("the process can still read a mode-000 folder (root)")
 
     assert (completed.returncode, completed.stdout) == (2, "")
     assert completed.stderr == (
@@ -1173,7 +1177,7 @@ CYCLE_3_PROBES = [
                 + MARKED_ASSERT
             )
         },
-        report("T3", [(SUITE, 3)], T3_REASON),
+        report("T3", [(SUITE, 4)], T3_REASON),
     ),
     reading(
         "t3-pipe-with-stderr",
@@ -1335,6 +1339,210 @@ def test_a_probe_of_the_third_cycle_is_read_as_its_language_reads_it(
     completed = lint(cwd=folder.parents[1])
 
     assert (completed.returncode, completed.stdout) == (1 if printed else 0, printed)
+
+
+# The known limits this card repairs, read as Bash does.
+CASE_BRANCH_HELPER = "assert_file_not_exists() { called=yes; }\n"
+CONTINUED_DELIMITER_HELPER = "assert_file_not_exists() { called=yes; }\n"
+ESCAPED_BLANK_HELPER = (
+    "assert_file_not_exists() { [[ $1 == 'item #' && $2 == lint: ]] && called=yes; }\n"
+)
+REPAIRED_LIMITS = [
+    reading(
+        "limit-case-pattern-is-not-a-call",
+        {
+            SUITE: probe(
+                "  case word in\n"
+                "    assert_file_not_exists) return 17 ;;\n"
+                "    word) : ;;\n"
+                "  esac"
+            )
+        },
+        "",
+    ),
+    reading(
+        "limit-case-branch-is-a-call",
+        {
+            SUITE: "load test_helper/helper\n"
+            + probe(
+                "  case word in\n"
+                "    word) assert_file_not_exists item ;;\n"
+                "  esac\n"
+                "  [[ $called == yes ]]"
+            ),
+            HELPER: CASE_BRANCH_HELPER,
+        },
+        report("T1", [(SUITE, 4)], T1_REASON),
+    ),
+    reading(
+        "limit-escaped-blank-then-hash",
+        {
+            SUITE: "load test_helper/helper\n"
+            + probe(
+                r"""  assert_file_not_exists item\ # lint: T1 not a comment
+  [[ $called == yes ]]"""
+            ),
+            HELPER: ESCAPED_BLANK_HELPER,
+        },
+        report("T1", [(SUITE, 3)], T1_REASON),
+    ),
+    reading(
+        "limit-continued-delimiter",
+        {
+            SUITE: "load test_helper/helper\n"
+            + probe(
+                r"""  cat >/dev/null <<'DA'\
+TA
+literal input
+DATA
+  assert_file_not_exists item
+  [[ $called == yes ]]"""
+            ),
+            HELPER: CONTINUED_DELIMITER_HELPER,
+        },
+        report("T1", [(SUITE, 7)], T1_REASON),
+    ),
+    reading(
+        "limit-continued-heredoc",
+        {
+            SUITE: probe(
+                r"""  run python3 - <<'PY' \
+    arg
+print(b'x'.decode())
+PY"""
+            )
+        },
+        report("T4", [(SUITE, 4)], T4_REASON),
+    ),
+    reading(
+        "limit-arithmetic-shift",
+        {SUITE: probe("  mask=$((1 << 2))\n  assert_file_not_exists y")},
+        report("T1", [(SUITE, 3)], T1_REASON),
+    ),
+    reading(
+        "limit-arithmetic-command-shift",
+        {SUITE: probe("  ((1 << 2))\n  assert_file_not_exists y")},
+        report("T1", [(SUITE, 3)], T1_REASON),
+    ),
+    reading(
+        "limit-continued-grep-line",
+        {SUITE: probe("  : \\\n    ; grep -A1 m f | tail -n 1")},
+        report("T3", [(SUITE, 3)], T3_REASON),
+    ),
+    reading(
+        "limit-continued-grep-waiver",
+        {SUITE: probe("  : \\\n    ; grep -A1 m f | tail -n 1  # lint: T3 reviewed")},
+        "",
+    ),
+    reading(
+        "limit-continued-stderr-pipe-direct",
+        {
+            SUITE: probe(
+                MARKED_INPUT
+                + "  grep -A1 marker input |&\n    tail -n 1 > selected\n"
+                + "  [[ $(<selected) == after-last ]]"
+            )
+        },
+        report("T3", [(SUITE, 3)], T3_REASON),
+    ),
+    reading(
+        "limit-indented-top-level-step",
+        {
+            SUITE: failed_step_suite("run make_thing"),
+            HELPER: (
+                "make_thing() {\n  label=example\n    false\n  printf '%s\\n' ok\n}\n"
+            ),
+        },
+        report("T2", [(HELPER, 3)], t2_reason("make_thing")),
+    ),
+    reading(
+        "limit-failing-redirection-only-step",
+        {
+            SUITE: failed_step_suite("run --separate-stderr make_thing"),
+            HELPER: "make_thing() {\n  > absent/file\n  printf ok\n}\n",
+        },
+        report("T2", [(HELPER, 2)], t2_reason("make_thing")),
+    ),
+    reading(
+        "limit-siblings-of-one-line-compound",
+        {
+            SUITE: failed_step_suite("run make_thing"),
+            HELPER: "make_thing() {\n  if true; then :; fi; false; printf ok\n}\n",
+        },
+        report("T2", [(HELPER, 2)], t2_reason("make_thing")),
+    ),
+]
+
+
+@pytest.mark.parametrize("label, files, printed", REPAIRED_LIMITS)
+def test_a_repaired_limit_is_read_as_bash_reads_it(
+    lint, write_suite, label, files, printed
+):
+    folder = write_suite(files)
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (1 if printed else 0, printed)
+
+
+def test_a_quoted_close_parenthesis_is_data(lint, write_suite):
+    folder = write_suite({SUITE: probe("  printf '%s\\n' \"a)b\"")})
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (0, "")
+
+
+def test_a_latin1_here_document_never_stops_the_lint(lint, tmp_path):
+    suite = tmp_path / "tests" / "sh"
+    suite.mkdir(parents=True)
+    (suite / SUITE).write_bytes(
+        b"@test 'x' {\n"
+        b"  python3 - <<'PY'\n"
+        b"# -*- coding: latin-1 -*-\n"
+        b"# caf\xe9\n"
+        b"print('ok')\n"
+        b"PY\n"
+        b"}\n"
+    )
+
+    completed = lint(cwd=tmp_path)
+
+    assert (completed.returncode, completed.stdout, completed.stderr) == (0, "", "")
+
+
+def linked_helper_after_its_target(tmp_path: Path) -> Path:
+    """Return a tree whose scandir order meets the target before the helper link."""
+    for index in range(40):
+        folder = tmp_path / f"root-{index}"
+        target = f"archive-{index}"
+        (folder / target).mkdir(parents=True)
+        (folder / "test_helper").symlink_to(target, target_is_directory=True)
+        (folder / target / "helper.bash").write_text(
+            "make_thing() {\n  false\n  printf '%s\\n' ok\n}\n"
+        )
+        (folder / "suite.bats").write_text(
+            "load test_helper/helper\n"
+            "@test 'probe' {\n"
+            "  run make_thing\n"
+            "  [[ $status = 0 && $output = ok ]]\n"
+            "}\n"
+        )
+        names = os.listdir(folder)
+        if names.index(target) < names.index("test_helper"):
+            return folder
+    pytest.skip("no scandir order met the target before its link")
+
+
+def test_a_linked_helper_folder_is_read_in_every_scandir_order(lint, tmp_path):
+    folder = linked_helper_after_its_target(tmp_path)
+    expected = report("T2", [(HELPER, 2)], t2_reason("make_thing"), at="")
+
+    root = lint(".", cwd=folder)
+    explicit = lint("suite.bats", "test_helper", cwd=folder)
+
+    assert (root.returncode, root.stdout) == (1, expected)
+    assert (explicit.returncode, explicit.stdout) == (1, expected)
 
 
 DEFINITION_OPENINGS = [
