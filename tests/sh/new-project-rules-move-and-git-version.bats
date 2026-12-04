@@ -26,6 +26,16 @@ setup() {
   load 'test_helper/new-project'
 }
 
+# A fixture guard: the stand-in folder holds an executable git, and that git answers its line.
+assert_git_stand_in_answers() {
+  local bin="$1" line="$2"
+  assert_dir_exists "${bin}"
+  assert_file_executable "${bin}/git"
+  run --separate-stderr "${bin}/git" --version
+  assert_success
+  assert_output "${line}"
+}
+
 @test 'move refuses an unmerged rule' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
@@ -178,17 +188,34 @@ setup() {
   cp "${repo}/rules/B.md" "${SANDBOX}/B.md"
   local standin="${SANDBOX}/cp-standin"
   mkdir -p "${standin}"
-  # The single quotes are the point: the stand-in is a script, written literally.
-  # shellcheck disable=SC2016
-  printf '#!/usr/bin/env bash\ncase "${1}" in */rules/B.md) exit 7 ;; esac\nexec %q "$@"\n' \
-    "$(command -v cp)" > "${standin}/cp"
+  # The stand-in speaks as a real cp does: its own error line on stderr, then its status.
+  {
+    printf '#!/usr/bin/env bash\nreal_cp=%q\n' "$(command -v cp)"
+    cat <<'EOF'
+case "${1}" in
+  */rules/B.md)
+    printf "cp: cannot open '%s' for reading: Input/output error\n" "${1}" >&2
+    exit 7
+    ;;
+esac
+exec "${real_cp}" "$@"
+EOF
+  } > "${standin}/cp"
   chmod +x "${standin}/cp"
 
-  PATH="${standin}:${PATH}" run --separate-stderr install example-project "${repo}" --yes
+  # Both streams go to files as they are: the captured stderr stops at a NUL.
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    env PATH="${standin}:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" \
+    example-project "${repo}" --yes </dev/null
 
   assert_failure 1
-  # The run stops at the copy, before any comparison, whose message this run never reaches.
-  refute_stderr_line --partial "differs from the project's"
+  # The copy ran and failed: its own line is on stderr, as a whole line of the raw file.
+  run --separate-stderr grep -Fxq \
+    "cp: cannot open '${repo}/rules/B.md' for reading: Input/output error" "${SANDBOX}/stderr"
+  assert_success
+  # The run stops at the copy, before any comparison; grep answers 1 when no raw line names it.
+  run --separate-stderr grep -F "differs from the project's" "${SANDBOX}/stderr"
+  assert_failure 1
   assert_not_exists "${instance}/rules"
   assert_link_not_exists "${instance}/rules"
   run --separate-stderr find "${instance}" -maxdepth 1 -name '.rules-move.*' -print -quit
@@ -238,8 +265,10 @@ EOF
 
   assert_success
   # The single quotes are the point: the bash -c expands "$1" and "$2" itself.
+  # The last grep reads all it is given: one that stops at its match closes the pipe on the first.
   # shellcheck disable=SC2016
-  run --separate-stderr bash -o pipefail -c 'grep -A1 -E "^  moved rules:" "$1" | grep -Fxq -- "$2"' bash \
+  run --separate-stderr bash -o pipefail -c \
+    'grep -A1 -E "^  moved rules:" "$1" | grep -Fx -- "$2" > /dev/null' bash \
     "${SANDBOX}/summary" "  not removed:     rules/ (empty; remove it)"
   assert_success
   assert_files_equal "${SANDBOX}/B.md" "${instance}/rules/B.md"
@@ -297,6 +326,7 @@ EOF
     run --separate-stderr make_git_stand_in "${version}"
     assert_success
     bin="${output}"
+    assert_git_stand_in_answers "${bin}" "git version ${version}"
 
     PATH="${bin}:${PATH}" run install example-project "${repo}"
 
@@ -312,6 +342,7 @@ EOF
   run --separate-stderr make_git_stand_in 2.56.0
   assert_success
   bin="${output}"
+  assert_git_stand_in_answers "${bin}" 'git version 2.56.0'
 
   PATH="${bin}:${PATH}" run install example-project "${repo}"
 
@@ -330,12 +361,14 @@ EOF
   run --separate-stderr make_git_stand_in 2.56.0
   assert_success
   bin="${output}"
+  assert_git_stand_in_answers "${bin}" 'git version 2.56.0'
 
   PATH="${bin}:${PATH}" run run_saving_streams "${SANDBOX}/preview" "${SANDBOX}/stderr" uninstall example-project
 
   assert_success
-  # The preview line is compared on a file of the run's stdout, byte for byte, as the old test did.
-  run --separate-stderr grep -Fq 'Dry run only; use --uninstall --remove-ribbon to apply.' "${SANDBOX}/preview"
+  # The preview line is a whole line of a file of the run's stdout, as it is.
+  run --separate-stderr grep -Fxq 'Dry run only; use --uninstall --remove-ribbon to apply.' \
+    "${SANDBOX}/preview"
   assert_success
 }
 
@@ -445,6 +478,7 @@ EOF
     run --separate-stderr make_git_stand_in "${version}"
     assert_success
     bin="${output}"
+    assert_git_stand_in_answers "${bin}" "git version ${version}"
 
     PATH="${bin}:${PATH}" run install example-project "${repo}"
 
