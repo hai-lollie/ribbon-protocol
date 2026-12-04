@@ -150,7 +150,7 @@ RAW_FORMATS = frozenset({ord("r"), ord("a")})
 
 
 def blank(line: str, open_: list[str]) -> str:
-    """Blank what quotes and a comment hide in one line of shell."""
+    """Blank what quotes and a comment hide; open_ carries open quotes across lines."""
     out: list[str] = []
     i = 0
     escaped = False
@@ -346,7 +346,7 @@ class Reader:
             self.at += 1
 
     def begin_word(self) -> None:
-        """Read the word that starts at self.at and keep it."""
+        """Read the word at self.at and keep it, but not a file-descriptor number."""
         word = self.word()
         if word.text.isdigit() and self.text.startswith(("<", ">"), self.at):
             self.redirection()
@@ -600,7 +600,7 @@ def tab_stripped(line: str, strip: bool) -> str:
 def read_document(
     lines: Sequence[str], number: int, text: str, operator: re.Match[str]
 ) -> tuple[tuple[int, str], int]:
-    """Read the here-document that starts at operator in a logical line's text."""
+    """Read the here-document operator opens, unclosed to EOF; a bare << reads none."""
     word = delimiter(text[operator.end() :])
     if word is None:
         return (number + 1, ""), number
@@ -759,7 +759,7 @@ def command_strings(text: Sequence[Statement]) -> Iterator[tuple[str, int]]:
 
 
 def last_match_reads(text: Sequence[Statement]) -> set[Hit]:
-    """Return T3: each grep -A1 piped straight into tail -n 1."""
+    """Return T3: grep -A1 piped into tail -n 1, not with -m 1; bash -c strings too."""
     found: set[Hit] = set()
     for statement in text:
         for left, right in pipelines(statement.tokens):
@@ -956,7 +956,7 @@ def assignments(words: Words) -> list[tuple[Word, re.Match[str]]]:
 
 
 def expanding_output(words: Words) -> Word | None:
-    """Return the first word through which a simple command assigns a value."""
+    """Return the first assignment of a simple command whose value expands output."""
     return next(
         (
             word
@@ -996,7 +996,7 @@ def opens_scope(code: str) -> bool:
 
 
 def stderr_joined(text: Sequence[Statement]) -> set[Hit]:
-    """Return T5: a run without --separate-stderr whose output is assigned later."""
+    """Return T5: a run without --separate-stderr whose @test assigns output later."""
     found: dict[int, Hit] = {}
     last_run: tuple[int, bool] | None = None
     for statement in text:
