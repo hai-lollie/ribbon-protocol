@@ -46,20 +46,9 @@ T2  a helper behind env or bash -c, or named by a variable, is not bound
 T3  a grep stopped at its first match (-m 1) is not read
 T3  a command between grep and tail is not read
 T3  an option the rule does not know, or one in a variable, is not read
-T3  a quoted grep word, as in $('grep' -A1 ...), is not read
-T3  a bare tail 1 is read as -n 1, but it names a file
-T3  the argument of -e is searched as an option word
-T3  GNU grep's option after the pattern is read as an operand
-T3  a script's -c argument is searched as a bash command string
 T4  an interpreter in a variable or behind env, exec or command is not read
 T4  a starred argument is not followed
 T4  a value is not followed through a loop, attribute, return, tuple or += assignment
-T4  python3 -c with a here-document is read as Python
-T4  print with one positional value and sep is read as emitted
-T4  a here-document whose word precedes its command is not read
-T4  a decoded value used as join's separator is not read
-T5  an assignment before a command, or to one index, is read as forgetting output
-T5  a function opened without () is not read as an opening
 """
 
 from __future__ import annotations
@@ -78,9 +67,10 @@ from typing import NamedTuple, Union
 Hit = tuple[int, int, str]  # a line, the number of a trap, its reason
 
 FILE_PREDICATE = re.compile(r"\bassert_file_not_exists?\b")
-AFTER_CONTEXT = re.compile(
-    r"\bgrep\b[^|\n]*?-[A-Za-z]*A\s*1(?![0-9])[^|\n]*(?:\|&?)\s*tail\s+(?:-n\s*)?1\b"
-)
+# The ways grep asks for a line after its match: its option, and its value.
+AFTER_CONTEXT = re.compile(r"-[A-Za-z]*A1(?![0-9])")
+AFTER_CONTEXT_OPTION = re.compile(r"-[A-Za-z]*A")
+AFTER_CONTEXT_VALUE = re.compile(r"1(?!\d)")
 EXCEPTION = re.compile(r"#\s*lint:\s*T(\d)\s+(\S.*?)\s*$")
 # A word that assigns: a name, an optional subscript, then += or =.
 ASSIGNING = re.compile(r"([A-Za-z_]\w*)(\[[^\]]*\])?\+?=")
@@ -88,7 +78,9 @@ FROM_OUTPUT = re.compile(r"\$\{output\}|\$output(?!\w)")
 PYTHON = re.compile(r"python[0-9.]*")
 HERE_DOCUMENT = re.compile(r"(?<!<)<<(?!<)(-?)")
 DELIMITER_END = frozenset(" \t\n;&|<>()")
-FUNCTION = re.compile(r"^(?:function\s+)?([A-Za-z_]\w*)\s*\(\)\s*\{\s*$")
+FUNCTION = re.compile(
+    r"^(?:function\s+([A-Za-z_]\w*)\s*(?:\(\))?|([A-Za-z_]\w*)\s*\(\))\s*\{\s*$"
+)
 ASSIGNMENT = re.compile(
     r"""[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=(?:"[^"]*"|'[^']*'|[^"' \t;|&]+)*"""
 )
@@ -103,10 +95,14 @@ CLOSING_COMPOUNDS = frozenset({"fi", "esac", "done", "}"})
 # What ends one of a helper's top-level commands.
 STEP_OPERATORS = frozenset({";", "&", "&&", "||", "|", "|&", "\n"})
 SHELLS = frozenset({"bash", "sh"})
-# The option of bash and of sh whose next word is commands: -c, or -ec and such.
+# The shell's or python's option whose next word is commands or code: -c, or -ec.
 COMMAND_STRING = re.compile(r"-[A-Za-z]*c")
+# The shell options whose value stands in the next word: -o pipefail, --rcfile f.
+SHELL_ARGUMENTS = frozenset({"-o", "-O", "--rcfile", "--init-file"})
 # The ways grep stops at its first match, each as the words that spell it.
 FIRST_MATCH = (("-m", "1"), ("-m1",), ("--max-count=1",), ("--max-count", "1"))
+# The ways tail asks for its last line, each as the words that spell it.
+LAST_LINE = (("-n", "1"), ("-n1",), ("-1",), ("--lines=1",), ("--lines", "1"))
 # The grep options whose value stands in the next word.
 OPTION_ARGUMENTS = frozenset(
     {
@@ -149,8 +145,6 @@ OPAQUE = (
     ast.Starred,
     ast.Tuple,
 )
-# print's keywords whose value it writes, beside its positional arguments.
-PRINT_VALUES = frozenset({"sep", "end"})
 # The f-string conversions that make a field safe: !r and !a.
 RAW_FORMATS = frozenset({ord("r"), ord("a")})
 
@@ -273,6 +267,8 @@ class Reader:
         self.group: int | None = None
         self.closer: str | None = None  # what closes the group read now; None at top
         self.tokens: list[Word | Operator] = []
+        # Each redirection: where it starts, its group and the tokens before it.
+        self.redirections: list[tuple[int, int | None, int]] = []
         self.gone: set[int] = set()
         self.shut: set[int] = set()
 
@@ -338,6 +334,7 @@ class Reader:
 
     def redirection(self) -> None:
         """Pass over the redirection at self.at: its operator and the word after it."""
+        self.redirections.append((self.at, self.group, len(self.tokens)))
         self.skip("<>&|")
         self.skip(" \t")
         if self.at < len(self.text) and self.text[self.at] not in "\n;|&()<>":
@@ -480,11 +477,11 @@ def comment_start(masked: str) -> int | None:
 
 
 class Document(NamedTuple):
-    """A here-document: its first line, its body, and its command's word."""
+    """A here-document: its first line, its body, and the command it belongs to."""
 
     first: int  # the line after the one that opens it, from 1
     body: str
-    command: Word | None  # the simple command's word around its <<, after run
+    command: Words  # the simple command's words around its <<, after run
 
 
 class Statement(NamedTuple):
@@ -553,9 +550,10 @@ def statements(lines: Sequence[str]) -> Iterator[Statement]:
             document, number = read_document(lines, number, logical.raw, operator)
             documents.append((operator.start(), document))
         if logical.code.strip() and not logical.code.lstrip().startswith("#"):
-            tokens = Reader(logical.raw, start + 1, logical.breaks).read()
+            reader = Reader(logical.raw, start + 1, logical.breaks)
+            tokens = reader.read()
             held = [
-                Document(first, body, document_command(tokens, place))
+                Document(first, body, document_command(tokens, reader, place))
                 for place, (first, body) in documents
             ]
             yield Statement(
@@ -661,35 +659,71 @@ def side(tokens: Iterable[Word | Operator], group: int | None) -> Words:
     )
 
 
-def option_words(arguments: Sequence[Word]) -> list[Word]:
-    """Return grep's words before the pattern that ends its options."""
+def grep_options(arguments: Sequence[Word]) -> list[list[Word]]:
+    """Return grep's options with their values, never an operand or --."""
+    options: list[list[Word]] = []
     place = 0
     while place < len(arguments):
-        value = arguments[place].value
-        if value == "--" or not value.startswith("-") or value == "-":
-            return list(arguments[:place])
-        place += 2 if value in OPTION_ARGUMENTS else 1
-    return list(arguments)
+        word = arguments[place]
+        value = word.value
+        if value == "--":
+            return options
+        if value == "-" or not value.startswith("-"):
+            place += 1  # GNU grep reads options after its pattern
+            continue
+        if value in OPTION_ARGUMENTS and place + 1 < len(arguments):
+            options.append([word, arguments[place + 1]])
+            place += 2
+        else:
+            options.append([word])
+            place += 1
+    return options
 
 
-def stops_at_first(options: Sequence[Word]) -> bool:
+def stops_at_first(options: Sequence[Sequence[Word]]) -> bool:
     """Return True when grep's options hold one of FIRST_MATCH."""
-    values = [word.value for word in options]
     return any(
-        values[place : place + len(form)] == list(form)
+        [word.value for word in option][: len(form)] == list(form)
+        for option in options
         for form in FIRST_MATCH
-        for place in range(len(values))
     )
 
 
-def last_match_pipeline(left: Words, right: Words, code: str) -> Word | None:
+def asks_for_after_context(options: Sequence[Sequence[Word]]) -> bool:
+    """Return True when a grep option asks for the line after its match."""
+    return any(
+        AFTER_CONTEXT.fullmatch(option[0].value)
+        or (
+            len(option) == 2
+            and AFTER_CONTEXT_OPTION.fullmatch(option[0].value)
+            and AFTER_CONTEXT_VALUE.fullmatch(option[1].value)
+        )
+        for option in options
+    )
+
+
+def last_line(words: Words) -> bool:
+    """Return True when tail's words ask for its last line, not a file named 1."""
+    tail = command_word(words)
+    if tail is None or os.path.basename(tail.value) != "tail":
+        return False
+    position = next(index for index, word in enumerate(words) if word is tail)
+    arguments = [word.value for word in words[position + 1 :]]
+    return any(
+        arguments[place : place + len(form)] == list(form)
+        for form in LAST_LINE
+        for place in range(len(arguments))
+    )
+
+
+def last_match_pipeline(left: Words, right: Words) -> Word | None:
     """Return the grep of a pipeline that reads the line after its last match."""
     grep = command_word(left)
-    if grep is None or not right or os.path.basename(grep.value) != "grep":
+    if grep is None or os.path.basename(grep.value) != "grep" or not last_line(right):
         return None
-    read = code[left[0].start : right[-1].end]
-    options = option_words(left[left.index(grep) + 1 :])
-    if stops_at_first(options) or AFTER_CONTEXT.search(read) is None:
+    position = next(index for index, word in enumerate(left) if word is grep)
+    options = grep_options(left[position + 1 :])
+    if stops_at_first(options) or not asks_for_after_context(options):
         return None
     return grep
 
@@ -700,10 +734,16 @@ def command_string(words: Words) -> tuple[str, int] | None:
     shell = call[2] if call is not None else command_word(words)
     if shell is None or os.path.basename(shell.value) not in SHELLS:
         return None
-    after = words[words.index(shell) :]
-    for option, string in zip(after, after[1:]):
-        if COMMAND_STRING.fullmatch(option.value):
-            return string.value, string.line
+    place = next(index for index, word in enumerate(words) if word is shell) + 1
+    while place < len(words):
+        value = words[place].value
+        if value == "--" or value == "-" or not value.startswith("-"):
+            return None  # a script file: the words after it are its arguments
+        if COMMAND_STRING.fullmatch(value):
+            if place + 1 == len(words):
+                return None
+            return words[place + 1].value, words[place + 1].line
+        place += 2 if value in SHELL_ARGUMENTS else 1
     return None
 
 
@@ -723,7 +763,7 @@ def last_match_reads(text: Sequence[Statement]) -> set[Hit]:
     found: set[Hit] = set()
     for statement in text:
         for left, right in pipelines(statement.tokens):
-            grep = last_match_pipeline(left, right, statement.code)
+            grep = last_match_pipeline(left, right)
             if grep is not None:
                 found.add((grep.line, 3, LAST_MATCH_REASON))
     for string, line in command_strings(text):
@@ -751,7 +791,9 @@ def call_decodes(node: ast.Call, names: set[str], joined: bool) -> bool:
     if isinstance(function, ast.Attribute) and function.attr == "decode":
         return True
     if isinstance(function, ast.Attribute) and function.attr == "join":
-        return any(decoded(arg, names, True) for arg in node.args)
+        return decoded(function.value, names) or any(
+            decoded(arg, names, True) for arg in node.args
+        )
     if isinstance(function, ast.Name) and function.id not in FOLLOWED_CALLS:
         return False
     return any(decoded(child, names, joined) for child in ast.iter_child_nodes(node))
@@ -777,9 +819,11 @@ def sink_values(call: ast.Call) -> list[ast.expr] | None:
     """Return the values print or sys.stdout.write writes, None for another call."""
     function = call.func
     if isinstance(function, ast.Name) and function.id == "print":
-        return list(call.args) + [
-            keyword.value for keyword in call.keywords if keyword.arg in PRINT_VALUES
-        ]
+        written = list(call.args)
+        if len(call.args) > 1:
+            written += [key.value for key in call.keywords if key.arg == "sep"]
+        written += [key.value for key in call.keywords if key.arg == "end"]
+        return written
     if isinstance(function, ast.Attribute) and function.attr == "write":
         target = function.value
         if (
@@ -866,27 +910,37 @@ def run_call(words: Words) -> tuple[Word, list[str], Word | None] | None:
     return words[start], options, words[after] if after < len(words) else None
 
 
-def document_command(tokens: Tokens, place: int) -> Word | None:
-    """Return the command word of the simple command a here-document belongs to."""
-    before = [
-        (word.end, words)
-        for group in dict.fromkeys(token.group for token in tokens)
-        for words in simple_commands(tokens, group)
-        for word in words
-        if word.end <= place
-    ]
-    if not before:
-        return None
-    words = max(before, key=lambda pair: pair[0])[1]
-    call = run_call(words)
-    return call[2] if call is not None else command_word(words)
-
-
-def is_python(word: Word | None) -> bool:
-    """Return True when word names a python interpreter, by its basename."""
-    return (
-        word is not None and PYTHON.fullmatch(os.path.basename(word.value)) is not None
+def document_command(tokens: Tokens, reader: Reader, place: int) -> Words:
+    """Return the words of the command a here-document belongs to."""
+    group, position = next(
+        (group, position)
+        for start, group, position in reader.redirections
+        if start == place
     )
+    words = around(tokens, group, position)
+    call = run_call(words)
+    start = (
+        0
+        if call is None
+        else next(index for index, word in enumerate(words) if word is call[0])
+        + 1
+        + len(call[1])
+    )
+    return words[start:]
+
+
+def around(tokens: Tokens, group: int | None, position: int) -> list[Word]:
+    """Return the words of the simple command around a token position."""
+    before = side(reversed(tokens[:position]), group)
+    after = side(tokens[position:], group)
+    return before[::-1] + after
+
+
+def is_python(words: Words) -> bool:
+    """Return True when a command runs python on its here-document, not -c code."""
+    if not words or PYTHON.fullmatch(os.path.basename(words[0].value)) is None:
+        return False
+    return not any(COMMAND_STRING.fullmatch(word.value) for word in words[1:])
 
 
 def assignments(words: Words) -> list[tuple[Word, re.Match[str]]]:
@@ -913,14 +967,27 @@ def expanding_output(words: Words) -> Word | None:
     )
 
 
-def assigns_output_itself(words: Words) -> bool:
-    """Return True when a simple command assigns output or one of its elements."""
-    return any(match.group(1) == "output" for _, match in assignments(words))
+def replaces_output(words: Words) -> bool:
+    """Return True when a simple command replaces output or its element zero."""
+    start = command_starts(words)
+    declaring = start < len(words) and words[start].value in DECLARATIONS
+    for position, word in enumerate(words):
+        match = ASSIGNING.match(word.text)
+        if match is None or match.group(1) != "output":
+            continue
+        if position < start and start < len(words) and not declaring:
+            continue  # an environment prefix for the command it precedes
+        if match.group(2) not in (None, "[0]"):
+            continue
+        if not word.text[: match.end()].endswith("+="):
+            return True
+    return False
 
 
-def opening_function(code: str) -> re.Match[str] | None:
-    """Return the match of a line that opens a function, its name in group 1."""
-    return FUNCTION.match(code_without_comment(code).strip())
+def opening_function(code: str) -> str | None:
+    """Return the name of the function a line opens, if it opens one."""
+    found = FUNCTION.match(code_without_comment(code).strip())
+    return None if found is None else found.group(1) or found.group(2)
 
 
 def opens_scope(code: str) -> bool:
@@ -939,7 +1006,7 @@ def stderr_joined(text: Sequence[Statement]) -> set[Hit]:
             call = run_call(words)
             if call is not None:
                 last_run = (call[0].line, "--separate-stderr" in call[1])
-            elif assigns_output_itself(words):
+            elif replaces_output(words):
                 last_run = None
             elif last_run is not None and not last_run[1]:
                 assigned = expanding_output(words)
@@ -983,9 +1050,9 @@ def helper_bodies(text: Sequence[Statement]) -> Iterator[tuple[str, list[Stateme
     body: list[Statement] = []
     for statement in text:
         code = code_without_comment(statement.code).strip()
-        function = opening_function(statement.code)
-        if function is not None:
-            name, body = function.group(1), []
+        opening = opening_function(statement.code)
+        if opening is not None:
+            name, body = opening, []
         elif code == "}" and name is not None:
             yield name, body
             name = None

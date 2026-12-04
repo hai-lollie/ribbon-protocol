@@ -1243,10 +1243,12 @@ CYCLE_3_PROBES = [
         "t4-join-is-the-exception",
         {
             SUITE: probe(
-                "  python3 - <<'PY'\nprint(' '.join([x.decode() for x in xs]))\nPY"
+                "  python3 - <<'PY'\n"
+                'xs = [b"record", b"\\nfixture fact"]\n'
+                "print(' '.join([x.decode() for x in xs]))\nPY"
             )
         },
-        report("T4", [(SUITE, 3)], T4_REASON),
+        report("T4", [(SUITE, 4)], T4_REASON),
     ),
     reading(
         "t4-starred-argument-is-not-followed",
@@ -1476,6 +1478,219 @@ PY"""
 
 @pytest.mark.parametrize("label, files, printed", REPAIRED_LIMITS)
 def test_a_repaired_limit_is_read_as_bash_reads_it(
+    lint, write_suite, label, files, printed
+):
+    folder = write_suite(files)
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (1 if printed else 0, printed)
+
+
+# The T3, T4 and T5 known limits this card repairs, their fixtures and controls.
+T3_T4_T5_LIMITS = [
+    reading(
+        "limit-quoted-grep-command",
+        {
+            SUITE: probe(
+                r"""  printf 'marker\nfirst\nmarker\nlast\n' > input
+  selected=$('grep' -A1 marker input | tail -n 1)
+  [[ $selected == last ]]"""
+            )
+        },
+        report("T3", [(SUITE, 3)], T3_REASON),
+    ),
+    reading(
+        "limit-backtick-grep-command",
+        {
+            SUITE: probe(
+                r"""  printf 'marker\nfirst\nmarker\nlast\n' > input
+  selected=`grep -A1 marker input | tail -n 1`
+  [[ $selected == last ]]"""
+            )
+        },
+        report("T3", [(SUITE, 3)], T3_REASON),
+    ),
+    reading(
+        "limit-tail-bare-one-is-a-file",
+        {
+            SUITE: probe(
+                r"""  printf 'marker\nfirst\nmarker\nlast\n' > input
+  printf 'from-file\n' > 1
+  selected=$(grep -A1 marker input | tail 1)
+  [[ $selected == from-file ]]"""
+            )
+        },
+        "",
+    ),
+    reading(
+        "limit-grep-option-argument-is-not-a-flag",
+        {
+            SUITE: probe(
+                r"""  printf '%s\n' -- '--max-count=1' first '--max-count=1' \
+    last > input
+  selected=$(grep -A1 -e --max-count=1 input | tail -n 1)
+  [[ $selected == last ]]"""
+            )
+        },
+        report("T3", [(SUITE, 4)], T3_REASON),
+    ),
+    reading(
+        "limit-gnu-option-after-pattern",
+        {
+            SUITE: probe(
+                r"""  unset POSIXLY_CORRECT
+  printf 'marker\nfirst\nmarker\nlast\n' > input
+  selected=$(grep -A1 marker -m 1 input | tail -n 1)
+  [[ $selected == first ]]"""
+            )
+        },
+        "",
+    ),
+    reading(
+        "limit-pattern-after-double-dash",
+        {SUITE: probe("  grep -F -- -A1 input | tail -n 1")},
+        "",
+    ),
+    reading(
+        "control-after-context-separated",
+        {SUITE: probe("  grep -A 1 marker input | tail -n 1")},
+        report("T3", [(SUITE, 2)], T3_REASON),
+    ),
+    reading(
+        "control-tail-is-not-head",
+        {SUITE: probe("  grep -A1 marker input | head -n 1")},
+        "",
+    ),
+    reading(
+        "limit-bash-script-argument",
+        {
+            SUITE: probe(
+                r"""  printf '%s\n' 'printf "script:%s\n" "$1"' > script.sh
+  run bash script.sh -c 'grep -A1 marker "$1" | tail -n 1'
+  [[ $status == 0 && $output == script:-c ]]"""
+            )
+        },
+        "",
+    ),
+    reading(
+        "control-bash-option-without-a-string",
+        {SUITE: probe("  bash -c")},
+        "",
+    ),
+    reading(
+        "control-bash-alone",
+        {SUITE: probe("  bash")},
+        "",
+    ),
+    reading(
+        "limit-python-command-option-ignores-stdin",
+        {
+            SUITE: probe(
+                r"""  run python3 -c 'print("used argument")' <<'PY'
+print(b"\nfixture fact\n".decode())
+PY
+  [[ $status == 0 && $output == 'used argument' ]]"""
+            )
+        },
+        "",
+    ),
+    reading(
+        "limit-python-sep-with-one-value",
+        {
+            SUITE: probe(
+                r"""  run python3 - <<'PY'
+print("the only value", sep=b"\nfixture fact\n".decode())
+PY
+  [[ $status == 0 && $output == 'the only value' ]]"""
+            )
+        },
+        "",
+    ),
+    reading(
+        "limit-leading-python-here-document",
+        {
+            SUITE: probe(
+                r"""  <<'PY' run python3 -
+print(b"record\nfixture fact".decode())
+PY
+  [[ $status == 0 && $output == $'record\nfixture fact' ]]"""
+            )
+        },
+        report("T4", [(SUITE, 3)], T4_REASON),
+    ),
+    reading(
+        "limit-join-decoded-separator",
+        {
+            SUITE: probe(
+                r"""  run python3 - <<'PY'
+print(b"\n".decode().join(("record", "fixture fact")))
+PY
+  [[ $status == 0 && $output == $'record\nfixture fact' ]]"""
+            )
+        },
+        report("T4", [(SUITE, 3)], T4_REASON),
+    ),
+    reading(
+        "limit-temporary-output-assignment",
+        {
+            SUITE: probe(
+                r"""  run bash -c 'printf "path\n"; printf "note\n" >&2'
+  output=temporary true
+  selected="${output}"
+  [[ $selected == $'path\nnote' ]]"""
+            )
+        },
+        report("T5", [(SUITE, 2)], t5_reason(4)),
+    ),
+    reading(
+        "limit-nonzero-output-index",
+        {
+            SUITE: probe(
+                r"""  run bash -c 'printf "path\n"; printf "note\n" >&2'
+  output[1]=unrelated
+  selected="${output}"
+  [[ $selected == $'path\nnote' ]]"""
+            )
+        },
+        report("T5", [(SUITE, 2)], t5_reason(4)),
+    ),
+    reading(
+        "limit-append-to-output-zero",
+        {
+            SUITE: probe(
+                r"""  run bash -c 'printf "path\n"; printf "note\n" >&2'
+  output[0]+=suffix
+  selected="${output}"
+  [[ $selected == $'path\nnotesuffix' ]]"""
+            )
+        },
+        report("T5", [(SUITE, 2)], t5_reason(4)),
+    ),
+    reading(
+        "limit-output-append",
+        {SUITE: probe('  run printf x\n  output+=suffix\n  bin="$output"')},
+        report("T5", [(SUITE, 2)], t5_reason(4)),
+    ),
+    reading(
+        "limit-commented-function-keyword-without-parens",
+        {
+            SUITE: (
+                "@test 'probe' {\n"
+                "  run printf from-test\n"
+                "}\n"
+                "function unrelated { # a valid opening, without ()\n"
+                '  selected="${output}"\n'
+                "}\n"
+            )
+        },
+        "",
+    ),
+]
+
+
+@pytest.mark.parametrize("label, files, printed", T3_T4_T5_LIMITS)
+def test_a_t3_t4_t5_limit_is_read_as_bash_reads_it(
     lint, write_suite, label, files, printed
 ):
     folder = write_suite(files)
