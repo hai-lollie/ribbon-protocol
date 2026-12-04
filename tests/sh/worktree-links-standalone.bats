@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # The worktree links of scripts/ribbon-new-project, and the uninstall that retires them.
 # One test per old test of this slice.
-# A summary's or a preview's fact is read from a file of both streams, byte for byte.
+# A summary's or a preview's fact is read from the stdout file as bytes, an absence from both.
 # The hook's command is a literal string, so some shell code stays in single quotes on purpose.
 # ShellCheck takes each @test body for a subshell: bats runs it and its helpers in one shell.
 # shellcheck disable=SC2016,SC2030,SC2031
@@ -64,11 +64,12 @@ setup() {
   printf '#!/bin/sh\n# some other tool owns this hook\nexit 0\n' > "${hook}"
   chmod 0700 "${hook}"
   cp "${hook}" "${SANDBOX}/foreign-hook-copy"
-  run run_saving_report "${BATS_TEST_TMPDIR}/summary" install example-project "${PROJ}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/summary.out" "${BATS_TEST_TMPDIR}/summary.err" \
+    install example-project "${PROJ}"
   assert_success
-  # The summary's worktrees line, from a file of both streams as the old test's merged capture was.
-  grep -Fq "  worktrees:       a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree" \
-    "${BATS_TEST_TMPDIR}/summary"
+  # The summary's worktrees line, whole and on stdout alone: a longer line or a stderr one fails.
+  grep -Fxq "  worktrees:       a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree" \
+    "${BATS_TEST_TMPDIR}/summary.out"
   assert_files_equal "${hook}" "${SANDBOX}/foreign-hook-copy"
   [[ "$(stat -c %a "${hook}")" = 700 ]]
   run gitc config --local --get hook.ribbon-worktree-links.event
@@ -266,11 +267,12 @@ EOF
 @test 'uninstall removes the worktree hook' {
   new_sandbox
   install example-project "${PROJ}"
-  run run_saving_report "${BATS_TEST_TMPDIR}/report" uninstall example-project --remove-ribbon --yes
+  run run_saving_streams "${BATS_TEST_TMPDIR}/report.out" "${BATS_TEST_TMPDIR}/report.err" \
+    uninstall example-project --remove-ribbon --yes
   assert_success
-  grep -Fxq "  ${PROJ}/.git/config (hook.ribbon-worktree-links section)" "${BATS_TEST_TMPDIR}/report"
-  grep -Fxq "  ${PROJ}/.git/ribbon/worktree-links" "${BATS_TEST_TMPDIR}/report"
-  grep -Fxq "  ${PROJ}/.git/ribbon (empty folder)" "${BATS_TEST_TMPDIR}/report"
+  grep -Fxq "  ${PROJ}/.git/config (hook.ribbon-worktree-links section)" "${BATS_TEST_TMPDIR}/report.out"
+  grep -Fxq "  ${PROJ}/.git/ribbon/worktree-links" "${BATS_TEST_TMPDIR}/report.out"
+  grep -Fxq "  ${PROJ}/.git/ribbon (empty folder)" "${BATS_TEST_TMPDIR}/report.out"
   run gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
   assert_failure
   [[ ! -e "${PROJ}/.git/ribbon" ]]
@@ -304,11 +306,12 @@ exit 0
 EOF
   [[ "$(sha256sum "${hook}" | cut -d' ' -f1)" \
     = 40beefad9e13ccb8fe45b05609a22aa03d1271ebf72d84bc3e5004bbab20eb68 ]]
-  run run_saving_report "${BATS_TEST_TMPDIR}/report" uninstall example-project --remove-ribbon --yes
+  run run_saving_streams "${BATS_TEST_TMPDIR}/report.out" "${BATS_TEST_TMPDIR}/report.err" \
+    uninstall example-project --remove-ribbon --yes
   assert_success
   [[ ! -e "${hook}" ]]
   sed -n '/^Would remove Ribbon-owned blocks, lines and files:$/,/^Left in place:$/p' \
-    "${BATS_TEST_TMPDIR}/report" | grep -Fxq "  ${hook}"
+    "${BATS_TEST_TMPDIR}/report.out" | grep -Fxq "  ${hook}"
 
   other="${SANDBOX}/repos/other-project"
   mkdir -p "${other}"
@@ -320,10 +323,11 @@ EOF
   run git -C "${other}" config --local --get hook.ribbon-worktree-links.event
   assert_success
   assert_output post-checkout
-  run run_saving_report "${BATS_TEST_TMPDIR}/other-report" uninstall other-project --remove-ribbon --yes
+  run run_saving_streams "${BATS_TEST_TMPDIR}/other-report.out" "${BATS_TEST_TMPDIR}/other-report.err" \
+    uninstall other-project --remove-ribbon --yes
   assert_success
   grep -Fq "${other}/.git/hooks/post-checkout (not Ribbon's hook)" \
-    "${BATS_TEST_TMPDIR}/other-report"
+    "${BATS_TEST_TMPDIR}/other-report.out"
   printf '#!/bin/sh\n# another tool owns this hook\nexit 0\n' \
     > "${SANDBOX}/foreign-hook.expected"
   assert_files_equal "${SANDBOX}/foreign-hook.expected" "${other}/.git/hooks/post-checkout"
@@ -423,9 +427,10 @@ EOF
   new_sandbox
   install example-project "${PROJ}"
   rm "${PROJ}/.git/ribbon/worktree-links"
-  run run_saving_report "${BATS_TEST_TMPDIR}/preview" uninstall example-project
+  run run_saving_streams "${BATS_TEST_TMPDIR}/preview.out" "${BATS_TEST_TMPDIR}/preview.err" \
+    uninstall example-project
   assert_success
-  grep -Fxq "  ${PROJ}/.git/ribbon (empty folder)" "${BATS_TEST_TMPDIR}/preview"
+  grep -Fxq "  ${PROJ}/.git/ribbon (empty folder)" "${BATS_TEST_TMPDIR}/preview.out"
   run --separate-stderr uninstall example-project --remove-ribbon --yes
   assert_success
   [[ ! -e "${PROJ}/.git/ribbon" ]]
@@ -437,10 +442,11 @@ EOF
   install example-project "${PROJ}"
   rm "${PROJ}/.git/ribbon/worktree-links"
   mkdir "${PROJ}/.git/ribbon/worktree-links"
-  run run_saving_report "${BATS_TEST_TMPDIR}/report" uninstall example-project --remove-ribbon --yes
+  run run_saving_streams "${BATS_TEST_TMPDIR}/report.out" "${BATS_TEST_TMPDIR}/report.err" \
+    uninstall example-project --remove-ribbon --yes
   assert_success
   [[ -d "${PROJ}/.git/ribbon/worktree-links" ]]
-  sed -n '/^Left in place:$/,$p' "${BATS_TEST_TMPDIR}/report" \
+  sed -n '/^Left in place:$/,$p' "${BATS_TEST_TMPDIR}/report.out" \
     | grep -Fxq "  ${PROJ}/.git/ribbon (holds other files)"
   [[ ! -e "${PROJ}/AGENTS.local.md" ]]
   assert_files_equal "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
@@ -449,10 +455,11 @@ EOF
 @test 'install skips a checkout whose git folder lies outside it' {
   new_sandbox 'git metadata'
   local git_dir="${SANDBOX}/git metadata"
-  run run_saving_report "${BATS_TEST_TMPDIR}/summary" install example-project "${PROJ}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/summary.out" "${BATS_TEST_TMPDIR}/summary.err" \
+    install example-project "${PROJ}"
   assert_success
   grep -Fxq "  worktrees:       this checkout's Git folder lies outside it (git init --separate-git-dir) — worktree hook not installed" \
-    "${BATS_TEST_TMPDIR}/summary"
+    "${BATS_TEST_TMPDIR}/summary.out"
   [[ ! -e "${git_dir}/ribbon/worktree-links" ]]
   run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
   assert_failure
@@ -463,10 +470,11 @@ EOF
   install example-project "${PROJ}"
   local git_dir="${SANDBOX}/git metadata"
   git -C "${PROJ}" init -q --separate-git-dir "${git_dir}"
-  run run_saving_report "${BATS_TEST_TMPDIR}/preview" uninstall example-project
+  run run_saving_streams "${BATS_TEST_TMPDIR}/preview.out" "${BATS_TEST_TMPDIR}/preview.err" \
+    uninstall example-project
   assert_success
-  grep -Fxq "  ${git_dir}/config (hook.ribbon-worktree-links section)" "${BATS_TEST_TMPDIR}/preview"
-  grep -Fxq "  ${git_dir}/ribbon/worktree-links" "${BATS_TEST_TMPDIR}/preview"
+  grep -Fxq "  ${git_dir}/config (hook.ribbon-worktree-links section)" "${BATS_TEST_TMPDIR}/preview.out"
+  grep -Fxq "  ${git_dir}/ribbon/worktree-links" "${BATS_TEST_TMPDIR}/preview.out"
   run --separate-stderr uninstall example-project --remove-ribbon --yes
   assert_success
   run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
