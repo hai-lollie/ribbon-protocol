@@ -13,15 +13,15 @@
 # A fact the old test read on one stream is asserted on that stream alone: the
 # installer runs with run --separate-stderr wherever a test reads its stderr
 # through bats, so a refusal on stderr cannot pass for a summary line on
-# stdout, nor the other way round. An old test that read two streams together,
-# through one file, reads its stdout here, where what it looked for is printed.
-# A whole refusal line, or the last line of stderr, is compared on a file of
-# the raw stream, by the old test's own grep or tail: bats 1.14.0's $stderr
-# loses the whitespace at the stream's two edges, and a refusal is often the
-# only line. Such a test runs the installer through bash -c, which puts its
-# stderr in that file; the status is the installer's own, and that direct run
-# reads /dev/null on stdin, as install does. A refusal an old test looked for
-# as a substring is looked for as one.
+# stdout, nor the other way round. A line an old test looked for in a raw file
+# of the run - a refusal line, the last line of stderr, or a summary line on
+# stdout - is compared on a file of that stream, byte for byte, by the old
+# test's own grep or tail: bats 1.14.0's captures drop a NUL and lose the
+# whitespace at a stream's two edges, and a refusal is often the only line.
+# Such a test saves the stream through run_saving_streams, or runs the
+# installer through bash -c, which puts its stderr in that file; the status is
+# the installer's own, and that direct run reads /dev/null on stdin, as install
+# does. A refusal an old test looked for as a substring is looked for as one.
 # The installer prints its questions and the rules picker on stderr. A test
 # that answers them runs through run_on_a_terminal_answers
 # (test_helper/new-project.bash), which prints the installer's stderr on its
@@ -81,11 +81,17 @@ setup() {
   cp "${RIBBON_HOME}/VERSION" "${fake}/"
   chmod 000 "${fake}/protocol/rules/testing_rule.md"
 
-  run --separate-stderr install --ribbon-home "${fake}" example-project "${repo}" --rule testing
+  # The refusal is compared on a file of the raw stderr, as a substring, as the
+  # old test looked for it: bats' capture drops a NUL.
+  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # shellcheck disable=SC2016
+  run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
+    "${INSTALLER}" --projects "${PROJECTS}" --ribbon-home "${fake}" example-project "${repo}" --rule testing </dev/null
   chmod 644 "${fake}/protocol/rules/testing_rule.md"
 
   assert_failure 1
-  assert_stderr_line --partial "cannot read coding rule: ${fake}/protocol/rules/testing_rule.md"
+  run --separate-stderr grep -Fq "cannot read coding rule: ${fake}/protocol/rules/testing_rule.md" "${SANDBOX}/stderr"
+  assert_success
   assert_not_exists "${PROJECTS}/example-project"
   assert_not_exists "${repo}/AGENTS.local.md"
 }
@@ -127,12 +133,16 @@ setup() {
   printf '# locked\n' > "${HOME}/.claude/rules/testing.md"
   chmod 000 "${HOME}/.claude/rules/testing.md"
 
-  run --separate-stderr install example-project "${repo}" --update --import-rules testing.md
+  run run_saving_streams "${SANDBOX}/summary" "${SANDBOX}/stderr" \
+    install example-project "${repo}" --update --import-rules testing.md
   chmod 644 "${HOME}/.claude/rules/testing.md"
 
   assert_success
   assert_files_equal "${SANDBOX}/before" "${instance}/rules/testing.md"
-  assert_line '  rules:           nothing written; kept 1 existing'
+  # The summary line is compared on a file of the run's stdout, byte for byte,
+  # as the old test grepped it: bats' capture drops a NUL.
+  run --separate-stderr grep -Fxq '  rules:           nothing written; kept 1 existing' "${SANDBOX}/summary"
+  assert_success
 }
 
 @test 'update moves committed rules and commits the removal' {
@@ -156,11 +166,15 @@ setup() {
   assert_success
   version="$(head -1 "${RIBBON_HOME}/VERSION")"
 
-  run --separate-stderr install example-project "${repo}" --update --yes
+  run run_saving_streams "${SANDBOX}/summary" "${SANDBOX}/stderr" \
+    install example-project "${repo}" --update --yes
 
   assert_success
-  # The summary line is read first: the next run replaces the captured output.
-  assert_line "  moved rules:     1 file(s) from the project into ${instance}/rules; committed as 'Move the coding rules into the Ribbon instance, ${version}'"
+  # The summary line is compared on a file of the run's stdout, byte for byte.
+  run --separate-stderr grep -Fxq \
+    "  moved rules:     1 file(s) from the project into ${instance}/rules; committed as 'Move the coding rules into the Ribbon instance, ${version}'" \
+    "${SANDBOX}/summary"
+  assert_success
   assert_files_equal "${SANDBOX}/house.md" "${instance}/rules/house.md"
   assert_not_exists "${repo}/rules"
   run --separate-stderr git -C "${repo}" log -1 --format=%s
@@ -230,11 +244,15 @@ setup() {
   mkdir -p "${repo}/rules"
   printf '# house conventions\n' > "${repo}/rules/house.md"
 
-  run --separate-stderr install example-project "${repo}" --update --yes
+  run run_saving_streams "${SANDBOX}/summary" "${SANDBOX}/stderr" \
+    install example-project "${repo}" --update --yes
 
   assert_success
-  # The summary line is read first: the next run replaces the captured output.
-  assert_line "  moved rules:     1 file(s) from the project into ${instance}/rules; nothing to commit (untracked files)"
+  # The summary line is compared on a file of the run's stdout, byte for byte.
+  run --separate-stderr grep -Fxq \
+    "  moved rules:     1 file(s) from the project into ${instance}/rules; nothing to commit (untracked files)" \
+    "${SANDBOX}/summary"
+  assert_success
   run --separate-stderr grep -Fxq '# house conventions' "${instance}/rules/house.md"
   assert_success
   run --separate-stderr git -C "${repo}" rev-parse HEAD
@@ -266,23 +284,36 @@ setup() {
 @test 'move asks on a terminal and a no changes nothing' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project"
+  local answer
   mkdir -p "${repo}/rules"
   printf '# house conventions\n' > "${repo}/rules/house.md"
 
-  run --separate-stderr run_on_a_terminal_answers $'y\nn\n' \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}"
+  # Every answer but y or yes stops the run: n, an empty line, x and an
+  # uppercase Y all refuse, each asked of the same sandbox in turn.
+  for answer in 'n' '' 'x' 'Y'; do
+    run run_saving_streams "${SANDBOX}/terminal-out" "${SANDBOX}/terminal-err" \
+      run_on_a_terminal_answers $'y\n'"${answer}"$'\n' \
+      "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}"
 
-  assert_failure 1
-  assert_line --partial "These coding rules move from the project into ${PROJECTS}/example-project/rules:"
-  assert_line '  rules/house.md'
-  # The question is printed without a newline, so the refusal that follows it
-  # shares its line: both are looked for as substrings, the question with the
-  # space it ends in.
-  assert_line --partial "Move these coding rules out of the project into ${PROJECTS}/example-project/rules? [y/N] "
-  assert_line --partial "ribbon-new-project: nothing changed: the coding rules stay in ${repo}/rules"
-  assert_not_exists "${PROJECTS}/example-project"
-  run --separate-stderr grep -Fxq '# house conventions' "${repo}/rules/house.md"
-  assert_success
+    assert_failure 1
+    # The installer's questions are on its stderr, which the helper prints on
+    # its stdout: compared here on a file of that stream, as the old test
+    # grepped its file.
+    run --separate-stderr grep -Fq "These coding rules move from the project into ${PROJECTS}/example-project/rules:" "${SANDBOX}/terminal-out"
+    assert_success
+    run --separate-stderr grep -Fxq '  rules/house.md' "${SANDBOX}/terminal-out"
+    assert_success
+    # The question is printed without a newline, so the refusal that follows it
+    # shares its line: both are looked for as substrings, the question with the
+    # space it ends in.
+    run --separate-stderr grep -Fq "Move these coding rules out of the project into ${PROJECTS}/example-project/rules? [y/N] " "${SANDBOX}/terminal-out"
+    assert_success
+    run --separate-stderr grep -Fq "ribbon-new-project: nothing changed: the coding rules stay in ${repo}/rules" "${SANDBOX}/terminal-out"
+    assert_success
+    assert_not_exists "${PROJECTS}/example-project"
+    run --separate-stderr grep -Fxq '# house conventions' "${repo}/rules/house.md"
+    assert_success
+  done
 }
 
 @test 'move refuses an instance rule that differs' {
@@ -318,10 +349,15 @@ setup() {
   mkdir -p "${repo}/rules"
   cp "${instance}/rules/testing.md" "${repo}/rules/testing.md"
 
-  run --separate-stderr install example-project "${repo}" --update --yes
+  run run_saving_streams "${SANDBOX}/summary" "${SANDBOX}/stderr" \
+    install example-project "${repo}" --update --yes
 
   assert_success
-  assert_line "  moved rules:     1 file(s) from the project into ${instance}/rules; not a git repository, nothing committed"
+  # The summary line is compared on a file of the run's stdout, byte for byte.
+  run --separate-stderr grep -Fxq \
+    "  moved rules:     1 file(s) from the project into ${instance}/rules; not a git repository, nothing committed" \
+    "${SANDBOX}/summary"
+  assert_success
   assert_not_exists "${repo}/rules"
   assert_files_equal "${SANDBOX}/instance-testing.md" "${instance}/rules/testing.md"
 }
@@ -391,12 +427,19 @@ setup() {
   mkdir -p "${repo}/rules"
   printf '# the project testing theme\n' > "${repo}/rules/testing.md"
 
-  run --separate-stderr run_on_a_terminal_answers $'y\ny\nd\n' \
+  run run_saving_streams "${SANDBOX}/terminal-out" "${SANDBOX}/terminal-err" \
+    run_on_a_terminal_answers $'y\ny\nd\n' \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}"
 
   assert_success
-  assert_line '  [ ] 1) xunit-patterns  (Ribbon Protocol)'
-  refute_line --partial 'testing  (Ribbon Protocol)'
+  # The picker's menu is on the installer's stderr, which the helper prints on
+  # its stdout: compared here on a file of that stream, as the old test
+  # grepped its file.
+  run --separate-stderr grep -Fxq '  [ ] 1) xunit-patterns  (Ribbon Protocol)' "${SANDBOX}/terminal-out"
+  assert_success
+  # grep answers 1 when no line holds the text, and 2 for a file it cannot read.
+  run --separate-stderr grep -Fq 'testing  (Ribbon Protocol)' "${SANDBOX}/terminal-out"
+  assert_failure 1
   run --separate-stderr grep -Fxq '# the project testing theme' "${instance}/rules/testing.md"
   assert_success
 }
@@ -474,13 +517,20 @@ setup() {
   printf '# house conventions\n' > "${repo}/rules/house.md"
   chmod 555 "${repo}/rules"
 
-  run --separate-stderr run_on_a_terminal_answers $'y\ny\n' \
+  run run_saving_streams "${SANDBOX}/terminal-out" "${SANDBOX}/terminal-err" \
+    run_on_a_terminal_answers $'y\ny\n' \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}"
   chmod 755 "${repo}/rules"
 
   assert_failure 1
-  assert_line "ribbon-new-project: not writable: ${repo}/rules"
-  refute_line --partial '[y/N]'
+  # The installer's refusal is on its stderr, which the helper prints on its
+  # stdout: compared here on a file of that stream, as the old test grepped
+  # its file.
+  run --separate-stderr grep -Fxq "ribbon-new-project: not writable: ${repo}/rules" "${SANDBOX}/terminal-out"
+  assert_success
+  # grep answers 1 when no line holds the text, and 2 for a file it cannot read.
+  run --separate-stderr grep -Fq '[y/N]' "${SANDBOX}/terminal-out"
+  assert_failure 1
   run --separate-stderr grep -Fxq '# house conventions' "${repo}/rules/house.md"
   assert_success
   assert_not_exists "${PROJECTS}/example-project"
@@ -588,18 +638,23 @@ setup() {
   run git -C "${repo}" commit -q -m 'Add the house rule'
   assert_success
   head_before="$(git -C "${repo}" rev-parse HEAD)"
-  run git -C "${repo}" rev-parse --git-path hooks
+  # The hooks path is read on stdout alone: a warning on stderr must not join it.
+  run --separate-stderr git -C "${repo}" rev-parse --git-path hooks
   assert_success
   hooks="${output}"
   mkdir -p "${repo}/${hooks}"
   printf '#!/bin/sh\nexit 1\n' > "${repo}/${hooks}/commit-msg"
   chmod +x "${repo}/${hooks}/commit-msg"
 
-  run --separate-stderr install example-project "${repo}" --yes
+  run run_saving_streams "${SANDBOX}/summary" "${SANDBOX}/stderr" \
+    install example-project "${repo}" --yes
 
   assert_success
-  # The summary line is read first: the next run replaces the captured output.
-  assert_line "  moved rules:     1 file(s) from the project into ${instance}/rules; not committed: git failed (its message is above); commit the removal of rules/ yourself"
+  # The summary line is compared on a file of the run's stdout, byte for byte.
+  run --separate-stderr grep -Fxq \
+    "  moved rules:     1 file(s) from the project into ${instance}/rules; not committed: git failed (its message is above); commit the removal of rules/ yourself" \
+    "${SANDBOX}/summary"
+  assert_success
   assert_files_equal "${SANDBOX}/house.md" "${instance}/rules/house.md"
   assert_not_exists "${repo}/rules"
   run --separate-stderr git -C "${repo}" rev-parse HEAD
@@ -668,7 +723,14 @@ setup() {
     "${SANDBOX}/stderr"
   assert_success
   assert_link_exists "${repo}/rules/house.md"
-  assert_equal "${SANDBOX}/outside-the-project.md" "$(readlink "${repo}/rules/house.md")"
+  # readlink's target is compared on a file of its stdout, byte for byte: a
+  # command substitution would trim a target's trailing newline, and the status
+  # is readlink's own.
+  run run_saving_streams "${SANDBOX}/link-target" "${SANDBOX}/link-target.stderr" \
+    readlink "${repo}/rules/house.md"
+  assert_success
+  printf '%s\n' "${SANDBOX}/outside-the-project.md" > "${SANDBOX}/link-target.expected"
+  assert_files_equal "${SANDBOX}/link-target.expected" "${SANDBOX}/link-target"
   assert_files_equal "${SANDBOX}/outside-the-project-before.md" "${SANDBOX}/outside-the-project.md"
   assert_not_exists "${PROJECTS}/example-project"
 }
@@ -705,6 +767,10 @@ setup() {
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}"
 
   assert_success
+  # The move's question was asked and read the spelled-out answer: the list and
+  # the question prove the run did not move the rules without asking.
+  assert_line '  rules/house.md'
+  assert_line --partial "Move these coding rules out of the project into ${PROJECTS}/example-project/rules? [y/N] "
   assert_files_equal "${SANDBOX}/house.md" "${instance}/rules/house.md"
   assert_not_exists "${repo}/rules"
 }
