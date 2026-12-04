@@ -22,7 +22,7 @@ make_git_stand_in_line() {
   # shellcheck disable=SC2016
   printf '#!/usr/bin/env bash\nfor argument in "$@"; do\n  if [[ "${argument}" == --version ]]; then\n    printf "%%s\\n" %q\n    exit 0\n  fi\ndone\nexec %q "$@"\n' \
     "${line}" "$(command -v git)" > "${bin}/git"
-  chmod +x "${bin}/git"
+  chmod +x "${bin}/git" || return 1
   printf '%s\n' "${bin}"
 }
 

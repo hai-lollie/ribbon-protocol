@@ -586,6 +586,11 @@ setup() {
   # The mode goes back before any other assertion can stop the test.
   run chmod 0755 "${repo}/scratch"
   assert_success
+  # cp -a copied the scratch folder with its 0555 mode, and the snapshot compares
+  # modes: the copy's mode goes back too, so the test compares two trees it made
+  # equal again.
+  run chmod 0755 "${SANDBOX}/project-before/scratch"
+  assert_success
   run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
   assert_success
   assert_output "ribbon-new-project: the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${project}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again"
@@ -620,6 +625,11 @@ setup() {
   assert_failure 1
   # The mode goes back before any other assertion can stop the test.
   run chmod 0755 "${repo}/.git/scratch"
+  assert_success
+  # cp -a copied the scratch folder with its 0555 mode, and the snapshot compares
+  # modes: the copy's mode goes back too, so the test compares two trees it made
+  # equal again.
+  run chmod 0755 "${SANDBOX}/project-before/.git/scratch"
   assert_success
   run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
   assert_success
@@ -664,6 +674,11 @@ setup() {
   assert_failure 1
   # The mode goes back before any other assertion can stop the test.
   run chmod 0755 "${instance}/scratch"
+  assert_success
+  # cp -a copied the scratch folder with its 0555 mode, and the snapshot compares
+  # modes: the copy's mode goes back too, so the test compares two trees it made
+  # equal again.
+  run chmod 0755 "${SANDBOX}/instance-before/scratch"
   assert_success
   run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
   assert_success

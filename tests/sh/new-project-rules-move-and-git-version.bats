@@ -14,13 +14,16 @@
 # status is asserted. A fixture loop over cases gives each case its own sandbox,
 # named by the case's number, so a failure's paths name the row.
 # A fact the old test read on one stream is asserted on that stream alone: the
-# uninstall preview's line is read on stdout, where the installer prints it.
+# uninstall preview's line and the moved-rules summary line are read on a file
+# of the run's stdout, where the installer prints them, and a git stand-in
+# helper's path on its stdout alone.
 # A whole refusal line, or the last line of stderr, is compared on a file of the
-# raw stream, by the old test's own grep or tail: bats 1.14.0's $stderr loses
-# the whitespace at the stream's two edges, and a refusal can be the only line
-# or the last one. Such a test runs the installer through bash -c, which puts
-# its stderr in that file; the status is the installer's own, and that direct
-# run reads /dev/null on stdin, as install does.
+# raw stream, by the old test's own grep or tail: bats 1.14.0's captures drop a
+# NUL and lose the whitespace at the stream's two edges, and a refusal can be
+# the only line or the last one. Such a test saves the stream through
+# run_saving_streams, or runs the installer through bash -c, which puts its
+# stderr in that file; the status is the installer's own, and that direct run
+# reads /dev/null on stdin, as install does.
 # A test that gives a cp or an rmdir stand-in first on PATH gives it to that one
 # run alone, on that run's line: env for the installer, the PATH assignment
 # before run for the helper that calls it.
@@ -189,6 +192,7 @@ setup() {
   assert_output "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}"
   assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}"
   assert_not_exists "${PROJECTS}/example-project"
+  assert_link_not_exists "${PROJECTS}/example-project"
 }
 
 @test 'a failed copy leaves no instance rules directory' {
@@ -207,10 +211,14 @@ setup() {
     "$(command -v cp)" > "${standin}/cp"
   chmod +x "${standin}/cp"
 
-  PATH="${standin}:${PATH}" run install example-project "${repo}" --yes
+  PATH="${standin}:${PATH}" run --separate-stderr install example-project "${repo}" --yes
 
   assert_failure 1
+  # The run stops at the copy, before any comparison: the comparison's own
+  # message names a copy that differs, which this run never reaches.
+  refute_stderr_line --partial "differs from the project's"
   assert_not_exists "${instance}/rules"
+  assert_link_not_exists "${instance}/rules"
   run --separate-stderr find "${instance}" -maxdepth 1 -name '.rules-move.*' -print -quit
   assert_success
   refute_output
@@ -252,19 +260,19 @@ EOF
   } > "${standin}/rmdir"
   chmod +x "${standin}/rmdir"
 
-  # The summary is read on stdout and rmdir's error on stderr, in a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
-  # shellcheck disable=SC2016
-  run env PATH="${standin}:${PATH}" bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+  # The summary is compared on a file of the run's stdout and rmdir's error on
+  # stderr, in a file as it is.
+  run run_saving_streams "${SANDBOX}/summary" "${SANDBOX}/stderr" \
+    env PATH="${standin}:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
 
   assert_success
-  # The summary is read first: the next run replaces the captured output. The old test's own
-  # grep reads it: the not-removed line is the one after the moved rules line.
-  # The single quotes are the point: the bash -c expands "$1" itself.
+  # The summary is compared on a file of the run's stdout, byte for byte, as
+  # the old test grepped its file: the not-removed line is the one after the
+  # moved rules line.
+  # The single quotes are the point: the bash -c expands "$1" and "$2" itself.
   # shellcheck disable=SC2016
-  run bash -o pipefail -c 'grep -A1 -E "^  moved rules:" | grep -Fxq -- "$1"' bash \
-    "  not removed:     rules/ (empty; remove it)" <<<"${output}"
+  run --separate-stderr bash -o pipefail -c 'grep -A1 -E "^  moved rules:" "$1" | grep -Fxq -- "$2"' bash \
+    "${SANDBOX}/summary" "  not removed:     rules/ (empty; remove it)"
   assert_success
   assert_files_equal "${SANDBOX}/B.md" "${instance}/rules/B.md"
   assert_dir_exists "${repo}/rules"
@@ -288,7 +296,7 @@ EOF
   run make_git_project "${repo}"
   assert_success
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
-  run make_git_stand_in 2.56.0
+  run --separate-stderr make_git_stand_in 2.56.0
   assert_success
   bin="${output}"
 
@@ -305,7 +313,9 @@ EOF
   assert_success
   assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
   assert_not_exists "${repo}/AGENTS.local.md"
+  assert_link_not_exists "${repo}/AGENTS.local.md"
   assert_not_exists "${PROJECTS}/example-project"
+  assert_link_not_exists "${PROJECTS}/example-project"
 }
 
 @test 'accepts git 2.56.1 and newer' {
@@ -317,7 +327,7 @@ EOF
     repo="${SANDBOX}/repos/example-project"
     run make_git_project "${repo}"
     assert_success
-    run make_git_stand_in "${version}"
+    run --separate-stderr make_git_stand_in "${version}"
     assert_success
     bin="${output}"
 
@@ -332,7 +342,7 @@ EOF
 @test 'a project outside git needs no git version' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" bin
-  run make_git_stand_in 2.56.0
+  run --separate-stderr make_git_stand_in 2.56.0
   assert_success
   bin="${output}"
 
@@ -350,14 +360,17 @@ EOF
   assert_success
   run install example-project "${repo}" --yes
   assert_success
-  run make_git_stand_in 2.56.0
+  run --separate-stderr make_git_stand_in 2.56.0
   assert_success
   bin="${output}"
 
-  PATH="${bin}:${PATH}" run --separate-stderr uninstall example-project
+  PATH="${bin}:${PATH}" run run_saving_streams "${SANDBOX}/preview" "${SANDBOX}/stderr" uninstall example-project
 
   assert_success
-  assert_line 'Dry run only; use --uninstall --remove-ribbon to apply.'
+  # The preview line is compared on a file of the run's stdout, byte for byte,
+  # as the old test grepped its file.
+  run --separate-stderr grep -Fq 'Dry run only; use --uninstall --remove-ribbon to apply.' "${SANDBOX}/preview"
+  assert_success
 }
 
 @test 'update refuses a git older than 2.56.1' {
@@ -367,14 +380,15 @@ EOF
   assert_success
   run install example-project "${repo}" --yes
   assert_success
-  # The instance's files, byte for byte, before the refused update.
+  # The instance's files, byte for byte, before the refused update: pipefail
+  # makes a failing find fail the comparison rather than yield an empty list.
   # The single quotes are the point: the bash -c expands "$1" and "$2" itself.
   # shellcheck disable=SC2016
-  run bash -c 'cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum > "$2"' _ \
+  run bash -o pipefail -c 'cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum > "$2"' _ \
     "${instance}" "${SANDBOX}/instance-before"
   assert_success
   cp "${repo}/AGENTS.local.md" "${SANDBOX}/block-before"
-  run make_git_stand_in 2.56.0
+  run --separate-stderr make_git_stand_in 2.56.0
   assert_success
   bin="${output}"
 
@@ -389,7 +403,7 @@ EOF
     'ribbon-new-project: needs git 2.56.1 or newer for its worktree links, not 2.56.0; on macOS: brew install git' \
     "${SANDBOX}/stderr"
   assert_success
-  run bash -c 'cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum > "$2"' _ \
+  run bash -o pipefail -c 'cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum > "$2"' _ \
     "${instance}" "${SANDBOX}/instance-after"
   assert_success
   assert_files_equal "${SANDBOX}/instance-before" "${SANDBOX}/instance-after"
@@ -405,7 +419,7 @@ EOF
     repo="${SANDBOX}/repos/example-project"
     run make_git_project "${repo}"
     assert_success
-    run make_git_stand_in_line "${line}"
+    run --separate-stderr make_git_stand_in_line "${line}"
     assert_success
     bin="${output}"
 
@@ -421,7 +435,9 @@ EOF
       "${SANDBOX}/stderr"
     assert_success
     assert_not_exists "${repo}/AGENTS.local.md"
+    assert_link_not_exists "${repo}/AGENTS.local.md"
     assert_not_exists "${PROJECTS}/example-project"
+    assert_link_not_exists "${PROJECTS}/example-project"
   done
 }
 
@@ -434,7 +450,7 @@ EOF
     repo="${SANDBOX}/repos/example-project"
     run make_git_project "${repo}"
     assert_success
-    run make_git_stand_in "${version}"
+    run --separate-stderr make_git_stand_in "${version}"
     assert_success
     bin="${output}"
 
@@ -450,7 +466,9 @@ EOF
       "${SANDBOX}/stderr"
     assert_success
     assert_not_exists "${repo}/AGENTS.local.md"
+    assert_link_not_exists "${repo}/AGENTS.local.md"
     assert_not_exists "${PROJECTS}/example-project"
+    assert_link_not_exists "${PROJECTS}/example-project"
   done
 }
 
@@ -463,7 +481,7 @@ EOF
     repo="${SANDBOX}/repos/example-project"
     run make_git_project "${repo}"
     assert_success
-    run make_git_stand_in "${version}"
+    run --separate-stderr make_git_stand_in "${version}"
     assert_success
     bin="${output}"
 
