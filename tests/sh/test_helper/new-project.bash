@@ -162,7 +162,10 @@ if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
     sys.exit(f"block_outside: {source} has no single standalone block: its start "
              "mark and its end mark must each fill one line, in that order")
 pre = b"\n".join(lines[:starts[0]]) + (b"\n" if starts[0] else b"")
-post = b"\n".join(lines[ends[0]:])[len(end):]
+after_end = b"\n".join(lines[ends[0]:])[len(end):]
+# The end line's terminator is the block's own, as the installer reads it: LF or CR LF.
+terminator = 2 if after_end.startswith(b"\r\n") else 1 if after_end.startswith(b"\n") else 0
+post = after_end[terminator:]
 open(target, "wb").write(pre + b"\x00" + post)
 PY
 }
@@ -272,24 +275,29 @@ import sys
 
 copy, project = sys.argv[1:3]
 
+def described(info, path):
+    mode = stat.S_IMODE(info.st_mode)
+    if stat.S_ISLNK(info.st_mode):
+        return "link", mode, os.readlink(path)
+    if stat.S_ISDIR(info.st_mode):
+        return "dir", mode, None
+    if stat.S_ISREG(info.st_mode):
+        return "file", mode, None
+    # Every other type apart, by its type bits: a FIFO, a socket and a device differ.
+    return f"other, type {stat.S_IFMT(info.st_mode):06o}", mode, None
+
 def tree(root):
-    entries = {}
+    # The root itself, by lstat: its type, its mode and, for a link, its target.
+    entries = {".": described(os.lstat(root), root)}
 
     def walk(relative):
         base = os.path.join(root, relative) if relative else root
         with os.scandir(base) as scan:
             for entry in scan:
                 path = os.path.join(relative, entry.name) if relative else entry.name
-                info = entry.stat(follow_symlinks=False)
-                if stat.S_ISLNK(info.st_mode):
-                    kind, extra = "link", os.readlink(os.path.join(root, path))
-                elif stat.S_ISDIR(info.st_mode):
-                    kind, extra = "dir", None
-                elif stat.S_ISREG(info.st_mode):
-                    kind, extra = "file", None
-                else:
-                    kind, extra = "other", None
-                entries[path] = (kind, stat.S_IMODE(info.st_mode), extra)
+                kind, mode, extra = described(entry.stat(follow_symlinks=False),
+                                              os.path.join(root, path))
+                entries[path] = (kind, mode, extra)
                 if kind == "dir":
                     walk(path)
 
