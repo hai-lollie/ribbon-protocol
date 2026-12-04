@@ -25,7 +25,7 @@ set -euo pipefail
 readonly START_MARK='<!-- ribbon:standalone:start -->'
 readonly END_MARK='<!-- ribbon:standalone:end -->'
 readonly POINTER_LINE='Ribbon Protocol (standalone): this machine'"'"'s working files live outside this repository; read AGENTS.local.md for where each file lives.'
-# Ribbon 1's old worktree hook (it also linked herdr-config.md) and ribbon 2's, known by the SHA-256 of their bytes: the hook now lives in the repository's own Git config, so an install removes a hooks-folder file of these bytes and leaves any other file alone.
+# Old worktree hooks by SHA-256 of their bytes; only a hooks file of these bytes is removed.
 readonly OLD_WORKTREE_HOOK_DIGEST_RIBBON1='40beefad9e13ccb8fe45b05609a22aa03d1271ebf72d84bc3e5004bbab20eb68'
 readonly OLD_WORKTREE_HOOK_DIGEST_RIBBON2='74821b0b6d525fa382265d29c6558075d38ed1924e83df1b2844d57c24c4fbf2'
 
@@ -76,7 +76,7 @@ RULES_MOVE_NOTE=''
 RULES_MOVE_STAGING_DIR=''
 GNU_REALPATH=''
 
-# On every exit, success and failure alike: the work dir and the staging directory of the rules move.
+# On every exit: remove the work dir and the rules move's staging directory.
 cleanup_work_dir() {
   [[ -z "${RULES_MOVE_STAGING_DIR}" ]] || rm -rf "${RULES_MOVE_STAGING_DIR}"
   [[ -z "${RENDER_WORK_DIR}" ]] || rm -rf "${RENDER_WORK_DIR}"
@@ -257,7 +257,7 @@ validate_flags() {
     || die "invalid project name '${PROJECT_NAME}' (lowercase letters, digits and dashes only)"
 }
 
-# The canonical form is computed and checked inside python, so no command substitution can trim a byte before the check.
+# The canonical form is computed inside python, so no command substitution trims a byte.
 validate_canonical_path() {
   python3 - "$1" "$2" <<'PY'
 import os
@@ -288,7 +288,7 @@ path_present() {
   [[ -L "$1" || -e "$1" ]]
 }
 
-# Below U+0020, U+007F or a backtick: the Markdown and pointer formats cannot carry it, and a canonicalization could trim it into another pathname.
+# Below U+0020, U+007F or a backtick: formats cannot carry it; canonicalizing must not trim it.
 validate_path_characters() {
   python3 - "$1" "$2" <<'PY'
 import sys
@@ -361,7 +361,7 @@ in_a_git_work_tree() {
   [[ "${inside}" == true ]]
 }
 
-# Git 2.56.1 is what the worktree hook in the repository's own Git config needs (H1); the version reads only as 'git version ' plus one to three digit runs ending at '.', a space or the end, so 2.56.1.windows.1 and 2.39.5 (Apple Git-154) pass and 2.57garbage is refused (H1.1 revision 4). Runs before any write and any question.
+# Git 2.56.1 or newer is needed for the worktree hook (H1); checked before any write (H1.1 rev. 4).
 refuse_an_old_git() {
   in_a_git_work_tree || return 0
   local output version numbers rest major=0 minor=0 patch=0
@@ -387,7 +387,7 @@ refuse_an_old_git() {
   fi
 }
 
-# A project is outside Git only when rev-parse fails with Git's own discovery line; any other failure refuses before the run's first write, with Git's own line first (HC2.1). Writes nothing and runs no here-document, so it can run before the scratch check has passed.
+# Any rev-parse failure but Git's own "not a repository" line refuses (HC2.1), before any write.
 refuse_a_repository_git_cannot_read() {
   local project="$1" message status=0
   message="$(LC_ALL=C git -C "${project}" rev-parse --is-inside-work-tree 2>&1 >/dev/null)" \
@@ -401,7 +401,7 @@ refuse_a_repository_git_cannot_read() {
   fi
 }
 
-# Before the first write (HC2): untracked files never count and no ignore file is read, so the work tree is compared with the index and the index with HEAD, --no-relative for the whole work tree (HC2.6); no index is rewritten, and status.showUntrackedFiles=no reaches each submodule's child status, so no ignore file is read there either. Runs once, after the last question, so a change made while a question waits is caught.
+# Tracked changes only, index and HEAD compared, --no-relative; no ignore file read (HC2, HC2.6).
 refuse_an_unclean_work_tree() {
   local inside status comparison
   local -a comparisons=('' '--cached')
@@ -422,7 +422,7 @@ refuse_an_unclean_work_tree() {
   done
 }
 
-# Reads into the named variable (a nameref, which ShellCheck sees as unused) the one line a command prints, keeping the newlines the path itself ends with: a sentinel inside this function's one substitution takes off exactly the newline the command added, where a command substitution of the caller's would drop them again. The command's own status is returned, and a failing command leaves the variable empty.
+# Reads one printed line into a nameref, keeping trailing newlines; returns the command's status.
 # shellcheck disable=SC2034
 read_path_keeping_trailing_newlines() {
   local -n into="$1"
@@ -437,7 +437,7 @@ read_path_keeping_trailing_newlines() {
   into="${printed%$'\n'}"
 }
 
-# A scratch folder (TMPDIR, or /tmp) that equals a destination of the run or lies inside it refuses (HC9): Bash keeps its here-documents there before 5.1 and mktemp its file now, so an unwritable one would fail the run with mktemp's message instead of a refusal, hence this runs before the first of either. Every path is compared canonical (a link into a destination refuses too) and read with its trailing newlines (a folder named with one is another folder); the project's repository is asked first, so a repository Git cannot read refuses before any Git folder is read (HC2.1). Writes nothing, reads no ignore file, sets no global.
+# A scratch folder equal to or inside a destination refuses, before the first mktemp (HC9, HC2.1).
 refuse_scratch_inside_a_destination() {
   local scratch project='' instance='' git_dir='' git_common_dir='' destination
   local -a destinations=()
@@ -477,14 +477,14 @@ refuse_scratch_inside_a_destination() {
   done
 }
 
-# Succeeds only by Git's own exit status (R7.4), and the caller reads the list from that file, never through a process substitution, so an empty answer only ever comes from a listing Git finished; Git's message stays on stderr.
+# Succeeds only by Git's exit status (R7.4); the caller reads the list from the file, never a pipe.
 write_git_listing() {
   local file="$1"
   shift
   git -C "${PROJECT_REPO}" "$@" > "${file}"
 }
 
-# Plans the move before any write and before the first question (R3, R4): the entries are checked in byte order and the first that fails names the refusal; an unborn HEAD holds nothing and is not a failure (R7.4), an empty rules/ plans no entry, and nothing here writes.
+# Plans the rules move before any write or question (R3, R4); an unborn HEAD is fine (R7.4).
 plan_the_move() {
   MOVING_RULE_ENTRIES=()
   MOVING_RULE_ENTRIES_TO_COMMIT=()
@@ -492,7 +492,7 @@ plan_the_move() {
   local rules="${PROJECT_REPO}/rules"
   [[ -d "${rules}" ]] || return 0
   local listing="${RENDER_WORK_DIR}/moving-rules"
-  # A name that holds a line break cannot travel through the line listing below, so the entries are read once, unsplit, before it (R6.2).
+  # A name with a line break is read unsplit, before the line listing (R6.2).
   find "${rules}" -mindepth 1 -maxdepth 1 -print0 > "${listing}.unsplit"
   local entry instruction resolved_entry destination record tag path
   while IFS= read -r -d '' path; do
@@ -500,7 +500,7 @@ plan_the_move() {
       *$'\n'*) die 'cannot move a rules/ entry whose name holds a line break: rename it first' ;;
     esac
   done < "${listing}.unsplit"
-  # The listing goes to a file, never through a process substitution: a find that fails stops the run here, by its own exit status.
+  # The listing goes to a file, never a process substitution, so find's exit status stops the run.
   find "${rules}" -mindepth 1 -maxdepth 1 > "${listing}"
   LC_ALL=C sort -o "${listing}.ordered" "${listing}"
   local git_work_tree=0
@@ -525,7 +525,7 @@ plan_the_move() {
     done
     destination="${INSTANCE}/rules/${entry}"
     if path_present "${destination}"; then
-      # cmp reads only a plain regular file: a symlink, a FIFO or a directory would read another file's bytes, or block (R6.3).
+      # cmp reads only a plain regular file; a link, FIFO or directory could block (R6.3).
       [[ -f "${destination}" && ! -L "${destination}" ]] \
         || die "cannot move rules/${entry}: ${destination} is not a regular file"
       [[ -z "$(find "${destination}" -maxdepth 0 -links +1 -print -quit)" ]] \
@@ -534,7 +534,7 @@ plan_the_move() {
         || die "cannot move rules/${entry}: ${destination} exists and differs"
     fi
     (( git_work_tree == 1 )) || continue
-    # An entry the index holds unmerged is refused first among the entry's Git checks: the move cannot choose a side, and its stages would stay behind it (R7.3).
+    # An unmerged entry is refused first; the move cannot choose a side (R7.3).
     write_git_listing "${listing}.unmerged" ls-files -u -z -- ":(literal)rules/${entry}" \
       || die "cannot move rules/${entry}: Git cannot read its index (its message is above)"
     [[ ! -s "${listing}.unmerged" ]] \
@@ -546,7 +546,7 @@ plan_the_move() {
       index_paths+=("${path}")
     done < "${listing}.index"
     tree_paths=()
-    # An unborn HEAD holds nothing: the listing of HEAD runs only when HEAD names a commit, and its failure then is a refusal (R7.4).
+    # An unborn HEAD holds nothing; HEAD is listed only when it names a commit (R7.4).
     if git -C "${PROJECT_REPO}" rev-parse -q --verify 'HEAD^{commit}' >/dev/null; then
       write_git_listing "${listing}.tree" ls-tree -r -z --name-only HEAD \
         -- ":(literal)rules/${entry}" \
@@ -604,7 +604,7 @@ visit_moving_rule_entries() {
   done
 }
 
-# GNU realpath, whose -m resolves a path that does not exist yet: Linux's realpath, or Homebrew coreutils' grealpath on macOS, whose own realpath has no -m (and none at all before macOS 13).
+# GNU realpath, whose -m resolves missing paths: realpath, or grealpath on macOS (brew coreutils).
 find_gnu_realpath() {
   local candidate
   for candidate in realpath grealpath; do
@@ -665,7 +665,7 @@ validate_existing_project_paths() {
   done
 }
 
-# Only after validation and confirmation, since a declined or invalid run must never delete data; rules/ (the project's conventions) and tmp/ (the shared temporary directory) stay, and the entries are listed into a file, never through a process substitution, so find's own exit status is seen before the first removal.
+# Only after validation and confirmation; rules/ and tmp/ stay, and find's failure stops first.
 rebuild_instance() {
   (( NEEDS_REBUILD == 1 )) || return 0
   local listing="${RENDER_WORK_DIR}/instance-entries"
@@ -685,7 +685,7 @@ plan_write_destination() {
   planned+=("$1")
 }
 
-# Before the first write, every destination of the run: the directory of each new file and each rewritten file is writable and searchable, and each rewritten file is writable.
+# Before the first write: every destination's directory is writable, and each rewritten file too.
 validate_write_destinations() {
   local path directory
   local -a planned=("${LOCAL_BLOCK_TARGET:-${PROJECT_REPO}/AGENTS.local.md}")
@@ -800,7 +800,7 @@ validate_instance_refresh_destination() {
   fi
 }
 
-# On --update, before anything is written: an instruction file that resolves inside the instance's rules/ would take the block or pointer through the link, into a coding rule (R6.1).
+# On --update, an instruction file resolving inside rules/ would write through the link (R6.1).
 validate_update_instruction_aliases() {
   (( UPDATE == 1 )) || return 0
   local name instruction resolved_instruction resolved_rules
@@ -834,7 +834,7 @@ refuse_full_install() {
   fi
 }
 
-# Classifies the block: none (append), a ribbon 2 block with a ribbon:gate region (replace, keeping the roster and the gate), or an older one (refuse); the old block and the older block's belt table rows go to work files.
+# Classifies the block: none appends, a gated ribbon 2 block replaces, an older one refuses.
 prepare_local_block() {
   local local_md="${PROJECT_REPO}/AGENTS.local.md"
   if [[ -e "${local_md}" || -L "${local_md}" ]]; then
@@ -968,7 +968,7 @@ render_the_protocol() {
   done < "${SEAT_LIST_FILE}"
 }
 
-# Every '<instance>/.ribbon/protocol/<x>' path that the rendered block names between backticks must be a seat file of the run.
+# Every backticked .ribbon/protocol path in the block must name a seat file of the run.
 validate_block_seat_pointers() {
   python3 - "${BLOCK_RENDERING_FILE}" "${SEAT_LIST_FILE}" \
     "${INSTANCE}/.ribbon/protocol/" <<'PY'
@@ -991,7 +991,7 @@ for match in re.finditer(r"`([^`]*)`", text):
 PY
 }
 
-# Only when every directory of its path below the instance is a real directory (not a link) and the leaf, when it exists, is a regular file with one hard link.
+# Only when each directory below the instance is real, not a link, and the leaf is a plain file.
 validate_seat_files() {
   python3 - "${INSTANCE}" "${SEAT_LIST_FILE}" <<'PY'
 import os
@@ -1040,7 +1040,7 @@ validate_agents_destination() {
   done
 }
 
-# Only for AGENTS.local.md and AGENTS.md when the run will write them, and after the alias and refresh-destination checks, so their messages fire first: the resolved target of AGENTS.local.md becomes LOCAL_BLOCK_TARGET, so the write goes to the final target and a worktree's link stays a link (G6).
+# After the alias checks: AGENTS.local.md's resolved target becomes LOCAL_BLOCK_TARGET (G6).
 validate_instruction_link_safety() {
   local name
   for name in AGENTS.local.md AGENTS.md; do
@@ -1055,7 +1055,7 @@ validate_instruction_link_safety() {
   done
 }
 
-# A Claude file that links to the AGENTS file (the README's wiring) changes neither and stays supported; a hard link of the AGENTS file fails the one-hard-link check.
+# A Claude file linking to the AGENTS file is supported; a hard link fails the one-link check.
 resolve_instruction_chain() {
   python3 - "${PROJECT_REPO}" "$1" <<'PY'
 import os
@@ -1105,7 +1105,7 @@ prepare_instruction_files() {
   fi
 }
 
-# Before any write: everything an instance needs, the seed version and every template file the run will copy.
+# Before any write: the instance's needs, the seed version and every template file to copy.
 validate_template() {
   [[ -f "${RIBBON_HOME}/protocol/standalone-structure.md" ]] \
     || die "template not found: ${RIBBON_HOME}/protocol/standalone-structure.md (point --ribbon-home at the template repo)"
@@ -1134,7 +1134,7 @@ validate_seed_version() {
   fi
 }
 
-# protocol/rules is not scanned here: an optional template rule is checked when the run will copy it (Q3.8).
+# protocol/rules is not scanned here; a template rule is checked when it will be copied (Q3.8).
 validate_template_files() {
   local listing="${RENDER_WORK_DIR}/template-files" file
   if ! find "${RIBBON_HOME}/docs/tasks" "${RIBBON_HOME}/docs/llm-context" \
@@ -1219,7 +1219,7 @@ confirm_target() {
   fi
 }
 
-# A move is a removal from the project, so it asks like one (R3); without a terminal, only --yes moves.
+# A move is a removal, so it asks like one (R3); without a terminal, only --yes moves.
 confirm_the_move() {
   (( ${#MOVING_RULE_ENTRIES[@]} > 0 )) || return 0
   if [[ "${ASSUME_YES}" -eq 1 ]]; then
@@ -1275,7 +1275,7 @@ create_temporary_directory() {
   mkdir "${INSTANCE}/tmp"
 }
 
-# As (destination, source); a selected rule whose destination exists, or that the move brings, is counted in RULES_KEPT and never written (Q3.6, Q5, R5.5).
+# As (destination, source); a rule already present or moved counts in RULES_KEPT (Q3.6, R5.5).
 visit_instance_rule_copies() {
   local visit="$1" name destination
   RULES_KEPT=0
@@ -1300,7 +1300,7 @@ visit_instance_rule_copies() {
   done
 }
 
-# A template rule's destination takes the rule's name, not the source's basename (Q1); RULES_WRITTEN names what was written, in the order written, relative to the instance (Q6).
+# A template rule takes the rule's name, not its basename (Q1); RULES_WRITTEN keeps write order.
 copy_rule_file() {
   cp "$2" "$1"
   RULES_WRITTEN+=("${1#"${INSTANCE}"/}")
@@ -1315,7 +1315,7 @@ rule_entry_removed() {
   return 1
 }
 
-# All or nothing (R5.1 to R5.4, R6.8): every copy is staged and compared before the first rename and any removal, so a copy that fails or differs leaves both rules/ as they were (R7.5); a removal that fails does not stop the run (R6.8, R7.6), nor does a Git that refuses the add or the commit: every file is already safe in the instance. Runs after the instance is unpacked and before the rules are seeded (R5.5).
+# All or nothing: every copy is staged and compared before any rename or removal (R5.1-R5.4, R7.5).
 move_the_rules() {
   local rules="${PROJECT_REPO}/rules" entry version staging copy
   local failure_note='not committed: git failed (its message is above); commit the removal of rules/ yourself'
@@ -1336,11 +1336,11 @@ move_the_rules() {
   done
   for entry in "${MOVING_RULE_ENTRIES[@]}"; do
     path_present "${staging}/${entry}" || continue
-    # The instance's rules/ is made only now, after every copy is staged and compared, right before the first rename (R7.5).
+    # rules/ is made only now, after every copy is staged and compared (R7.5).
     mkdir -p "${INSTANCE}/rules"
     mv -- "${staging}/${entry}" "${INSTANCE}/rules/${entry}"
   done
-  # A removal that fails does not stop the run (R6.8): rm's own message stays on stderr, the entry stays in the project, and the summary names it.
+  # A failed removal does not stop the run; rm's message stays, the entry stays (R6.8).
   for entry in "${MOVING_RULE_ENTRIES[@]}"; do
     if rm -- "${rules}/${entry}"; then
       removed+=("${entry}")
@@ -1357,7 +1357,7 @@ move_the_rules() {
     rule_entry_removed "${entry}" "${removed[@]}" && removed_to_commit+=("${entry}")
   done
   MOVING_RULE_ENTRIES_TO_COMMIT=("${removed_to_commit[@]}")
-  # rules/ goes only when no entry is left; a removal of the empty rules/ that fails does not stop the run either (R6.8, R7.6).
+  # rules/ goes only when empty; a failed rmdir does not stop the run (R6.8, R7.6).
   if (( ${#MOVING_RULE_ENTRIES_NOT_REMOVED[@]} == 0 )); then
     rmdir -- "${rules}" || MOVING_RULES_DIRECTORY_NOT_REMOVED=1
   fi
@@ -1393,7 +1393,7 @@ seed_rules() {
   visit_instance_rule_copies copy_rule_file
 }
 
-# Through an exclusively created temporary file in the same directory and os.replace, never through the existing inode; the new file keeps the mode of the file it replaces, or 0644 for a new one.
+# A temp file and os.replace, never the inode; the file keeps its mode, or 0644 when new.
 write_through_temp() {
   python3 -c "$(cat <<'PY'
 import os
@@ -1440,7 +1440,7 @@ write_pointer() {
   printf '%s\n' "${PROJECT_REPO}" | write_through_temp "${INSTANCE}/project-repo"
 }
 
-# Appended when preflight found none, or the old block's span replaced through a temporary file and os.replace, keeping the file's mode; the bytes outside the block do not change.
+# Append, or replace the old block through a temp file and os.replace; bytes outside it stay.
 write_block() {
   python3 - "${LOCAL_BLOCK_TARGET}" "${BLOCK_RENDERING_FILE}" \
     "${BLOCK_MODE}" "${START_MARK}" "${END_MARK}" <<'PY'
@@ -1579,7 +1579,7 @@ select_picked_candidates() {
   done
 }
 
-# "Will actually copy" follows the writer's order, so a destination that is present, or that an earlier copy of this run fills, is kept and its source is never read; a rule the move brings counts as present (R5.5). Checked once the selection is final and before any write, the --force rebuild included (Q3.8).
+# Copy order follows the writer's order; a filled destination is kept, its source unread (R5.5).
 validate_rule_source_readability() {
   local name destination filled_destination seen
   local -a filled=()
@@ -1612,7 +1612,7 @@ validate_rule_source_readability() {
   done
 }
 
-# Exactly the rules the flags name, else the picker's picks in a terminal without --yes, else none: no rule is ever written without a pick or a flag.
+# The flags' rules, else the picker in a terminal, else none; no rule without a pick or a flag.
 select_coding_rules() {
   SELECTED_TEMPLATE_RULES=()
   SELECTED_USER_RULES=()
@@ -1632,7 +1632,7 @@ select_coding_rules() {
     "${#RULE_CANDIDATE_NAMES[@]}" >&2
 }
 
-# Interactive multi-select: nothing is checked at the start, the menu prints again after each answer, and EOF means done.
+# Interactive multi-select: nothing starts checked; the menu reprints, and EOF ends it.
 pick_rules() {
   local -a picked=()
   local input tok entry picked_entry mark label i
@@ -1695,7 +1695,7 @@ pick_rules() {
   PICKED_RULE_NUMBERS=("${picked[@]}")
 }
 
-# Three tests in order (revision 6, item 1): a Git work tree, whose top level is the project, whose Git folder and common Git folder are the same one, compared physically; WORKTREE_REASON says which failed, ready for the summary.
+# Three tests: a work tree whose top and git dir are the project's, compared physically (rev. 6).
 is_the_main_worktree() {
   WORKTREE_REASON='no git repository — '
   local inside top git_dir common_dir
@@ -1717,7 +1717,7 @@ is_the_main_worktree() {
   [[ "$(canonical_path "${git_dir}")" == "$(canonical_path "${common_dir}")" ]]
 }
 
-# The path the link script reads as the main checkout: a checkout whose Git folder lies outside it (git init --separate-git-dir) gets that Git folder named instead, and a hook written there would link nothing (K2, answer 8).
+# The link script's main checkout; a separate-git-dir checkout names its Git folder (K2, a8).
 git_lists_the_project_first() {
   local listing first
   listing="$(git -C "${PROJECT_REPO}" worktree list --porcelain 2>/dev/null)" \
@@ -1727,7 +1727,7 @@ git_lists_the_project_first() {
     && "$(canonical_path "${first}")" == "$(canonical_path "${PROJECT_REPO}")" ]]
 }
 
-# Read only: the script copy in the repository's own Git folder, and the hooks-folder post-checkout of an older install, the one place Ribbon's old installers ever wrote (revision 6, item 3), looked for only when that folder is a real directory and not a link to a shared one (revision 8, item 3). The install and the uninstall both read this locator, so the uninstall finds Ribbon's own whatever its layout (item 4).
+# Read only: the script copy and old hooks post-checkout (rev. 6 item 3), read by both.
 locate_worktree_hook() {
   WORKTREE_SCRIPT=''
   WORKTREE_OLD_HOOK=''
@@ -1740,7 +1740,7 @@ locate_worktree_hook() {
     --git-common-dir 2>/dev/null)" || return 1
   WORKTREE_REASON=''
   WORKTREE_SCRIPT="${common_dir}/ribbon/worktree-links"
-  # A hooks folder that is a link names a shared folder, never Ribbon's own: no old file is looked for through it. A real one's lstat identity is recorded now, so the removal after the confirmation is bound to this very folder, wherever the path leads then (revision 8, item 3 extended); an identity that cannot be read leaves the compare failing: nothing removed.
+  # A linked hooks folder is never Ribbon's; a real one's identity is bound (rev. 8 item 3).
   if [[ -d "${common_dir}/hooks" && ! -L "${common_dir}/hooks" ]]; then
     WORKTREE_OLD_HOOK="${common_dir}/hooks/post-checkout"
     WORKTREE_HOOKS_DIR="${common_dir}/hooks"
@@ -1759,7 +1759,7 @@ PY
   return 0
 }
 
-# Without writing anything. A main worktree Git does not list first gets no hook, no copy and no old file retired either, since nothing would replace it, and the summary says why (revision 6, item 2).
+# No writes. A checkout Git does not list first gets no hook or copy (rev. 6 item 2).
 prepare_worktree_hook() {
   if ! locate_worktree_hook; then
     WORKTREE_NOTE="${WORKTREE_REASON}worktree hook not installed"
@@ -1778,7 +1778,7 @@ prepare_worktree_hook() {
   validate_refresh_destination "${WORKTREE_SCRIPT}"
 }
 
-# The script copy through a temporary file (#27), then the two keys in the repository's local config, and only once both are in place Ribbon's own old hook file, which the config hook replaces; a write that fails is reported and does not stop the run.
+# The script copy, then the two config keys, then Ribbon's old hook file (#27); failures only warn.
 wire_worktree_links() {
   [[ -n "${WORKTREE_SCRIPT}" ]] || return 0
   local hook_dir="${WORKTREE_SCRIPT%/*}"
@@ -1805,7 +1805,7 @@ write_worktree_hook_keys() {
       'sh "$(git rev-parse --git-common-dir)/ribbon/worktree-links"' 2>/dev/null
 }
 
-# By the SHA-256 of its bytes, relative to a descriptor of the hooks folder whose lstat identity the locator recorded; a folder that is gone, is a link or has another identity is left untouched, and nothing is printed (revision 8, item 3 extended). A file that cannot be read is not proven Ribbon's and is left; one of Ribbon's that cannot be removed is left too, with one note line (H4.1). No link is followed at any component.
+# By SHA-256 and the hooks folder's recorded identity; anything unproven is left (rev. 8 item 3).
 remove_ribbon_old_hook() {
   python3 - "${WORKTREE_OLD_HOOK}" "${WORKTREE_HOOKS_DIR}" \
     "${WORKTREE_HOOKS_DEV}" "${WORKTREE_HOOKS_INO}" \
@@ -1851,7 +1851,7 @@ finally:
 PY
 }
 
-# The recorded pointer and the given path pass validate_canonical_path before any command substitution canonicalizes them, so the identity comparison and the assignment lose no byte: a path whose real name ends in an LF is refused, never trimmed into another directory.
+# Both paths are checked first: a real name ending in LF is refused, never trimmed.
 resolve_uninstall_repo() {
   INSTANCE="${PROJECTS_DIR}/${PROJECT_NAME}"
   if [[ -d "${INSTANCE}" ]]; then
@@ -1881,7 +1881,7 @@ resolve_uninstall_repo() {
   PROJECT_REPO="$(canonical_path "${PROJECT_REPO}")"
 }
 
-# A preview, or a removal (the instance and herdr-config.md are never removed): the plan is printed first, every item is re-verified before the first write, a rewrite goes through a temporary file and os.replace, and no link is followed.
+# Preview or removal: the plan prints first, each item is re-verified, and no link is followed.
 uninstall_standalone() {
   [[ -f "${RIBBON_HOME}/scripts/ribbon-worktree-links" ]] \
     || die "template not found: ${RIBBON_HOME}/scripts/ribbon-worktree-links (point --ribbon-home at the template repo)"
@@ -2345,10 +2345,10 @@ print_summary() {
   (( RULES_KEPT > 0 )) && rules_line+="; kept ${RULES_KEPT} existing"
   (( ${#MOVING_RULE_ENTRIES[@]} > 0 )) \
     && rules_line+=$'\n'"  moved rules:     ${#MOVING_RULE_ENTRIES[@]} file(s) from the project into ${INSTANCE}/rules; ${RULES_MOVE_NOTE}"
-  # A rules/ the move failed to remove holds no entry and follows the moved rules: line (R7.6), so it never meets the entry list below.
+  # A rules/ the move failed to remove holds no entry, so it never meets the list below (R7.6).
   (( ${#MOVING_RULE_ENTRIES[@]} > 0 && MOVING_RULES_DIRECTORY_NOT_REMOVED == 1 )) \
     && rules_line+=$'\n'"  not removed:     rules/ (empty; remove it)"
-  # The entries a failed removal left in the project, in byte order, right after the moved rules: line (R6.8).
+  # Entries a failed removal left in the project, in byte order, after the moved rules (R6.8).
   local not_removed='' not_removed_separator='' entry
   for entry in "${MOVING_RULE_ENTRIES_NOT_REMOVED[@]}"; do
     not_removed+="${not_removed_separator}rules/${entry}"
