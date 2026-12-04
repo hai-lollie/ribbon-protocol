@@ -88,8 +88,7 @@ AFTER_CONTEXT = re.compile(
     r"\bgrep\b[^|\n]*?-[A-Za-z]*A\s*1(?![0-9])[^|\n]*(?:\|&?)\s*tail\s+(?:-n\s*)?1\b"
 )
 EXCEPTION = re.compile(r"#\s*lint:\s*T(\d)\s+(\S.*?)\s*$")
-# How a word that assigns starts, as Bash reads it: an unquoted name, a
-# subscript of one element or none, then += or =.
+# A word that assigns: a name, an optional subscript, then += or =.
 ASSIGNING = re.compile(r"([A-Za-z_]\w*)(\[[^\]]*\])?\+?=")
 FROM_OUTPUT = re.compile(r"\$\{output\}|\$output(?!\w)")
 PYTHON = re.compile(r"python[0-9.]*")
@@ -161,16 +160,7 @@ RAW_FORMATS = frozenset({ord("r"), ord("a")})
 
 
 def blank(line: str, open_: list[str]) -> str:
-    """Blank what quotes and a comment hide in one line of shell.
-
-    open_ holds what closes each quote or command substitution open at the
-    line's start, and on return what is open at its end. A hidden character
-    becomes x; the quote marks and the # of a comment stay, so a quoted word
-    is still one word and a comment is still seen. Each character of the
-    line keeps its place in the mask, and a backslash that ends the line
-    outside single quotes and its comment stays as itself: the line joins
-    the next.
-    """
+    """Blank what quotes and a comment hide in one line of shell."""
     out: list[str] = []
     i = 0
     while i < len(line):
@@ -230,14 +220,7 @@ def read_code(line: str, i: int, open_: list[str], out: list[str]) -> int:
 
 
 class Word(NamedTuple):
-    """A word of shell as Bash reads it on a logical line.
-
-    value is the word with its quotes and its backslashes removed.
-    expanding is its text with what single quotes and a backslash hide
-    blanked: an expansion reads what is left, at the place it has in text.
-    group is where the parenthesis or the backtick around the word stands,
-    None at the top level.
-    """
+    """A word of shell as Bash reads it on a logical line."""
 
     text: str  # as written
     value: str
@@ -260,20 +243,7 @@ Words = Sequence[Word]  # what a simple command is made of
 
 
 class Reader:
-    """Reads one logical line as Bash reads it: its words and its operators.
-
-    A quote, a backslash, a command substitution in $(...) or in backticks,
-    an arithmetic expansion and the parentheses of an assignment are read
-    as parts of the word they stand in. A command substitution and a
-    parenthesis open a group: what it holds is read too, as tokens of that
-    group. A comment ends at its newline. A redirection is passed over with
-    the word it reads or writes. No backslash of the text ends a line, since
-    statements joined those: outside single quotes, a backslash hides the
-    character after it. gone holds the places of the characters a value
-    loses, the quote marks and such a backslash; shut holds the places of
-    the characters no expansion reads, those in single quotes and those a
-    backslash hides.
-    """
+    """Reads one logical line as Bash reads it: its words and its operators."""
 
     def __init__(self, text: str, first: int) -> None:
         """Keep text to read, whose first line is number first; nothing is read yet."""
@@ -320,10 +290,7 @@ class Reader:
             self.tokens.append(Operator("\n", self.group))
 
     def comment(self) -> None:
-        """Pass over the comment the # at self.at starts.
-
-        A # that starts no comment begins a word instead.
-        """
+        """Pass over the comment the # at self.at starts."""
         if self.at and self.text[self.at - 1] not in " \t\n;&|(":
             self.begin_word()
             return
@@ -362,11 +329,7 @@ class Reader:
             self.at += 1
 
     def begin_word(self) -> None:
-        """Read the word that starts at self.at and keep it.
-
-        A word that is only digits is dropped when a redirection follows
-        it: it numbers the stream the redirection moves.
-        """
+        """Read the word that starts at self.at and keep it."""
         word = self.word()
         if word.text.isdigit() and self.text.startswith(("<", ">"), self.at):
             self.redirection()
@@ -437,11 +400,7 @@ class Reader:
         return self.text.startswith("$(", self.at) or self.text[self.at] == "`"
 
     def escapes(self) -> bool:
-        """Return True when the backslash at self.at hides the character after it.
-
-        In double quotes a backslash hides $, a backtick, a quote mark, a
-        backslash or a newline, and nothing else.
-        """
+        """Return True when the backslash at self.at hides the character after it."""
         pair = self.text[self.at : self.at + 2]
         return len(pair) == 2 and pair[0] == "\\" and pair[1] in '$`"\\\n'
 
@@ -452,10 +411,7 @@ class Reader:
         self.at += 2
 
     def expansion(self) -> None:
-        """Read the command substitution or the arithmetic expansion at self.at.
-
-        Both are read as part of the word they stand in.
-        """
+        """Read the command substitution or the arithmetic expansion at self.at."""
         text = self.text
         if text.startswith("$((", self.at):
             end = self.arithmetic_end()
@@ -470,10 +426,7 @@ class Reader:
             self.within("`")
 
     def arithmetic_end(self) -> int | None:
-        """Return where the arithmetic expansion at self.at ends.
-
-        None when $( opens a command there instead, as in $( ( ... ) ).
-        """
+        """Return where the arithmetic expansion at self.at ends."""
         text = self.text
         if text[self.at + 3 :].lstrip(" \t").startswith("("):
             return None
@@ -488,10 +441,7 @@ class Reader:
         return None
 
     def within(self, closer: str) -> None:
-        """Read the group that opens at self.at, up to the character that closes it.
-
-        What the group holds is read as tokens of the group.
-        """
+        """Read the group that opens at self.at, up to the character that closes it."""
         self.group, outer = self.at, self.group
         self.closer, closed_by = closer, self.closer
         self.at += 1
@@ -500,11 +450,7 @@ class Reader:
 
 
 def comment_start(line: str, masked: str) -> int | None:
-    """Return where a line's own comment starts, if it has one.
-
-    A # starts a comment at the line's start or after a blank or a separator,
-    as blank() reads it, so a quoted one and an escaped one start nothing.
-    """
+    """Return where a line's own comment starts, if it has one."""
     for position, char in enumerate(masked):
         if char == "#" and (position == 0 or line[position - 1] in " \t;&|("):
             return position
@@ -520,13 +466,7 @@ class Document(NamedTuple):
 
 
 class Statement(NamedTuple):
-    """A logical line of shell as Bash reads it, its here-documents aside.
-
-    raw is its lines as written and code its lines blanked, each joined as
-    Bash joins the lines: with nothing between where a backslash joined
-    them, elsewhere with a newline in raw and a blank in code. Each place
-    of raw is the same place in code. tokens are its words and operators.
-    """
+    """A logical line of shell as Bash reads it, its here-documents aside."""
 
     number: int  # the line it starts on, from 1
     line: str  # that line, as written
@@ -545,16 +485,7 @@ def unfinished(masked: str) -> bool:
 
 
 def statements(lines: Sequence[str]) -> Iterator[Statement]:
-    """Yield the statements of a shell text, leaving out what says nothing.
-
-    A statement is one logical line, as Bash reads it. A line joins the
-    next with nothing between when its last character is a backslash
-    outside single quotes and its comment; it joins it with a blank when a
-    quote or a command substitution is open at its end, or its code ends
-    in |, && or ||. The body of a here-document is not part of the
-    statement that starts it. A blank statement, or one that is only a
-    comment, is left out.
-    """
+    """Yield the statements of a shell text, leaving out what says nothing."""
     number = 0
     while number < len(lines):
         start = number
@@ -592,12 +523,7 @@ def statements(lines: Sequence[str]) -> Iterator[Statement]:
 
 
 def delimiter(text: str) -> str | None:
-    """Return the word that closes the here-document this text opens.
-
-    The word is read as shell reads it: the blanks before it are skipped, a
-    quote or a backslash makes its character literal, and a blank or a
-    metacharacter ends it. None means that the text holds no word at all.
-    """
+    """Return the word that closes the here-document this text opens."""
     text = text.lstrip(" \t")
     if not text:
         return None
@@ -629,13 +555,7 @@ def tab_stripped(line: str, strip: bool) -> str:
 def read_document(
     lines: Sequence[str], number: int, line: str, operator: re.Match[str]
 ) -> tuple[tuple[int, str], int]:
-    """Read the here-document that starts at operator.
-
-    Return the document, its first line's number and its body, and the index
-    of the line after it. Its word, its quotes removed, ends the body; <<-
-    strips the leading tabs of each line, as Bash does, and a body whose word
-    never comes takes the rest of the file.
-    """
+    """Read the here-document that starts at operator."""
     word = delimiter(line[operator.end() :])
     if word is None:
         return (number + 1, ""), number
@@ -716,10 +636,7 @@ def stops_at_first(options: Sequence[Word]) -> bool:
 
 
 def last_match_pipeline(left: Words, right: Words, code: str) -> Word | None:
-    """Return the grep of a pipeline that reads the line after its last match.
-
-    None when the pipeline is none of T3.
-    """
+    """Return the grep of a pipeline that reads the line after its last match."""
     grep = command_word(left)
     if grep is None or not right or os.path.basename(grep.value) != "grep":
         return None
@@ -755,10 +672,7 @@ def command_strings(text: Sequence[Statement]) -> Iterator[tuple[str, int]]:
 
 
 def last_match_reads(text: Sequence[Statement]) -> set[Hit]:
-    """Return T3: each grep -A1 piped straight into tail -n 1.
-
-    The command strings that bash -c and sh -c read are read the same way.
-    """
+    """Return T3: each grep -A1 piped straight into tail -n 1."""
     found: set[Hit] = set()
     for statement in text:
         for left, right in pipelines(statement.tokens):
@@ -874,11 +788,7 @@ def simple_commands(tokens: Tokens, group: int | None) -> Iterator[Words]:
 
 
 def command_starts(words: Words) -> int:
-    """Return where a simple command's command word stands.
-
-    The reserved words and the assignments that come first are passed
-    over; len(words) when no word follows them.
-    """
+    """Return where a simple command's command word stands."""
     position = 0
     while position < len(words) and (
         words[position].value in RESERVED or ASSIGNING.match(words[position].text)
@@ -899,13 +809,7 @@ def is_flag(value: str) -> bool:
 
 
 def run_call(words: Words) -> tuple[Word, list[str], Word | None] | None:
-    """Return run's word, its options and the word of the command it runs.
-
-    None when the simple command is no run: its command word is not run.
-    The options are the values of the words after run that are ! or start
-    with -, up to the first that is neither. The command is the word after
-    them, None when there is none.
-    """
+    """Return run's word, its options and the word of the command it runs."""
     start = command_starts(words)
     if start == len(words) or words[start].value != "run":
         return None
@@ -938,13 +842,7 @@ def is_python(word: Word | None) -> bool:
 
 
 def assignments(words: Words) -> list[tuple[Word, re.Match[str]]]:
-    """Return each assignment a simple command makes, with what ASSIGNING matched.
-
-    The assignments before the command word belong to it, and so do the
-    ones after a declaration (local, declare, typeset, readonly, export). A
-    word after another command, env's for one, hands it a value and assigns
-    nothing.
-    """
+    """Return each assignment a simple command makes, with what ASSIGNING matched."""
     start = command_starts(words)
     declaring = start < len(words) and words[start].value in DECLARATIONS
     made = []
@@ -956,10 +854,7 @@ def assignments(words: Words) -> list[tuple[Word, re.Match[str]]]:
 
 
 def expanding_output(words: Words) -> Word | None:
-    """Return the first word through which a simple command assigns a value.
-
-    The value expands output; None when no word of the command does.
-    """
+    """Return the first word through which a simple command assigns a value."""
     return next(
         (
             word
@@ -986,11 +881,7 @@ def opens_scope(code: str) -> bool:
 
 
 def stderr_joined(text: Sequence[Statement]) -> set[Hit]:
-    """Return T5: a run without --separate-stderr whose output is assigned later.
-
-    Later is in the same @test or function: on a later line, or after the
-    run on the same line.
-    """
+    """Return T5: a run without --separate-stderr whose output is assigned later."""
     found: dict[int, Hit] = {}
     last_run: tuple[int, bool] | None = None
     for statement in text:
@@ -1169,14 +1060,7 @@ def stop_on_error(error: OSError) -> None:
 
 
 def read_paths(path: str) -> list[str]:
-    """Return the files the lint reads under a path.
-
-    A file is the list when the lint reads it. A folder is walked, and a
-    bats-* folder inside a test_helper folder is the vendored helpers:
-    nothing in it is read. A path that is not a folder and not a regular file
-    is an error, given or met in the walk, found by its type before it is
-    opened.
-    """
+    """Return the files the lint reads under a path."""
     if os.path.isdir(path):
         return walked(path)
     if not os.path.isfile(path):
