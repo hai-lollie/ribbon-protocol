@@ -1,17 +1,9 @@
 #!/usr/bin/env bats
-# Tests for the worktree links of scripts/ribbon-new-project, a hook in the
-# repository's own Git config, and for the uninstall that retires it: one test
-# per old test of this slice, each building its own throwaway sandbox with a
-# real git repository (the non-git test excepted) and its own projects dir. A
-# summary's or a preview's fact is read from a file of the run's two streams,
-# byte for byte, as the old test's own capture was; a fact on stdout alone is
-# asserted on stdout alone (the installer also prints a stderr note). The hook's
-# command is a literal string, so some shell code stays in single quotes on
-# purpose. The Git environment is pinned so no user or system config leaks into
-# the sandboxes. ShellCheck models each @test body as a
-# subshell, so it cannot see that the helper methods set SANDBOX, PROJECTS, PROJ,
-# WT and the shared-hooks globals for the body that called them; bats runs the
-# body in one shell.
+# The worktree links of scripts/ribbon-new-project, and the uninstall that retires them.
+# One test per old test of this slice.
+# A summary's or a preview's fact is read from a file of both streams, byte for byte.
+# The hook's command is a literal string, so some shell code stays in single quotes on purpose.
+# ShellCheck takes each @test body for a subshell: bats runs it and its helpers in one shell.
 # shellcheck disable=SC2016,SC2030,SC2031
 
 bats_require_minimum_version 1.5.0
@@ -42,8 +34,7 @@ setup() {
   gitc add CLAUDE.md
   gitc commit -q -m 'track CLAUDE.md'
   install example-project "${PROJ}"
-  # The hook runs on the branch switch, in the main checkout, where it links
-  # nothing.
+  # The hook runs on the branch switch, in the main checkout, where it links nothing.
   run gitc switch -q -c elsewhere
   assert_success
   [[ -f "${PROJ}/AGENTS.local.md" && ! -L "${PROJ}/AGENTS.local.md" ]]
@@ -75,8 +66,7 @@ setup() {
   cp "${hook}" "${SANDBOX}/foreign-hook-copy"
   run run_saving_report "${BATS_TEST_TMPDIR}/summary" install example-project "${PROJ}"
   assert_success
-  # The summary's worktrees line, from a file of both streams as the old
-  # test's merged capture was: a NUL inside the label fails this line.
+  # The summary's worktrees line, from a file of both streams as the old test's merged capture was.
   grep -Fq "  worktrees:       a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree" \
     "${BATS_TEST_TMPDIR}/summary"
   assert_files_equal "${hook}" "${SANDBOX}/foreign-hook-copy"
@@ -96,8 +86,7 @@ setup() {
   local copy="${PROJ}/.git/ribbon/worktree-links"
   install example-project "${PROJ}"
   printf '# tampered line\n' >> "${copy}"
-  # The first install appends the pointer line to the tracked AGENTS.md;
-  # committing it leaves the refresh a clean tree, which the update needs.
+  # The first install appends the pointer line to AGENTS.md; the update needs it committed.
   gitc add AGENTS.md
   gitc commit -q -m 'Point AGENTS.md at the Ribbon block'
   run --separate-stderr install --update example-project
@@ -112,8 +101,7 @@ setup() {
   install example-project "${PROJ}"
   gitc config --local --remove-section hook.ribbon-worktree-links
   rm "${copy}"
-  # The first install appends the pointer line to the tracked AGENTS.md;
-  # committing it leaves the refresh a clean tree, which the update needs.
+  # The first install appends the pointer line to AGENTS.md; the update needs it committed.
   gitc add AGENTS.md
   gitc commit -q -m 'Point AGENTS.md at the Ribbon block'
   run install --update example-project
@@ -132,8 +120,7 @@ setup() {
   local copy="${PROJ}/.git/ribbon/worktree-links"
   install example-project "${PROJ}"
   cp "${copy}" "${SANDBOX}/copy.before"
-  # The first install appends the pointer line to the tracked AGENTS.md;
-  # committing it leaves the refresh a clean tree, which the update needs.
+  # The first install appends the pointer line to AGENTS.md; the update needs it committed.
   gitc add AGENTS.md
   gitc commit -q -m 'Point AGENTS.md at the Ribbon block'
   chmod 0555 "${PROJ}/.git/ribbon"
@@ -297,8 +284,7 @@ EOF
   run gitc config --local --get hook.ribbon-worktree-links.event
   assert_success
   assert_output post-checkout
-  # The old file appears after the install, as an older install left it: an
-  # install would retire it (C2), so only the uninstall can meet it here.
+  # An install would retire it (C2), so only the uninstall can meet it here.
   cat > "${hook}" <<'EOF'
 #!/bin/sh
 # ribbon:standalone:post-checkout
@@ -365,13 +351,10 @@ EOF
     install example-project "${PROJ}"
   chmod u+w "${PROJ}/.git/hooks"
   assert_success
-  # The summary's worktrees line is stdout's, and the note is one line,
-  # exactly, on stderr, with no traceback beside it: the raw files, as the old
-  # test's own readers saw them.
+  # The summary's worktrees line is stdout's, and the note is one line, exactly, on stderr.
   grep -Fxq "  worktrees:       a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree" \
     "${BATS_TEST_TMPDIR}/stdout"
-  # One line, exactly, and no traceback: the hook stays, the config hook is in
-  # place all the same.
+  # One line, exactly, and no traceback: the hook stays, the config hook is in place all the same.
   [[ "$(grep -cxF "note: Ribbon's old worktree hook could not be removed — left as is: ${hook}" \
     "${BATS_TEST_TMPDIR}/stderr")" = 1 ]]
   run ! grep -q 'Traceback' "${BATS_TEST_TMPDIR}/stderr"
@@ -390,8 +373,7 @@ EOF
     run install_with_a_shared_hooks_folder "${step}"
     assert_success
     assert_shared_hooks_folder_untouched "${mode}"
-    # The first install appends the pointer line to the tracked AGENTS.md;
-    # committing it leaves the two refreshes a clean tree, which they need.
+    # The first install appends the pointer line to AGENTS.md; the two refreshes need it committed.
     if [[ "${step}" = install ]]; then
       gitc add AGENTS.md
       gitc commit -q -m 'Point AGENTS.md at the Ribbon block'
@@ -403,8 +385,7 @@ EOF
   new_sandbox
   shared_hooks_folder
   install_with_a_shared_hooks_folder install
-  # The preview's two streams, saved to one file in the order the run wrote
-  # them, as the old test's merged capture was.
+  # The preview's two streams, saved to one file in the order the run wrote them.
   run run_saving_report "${BATS_TEST_TMPDIR}/preview" \
     env GIT_CONFIG_GLOBAL="${SHARED_GLOBAL}" "${INSTALLER}" \
     --projects "${PROJECTS}" --uninstall example-project
@@ -413,8 +394,7 @@ EOF
     --projects "${PROJECTS}" --uninstall --remove-ribbon --yes example-project
   assert_success
   assert_files_equal "${SHARED_HOOKS}/post-checkout" "${SANDBOX}/shared.before"
-  # The shared file is named on neither stream: an absence fact, which the
-  # merged file answers whatever order the two streams reached it in.
+  # The shared file is named on neither stream: an absence fact, which the merged file answers.
   run ! grep -Fq -- "${SHARED_HOOKS}/post-checkout" "${BATS_TEST_TMPDIR}/preview"
 }
 
@@ -429,8 +409,7 @@ EOF
   run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     uninstall example-project --remove-ribbon --yes
   assert_failure 1
-  # The refusal's whole line, read raw: bats' capture drops a trailing space
-  # after 'removed'.
+  # The refusal's whole line, read raw: bats' capture drops a trailing space after 'removed'.
   grep -Fxq "ribbon-new-project: the local Git config is locked (${PROJ}/.git/config.lock exists); nothing removed" \
     "${BATS_TEST_TMPDIR}/stderr"
   assert_files_equal "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
@@ -506,8 +485,7 @@ EOF
   run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     install bare "${PROJ}"
   assert_failure 1
-  # The refusal is stderr's last line, read from the raw file: an extra line
-  # feed of its own would leave an empty line there.
+  # The refusal is stderr's last line, read from the raw file.
   [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stderr")" \
     = "ribbon-new-project: ${PROJ} ${NO_WORK_TREE_REFUSAL}" ]]
   [[ ! -e "${PROJ}/ribbon" ]]
@@ -520,10 +498,7 @@ EOF
 @test 'update restores stale hook keys' {
   new_sandbox
   install example-project "${PROJ}"
-  # The first install appends the pointer line to the tracked AGENTS.md;
-  # committing it leaves the refresh a clean tree, which HC2 needs. The
-  # commit comes before the keys are made stale: Git runs the pre-commit
-  # event's command, and 'sh /somewhere/else' would fail it.
+  # The commit comes before the keys are made stale: Git runs the pre-commit event's command.
   gitc add AGENTS.md
   gitc commit -q -m 'Point AGENTS.md at the Ribbon block'
   gitc config --local hook.ribbon-worktree-links.event pre-commit
@@ -549,8 +524,7 @@ EOF
   run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     uninstall example-project
   assert_success
-  # The preview's planned block, byte for byte from the raw stdout, which is
-  # where the old test's merged capture found it.
+  # The preview's planned block, byte for byte from the raw stdout where the old test found it.
   printf '%s\n' 'Would remove Ribbon-owned blocks, lines and files:' '  AGENTS.local.md' \
     '  AGENTS.md (Ribbon pointer line only)' \
     "  ${PROJ}/.git/config (hook.ribbon-worktree-links section)" 'Left in place:' \
@@ -560,9 +534,7 @@ EOF
   assert_files_equal "${SANDBOX}/expected" "${BATS_TEST_TMPDIR}/planned"
   sed -n '/^Left in place:$/,$p' "${BATS_TEST_TMPDIR}/stdout" \
     | grep -Fxq "  ${folder} (not a real folder; left as is)"
-  # A dry run has nothing to say beside its preview: a stray line on stderr
-  # would have sat inside the block the old test compared, so stderr must be
-  # empty, byte for byte.
+  # A stray stderr line would have sat inside the block the old test compared: stderr must be empty.
   printf '' > "${BATS_TEST_TMPDIR}/no-stderr"
   assert_files_equal "${BATS_TEST_TMPDIR}/no-stderr" "${BATS_TEST_TMPDIR}/stderr"
   run --separate-stderr uninstall example-project --remove-ribbon --yes
@@ -620,8 +592,7 @@ EOF
   ln -s 'shared hooks' "${PROJ}/.git/hooks"
   run --separate-stderr install example-project "${PROJ}"
   assert_success
-  # Deleting the install would leave the shared file alone too: its own keys
-  # are what proves the run happened (testing_rule.md, hard rule 1's flag).
+  # Deleting the install would leave the shared file alone too: its own keys prove the run happened.
   run --separate-stderr gitc config --local --get hook.ribbon-worktree-links.event
   assert_success
   assert_output post-checkout
@@ -642,8 +613,7 @@ EOF
   ln -s 'shared hooks' "${PROJ}/.git/hooks"
   run --separate-stderr uninstall example-project --remove-ribbon --yes
   assert_success
-  # The section's removal is the applied run's own effect: without it the
-  # shared file would be alone whatever the run did (hard rule 1's flag).
+  # The section's removal is the applied run's effect: without it the shared file would be alone.
   run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
   assert_failure
   assert_files_equal "${SANDBOX}/shared.before" "${hook}"
@@ -660,8 +630,7 @@ EOF
   PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_COMMON="${PROJ}/.git" RIBBON_TEST_ANSWER=note \
     run --separate-stderr uninstall example-project --remove-ribbon
   assert_failure 1
-  # The prompt's own last character is not a newline, so the refusal follows
-  # it on the same text line: the line's whole text is asserted here.
+  # The prompt's last character is not a newline, so the refusal follows it on the same text line.
   assert_stderr_line --partial "ribbon-new-project: path changed since preview: ${folder} (empty folder); nothing removed"
   run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
   assert_success
@@ -707,9 +676,7 @@ EOF
     "${INSTALLER}" --projects "${PROJECTS}" --rule testing \
     example-project "${PROJ}"
   assert_success
-  # Removing the exercise would leave the shared file alone too: the keys the
-  # install wrote are what proves the run happened (testing_rule.md, hard
-  # rule 1's flag).
+  # Removing the exercise would leave the shared file alone too: the install's keys prove the run.
   run --separate-stderr gitc config --local --get hook.ribbon-worktree-links.event
   assert_success
   assert_output post-checkout
@@ -725,9 +692,7 @@ EOF
     run_a_command_editing_a_file_at_the_prompt "${PROJ}/AGENTS.md" \
     "${INSTALLER}" --projects "${PROJECTS}" --rule testing example-project "${PROJ}"
   assert_failure 1
-  # The helper prints the command's stderr on its stdout, and the question's
-  # last character is not a newline, so the refusal follows it on the same
-  # line: the raw stdout's last line, an extra line feed of its own included.
+  # The helper prints the command's stderr on its stdout.
   [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stdout")" \
     = "About to write Ribbon files into ${PROJ}. Proceed? [y/N] ribbon-new-project: ${PROJ} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
   [[ "$(tail -n 1 "${PROJ}/AGENTS.md")" = "${edit}" ]]

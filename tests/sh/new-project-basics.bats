@@ -1,20 +1,9 @@
 #!/usr/bin/env bats
 # The standalone installer's suite: scripts/ribbon-new-project. This file holds
-# the first 38 tests of scripts/test-ribbon-new-project.sh, in its order. Each
-# old test function is one test here, named by its function's name without
-# test_ and with underscores as spaces, so a reviewer maps old to new one to
-# one; every assertion of an old test is one assertion here, as strict or
-# stricter, and every command run here has its own status asserted.
-# Each test builds its own throwaway projects dir under its scratch; the real
-# template repo provides the seeds. The installer runs with no terminal on
-# stdin (test_helper/new-project.bash, install).
-# A whole refusal line is compared on a file of the raw stderr, by the old
-# test's own grep: bats 1.14.0's $stderr loses the whitespace at the stream's
-# two edges, and a refusal is often the only line.
-# The suite runs twice: as it is, on the host's tools, and with
-# RIBBON_TEST_TOOLS=macos-coreutils, which puts a stock Mac's realpath and
-# Homebrew coreutils' grealpath first on PATH, as the old runner's second run
-# did. The next comment line is that second run's marker: the gate reads it.
+# the first 38 tests of scripts/test-ribbon-new-project.sh, in its order.
+# One test per old test function, named after it; every old assertion kept, as strict or stricter.
+# Under bats 1.14.0, $stderr loses a stream's edge whitespace, so a refusal line is read raw.
+# The gate reads the next line and runs the suite again with RIBBON_TEST_TOOLS=macos-coreutils.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
 # The old suite these tests come from was removed at 097cd35; read it with
 # git show 097cd35^:scripts/test-ribbon-new-project.sh.
@@ -121,8 +110,7 @@ setup() {
   run install example-project "${repo}"
 
   assert_success
-  # Each file opens with its own bytes exactly as they were, end of line and
-  # missing final newline included.
+  # Each file opens with its own bytes as they were: end of line, missing final newline included.
   for name in AGENTS.md AGENTS.local.md; do
     bytes="$(wc -c < "${SANDBOX}/${name}")"
     head -c "${bytes}" "${repo}/${name}" > "${SANDBOX}/${name}.opening"
@@ -267,8 +255,7 @@ setup() {
 }
 
 @test 'update preserves existing project rules byte for byte' {
-  # No README.md among the project's files: the instance has held the guide
-  # there since the install, and a differing one is refused (R4).
+  # No README.md among the project's files: the instance has held the guide since the install.
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   local name listing
@@ -510,8 +497,7 @@ setup() {
   mv "${docs}/tasks" "${SANDBOX}/kept-tasks"
   printf 'Existing instance content\n' > "${docs}/original.md"
   ln -s "${docs}/tasks/../original.md" "${repo}/docs/README.md"
-  # What the case rests on: the link does not resolve, so a write through it
-  # would create its path.
+  # What the case rests on: the link does not resolve, so a write through it would create its path.
   assert_not_exists "${repo}/docs/README.md"
   printf 'instance stamp unchanged\n' > "${docs}/README.md"
 
@@ -569,8 +555,7 @@ setup() {
 
   run install example-project "${SANDBOX}/repos/example-project"
 
-  # The mode goes back at once, before any assertion can stop the test, so the
-  # scratch can be removed.
+  # The mode goes back before any assertion can stop the test, so the scratch can be removed.
   chmod 0700 "${PROJECTS}"
 
   assert_failure
@@ -582,8 +567,7 @@ setup() {
 
   run install example-project "${SANDBOX}/repos/example-project"
 
-  # The mode goes back at once, before any assertion can stop the test, so the
-  # scratch can be removed.
+  # The mode goes back before any assertion can stop the test, so the scratch can be removed.
   chmod 0700 "${SANDBOX}/repos/example-project"
 
   assert_failure
@@ -595,8 +579,7 @@ setup() {
 
   run install example-project "${SANDBOX}/repos/example-project"
 
-  # The mode goes back at once, before any assertion can stop the test, so the
-  # scratch can be removed.
+  # The mode goes back before any assertion can stop the test, so the scratch can be removed.
   chmod 0644 "${SANDBOX}/repos/example-project/AGENTS.md"
 
   assert_failure
@@ -609,8 +592,7 @@ setup() {
 
   run install example-project "${SANDBOX}/repos/example-project"
 
-  # The mode goes back at once, before any assertion can stop the test, so the
-  # scratch can be removed.
+  # The mode goes back before any assertion can stop the test, so the scratch can be removed.
   chmod 0644 "${SANDBOX}/repos/example-project/AGENTS.local.md"
 
   assert_failure
@@ -624,8 +606,7 @@ setup() {
 
   run install example-project --update
 
-  # The mode goes back at once, before any assertion can stop the test, so the
-  # scratch can be removed.
+  # The mode goes back before any assertion can stop the test, so the scratch can be removed.
   chmod 0700 "${PROJECTS}/example-project"
 
   assert_failure

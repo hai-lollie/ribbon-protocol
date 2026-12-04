@@ -1,32 +1,11 @@
 #!/usr/bin/env bats
-# The full installer's suite: scripts/ribbon-seed-project. This file holds
-# the suite's third slice: twenty-eight tests of
-# scripts/test-ribbon-seed-project.sh, in its order, from
-# test_update_keeps_the_bytes_before_the_block to
-# test_update_refuses_a_crlf_standalone_mark. Each old test function is one
-# test here, named by its function's name without test_ and with underscores
-# as spaces, so a reviewer maps old to new one to one; every assertion of an
-# old test is one assertion here, as strict or stricter, and every command run
-# here has its own status asserted: where an old test read a command's output
-# without its status, the status is asserted as measured.
-# Each test seeds its own throwaway git repository under its scratch; the real
-# template repo provides the seeds, and a copy of it stands in for a template
-# that changed. The seeder runs with no terminal on stdin (</dev/null on its
-# run line): it asks its questions of a terminal and waits.
-# A fact is read where it is written and nowhere else: a refusal on stderr, a
-# summary or a report on stdout, a file's bytes through cmp or a reader that
-# prints one labelled fact per line. A record the old test compared as raw
-# bytes stays raw: the receipt's reader splits it on the NUL, never on a
-# newline.
-# The suite runs twice: as it is, on the host's tools, and with
-# RIBBON_TEST_TOOLS=macos-coreutils, which puts a stock Mac's realpath and
-# Homebrew coreutils' grealpath first on PATH, as the old runner's second run
-# did. The next comment line is that second run's marker: the gate reads it.
+# The full installer's suite, scripts/ribbon-seed-project: its third slice, twenty-eight tests.
+# One test per old test function, named by its name without test_ and with underscores as spaces.
+# Every old assertion is kept, as strict or stricter; each command's status is asserted as measured.
+# The seeder runs with </dev/null on stdin: it asks its questions of a terminal, and waits.
+# A fact is read where it is written: a refusal on stderr, a report on stdout, bytes through cmp.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
-# Each test runs in its own process, where the sandbox's home is HOME: new_repo
-# sets it in test_helper/seed-project.bash.
-# The old suite these tests come from was removed at 097cd35; read it with
-# git show 097cd35^:scripts/test-ribbon-seed-project.sh.
+# The old suite was removed at 097cd35: git show 097cd35^:scripts/test-ribbon-seed-project.sh
 
 setup_file() {
   bats_require_minimum_version 1.5.0
@@ -96,12 +75,10 @@ setup() {
   assert_success
 
   assert_not_exists "${repo}/${dropped}"
-  # The update's commit names the file it removed.
   run --separate-stderr git -C "${repo}" show --name-only --format= HEAD
   assert_success
   assert_line "${dropped}"
-  # The receipt is NUL-separated raw bytes: a reader splits it on the NUL, so a
-  # field that carried a newline could not be read as two entries.
+  # The receipt is NUL-separated raw bytes: a reader splits it on the NUL, not on a newline.
   run --separate-stderr python3 - "${repo}/docs/.ribbon-full-install-receipt" <<'PY'
 import sys
 
@@ -131,7 +108,6 @@ PY
   run --separate-stderr cat "${repo}/${notes}"
   assert_success
   assert_output 'mine'
-  # The update's commit names no path of the user's.
   run --separate-stderr git -C "${repo}" show --name-only --format= HEAD
   assert_success
   refute_line "${notes}"
@@ -175,8 +151,7 @@ PY
   run run_saving_report "${SANDBOX}/output" seed --update "${repo}" </dev/null
 
   assert_success
-  # Two facts of one merged run, as the old test read them: the update's line
-  # on stdout and its note on stderr, both in the run's own bytes.
+  # Two facts of one merged run, as the old test read them.
   grep -Fxq "Nothing to update: ${repo} already holds the current rendering." "${SANDBOX}/output"
   grep -Fq 'note: 2 coding rule(s) not installed (not interactive): run in a terminal, or pass --rule NAME or --import-rules FILE' \
     "${SANDBOX}/output"
@@ -208,7 +183,6 @@ PY
   run --separate-stderr git -C "${repo}" show --name-only --format= HEAD
   assert_success
   printf '%s\n' "${output}" > "${SANDBOX}/names"
-  # Every path the commit names is one the update owns.
   awk 'NF && $1 != "AGENTS.md" && $1 !~ /^\.ribbon\/protocol\// \
       && $1 != "docs/.ribbon-full-install-receipt" && $1 != "docs/.ribbon-full-install" { exit 1 }' \
       "${SANDBOX}/names"
@@ -230,9 +204,7 @@ PY
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" </dev/null
 
   assert_failure 1
-  # The old install's belt arrives on stdout, a row of it, in the raw file, ...
   grep -Fq '| Senior architect | Ana | human | x | y |' "${SANDBOX}/stdout"
-  # ... and the refusal on stderr.
   grep -Fq 'holds an older full install' "${SANDBOX}/stderr"
   assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
 }
@@ -255,8 +227,6 @@ PY
 
   assert_failure 1
   grep -Fq '| Senior architect | Ana | human | x | y |' "${SANDBOX}/stdout"
-  # The belt table alone: the block's other table and its prose stay out, in
-  # the run's own bytes.
   run grep -Fq '| Path | Who writes | What |' "${SANDBOX}/stdout"
   assert_failure
   run grep -Fq 'the homes table' "${SANDBOX}/stdout"
@@ -286,8 +256,7 @@ PY
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" </dev/null
 
   assert_failure 1
-  # The refusal is the whole of stderr, byte for byte, from the raw file: a
-  # trailing space or an extra line feed of its own fails here.
+  # The refusal is the whole of stderr, byte for byte, from the raw file.
   printf '%s\n' "ribbon-seed-project: no full install in ${repo}; install it first" \
     > "${SANDBOX}/stderr-expected"
   assert_files_equal "${SANDBOX}/stderr-expected" "${SANDBOX}/stderr"
@@ -322,7 +291,6 @@ PY
 
   run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" </dev/null
   assert_success
-  # The update committed its work, and its subject says so.
   run --separate-stderr git -C "${repo}" log -1 --format=%s
   assert_success
   assert_output "Update the Ribbon Protocol, $(template_version)"
@@ -346,8 +314,7 @@ PY
     seed --update --import-rules x.md "${repo}" </dev/null
 
   assert_failure 1
-  # The missing file is the refusal, not the flag's combination with --update,
-  # in the run's own bytes.
+  # The missing file is the refusal, not the flag's combination with --update.
   grep -Fq -- '--import-rules file not found' "${SANDBOX}/stderr"
   run grep -Fq -- '--update cannot be used with --import-rules' "${SANDBOX}/stderr"
   assert_failure
@@ -417,8 +384,7 @@ PY
   chmod a-w "${repo}/docs/tasks"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
-  # The mode goes back at once, before any assertion can stop the test, so the
-  # scratch can be removed.
+  # The mode goes back at once, before any assertion can stop the test.
   chmod u+w "${repo}/docs/tasks"
 
   assert_failure 1
@@ -470,8 +436,7 @@ PY
 
   assert_success
   assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
-  # The report is the one the old test read on both streams: it is read there
-  # again, in the run's own bytes, both streams in the file in their order.
+  # The report is the one the old test read on both streams.
   grep -Fq 'Review changed files manually' "${SANDBOX}/output"
   grep -Fxq '  AGENTS.md' "${SANDBOX}/output"
   only_the_temporary_directory_remains "${repo}"
@@ -576,7 +541,6 @@ PY
 
   assert_failure 1
   grep -Fq 'unsafe destination: .ribbon/protocol/flows/adr.md' "${SANDBOX}/stderr"
-  # The link's target still holds its own bytes.
   run --separate-stderr grep -Fx 'witness' "${SANDBOX}/witness.md"
   assert_success
   assert_output 'witness'
@@ -625,10 +589,8 @@ PY
   run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" </dev/null
   assert_success
 
-  # HEAD no longer holds it, ...
   run --separate-stderr git -C "${repo}" cat-file -e "HEAD:${dropped}"
   assert_failure
-  # ... and the receipt, read as raw bytes, does not name it either.
   run --separate-stderr python3 - "${repo}/docs/.ribbon-full-install-receipt" <<'PY'
 import sys
 

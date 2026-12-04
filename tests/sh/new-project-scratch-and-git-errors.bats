@@ -1,44 +1,14 @@
 #!/usr/bin/env bats
 # The standalone installer's suite: scripts/ribbon-new-project. This file holds
-# the six tests that reached scripts/test-ribbon-new-project.sh from main after
-# this suite's other files were cut (h-26 to h-30), in the old file's order: a
-# scratch folder inside a project at the filesystem root, and inside a Git
-# folder whose name ends in a newline; the character refusal kept for a project
-# whose name is a newline; and three repositories Git cannot read (a config Git
-# cannot parse, a .git file that names no repository, a GIT_DIR that names no
-# repository), each refused before any write.
-# Each old test function is one test here, named by its function's name without
-# test_ and with underscores as spaces, so a reviewer maps old to new one to
-# one; every assertion of an old test is one assertion here, as strict or
-# stricter, and every command run here has its own status asserted. A fixture
-# command an old test guarded with `|| return 1` runs under run here, and its
-# status is asserted; a write to a file stays a plain redirection, since run
-# would capture what it writes, and a failing plain command fails the test, as
+# the six tests that reached the old suite from main after this suite's other files
+# were cut (h-26 to h-30), in the old file's order: a scratch folder inside a project
+# or its Git folder, a name with a newline, and three repositories Git cannot read.
+# One test per old test function, named after it; a failing plain command fails the test, as
 # bats runs a test under errexit.
-# A fact is read where it is written and nowhere else. A whole refusal line
-# (the last line of stderr, or the lines a refusal that keeps a newline ends
-# on) and Git's line before it are compared on a file of the raw stream, by the
-# old test's own tail, grep or diff: bats 1.14.0's $stderr loses the whitespace
-# at the stream's two edges. Such a test runs the installer through bash -c,
-# which puts its stderr in that file; the status is the installer's own, and
-# that direct run reads /dev/null on stdin, as install does. A path an old test
-# read from a command's stdout is read on stdout alone. Three tests set TMPDIR
-# on the installer's run line and one sets GIT_DIR; one sets TMPDIR over a
-# folder mode 0555, whose mode goes back right after the installer's status is
-# asserted, before any other assertion can stop the test. The first test names
-# the filesystem root as the project, as its old test did: the installer refuses
-# before any write.
-# Each test builds its own throwaway projects dir under its scratch; the real
-# template repo provides the seeds.
-# The suite runs twice: as it is, on the host's tools, and with
-# RIBBON_TEST_TOOLS=macos-coreutils, which puts a stock Mac's realpath and
-# Homebrew coreutils' grealpath first on PATH, as the old runner's second run
-# did. The next comment line is that second run's marker: the gate reads it.
+# Under bats 1.14.0, $stderr loses a stream's edge whitespace, so a refusal line is read raw.
+# HOST_GNU_REALPATH is found in setup_file before the tool set goes first on PATH, and exported.
+# The gate reads the next line and runs the suite again with RIBBON_TEST_TOOLS=macos-coreutils.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
-# Each test runs in its own process, where the sandbox's home is HOME: new_sandbox
-# sets it in test_helper/new-project.bash. HOST_GNU_REALPATH is found before the
-# tool set goes first on PATH and exported, as the old runner found it once at
-# startup and used it to word a refusal and an expected line.
 # The old suite these tests come from was removed at 097cd35; read it with
 # git show 097cd35^:scripts/test-ribbon-new-project.sh.
 
@@ -61,7 +31,7 @@ setup() {
 @test 'install refuses a scratch folder under a project at the root' {
   new_sandbox
   local scratch project
-  # The scratch folder and the project as the installer words them: canonical, each read on stdout alone.
+  # The scratch folder and the project as the installer words them: canonical, each read on stdout.
   run --separate-stderr "${HOST_GNU_REALPATH}" -m -- /tmp
   assert_success
   scratch="${output}"
@@ -69,8 +39,7 @@ setup() {
   assert_success
   project="${output}"
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   TMPDIR=/tmp run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project / </dev/null
@@ -115,8 +84,7 @@ setup() {
   run cp -a "${git_folder}" "${SANDBOX}/git-folder-before"
   assert_success
 
-  # The refusal keeps the Git folder's newline: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is, newline kept; the single quotes let bash -c expand "$@", "$0".
   # shellcheck disable=SC2016
   TMPDIR="${scratch}" run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
@@ -125,15 +93,12 @@ setup() {
   # The mode goes back before any other assertion can stop the test.
   run chmod 0755 "${git_folder}/scratch"
   assert_success
-  # cp -a copied the scratch folder with its 0555 mode, and the snapshot compares
-  # modes: the copy's mode goes back too, so the test compares two trees it made
-  # equal again.
+  # The snapshot compares modes: cp -a copied the folder's 0555, so the copy's mode goes back too.
   run chmod 0755 "${SANDBOX}/git-folder-before/scratch"
   assert_success
   printf '%s\n' "ribbon-new-project: the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${git_folder}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again" \
     > "${SANDBOX}/refusal"
-  # The old test's own pipeline reads the file: its last three lines, against the refusal written above.
-  # The single quotes are the point: the pipeline is one shell's, and the bash -c expands "$1" and "$2" itself.
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
   # shellcheck disable=SC2016
   run bash -o pipefail -c 'tail -n 3 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
@@ -153,8 +118,7 @@ setup() {
   run cp -a "${parent}" "${SANDBOX}/parent-before"
   assert_success
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   TMPDIR="${scratch}" run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${project}" </dev/null
@@ -181,8 +145,7 @@ setup() {
   run cp -a "${repo}" "${SANDBOX}/project-before"
   assert_success
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
@@ -205,8 +168,7 @@ setup() {
   run cp -a "${repo}" "${SANDBOX}/project-before"
   assert_success
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
@@ -230,8 +192,7 @@ setup() {
   run cp -a "${repo}" "${SANDBOX}/project-before"
   assert_success
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   GIT_DIR="${SANDBOX}/missing" run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null

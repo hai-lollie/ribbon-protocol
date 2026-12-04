@@ -1,27 +1,11 @@
 #!/usr/bin/env bats
 # The standalone installer's suite: scripts/ribbon-new-project. This file holds
-# the suite's tests 39 to 81 of scripts/test-ribbon-new-project.sh, in its
-# order: the refusals before a write, --force and --update, the standalone
-# block and its belt marks, and the rules import. Each old test function is one
-# test here, named by its function's name without test_ and with underscores as
-# spaces, so a reviewer maps old to new one to one; every assertion of an old
-# test is one assertion here, as strict or stricter, and every command run here
-# has its own status asserted.
-# A fact the old test read on one stream is asserted on that stream alone: the
-# installer runs with run --separate-stderr wherever its stderr is read, so a
-# refusal on stderr cannot pass for a fact on stdout, nor the other way round.
-# A whole refusal line, a stream that must hold no byte, and a file's lines
-# between two marks are read from a file of the raw stream, by the old test's
-# own predicate: bats 1.14.0's capture trims the ends of a stream and drops a
-# NUL.
-# Each test builds its own throwaway projects dir under its scratch; the real
-# template repo provides the seeds. The installer runs with no terminal on
-# stdin (test_helper/new-project.bash, install); the three tests that run it
-# directly read /dev/null on stdin too.
-# The suite runs twice: as it is, on the host's tools, and with
-# RIBBON_TEST_TOOLS=macos-coreutils, which puts a stock Mac's realpath and
-# Homebrew coreutils' grealpath first on PATH, as the old runner's second run
-# did. The next comment line is that second run's marker: the gate reads it.
+# the suite's tests 39 to 81 of scripts/test-ribbon-new-project.sh, in its order:
+# the refusals before a write, --force and --update, the standalone block and its
+# belt marks, and the rules import.
+# One test per old test function, named after it; every old assertion kept, as strict or stricter.
+# The capture of bats 1.14.0 trims a stream's ends and drops a NUL, so raw bytes come from a file.
+# The gate reads the next line and runs the suite again with RIBBON_TEST_TOOLS=macos-coreutils.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
 # The old suite these tests come from was removed at 097cd35; read it with
 # git show 097cd35^:scripts/test-ribbon-new-project.sh.
@@ -98,8 +82,7 @@ setup() {
   run install example-project --update
   assert_success
 
-  # The template is the template's again on its first line; the live plan is
-  # as it was written.
+  # The template is the template's again on its first line; the live plan is as it was written.
   run --separate-stderr head -n 1 "${docs}/tasks/_template.plan.yaml"
   assert_success
   assert_output "${template_want}"
@@ -217,8 +200,7 @@ EOF
 
   assert_failure 1
   assert_files_equal "${SANDBOX}/before" "${local_md}"
-  # The refusal is on stderr; the older block's belt rows, printed for the
-  # user to carry over, are on stdout.
+  # The refusal is on stderr; the older block's belt rows, printed to carry over, are on stdout.
   assert_stderr_line --partial 'holds an older standalone block'
   assert_line '| Senior architect | Ana | human | the problem | nothing |'
 }
@@ -324,9 +306,7 @@ EOF
   run --separate-stderr belt_count 'ribbon:belt:end'
   assert_success
   assert_output '1'
-  # Between the belt marks, as the old test read them, in a file of raw bytes (a
-  # plain run drops a NUL): the roster table's header line, and no heading.
-  # grep answers 1 when no line holds the text, and 2 for a file it cannot read.
+  # Raw bytes (a plain run drops a NUL); grep answers 1 for no line, 2 for a file it cannot read.
   run run_saving_streams "${SANDBOX}/belt" "${SANDBOX}/belt.stderr" \
     sed -n '/ribbon:belt:start/,/ribbon:belt:end/p' "${local_md}"
   assert_success
@@ -375,8 +355,7 @@ EOF
 }
 
 @test 'refuses symlinked overlap' {
-  # The instance path does not exist yet and only reaches into the repo
-  # through the link, so only a canonical path of a missing path catches it.
+  # The instance path does not exist yet: only a canonical path of a missing one catches this.
   new_sandbox
   local repo="${SANDBOX}/repos/example-project"
   ln -s "${repo}" "${SANDBOX}/repo-link"
@@ -516,9 +495,7 @@ EOF
   ln -sf CLAUDE.local.md "${repo}/AGENTS.local.md"
   printf 'live work\n' > "${live_card}"
 
-  # The refusal is compared as one whole line, anchored at both ends, on a file
-  # of the raw stderr, as the old grep read the raw file: a line that merely
-  # holds both names does not pass.
+  # Anchored at both ends on the raw stderr: a line that merely holds both names does not pass.
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
     install example-project "${repo}" --force --yes
 
@@ -532,8 +509,7 @@ EOF
 }
 
 @test 'force refuses to rebuild an instance holding project instructions' {
-  # One sandbox per instruction file, named by the file, so a failure's paths
-  # name the case.
+  # One sandbox per instruction file, named by the file, so a failure's paths name the case.
   local name repo instance
   for name in AGENTS.local.md CLAUDE.md; do
     new_sandbox "${name}"
@@ -558,8 +534,7 @@ EOF
 }
 
 @test 'update rejects instruction aliases of refresh destinations' {
-  # One sandbox per row, named by the instruction file and its link's kind,
-  # so a failure's paths name the row.
+  # A sandbox per row, named by its instruction file and link kind: a failure's paths name the row.
   local row name destination kind repo
   for row in \
       'CLAUDE.md docs/README.md symlink' \
@@ -635,8 +610,7 @@ EOF
 }
 
 @test 'rule seeds and imports keep instruction aliases dangling' {
-  # One sandbox per row, named by its mode, its instruction file and its
-  # rule, so a failure's paths name the row.
+  # A sandbox per row, named by its mode, instruction file and rule: a failure's paths name the row.
   local row mode name rule origin repo instance
   local -a flags
   for row in \
@@ -672,9 +646,7 @@ EOF
 
     assert_not_exists "${repo}/${name}"
     assert_not_exists "${repo}/rules"
-    # The alias still names the rule's old path, byte for byte: readlink's own
-    # status, and its output as it is, its one final line feed included (a
-    # plain run drops final line feeds, so a target that ends in one would pass).
+    # readlink's status and output as they are, final line feed included: a plain run drops it.
     run --keep-empty-lines readlink "${repo}/${name}"
     assert_success
     assert_output "rules/${rule}.md"$'\n'
@@ -722,9 +694,7 @@ EOF
   assert_dir_exists "${PROJECTS}/example-project/docs/tasks"
   run --separate-stderr grep -Fq 'holds an older standalone block' "${SANDBOX}/stderr"
   assert_success
-  # An older block without belt rows prints no byte on stdout: the refusal on
-  # stderr is the whole of the run's output. The old test's own check, on the
-  # raw file: a lone line feed is a byte.
+  # No byte on stdout (a lone line feed is one): the old test's own check, on the raw file.
   assert_file_empty "${SANDBOX}/stdout"
 }
 
@@ -762,8 +732,7 @@ EOF
 }
 
 @test 'refuses without gnu realpath' {
-  # A stock Mac's BSD realpath has no -m, so nothing resolves a path that does
-  # not exist yet: the installer stops before any write and names the fix.
+  # A stock Mac's BSD realpath has no -m: nothing resolves a path that does not exist yet.
   new_sandbox
   local repo="${SANDBOX}/repos/example-project"
 
@@ -802,8 +771,7 @@ EOF
   mkdir -p "${HOME}/.claude"
   printf '# x\n' > "${HOME}/.claude/x.md"
 
-  # The refusal names the path rule itself, as one whole line of the raw stderr:
-  # a run refused for another reason does not pass for it.
+  # The refusal names the path rule itself, as one whole line of the raw stderr.
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
     install example-project "${SANDBOX}/repos/example-project" --import-rules ../x.md
 

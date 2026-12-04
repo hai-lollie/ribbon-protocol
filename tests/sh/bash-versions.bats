@@ -1,14 +1,6 @@
 #!/usr/bin/env bats
-# Opt-in tests for the installers' bash and Git version checks, under real old
-# bash in podman: bash 3.2, which macOS ships as /bin/bash, must refuse before
-# any write; bash 4.4, the oldest supported, must install into a project
-# outside Git, and a project inside Git must refuse the image's Git, older
-# than 2.56.1, before any write. The first run builds one image per version
-# from the public bash images, adding the tools both installers need: GNU
-# coreutils, git and python3.
-# Each scenario is shell code for the container's bash, so it stays in single
-# quotes on purpose. It prints what the old test checked as facts, one per
-# line; the test asserts them here, with the vendored bats-assert helpers.
+# Opt-in tests for the installers' bash and Git version checks, under real old bash in podman.
+# Each scenario is shell code for the container's bash, so it stays in single quotes on purpose.
 # shellcheck disable=SC2016
 
 setup_file() {
