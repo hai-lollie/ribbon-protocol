@@ -1,62 +1,27 @@
 #!/bin/sh
 # ribbon:worktree-links
-# Links this machine's local Ribbon Protocol files into each linked worktree:
-# AGENTS.local.md, CLAUDE.md and CLAUDE.local.md. It runs from the root of a
-# worktree, where a post-checkout hook starts, and does nothing in the main
-# checkout. ribbon-link-worktree runs it for a worktree that no hook reached.
-#
-# Eligible is each of the three files that the main checkout has, as a file
-# or as a link (a link that resolves nowhere included), and that the
-# worktree lacks, as a file or as a link. A file or a link the worktree
-# already has is left as it is.
-#
-# Where the link will live decides its target: the worktree, never the main
-# checkout. A link of the main checkout whose target is relative is made
-# again with that target only when, taken from the worktree's root, the
-# target names an entry of the worktree, a link that resolves nowhere
-# included, and lies inside the worktree: its folder, entered with cd -P,
-# which follows each link before any .., is the worktree's root or below
-# it. CLAUDE.md -> AGENTS.md so reads the worktree's own AGENTS.md.
-# In every other case the link is absolute, to the main checkout's file, so
-# that it reads what the main checkout's file reads.
-#
-# The target is copied byte for byte: one that starts with a dash, or ends
-# with a newline, is kept as it is. The worktree's root, its physical path and
-# the folder the rule enters keep their bytes the same way. The first link
-# that cannot be made ends the script with the status and the message of ln.
-#
-# Git names the main checkout first in its list, and that checkout holds its
-# own .git. After git init --separate-git-dir Git names the Git folder
-# instead: no main checkout is named, and the layout is not supported. The
-# script then says so on stderr and exits 1, before any link.
-#
-# The main checkout itself is told apart by Git's own folders: there the
-# repository's Git folder is its common folder too, so cd -P enters them as one
-# folder. In a linked worktree the first path must name that same common
-# folder; a path whose final newline Git's list lost names another repository,
-# or none, and is refused before any link.
+# Links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into a linked worktree; the main stays.
+# A post-checkout hook runs it from the worktree root.
+# ribbon-link-worktree runs it for a worktree no hook reached.
+# A file or link the worktree has stays; a relative link is remade only if it names an entry inside.
+# Targets go absolute to the main checkout's file; CLAUDE.md -> AGENTS.md reads the worktree's.
+# Bytes are kept; the first failed link ends the script with the status and message of ln.
+# The main checkout holds its own .git; a checkout with its Git folder outside it is unsupported.
 
 set -e
 unset CDPATH
 
 main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
-# A command ends the path it prints with a newline, and command substitution
-# drops every trailing newline. The x keeps the path's own, if it has one;
-# ${variable%?x}, after each capture, then takes the command's newline and the
-# x, and no byte of the path. The target is read the same way.
+# The x keeps a path's own newlines; %?x drops the command's newline and the x, no path byte.
 top=$(git rev-parse --show-toplevel && printf x)
 top=${top%?x}
-# Refused after the root is read: outside any repository, git's own message
-# and status end the script first, as before.
+# Refused after the root: outside a repository, git's message and status end the script first.
 if [ ! -e "$main/.git" ] && [ ! -L "$main/.git" ]; then
   printf 'ribbon-worktree-links: Git names no main checkout here (%s); %s\n' "$main" \
     'a checkout whose Git folder lies outside it is not supported' >&2
   exit 1
 fi
-# The main checkout is the work tree whose repository's Git folder is its
-# common folder too: there cd -P enters them as one folder. In a linked
-# worktree the first is a folder of the second. Every byte kept, as for the
-# root.
+# Main checkout: the Git folder is the common folder; in a linked worktree the first lies inside it.
 git_dir=$(git rev-parse --git-dir && printf x)
 git_dir=${git_dir%?x}
 git_dir=$(cd -P "$git_dir" && pwd -P && printf x)
@@ -67,16 +32,7 @@ common_dir=$(cd -P "$common_dir" && pwd -P && printf x)
 common_dir=${common_dir%?x}
 [ "$git_dir" = "$common_dir" ] && exit 0
 
-# In a linked worktree the first path must be a checkout of the same
-# repository: Git run there must name that same common folder. A path whose
-# final newline Git's list lost names another repository, or none, and is
-# refused before any link.
-# In a linked worktree Git exports the worktree's GIT_DIR to the hook or
-# the alias that runs this script. With it, Git answers for this worktree
-# wherever it runs: each subshell below unsets GIT_DIR, GIT_WORK_TREE and
-# GIT_COMMON_DIR before it asks the first path. Nothing else in this script
-# unsets them: its own commands run in this worktree, and what was exported
-# names it.
+# Git exports GIT_DIR; the subshells unset the three GIT_* vars so Git answers for the first path.
 first_common=$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR \
   && cd -P "$main" 2>/dev/null && git rev-parse --git-common-dir 2>/dev/null \
   && printf x) || first_common=
@@ -106,9 +62,7 @@ for f in AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
       case $link in
         /*) ;;
         *)
-          # Taken from the worktree's root: the folder the target names,
-          # entered with cd -P, must be the worktree's root or below it, and
-          # the target must exist there. The main checkout does not decide.
+          # From the worktree's root, the target's folder by cd -P must be the root or below.
           case $link in
             */*) directory=${link%/*} ;;
             *) directory=. ;;
@@ -118,9 +72,7 @@ for f in AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
           resolved=${resolved%?x}
           case $resolved in
             "$root"|"$root"/*)
-              # The target exists when it names an entry the worktree holds, a
-              # link that resolves nowhere included: the link made then reads
-              # what that entry reads, as the worktree's own.
+              # -L admits a link that resolves nowhere; the new link reads the worktree's own.
               if [ -e "$top/$link" ] || [ -L "$top/$link" ]; then
                 target=$link
               fi
