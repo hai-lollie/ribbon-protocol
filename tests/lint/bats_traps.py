@@ -11,64 +11,62 @@ and so is a path that is not a folder and not a regular file. A line whose
 own comment ends with '# lint: T<n> <reason>' is a reviewed exception for
 that trap, and the trap is not printed for that line.
 
+A heuristic review aid for the five traps the bats suites once had, not a shell or
+Python parser: it flags their common shapes, may miss or misread unusual syntax, and
+clean means no trap it recognizes, not valid shell. A false hit takes a reviewed
+'# lint: T<n> <reason>' waiver.
+
 The traps, each found once by a review or by Copilot on plan C:
+T1  a call of assert_file_not_exists or its alias assert_file_not_exist, as a command
+    word or the command of run: it tests -f only, where the old test may have tested -e,
+    so an absence lets a folder or a link stand.
 
-T1  a call of assert_file_not_exists or of its alias assert_file_not_exist,
-    as a command word or as the command of run: it tests -f only, where the
-    old test may have tested -e, so an absence lets a folder or a link
-    stand where nothing may. A function's definition is no call. It reads
-    the command word of the line itself: a call behind env, command, exec
-    or builtin, or inside a bash -c string or a command substitution, is
-    not read.
-T2  a helper that a .bats file calls through run runs a command before its
-    last step that no || guards: && does not stop it, and run turns errexit
-    off, so a failed fixture hides behind the last command's success. A
-    helper's steps are the commands of its top-level statements, split at
-    ;, &, &&, ||, |, |& and newlines outside command substitutions and
-    groups. A command after || is the guard, not a step; a step is guarded
-    only when || follows it. An empty assignment (place=) is no command,
-    and neither is a declaration; a bare assignment is one when a command
-    substitution runs in it, in $(...) or in backticks.
-T3  grep -A1 piped straight into tail -n 1 gives the line after the last
-    match, not the first. It is read outside quotes and comments, inside a
-    command substitution and inside the command string of bash -c or of
-    run bash -c too; |& is the same pipeline. grep's options end at -- or
-    at the first word that is neither an option nor its argument, so the
-    first-match forms count only among the options. Three things are not
-    read: a grep stopped at its first match (-m 1); a pipeline with a
-    command between grep and tail; an option the rule does not know, one in
-    a variable, --after-context or an -m inside a cluster. It reads the
-    command word of the line itself: a grep behind env, command, exec or
-    builtin is not read.
-T4  a python here-document whose print (its positional arguments, sep or
-    end) or sys.stdout.write argument holds a decoded value: bytes of a
-    product file beside fact lines can forge one. A here-document belongs
-    to the simple command whose words stand around its <<, so
-    python3 <<'PY' - is Python. It is Python when its own simple command's
-    word, or the word after run and its options, has a basename PYTHON
-    matches; a decoded value is a .decode() call, a name assigned one with
-    = and an expression holding one, but not the result of a call by a
-    function's name other than str or format, nor an f-string field !r or
-    !a. A decoded value inside a list, tuple, set or dict display or a
-    comprehension does not make the container decoded: print shows its
-    elements' repr. The argument of a .join(...) call is the exception,
-    since join emits its elements as they are; a starred argument is not
-    followed. An interpreter named by a variable, or behind env, exec or
-    command, is not read, and a value is not followed through a loop
-    variable, an attribute, a function's return, or a tuple or augmented
-    assignment.
-T5  run without --separate-stderr, then a later assignment in the same
-    @test or function from ${output}, outside single quotes: the command's
-    stderr joins the value. A line that opens a @test or a function, its
-    trailing comment included, forgets the run; so does an assignment to
-    output itself or to one of its elements.
+T2  a helper that a .bats file calls through run runs a command before its last step
+    that no || guards: && does not stop it, and run turns errexit off, so a failed
+    fixture hides behind the last command's success. A step is a top-level command,
+    split at ;, &, &&, ||, |, |& and newlines.
 
-T2 is a heuristic over a helper's top-level lines. A declaration's command
-substitution (local place=$(false)) is not read as a command, and neither
-is a command inside an if, a case or a loop. A helper is bound by its name
-across every file read, so a same-named helper in a file no suite loads is
-read too; one reached through another command (env, bash -c) or named by a
-variable is not bound.
+T3  grep -A1 piped straight into tail -n 1 gives the line after the last match, not the
+    first; |& is the same pipeline.
+
+T4  a python here-document whose print (its arguments, sep or end) or sys.stdout.write
+    argument holds a decoded value, a .decode() call, a name assigned one or an
+    expression holding one: bytes of a product file beside fact lines can forge one.
+
+T5  run without --separate-stderr, then a later assignment in the same @test or function
+    from ${output}, outside single quotes: the command's stderr joins the value.
+
+Known limits, by trap:
+
+T1  a call behind env, command, exec or builtin is not read (T3 too)
+T1  a call in a bash -c string or a command substitution is not read
+T1  a case pattern such as assert_file_not_exists) is read as a call
+T1  a here-document word continued by a backslash hides the next command
+T1  an escaped blank before # is read as a waiver
+T2  a command in a declaration's substitution or in an if, case or loop is not a step
+T2  a same-named helper in a file no suite loads is bound too
+T2  a helper behind env or bash -c, or named by a variable, is not bound
+T2  an over-indented or redirection-only step is not read
+T2  the siblings of a one-line compound are not read
+T2  a symlinked helper folder is marked by the spelling seen first
+T3  a grep stopped at its first match (-m 1) is not read
+T3  a command between grep and tail is not read
+T3  an option the rule does not know, or one in a variable, is not read
+T3  a quoted grep word, as in $('grep' -A1 ...), is not read
+T3  a bare tail 1 is read as -n 1, but it names a file
+T3  a line ending in |& does not join a tail on the next line
+T3  the argument of -e is searched as an option word
+T3  GNU grep's option after the pattern is read as an operand
+T3  a script's -c argument is searched as a bash command string
+T4  an interpreter in a variable or behind env, exec or command is not read
+T4  a starred argument is not followed
+T4  a value is not followed through a loop, attribute, return, tuple or += assignment
+T4  python3 -c with a here-document is read as Python
+T4  print with one positional value and sep is read as emitted
+T4  a here-document whose word precedes its command is not read
+T4  a decoded value used as join's separator is not read
+T5  an assignment before a command, or to one index, is read as forgetting output
+T5  a function opened without () is not read as an opening
 """
 
 from __future__ import annotations

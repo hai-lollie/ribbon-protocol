@@ -1130,8 +1130,7 @@ def test_an_architect_shape_is_read_as_its_language_reads_it(
     assert (completed.returncode, completed.stdout) == (1 if hits else 0, expected)
 
 
-# The cycle-3 probes: the reviewer's own fixtures for thirteen shapes where Bats
-# and the lint disagreed, and the controls of the same run.
+# The cycle-3 probes: the reviewer's fixtures for thirteen shapes, with controls.
 MARKED_INPUT = "  printf 'marker\\nafter-first\\nmarker\\nafter-last\\n' > input\n"
 OPTION_PATTERN_INPUT = (
     "  printf '%s\\n' -- '--max-count=1' after-first '--max-count=1' "
