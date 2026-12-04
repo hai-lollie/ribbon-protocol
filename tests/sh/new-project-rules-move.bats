@@ -722,13 +722,23 @@ setup() {
   printf '# house conventions\n' > "${repo}/rules/house.md"
   cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
 
-  run --separate-stderr run_on_a_terminal_answers $'y\nyes\nd\n' \
+  run run_saving_streams "${SANDBOX}/terminal-out" "${SANDBOX}/terminal-err" \
+    run_on_a_terminal_answers $'y\nyes\nd\n' \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}"
 
   assert_success
+  # The read yes leaves the picker one menu and its d: an unread yes brings a complaint.
+  run --separate-stderr grep -cF 'Choose the coding rules to write into rules/' "${SANDBOX}/terminal-out"
+  assert_success
+  assert_output 1
+  # grep answers 1 when no line holds the text, and 2 for a file it cannot read.
+  run --separate-stderr grep -Fq 'Answer with numbers, a, n or d.' "${SANDBOX}/terminal-out"
+  assert_failure 1
   # The list and the question prove the run did not move the rules without asking.
-  assert_line '  rules/house.md'
-  assert_line --partial "Move these coding rules out of the project into ${PROJECTS}/example-project/rules? [y/N] "
+  run --separate-stderr grep -Fxq '  rules/house.md' "${SANDBOX}/terminal-out"
+  assert_success
+  run --separate-stderr grep -Fq "Move these coding rules out of the project into ${PROJECTS}/example-project/rules? [y/N] " "${SANDBOX}/terminal-out"
+  assert_success
   assert_files_equal "${SANDBOX}/house.md" "${instance}/rules/house.md"
   assert_not_exists "${repo}/rules"
 }
