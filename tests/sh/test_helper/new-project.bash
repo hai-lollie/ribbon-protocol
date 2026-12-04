@@ -8,6 +8,7 @@
 # Load it after test_helper/common, which sets RIBBON_HOME.
 
 load 'test_helper/macos-tools'
+load 'test_helper/git-stand-in'
 
 INSTALLER="${RIBBON_HOME}/scripts/ribbon-new-project"
 # The installer's refusal, before any write, of a Git work tree with an
@@ -37,6 +38,20 @@ new_sandbox() {
   mkdir -p "${SANDBOX}/home" "${PROJECTS}" "${SANDBOX}/repos/example-project"
   printf '# example-project AGENTS\n' > "${SANDBOX}/repos/example-project/AGENTS.md"
   export HOME="${SANDBOX}/home"
+}
+
+#######################################
+# Make the sandbox project a Git repository with one commit.
+# Arguments:
+#   The project repo path.
+#######################################
+make_git_project() {
+  local repo="$1"
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  git -C "${repo}" add AGENTS.md || return 1
+  git -C "${repo}" commit -qm init
 }
 
 #######################################
