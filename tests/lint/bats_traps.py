@@ -16,35 +16,52 @@ The traps, each found once by a review or by Copilot on plan C:
 T1  a call of assert_file_not_exists or of its alias assert_file_not_exist,
     as a command word or as the command of run: it tests -f only, where the
     old test may have tested -e, so an absence lets a folder or a link
-    stand where nothing may. It reads the command word of the line itself:
-    a call behind env, command, exec or builtin, or inside a bash -c string
-    or a command substitution, is not read.
+    stand where nothing may. A function's definition is no call. It reads
+    the command word of the line itself: a call behind env, command, exec
+    or builtin, or inside a bash -c string or a command substitution, is
+    not read.
 T2  a helper that a .bats file calls through run runs a command before its
-    last one that no || guards: && does not stop it, and run turns errexit
-    off, so a failed fixture hides behind the last command's success.
+    last step that no || guards: && does not stop it, and run turns errexit
+    off, so a failed fixture hides behind the last command's success. A
+    helper's steps are the commands of its top-level statements, split at
+    ;, &, &&, ||, |, |& and newlines outside command substitutions and
+    groups. A command after || is the guard, not a step; a step is guarded
+    only when || follows it. An empty assignment (place=) is no command,
+    and neither is a declaration; a bare assignment is one when a command
+    substitution runs in it, in $(...) or in backticks.
 T3  grep -A1 piped straight into tail -n 1 gives the line after the last
     match, not the first. It is read outside quotes and comments, inside a
-    command substitution and inside the command string of bash -c too.
-    Three things are not read: a grep stopped at its first match (-m 1); a
-    pipeline with a command between grep and tail; an option the rule does
-    not know, one in a variable, --after-context or an -m inside a cluster.
-    It reads the command word of the line itself: a grep behind env,
-    command, exec or builtin is not read.
+    command substitution and inside the command string of bash -c or of
+    run bash -c too; |& is the same pipeline. grep's options end at -- or
+    at the first word that is neither an option nor its argument, so the
+    first-match forms count only among the options. Three things are not
+    read: a grep stopped at its first match (-m 1); a pipeline with a
+    command between grep and tail; an option the rule does not know, one in
+    a variable, --after-context or an -m inside a cluster. It reads the
+    command word of the line itself: a grep behind env, command, exec or
+    builtin is not read.
 T4  a python here-document whose print (its positional arguments, sep or
     end) or sys.stdout.write argument holds a decoded value: bytes of a
-    product file beside fact lines can forge one. It is Python when its own
-    simple command's word, or the word after run and its options, has a
-    basename PYTHON matches; a decoded value is a .decode() call, a name
-    assigned one with = and an expression holding one, but not the result
-    of a call by a function's name other than str or format, nor an
-    f-string field !r or !a. An interpreter named by a variable, or behind
-    env, exec or command, is not read, and a value is not followed through
-    a container, a loop variable, an attribute, a function's return, or a
-    tuple or augmented assignment.
+    product file beside fact lines can forge one. A here-document belongs
+    to the simple command whose words stand around its <<, so
+    python3 <<'PY' - is Python. It is Python when its own simple command's
+    word, or the word after run and its options, has a basename PYTHON
+    matches; a decoded value is a .decode() call, a name assigned one with
+    = and an expression holding one, but not the result of a call by a
+    function's name other than str or format, nor an f-string field !r or
+    !a. A decoded value inside a list, tuple, set or dict display or a
+    comprehension does not make the container decoded: print shows its
+    elements' repr. The argument of a .join(...) call is the exception,
+    since join emits its elements as they are; a starred argument is not
+    followed. An interpreter named by a variable, or behind env, exec or
+    command, is not read, and a value is not followed through a loop
+    variable, an attribute, a function's return, or a tuple or augmented
+    assignment.
 T5  run without --separate-stderr, then a later assignment in the same
     @test or function from ${output}, outside single quotes: the command's
-    stderr joins the value. A line that opens a @test or a function, or
-    one that assigns to output itself, forgets the run.
+    stderr joins the value. A line that opens a @test or a function, its
+    trailing comment included, forgets the run; so does an assignment to
+    output itself or to one of its elements.
 
 T2 is a heuristic over a helper's top-level lines. A declaration's command
 substitution (local place=$(false)) is not read as a command, and neither
@@ -70,7 +87,7 @@ Hit = tuple[int, int, str]  # a line, the number of a trap, its reason
 
 FILE_PREDICATE = re.compile(r"\bassert_file_not_exists?\b")
 AFTER_CONTEXT = re.compile(
-    r"\bgrep\b[^|\n]*?-[A-Za-z]*A\s*1(?![0-9])[^|\n]*\|\s*tail\s+(?:-n\s*)?1\b"
+    r"\bgrep\b[^|\n]*?-[A-Za-z]*A\s*1(?![0-9])[^|\n]*(?:\|&?)\s*tail\s+(?:-n\s*)?1\b"
 )
 EXCEPTION = re.compile(r"#\s*lint:\s*T(\d)\s+(\S.*?)\s*$")
 # How a word that assigns starts, as Bash reads it: an unquoted name, a
@@ -82,7 +99,7 @@ HERE_DOCUMENT = re.compile(r"(?<!<)<<(?!<)(-?)")
 DELIMITER_END = frozenset(" \t\n;&|<>()")
 FUNCTION = re.compile(r"^(?:function\s+)?([A-Za-z_]\w*)\s*\(\)\s*\{\s*$")
 ASSIGNMENT = re.compile(
-    r"""[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=(?:"[^"]*"|'[^']*'|[^"' \t;|&]+)+"""
+    r"""[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=(?:"[^"]*"|'[^']*'|[^"' \t;|&]+)*"""
 )
 DECLARATIONS = frozenset({"local", "declare", "typeset", "readonly", "export"})
 RESERVED = frozenset(
@@ -90,11 +107,30 @@ RESERVED = frozenset(
 )
 COMPOUNDS = frozenset({"if", "case", "for", "while", "until", "{", "("})
 NESTED_OR_CLOSING = frozenset({"then", "else", "elif", "do", "fi", "esac", "done", "}"})
+# What ends one of a helper's top-level commands.
+STEP_OPERATORS = frozenset({";", "&", "&&", "||", "|", "|&", "\n"})
 SHELLS = frozenset({"bash", "sh"})
 # The option of bash and of sh whose next word is commands: -c, or -ec and such.
 COMMAND_STRING = re.compile(r"-[A-Za-z]*c")
 # The ways grep stops at its first match, each as the words that spell it.
 FIRST_MATCH = (("-m", "1"), ("-m1",), ("--max-count=1",), ("--max-count", "1"))
+# The grep options whose value stands in the next word.
+OPTION_ARGUMENTS = frozenset(
+    {
+        "-A",
+        "-B",
+        "-C",
+        "-e",
+        "-f",
+        "-m",
+        "--after-context",
+        "--before-context",
+        "--context",
+        "--file",
+        "--max-count",
+        "--regexp",
+    }
+)
 WEAKER_PREDICATE = (
     "tests -f only: an absence lets a folder or a link stand where nothing may, "
     "so compare with the old test's -e, -f or -d"
@@ -108,6 +144,18 @@ FORGED_FACT_REASON = (
 )
 # The calls whose result still holds the text a decoded value gave it.
 FOLLOWED_CALLS = frozenset({"str", "format"})
+# What a decoded value does not pass into: a container's repr, or a starred argument.
+OPAQUE = (
+    ast.Dict,
+    ast.DictComp,
+    ast.GeneratorExp,
+    ast.List,
+    ast.ListComp,
+    ast.Set,
+    ast.SetComp,
+    ast.Starred,
+    ast.Tuple,
+)
 # print's keywords whose value it writes, beside its positional arguments.
 PRINT_VALUES = frozenset({"sep", "end"})
 # The f-string conversions that make a field safe: !r and !a.
@@ -294,16 +342,12 @@ class Reader:
             self.at += 1
 
     def operator(self) -> None:
-        """Read the operator at self.at.
-
-        ; & | && || are kept as they are; a redirection is passed over
-        with the word it reads or writes.
-        """
+        """Read the operator at self.at: a redirection, a pipe or an end of command."""
         text = self.text
         if text.startswith("&>", self.at) or text[self.at] in "<>":
             self.redirection()
             return
-        width = 2 if text.startswith(("&&", "||"), self.at) else 1
+        width = 2 if text.startswith(("&&", "||", "|&"), self.at) else 1
         self.tokens.append(Operator(text[self.at : self.at + width], self.group))
         self.at += width
 
@@ -379,7 +423,7 @@ class Reader:
         self.gone.add(self.at)
         self.at += 1
         while self.at < len(text) and text[self.at] != quote:
-            if self.opens_expansion():
+            if quote == '"' and self.opens_expansion():
                 self.expansion()
             elif quote == '"' and self.escapes():
                 self.escape()
@@ -606,23 +650,37 @@ def read_document(
 
 
 def weaker_absence_checks(tokens: Tokens) -> set[Hit]:
-    """Return T1: each call of assert_file_not_exists or of its alias.
-
-    A call is a command word, or the command of run.
-    """
+    """Return T1: a call of assert_file_not_exists or its alias, never a definition."""
+    definitions = function_definition_names(tokens)
     found: set[Hit] = set()
     for words in simple_commands(tokens, None):
         call = run_call(words)
         called = command_word(words) if call is None else call[2]
-        if called is not None and FILE_PREDICATE.fullmatch(called.value):
+        if (
+            called is not None
+            and called.start not in definitions
+            and FILE_PREDICATE.fullmatch(called.value)
+        ):
             found.add((called.line, 1, f"{called.value} {WEAKER_PREDICATE}"))
     return found
+
+
+def function_definition_names(tokens: Tokens) -> set[int]:
+    """Return where the words that name a function definition start."""
+    return {
+        token.start
+        for index, token in enumerate(tokens[:-1])
+        if isinstance(token, Word)
+        and isinstance(tokens[index + 1], Operator)
+        and tokens[index + 1].text == "("
+        and tokens[index + 1].group == token.group
+    }
 
 
 def pipelines(tokens: Tokens) -> Iterator[tuple[list[Word], list[Word]]]:
     """Yield each pipe with the simple commands on its left and on its right."""
     for place, pipe in enumerate(tokens):
-        if isinstance(pipe, Operator) and pipe.text == "|":
+        if isinstance(pipe, Operator) and pipe.text in ("|", "|&"):
             yield (
                 side(reversed(tokens[:place]), pipe.group)[::-1],
                 side(tokens[place + 1 :], pipe.group),
@@ -638,8 +696,19 @@ def side(tokens: Iterable[Word | Operator], group: int | None) -> Words:
     )
 
 
-def stops_at_first(options: Words) -> bool:
-    """Return True when grep's words hold one of FIRST_MATCH before the |."""
+def option_words(arguments: Sequence[Word]) -> list[Word]:
+    """Return grep's words before the pattern that ends its options."""
+    place = 0
+    while place < len(arguments):
+        value = arguments[place].value
+        if value == "--" or not value.startswith("-") or value == "-":
+            return list(arguments[:place])
+        place += 2 if value in OPTION_ARGUMENTS else 1
+    return list(arguments)
+
+
+def stops_at_first(options: Sequence[Word]) -> bool:
+    """Return True when grep's options hold one of FIRST_MATCH."""
     values = [word.value for word in options]
     return any(
         values[place : place + len(form)] == list(form)
@@ -657,18 +726,16 @@ def last_match_pipeline(left: Words, right: Words, code: str) -> Word | None:
     if grep is None or not right or os.path.basename(grep.value) != "grep":
         return None
     read = code[left[0].start : right[-1].end]
-    options = left[left.index(grep) + 1 :]
+    options = option_words(left[left.index(grep) + 1 :])
     if stops_at_first(options) or AFTER_CONTEXT.search(read) is None:
         return None
     return grep
 
 
 def command_string(words: Words) -> tuple[str, int] | None:
-    """Return the string that bash -c or sh -c reads as commands, and its line.
-
-    None when the command is neither shell's.
-    """
-    shell = command_word(words)
+    """Return the string that bash -c or sh -c reads as commands, and its line."""
+    call = run_call(words)
+    shell = call[2] if call is not None else command_word(words)
     if shell is None or os.path.basename(shell.value) not in SHELLS:
         return None
     after = words[words.index(shell) :]
@@ -706,19 +773,29 @@ def last_match_reads(text: Sequence[Statement]) -> set[Hit]:
     return found
 
 
-def decoded(node: ast.AST, names: set[str]) -> bool:
-    """Return True when a decoded value reaches node, outside a safe call or field."""
+def decoded(node: ast.AST, names: set[str], joined: bool = False) -> bool:
+    """Return True when a decoded value reaches node, outside a container."""
     if isinstance(node, ast.Name):
         return node.id in names
     if isinstance(node, ast.Call):
-        function = node.func
-        if isinstance(function, ast.Attribute) and function.attr == "decode":
-            return True
-        if isinstance(function, ast.Name) and function.id not in FOLLOWED_CALLS:
-            return False
+        return call_decodes(node, names, joined)
     if isinstance(node, ast.FormattedValue) and node.conversion in RAW_FORMATS:
         return False
-    return any(decoded(child, names) for child in ast.iter_child_nodes(node))
+    if isinstance(node, OPAQUE) and not joined:
+        return False
+    return any(decoded(child, names, joined) for child in ast.iter_child_nodes(node))
+
+
+def call_decodes(node: ast.Call, names: set[str], joined: bool) -> bool:
+    """Return True when a call's result holds a decoded value."""
+    function = node.func
+    if isinstance(function, ast.Attribute) and function.attr == "decode":
+        return True
+    if isinstance(function, ast.Attribute) and function.attr == "join":
+        return any(decoded(arg, names, True) for arg in node.args)
+    if isinstance(function, ast.Name) and function.id not in FOLLOWED_CALLS:
+        return False
+    return any(decoded(child, names, joined) for child in ast.iter_child_nodes(node))
 
 
 def decoded_names(tree: ast.AST) -> set[str]:
@@ -840,16 +917,17 @@ def run_call(words: Words) -> tuple[Word, list[str], Word | None] | None:
 
 
 def document_command(tokens: Tokens, place: int) -> Word | None:
-    """Return the command word of the simple command around a here-document."""
-    ended = [
-        (words[-1].end, words)
+    """Return the command word of the simple command a here-document belongs to."""
+    before = [
+        (word.end, words)
         for group in dict.fromkeys(token.group for token in tokens)
         for words in simple_commands(tokens, group)
-        if words[-1].end <= place
+        for word in words
+        if word.end <= place
     ]
-    if not ended:
+    if not before:
         return None
-    words = max(ended)[1]
+    words = max(before, key=lambda pair: pair[0])[1]
     call = run_call(words)
     return call[2] if call is not None else command_word(words)
 
@@ -895,24 +973,18 @@ def expanding_output(words: Words) -> Word | None:
 
 
 def assigns_output_itself(words: Words) -> bool:
-    """Return True when a simple command assigns to output itself.
+    """Return True when a simple command assigns output or one of its elements."""
+    return any(match.group(1) == "output" for _, match in assignments(words))
 
-    An element of output does not count: what a run captured is gone only
-    when output as a whole is assigned.
-    """
-    return any(
-        match.group(1) == "output" and match.group(2) is None
-        for _, match in assignments(words)
-    )
+
+def opening_function(code: str) -> re.Match[str] | None:
+    """Return the match of a line that opens a function, its name in group 1."""
+    return FUNCTION.match(code_without_comment(code).strip())
 
 
 def opens_scope(code: str) -> bool:
-    """Return True when a statement opens a @test or a function.
-
-    What ran before it ran in another.
-    """
-    code = code.strip()
-    return code.startswith("@test") or FUNCTION.match(code) is not None
+    """Return True when a statement opens a @test or a function."""
+    return code.strip().startswith("@test") or opening_function(code) is not None
 
 
 def stderr_joined(text: Sequence[Statement]) -> set[Hit]:
@@ -974,7 +1046,7 @@ def helper_bodies(text: Sequence[Statement]) -> Iterator[tuple[str, list[Stateme
     body: list[Statement] = []
     for statement in text:
         code = code_without_comment(statement.code).strip()
-        function = FUNCTION.match(code)
+        function = opening_function(statement.code)
         if function is not None:
             name, body = function.group(1), []
         elif code == "}" and name is not None:
@@ -989,37 +1061,71 @@ def indentation(line: str) -> int:
     return len(line) - len(line.lstrip())
 
 
-def is_command(code: str) -> bool:
-    """Return True when a statement runs something that can fail.
+def runs_substitution(words: Words) -> bool:
+    """Return True when a command substitution runs in one of the words."""
+    return any("$(" in word.expanding or "`" in word.expanding for word in words)
 
-    A declaration is not a command. A bare assignment is one only when a
-    command substitution runs in it; an assignment before a command word
-    belongs to the command.
-    """
+
+def is_command(code: str, words: Words) -> bool:
+    """Return True when a helper step runs something that can fail."""
     word = code.split()[0]
     if word in DECLARATIONS or word in COMPOUNDS:
         return False
     rest = code.strip()
     while (prefix := ASSIGNMENT.match(rest)) is not None:
         rest = rest[prefix.end() :]
-    return "$(" in code or bool(rest.split("#", 1)[0].strip())
+    return runs_substitution(words) or bool(rest.split("#", 1)[0].strip())
 
 
-def guarded(code: str) -> bool:
-    """Return True when || stands outside the command substitutions."""
-    depth = 0
-    for position, char in enumerate(code):
-        if char == "(":
-            depth += 1
-        elif char == ")":
-            depth -= 1
-        elif depth <= 0 and code.startswith("||", position):
-            return True
-    return False
+class Step(NamedTuple):
+    """One top-level command of a helper statement."""
+
+    line: int
+    code: str
+    words: list[Word]
+    guarded: bool
+    command: bool
+
+
+def is_step_break(token: Word | Operator | None) -> bool:
+    """Return True at a top-level step separator, and at the end of the statement."""
+    return token is None or (
+        isinstance(token, Operator)
+        and token.group is None
+        and token.text in STEP_OPERATORS
+    )
+
+
+def step_of(
+    statement: Statement, words: list[Word], separator: Word | Operator | None
+) -> Step:
+    """Return the step that a helper statement's words make, before a separator."""
+    code = statement.code[words[0].start : words[-1].end]
+    guarded = isinstance(separator, Operator) and separator.text == "||"
+    return Step(words[0].line, code, words, guarded, is_command(code, words))
+
+
+def top_level_steps(statement: Statement) -> list[Step]:
+    """Return the commands a helper statement runs at its top level."""
+    if statement.code.split()[0] in COMPOUNDS:
+        return [Step(statement.number, statement.code, [], False, False)]
+    steps: list[Step] = []
+    words: list[Word] = []
+    guard = False
+    for token in [*statement.tokens, None]:
+        if isinstance(token, Word):
+            if token.group is None:
+                words.append(token)
+        elif is_step_break(token):
+            if words and not guard:
+                steps.append(step_of(statement, words, token))
+            guard = token is not None and token.text == "||"
+            words = []
+    return steps
 
 
 def unguarded_steps(name: str, body: Sequence[Statement]) -> list[Hit]:
-    """Return T2: each command a helper runs before its last one, with no ||."""
+    """Return T2: each unguarded command a helper runs before its last step."""
     if not body:
         return []
     units: list[list[Statement]] = []
@@ -1030,14 +1136,15 @@ def unguarded_steps(name: str, body: Sequence[Statement]) -> list[Hit]:
             units[-1].append(statement)
         else:
             units.append([statement])
+    steps = [step for unit in units for step in top_level_steps(unit[0])]
     reason = (
         f"helper {name}: a command before its last one without ||; a .bats "
         "file runs it (a heuristic over its top-level lines)"
     )
     return [
-        (unit[0].number, 2, reason)
-        for unit in units[:-1]
-        if is_command(unit[0].code) and not guarded(unit[0].code)
+        (step.line, 2, reason)
+        for step in steps[:-1]
+        if step.command and not step.guarded
     ]
 
 
@@ -1080,9 +1187,17 @@ def read_paths(path: str) -> list[str]:
 
 
 def walked(folder: str) -> list[str]:
-    """Return the files the lint reads under a folder, and reject the rest."""
+    """Return the lint's files under a folder, each real folder walked once."""
     found = []
-    for path, subfolders, files in os.walk(folder, onerror=stop_on_error):
+    seen: set[str] = set()
+    for path, subfolders, files in os.walk(
+        folder, onerror=stop_on_error, followlinks=True
+    ):
+        real = os.path.realpath(path)
+        if real in seen:
+            subfolders[:] = []
+            continue
+        seen.add(real)
         if os.path.basename(path) == "test_helper":
             subfolders[:] = [
                 name for name in subfolders if not name.startswith("bats-")
@@ -1093,6 +1208,11 @@ def walked(folder: str) -> list[str]:
                 raise NotRegularFileError(file)
             if is_read(file):
                 found.append(file)
+        subfolders[:] = [
+            name
+            for name in subfolders
+            if os.path.realpath(os.path.join(path, name)) not in seen
+        ]
     return found
 
 

@@ -1128,3 +1128,259 @@ def test_an_architect_shape_is_read_as_its_language_reads_it(
         report(trap, [(path, line)], reason) for trap, line, reason in hits
     )
     assert (completed.returncode, completed.stdout) == (1 if hits else 0, expected)
+
+
+# The cycle-3 probes: the reviewer's own fixtures for thirteen shapes where Bats
+# and the lint disagreed, and the controls of the same run.
+MARKED_INPUT = "  printf 'marker\\nafter-first\\nmarker\\nafter-last\\n' > input\n"
+OPTION_PATTERN_INPUT = (
+    "  printf '%s\\n' -- '--max-count=1' after-first '--max-count=1' "
+    "after-last > input\n"
+)
+MARKED_ASSERT = '  [[ "$after" = after-last ]]'
+
+CYCLE_3_PROBES = [
+    reading(
+        "t2-two-commands-on-one-line",
+        {
+            SUITE: failed_step_suite("run make_thing"),
+            HELPER: "make_thing() {\n  false; printf '%s\\n' ok\n}\n",
+        },
+        report("T2", [(HELPER, 2)], t2_reason("make_thing")),
+    ),
+    reading(
+        "t2-empty-assignment",
+        {
+            SUITE: failed_step_suite("run make_thing"),
+            HELPER: "make_thing() {\n  place=\n  printf '%s\\n' ok\n}\n",
+        },
+        "",
+    ),
+    reading(
+        "t2-backtick-assignment",
+        {
+            SUITE: failed_step_suite("run make_thing"),
+            HELPER: "make_thing() {\n  place=`false`\n  printf '%s\\n' ok\n}\n",
+        },
+        report("T2", [(HELPER, 2)], t2_reason("make_thing")),
+    ),
+    reading(
+        "t2-comment-is-not-a-guard",
+        {
+            SUITE: failed_step_suite("run make_thing"),
+            HELPER: FAILED_STEP_HELPER.replace("false", "false # || not a guard"),
+        },
+        report("T2", [(HELPER, 2)], t2_reason("make_thing")),
+    ),
+    reading(
+        "t3-continuation-before-grep",
+        {
+            SUITE: probe(
+                MARKED_INPUT
+                + '  : \\\n    ; after="$(grep -A1 marker input | tail -n 1)"\n'
+                + MARKED_ASSERT
+            )
+        },
+        report("T3", [(SUITE, 3)], T3_REASON),
+    ),
+    reading(
+        "t3-pipe-with-stderr",
+        {
+            SUITE: probe(
+                MARKED_INPUT
+                + '  after="$(grep -A1 marker input |& tail -n 1)"\n'
+                + MARKED_ASSERT
+            )
+        },
+        report("T3", [(SUITE, 3)], T3_REASON),
+    ),
+    reading(
+        "t3-option-looking-pattern",
+        {
+            SUITE: probe(
+                OPTION_PATTERN_INPUT
+                + '  after="$(grep -A1 -- --max-count=1 input | tail -n 1)"\n'
+                + MARKED_ASSERT
+            )
+        },
+        report("T3", [(SUITE, 3)], T3_REASON),
+    ),
+    reading(
+        "t4-operand-after-here-document",
+        {
+            SUITE: probe(
+                "  run python3 <<'PY' -\n"
+                'print(b"\\nfixture fact\\n".decode())\n'
+                "PY\n"
+                '  [[ "$status" = 0 && "$output" = *"fixture fact"* ]]'
+            )
+        },
+        report("T4", [(SUITE, 3)], T4_REASON),
+    ),
+    reading(
+        "t4-continued-run",
+        {
+            SUITE: probe(
+                "  run \\\n    python3 - <<'PY'\n"
+                'print(b"\\nfixture fact\\n".decode())\n'
+                "PY\n"
+                '  [[ "$status" = 0 && "$output" = *"fixture fact"* ]]'
+            )
+        },
+        report("T4", [(SUITE, 4)], T4_REASON),
+    ),
+    reading(
+        "t4-list-is-repr",
+        {
+            SUITE: probe(
+                "  run python3 - <<'PY'\n"
+                'values = [b"\\nfixture fact\\n".decode()]\n'
+                "print(values)\n"
+                "PY\n"
+                '  [[ "$status" = 0 && "$output" = '
+                "\"[\\'\\\\nfixture fact\\\\n\\']\" ]]"
+            )
+        },
+        "",
+    ),
+    reading(
+        "t4-join-is-the-exception",
+        {
+            SUITE: probe(
+                "  python3 - <<'PY'\nprint(' '.join([x.decode() for x in xs]))\nPY"
+            )
+        },
+        report("T4", [(SUITE, 3)], T4_REASON),
+    ),
+    reading(
+        "t4-starred-argument-is-not-followed",
+        {
+            SUITE: probe(
+                "  python3 - <<'PY'\n"
+                'values = b"\\nfixture fact\\n".decode()\n'
+                "print(*values)\n"
+                "PY"
+            )
+        },
+        "",
+    ),
+    reading(
+        "t5-output-element-reassigned",
+        {
+            SUITE: probe(
+                "  run printf captured\n"
+                "  output[0]=replacement\n"
+                '  bin="${output}"\n'
+                '  [[ "$bin" = replacement ]]'
+            )
+        },
+        "",
+    ),
+    reading(
+        "t5-commented-function-opens-a-scope",
+        {
+            SUITE: (
+                "@test 'first' {\n"
+                "  run printf one\n"
+                "}\n"
+                "helper() { # a comment\n"
+                '  bin="${output}"\n'
+                "}\n"
+            )
+        },
+        "",
+    ),
+    reading(
+        "run-bash-c",
+        {
+            SUITE: probe(
+                MARKED_INPUT + "  run bash -c 'grep -A1 marker \"$1\" | tail -n 1' "
+                "bash input\n"
+                '  [[ "$status" = 0 && "$output" = after-last ]]'
+            )
+        },
+        report("T3", [(SUITE, 3)], T3_REASON),
+    ),
+    reading(
+        "single-quoted-substitution-does-not-expand-output",
+        {
+            SUITE: probe(
+                r"""  run printf one
+  bin='$(printf "%s" "$output")'
+  [[ "$bin" = '$(printf "%s" "$output")' ]]"""
+            )
+        },
+        "",
+    ),
+    reading(
+        "reader-unclosed-quote",
+        {SUITE: probe("  printf '%s' \"unclosed")},
+        "",
+    ),
+    reading(
+        "single-quoted-substitution-is-data",
+        {SUITE: probe("  printf '%s\\n' '$(grep -A1 marker input | tail -n 1)'")},
+        "",
+    ),
+    reading(
+        "quoted-assignment-before-t1",
+        {
+            SUITE: probe(
+                "  'x'=1 assert_file_not_exists item\n  [[ \"$called\" = yes ]]"
+            )
+        },
+        "",
+    ),
+]
+
+
+@pytest.mark.parametrize("label, files, printed", CYCLE_3_PROBES)
+def test_a_probe_of_the_third_cycle_is_read_as_its_language_reads_it(
+    lint, write_suite, label, files, printed
+):
+    folder = write_suite(files)
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (1 if printed else 0, printed)
+
+
+DEFINITION_OPENINGS = [
+    "assert_file_not_exists() {",
+    "function assert_file_not_exists {",
+    "function assert_file_not_exists() {",
+]
+
+
+@pytest.mark.parametrize("opening", DEFINITION_OPENINGS)
+def test_a_function_definition_is_not_a_call(lint, write_suite, opening):
+    folder = write_suite({HELPER: opening + '\n  printf called > "${CALLED}"\n}\n'})
+
+    completed = lint(str(folder / HELPER))
+
+    assert (completed.returncode, completed.stdout) == (0, "")
+
+
+def test_a_linked_helper_folder_is_read(lint, tmp_path):
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "helper.bash").write_text(
+        "make_thing() {\n  false\n  printf '%s\\n' ok\n}\n"
+    )
+    suite = tmp_path / "tests" / "sh"
+    suite.mkdir(parents=True)
+    (suite / "test_helper").symlink_to(target, target_is_directory=True)
+    (suite / SUITE).write_text(
+        "load test_helper/helper\n"
+        "@test 'probe' {\n"
+        "  run make_thing\n"
+        '  [[ "$status" = 0 && "$output" = ok ]]\n'
+        "}\n"
+    )
+
+    completed = lint(cwd=tmp_path)
+
+    assert (completed.returncode, completed.stdout) == (
+        1,
+        report("T2", [(HELPER, 2)], t2_reason("make_thing")),
+    )
