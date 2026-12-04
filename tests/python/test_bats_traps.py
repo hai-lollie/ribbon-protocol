@@ -94,7 +94,7 @@ def t1_reason(assertion: str) -> str:
 
 def t2_reason(helper: str) -> str:
     return (
-        f"helper {helper}: a command before its last one without || or &&; "
+        f"helper {helper}: a command before its last one without ||; "
         "a .bats file runs it (a heuristic over its top-level lines)"
     )
 
@@ -464,8 +464,8 @@ EOF
 
 def test_a_guard_is_read_outside_command_substitutions_only(lint, write_suite):
     helper = r"""where() {
-  place="$(cd "${SANDBOX}" && pwd -P)"
-  mkdir -p "${place}" && printf 'ok\n' > "${place}/file"
+  place="$(cd "${SANDBOX}" || exit 1; pwd -P)"
+  mkdir -p "${place}" || return 1
   printf '%s\n' "${place}/file"
 }
 """
@@ -773,3 +773,358 @@ def test_a_probe_of_the_review_is_read_as_bash_reads_it(
     completed = lint(cwd=folder.parents[1])
 
     assert (completed.returncode, completed.stdout) == (1 if printed else 0, printed)
+
+
+CYCLE_2_PROBES = [
+    reading(
+        "t2-guard-is-not-propagation",
+        {
+            SUITE: failed_step_suite("run make_thing"),
+            HELPER: FAILED_STEP_HELPER.replace("false", "false && :"),
+        },
+        report("T2", [(HELPER, 2)], t2_reason("make_thing")),
+    ),
+    reading(
+        "t2-helper-closing-comment",
+        {
+            SUITE: failed_step_suite("run make_thing"),
+            HELPER: ended_with(FAILED_STEP_HELPER, [4], " # end of fixture"),
+        },
+        report("T2", [(HELPER, 2)], t2_reason("make_thing")),
+    ),
+    reading(
+        "t2-helper-opening-comment",
+        {
+            SUITE: failed_step_suite("run make_thing"),
+            HELPER: FAILED_STEP_HELPER.replace("{\n", "{ # a note\n"),
+        },
+        report("T2", [(HELPER, 2)], t2_reason("make_thing")),
+    ),
+    reading(
+        "t2-direct",
+        {SUITE: failed_step_suite("run make_thing"), HELPER: FAILED_STEP_HELPER},
+        report("T2", [(HELPER, 2)], t2_reason("make_thing")),
+    ),
+    reading(
+        "t2-guard-continuation",
+        {
+            SUITE: failed_step_suite("run make_thing"),
+            HELPER: FAILED_STEP_HELPER.replace("false", ": \\\n    || return 1"),
+        },
+        "",
+    ),
+    reading(
+        "t2-declaration-with-command",
+        {
+            SUITE: failed_step_suite("run make_thing"),
+            HELPER: FAILED_STEP_HELPER.replace("false", "local place=$(false)"),
+        },
+        "",
+    ),
+    reading(
+        "t2-pipeline-is-not-propagation",
+        {
+            SUITE: failed_step_suite("run make_thing"),
+            HELPER: FAILED_STEP_HELPER.replace("false", "false | true"),
+        },
+        report("T2", [(HELPER, 2)], t2_reason("make_thing")),
+    ),
+    reading(
+        "t4-data-flow",
+        {
+            SUITE: probe(
+                r"""  python3 - <<'PY'
+from pathlib import Path
+signature = Path("receipt").read_bytes().decode()
+print(signature)
+PY"""
+            )
+        },
+        report("T4", [(SUITE, 5)], T4_REASON),
+    ),
+    reading(
+        "t4-absolute-interpreter",
+        {
+            SUITE: probe(
+                r"""  /usr/bin/python3 - <<'PY'
+from pathlib import Path
+print(Path("receipt").read_bytes().decode())
+PY"""
+            )
+        },
+        report("T4", [(SUITE, 4)], T4_REASON),
+    ),
+    reading(
+        "t4-safe-length",
+        {
+            SUITE: probe(
+                r"""  python3 - <<'PY'
+from pathlib import Path
+print(len(Path("receipt").read_bytes().decode()))
+PY"""
+            )
+        },
+        "",
+    ),
+    reading(
+        "t4-not-python",
+        {
+            SUITE: probe(
+                r"""  cat python3 <<'PY'
+print(b"x".decode())
+PY"""
+            )
+        },
+        "",
+    ),
+    reading(
+        "t4-formatted-repr",
+        {
+            SUITE: probe(
+                r"""  python3 - <<'PY'
+from pathlib import Path
+print(f'{Path("receipt").read_bytes().decode()!r}')
+PY"""
+            )
+        },
+        "",
+    ),
+    reading(
+        "t4-decoded-end-keyword",
+        {
+            SUITE: probe(
+                r"""  python3 - <<'PY'
+print("record", end=b"\nfixture fact\n".decode())
+PY"""
+            )
+        },
+        report("T4", [(SUITE, 3)], T4_REASON),
+    ),
+    reading(
+        "t4-decoded-sep-keyword",
+        {
+            SUITE: probe(
+                r"""  python3 - <<'PY'
+print("left", "right", sep=b"-".decode())
+PY"""
+            )
+        },
+        report("T4", [(SUITE, 3)], T4_REASON),
+    ),
+    reading(
+        "t4-decoded-stdout-write",
+        {
+            SUITE: probe(
+                r"""  python3 - <<'PY'
+import sys
+sys.stdout.write(b"x\n".decode())
+PY"""
+            )
+        },
+        report("T4", [(SUITE, 4)], T4_REASON),
+    ),
+    reading(
+        "t4-direct",
+        {
+            SUITE: probe(
+                r"""  python3 - <<'PY'
+from pathlib import Path
+print(Path("receipt").read_bytes().decode())
+PY"""
+            )
+        },
+        report("T4", [(SUITE, 4)], T4_REASON),
+    ),
+    reading(
+        "t4-through-a-list-and-a-loop",
+        {
+            SUITE: probe(
+                r"""  python3 - <<'PY'
+fields = open("receipt", "rb").read().split(b"\0")
+entries = []
+for field in fields:
+    value = field.decode()
+    entries.append("  " + value)
+for entry in entries:
+    print(entry)
+PY"""
+            )
+        },
+        "",
+    ),
+    reading(
+        "t4-repr-argument",
+        {
+            SUITE: probe(
+                r"""  python3 - <<'PY'
+fields = open("receipt", "rb").read().split(b"\0")
+print("signature:", repr(fields[0].decode()))
+PY"""
+            )
+        },
+        "",
+    ),
+]
+
+
+@pytest.mark.parametrize("label, files, printed", CYCLE_2_PROBES)
+def test_a_probe_of_the_second_cycle_is_read_as_its_language_reads_it(
+    lint, write_suite, label, files, printed
+):
+    folder = write_suite(files)
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (1 if printed else 0, printed)
+
+
+T1_REASON = t1_reason("assert_file_not_exists")
+
+
+def shape_suite(body: str) -> str:
+    """Return the suite the architect's shapes wrote, its one test holding body."""
+    return "@test 'shape' {\n" + body + "\n}\n"
+
+
+SHAPES = [
+    (
+        "newline-in-bash-c-string",
+        shape_suite("  bash -c 'echo hi\ngrep -A1 m f | tail -n 1'"),
+        None,
+        [("T3", 2, T3_REASON)],
+    ),
+    (
+        "hash-inside-a-word",
+        shape_suite("  echo a#b; assert_file_not_exists x"),
+        None,
+        [("T1", 2, T1_REASON)],
+    ),
+    (
+        "case-branch",
+        shape_suite('  case "$x" in\n    a) assert_file_not_exists y ;;\n  esac'),
+        None,
+        [("T1", 3, T1_REASON)],
+    ),
+    (
+        "stream-number",
+        shape_suite("  grep -A1 m f 2>&1 | tail -n 1"),
+        None,
+        [("T3", 2, T3_REASON)],
+    ),
+    (
+        "top-level-substitution",
+        shape_suite("  after=$(grep -A1 m f | tail -n 1)"),
+        None,
+        [("T3", 2, T3_REASON)],
+    ),
+    (
+        "subshell-in-substitution",
+        shape_suite("  after=$( (grep -A1 m f | tail -n 1) )"),
+        None,
+        [("T3", 2, T3_REASON)],
+    ),
+    (
+        "backticks",
+        shape_suite("  after=`grep -A1 m f | tail -n 1`"),
+        None,
+        [("T3", 2, T3_REASON)],
+    ),
+    (
+        "array-from-output",
+        shape_suite('  run printf hello\n  lines=("${output}")'),
+        None,
+        [("T5", 2, t5_reason(3))],
+    ),
+    (
+        "escaped-dollar",
+        shape_suite('  run printf hello\n  bin="\\${output}"'),
+        None,
+        [],
+    ),
+    (
+        "arithmetic",
+        shape_suite("  run printf hello\n  count=$((count + 1))"),
+        None,
+        [],
+    ),
+    (
+        "arithmetic-in-quotes",
+        shape_suite('  x="$((1 + 2))"; assert_file_not_exists y'),
+        None,
+        [("T1", 2, T1_REASON)],
+    ),
+    (
+        "substitution-then-call",
+        shape_suite("  x=$(pwd); assert_file_not_exists y"),
+        None,
+        [("T1", 2, T1_REASON)],
+    ),
+    (
+        "left-not-grep",
+        shape_suite("  cat f | tail -n 1"),
+        None,
+        [],
+    ),
+    (
+        "bash-without-c",
+        shape_suite("  run bash script.sh"),
+        None,
+        [],
+    ),
+    (
+        "backslash-word",
+        shape_suite(
+            "  cat <<\\END\nassert_file_not_exists data\nEND\n"
+            "  assert_file_not_exists y"
+        ),
+        None,
+        [("T1", 5, T1_REASON)],
+    ),
+    (
+        "word-ended-by-redirection",
+        shape_suite(
+            '  cat <<END>"${f}"\nassert_file_not_exists data\nEND\n'
+            "  assert_file_not_exists y"
+        ),
+        None,
+        [("T1", 5, T1_REASON)],
+    ),
+    (
+        "python-not-parsed",
+        shape_suite("  python3 - <<'PY'\nprint(b'x'.decode()\nPY"),
+        None,
+        [],
+    ),
+    (
+        "empty-helper",
+        "load test_helper/helper\n@test 'x' {\n  run make_thing\n}\n",
+        "make_thing() {\n}\n",
+        [],
+    ),
+    (
+        "nested-helper-step",
+        "load test_helper/helper\n@test 'x' {\n  run make_thing\n}\n",
+        "make_thing() {\n  if true; then\n    false\n  fi\n  printf ok\n}\n",
+        [],
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "name, bats, helper, hits", SHAPES, ids=[row[0] for row in SHAPES]
+)
+def test_an_architect_shape_is_read_as_its_language_reads_it(
+    lint, write_suite, name, bats, helper, hits
+):
+    files = {SUITE: bats}
+    if helper is not None:
+        files[HELPER] = helper
+    folder = write_suite(files)
+
+    completed = lint(cwd=folder.parents[1])
+
+    path = HELPER if any(trap == "T2" for trap, _, _ in hits) else SUITE
+    expected = "".join(
+        report(trap, [(path, line)], reason) for trap, line, reason in hits
+    )
+    assert (completed.returncode, completed.stdout) == (1 if hits else 0, expected)

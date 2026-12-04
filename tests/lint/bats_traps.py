@@ -16,26 +16,42 @@ The traps, each found once by a review or by Copilot on plan C:
 T1  a call of assert_file_not_exists or of its alias assert_file_not_exist,
     as a command word or as the command of run: it tests -f only, where the
     old test may have tested -e, so an absence lets a folder or a link
-    stand where nothing may.
+    stand where nothing may. It reads the command word of the line itself:
+    a call behind env, command, exec or builtin, or inside a bash -c string
+    or a command substitution, is not read.
 T2  a helper that a .bats file calls through run runs a command before its
-    last one that no || or && guards: run turns errexit off, so a failed
-    fixture hides behind the last command's success.
+    last one that no || guards: && does not stop it, and run turns errexit
+    off, so a failed fixture hides behind the last command's success.
 T3  grep -A1 piped straight into tail -n 1 gives the line after the last
     match, not the first. It is read outside quotes and comments, inside a
     command substitution and inside the command string of bash -c too.
     Three things are not read: a grep stopped at its first match (-m 1); a
     pipeline with a command between grep and tail; an option the rule does
     not know, one in a variable, --after-context or an -m inside a cluster.
-T4  a python here-document of a .bats file prints a value that .decode()
-    gave: bytes of a product file beside fact lines can forge one.
+    It reads the command word of the line itself: a grep behind env,
+    command, exec or builtin is not read.
+T4  a python here-document whose print (its positional arguments, sep or
+    end) or sys.stdout.write argument holds a decoded value: bytes of a
+    product file beside fact lines can forge one. It is Python when its own
+    simple command's word, or the word after run and its options, has a
+    basename PYTHON matches; a decoded value is a .decode() call, a name
+    assigned one with = and an expression holding one, but not the result
+    of a call by a function's name other than str or format, nor an
+    f-string field !r or !a. An interpreter named by a variable, or behind
+    env, exec or command, is not read, and a value is not followed through
+    a container, a loop variable, an attribute, a function's return, or a
+    tuple or augmented assignment.
 T5  run without --separate-stderr, then a later assignment in the same
     @test or function from ${output}, outside single quotes: the command's
     stderr joins the value. A line that opens a @test or a function, or
     one that assigns to output itself, forgets the run.
 
-T2 is a heuristic over the helper's top-level lines. A declaration is not a
-command there, a bare assignment is one when a command substitution runs in
-it, and a command inside an if, a case or a loop is not read.
+T2 is a heuristic over a helper's top-level lines. A declaration's command
+substitution (local place=$(false)) is not read as a command, and neither
+is a command inside an if, a case or a loop. A helper is bound by its name
+across every file read, so a same-named helper in a file no suite loads is
+read too; one reached through another command (env, bash -c) or named by a
+variable is not bound.
 """
 
 from __future__ import annotations
@@ -90,6 +106,12 @@ FORGED_FACT_REASON = (
     "a python here-document prints a decoded value: bytes of a product file "
     "can forge a fact line"
 )
+# The calls whose result still holds the text a decoded value gave it.
+FOLLOWED_CALLS = frozenset({"str", "format"})
+# print's keywords whose value it writes, beside its positional arguments.
+PRINT_VALUES = frozenset({"sep", "end"})
+# The f-string conversions that make a field safe: !r and !a.
+RAW_FORMATS = frozenset({ord("r"), ord("a")})
 
 
 def blank(line: str, open_: list[str]) -> str:
@@ -447,6 +469,14 @@ def comment_start(line: str, masked: str) -> int | None:
     return None
 
 
+class Document(NamedTuple):
+    """A here-document: its first line, its body, and its command's word."""
+
+    first: int  # the line after the one that opens it, from 1
+    body: str
+    command: Word | None  # the simple command's word around its <<, after run
+
+
 class Statement(NamedTuple):
     """A logical line of shell as Bash reads it, its here-documents aside.
 
@@ -460,7 +490,7 @@ class Statement(NamedTuple):
     line: str  # that line, as written
     code: str
     own: list[tuple[int, str]]  # each of its lines: its number and its blanked text
-    documents: list[tuple[int, str]]  # each here-document: its first line and body
+    documents: list[Document]  # each here-document it holds
     raw: str
     tokens: list[Word | Operator]
 
@@ -489,16 +519,17 @@ def statements(lines: Sequence[str]) -> Iterator[Statement]:
         written: list[str] = []
         code: list[str] = []
         own: list[tuple[int, str]] = []
-        documents: list[tuple[int, str]] = []
+        documents: list[tuple[int, tuple[int, str]]] = []
         open_: list[str] = []
         while number < len(lines):
             line = lines[number]
             masked = blank(line, open_)
             own.append((number + 1, masked))
             number += 1
+            place = sum(len(part) for part in code)
             for operator in HERE_DOCUMENT.finditer(masked):
                 document, number = read_document(lines, number, line, operator)
-                documents.append(document)
+                documents.append((place + operator.start(), document))
             joined = masked.endswith("\\")
             written.append(line[:-1] if joined else line)
             code.append(masked[:-1] if joined else masked)
@@ -511,9 +542,11 @@ def statements(lines: Sequence[str]) -> Iterator[Statement]:
         blanked = "".join(code)
         if blanked.strip() and not blanked.lstrip().startswith("#"):
             tokens = Reader(raw, start + 1).read()
-            yield Statement(
-                start + 1, lines[start], blanked, own, documents, raw, tokens
-            )
+            held = [
+                Document(first, body, document_command(tokens, place))
+                for place, (first, body) in documents
+            ]
+            yield Statement(start + 1, lines[start], blanked, own, held, raw, tokens)
 
 
 def delimiter(text: str) -> str | None:
@@ -673,44 +706,80 @@ def last_match_reads(text: Sequence[Statement]) -> set[Hit]:
     return found
 
 
-def decoded(node: ast.AST) -> bool:
-    """Return True when a value .decode() made reaches this node outside repr()."""
+def decoded(node: ast.AST, names: set[str]) -> bool:
+    """Return True when a decoded value reaches node, outside a safe call or field."""
+    if isinstance(node, ast.Name):
+        return node.id in names
     if isinstance(node, ast.Call):
         function = node.func
-        if isinstance(function, ast.Name) and function.id == "repr":
-            return False
         if isinstance(function, ast.Attribute) and function.attr == "decode":
             return True
-    return any(decoded(child) for child in ast.iter_child_nodes(node))
+        if isinstance(function, ast.Name) and function.id not in FOLLOWED_CALLS:
+            return False
+    if isinstance(node, ast.FormattedValue) and node.conversion in RAW_FORMATS:
+        return False
+    return any(decoded(child, names) for child in ast.iter_child_nodes(node))
+
+
+def decoded_names(tree: ast.AST) -> set[str]:
+    """Return each name the body assigns a decoded value with =."""
+    names: set[str] = set()
+    while True:
+        more = {
+            target.id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Assign) and decoded(node.value, names)
+            for target in node.targets
+            if isinstance(target, ast.Name)
+        } - names
+        if not more:
+            return names
+        names |= more
+
+
+def sink_values(call: ast.Call) -> list[ast.expr] | None:
+    """Return the values print or sys.stdout.write writes, None for another call."""
+    function = call.func
+    if isinstance(function, ast.Name) and function.id == "print":
+        return list(call.args) + [
+            keyword.value for keyword in call.keywords if keyword.arg in PRINT_VALUES
+        ]
+    if isinstance(function, ast.Attribute) and function.attr == "write":
+        target = function.value
+        if (
+            isinstance(target, ast.Attribute)
+            and target.attr == "stdout"
+            and isinstance(target.value, ast.Name)
+            and target.value.id == "sys"
+        ):
+            return list(call.args)
+    return None
 
 
 def printed_decodings(body: str) -> list[int]:
-    """Return the lines of a python text where print writes a value .decode() made."""
+    """Return the lines of a python text where a sink writes a decoded value."""
     try:
-        calls = [
-            node for node in ast.walk(ast.parse(body)) if isinstance(node, ast.Call)
-        ]
+        tree = ast.parse(body)
     except SyntaxError:
         return []
+    names = decoded_names(tree)
     return [
         call.lineno
-        for call in calls
-        if isinstance(call.func, ast.Name)
-        and call.func.id == "print"
-        and any(decoded(argument) for argument in call.args)
+        for call in ast.walk(tree)
+        if isinstance(call, ast.Call)
+        and any(decoded(value, names) for value in sink_values(call) or [])
     ]
 
 
 def forged_facts(statement: Statement) -> set[Hit]:
-    """Return T4, the lines where a python here-document prints a decoded value."""
-    if not any(PYTHON.fullmatch(word) for word in statement.code.split()):
-        return set()
+    """Return T4, the lines where a python here-document emits a decoded value."""
     found = set()
-    for first, body in statement.documents:
-        found.update(
-            (first + number - 1, 4, FORGED_FACT_REASON)
-            for number in printed_decodings(body)
-        )
+    for document in statement.documents:
+        if is_python(document.command):
+            found.update(
+                (document.first + number - 1, 4, FORGED_FACT_REASON)
+                for number in printed_decodings(document.body)
+            )
     return found
 
 
@@ -768,6 +837,28 @@ def run_call(words: Words) -> tuple[Word, list[str], Word | None] | None:
     options = list(takewhile(is_flag, (word.value for word in words[start + 1 :])))
     after = start + 1 + len(options)
     return words[start], options, words[after] if after < len(words) else None
+
+
+def document_command(tokens: Tokens, place: int) -> Word | None:
+    """Return the command word of the simple command around a here-document."""
+    ended = [
+        (words[-1].end, words)
+        for group in dict.fromkeys(token.group for token in tokens)
+        for words in simple_commands(tokens, group)
+        if words[-1].end <= place
+    ]
+    if not ended:
+        return None
+    words = max(ended)[1]
+    call = run_call(words)
+    return call[2] if call is not None else command_word(words)
+
+
+def is_python(word: Word | None) -> bool:
+    """Return True when word names a python interpreter, by its basename."""
+    return (
+        word is not None and PYTHON.fullmatch(os.path.basename(word.value)) is not None
+    )
 
 
 def assignments(words: Words) -> list[tuple[Word, re.Match[str]]]:
@@ -869,12 +960,20 @@ def ran_helpers(text: Sequence[Statement]) -> set[str]:
     return names
 
 
+def code_without_comment(code: str) -> str:
+    """Return a masked statement's code before its own comment."""
+    for position, char in enumerate(code):
+        if char == "#" and (position == 0 or code[position - 1] in " \t;&|("):
+            return code[:position]
+    return code
+
+
 def helper_bodies(text: Sequence[Statement]) -> Iterator[tuple[str, list[Statement]]]:
     """Yield each helper of a helper file: its name and its body's statements."""
     name = None
     body: list[Statement] = []
     for statement in text:
-        code = statement.code.strip()
+        code = code_without_comment(statement.code).strip()
         function = FUNCTION.match(code)
         if function is not None:
             name, body = function.group(1), []
@@ -907,20 +1006,20 @@ def is_command(code: str) -> bool:
 
 
 def guarded(code: str) -> bool:
-    """Return True when || or && stands outside the command substitutions."""
+    """Return True when || stands outside the command substitutions."""
     depth = 0
     for position, char in enumerate(code):
         if char == "(":
             depth += 1
         elif char == ")":
             depth -= 1
-        elif depth <= 0 and code[position : position + 2] in ("||", "&&"):
+        elif depth <= 0 and code.startswith("||", position):
             return True
     return False
 
 
 def unguarded_steps(name: str, body: Sequence[Statement]) -> list[Hit]:
-    """Return T2: each command a helper runs before its last one, with no || or &&."""
+    """Return T2: each command a helper runs before its last one, with no ||."""
     if not body:
         return []
     units: list[list[Statement]] = []
@@ -932,7 +1031,7 @@ def unguarded_steps(name: str, body: Sequence[Statement]) -> list[Hit]:
         else:
             units.append([statement])
     reason = (
-        f"helper {name}: a command before its last one without || or &&; a .bats "
+        f"helper {name}: a command before its last one without ||; a .bats "
         "file runs it (a heuristic over its top-level lines)"
     )
     return [
