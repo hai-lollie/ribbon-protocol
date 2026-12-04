@@ -419,8 +419,7 @@ setup() {
   # The summary is read from the raw stdout, by the old test's own greps.
   run --separate-stderr grep -Fxq '  rules:           wrote rules/README.md, rules/testing.md' "${SANDBOX}/stdout"
   assert_success
-  # The single quotes are the point: the inner shell expands the arguments, not this one.
-  # Under pipefail a failing first grep fails the reading, and the last grep reads all it is given.
+  # The quotes keep this shell out; pipefail fails on the first grep, so the last must read all.
   # shellcheck disable=SC2016
   run --separate-stderr bash -o pipefail -c \
     'grep -A1 -- "$1" "$2" | grep -Fx -- "$3" > /dev/null' _ '^  rules:' \

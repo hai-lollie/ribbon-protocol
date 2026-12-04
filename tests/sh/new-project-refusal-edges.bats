@@ -113,7 +113,7 @@ EOF
     --uninstall --remove-ribbon example-project
   assert_success
   assert_line --partial '[y/N]'
-  # The file is gone (it held the block and nothing else): grep fails for it as for a missing mark.
+  # Grep finds no start mark, not proof the file is gone: a lingering file without the mark passes.
   run --separate-stderr grep -q 'ribbon:standalone:start' "${repo}/AGENTS.local.md"
   assert_failure
 }
@@ -367,8 +367,7 @@ PY
   chmod u+w "${instance}/.ribbon/protocol/flows"
 
   assert_failure 1
-  # A whole raw stderr line names the folder that is not writable: no other path passes.
-  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
+  # The last whole raw stderr line names the folder; a missing or extra line feed fails the refusal.
   printf '%s\n' "ribbon-new-project: not writable: ${instance}/.ribbon/protocol/flows" \
     > "${SANDBOX}/refusal"
   # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
@@ -393,8 +392,7 @@ PY
   chmod u+w "${instance}/rules"
 
   assert_failure 1
-  # A whole raw stderr line names the folder that is not writable: no other path passes.
-  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
+  # The last whole raw stderr line names the folder; a missing or extra line feed fails the refusal.
   printf '%s\n' "ribbon-new-project: not writable: ${instance}/rules" > "${SANDBOX}/refusal"
   # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
   # shellcheck disable=SC2016
@@ -546,8 +544,7 @@ PY
   chmod u+w "${repo}"
 
   assert_failure 1
-  # The refusal names the main checkout itself, as a whole line of the raw stderr.
-  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
+  # The last whole raw stderr line names the main checkout; a missing or extra line feed fails.
   printf '%s\n' "ribbon-new-project: not writable: ${repo}" > "${SANDBOX}/refusal"
   # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
   # shellcheck disable=SC2016

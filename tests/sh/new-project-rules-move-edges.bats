@@ -135,8 +135,7 @@ setup() {
   cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
   local standin="${SANDBOX}/cp-standin"
   mkdir -p "${standin}"
-  # The single quotes are the point: the stand-in is a script, written literally.
-  # A write that fails must fail the stand-in, before it logs a copy it did not falsify.
+  # The single quotes write the stand-in literally; a failed write must fail it before a false log.
   # shellcheck disable=SC2016
   printf '#!/usr/bin/env bash\nlast=""\nfor a in "$@"; do last="${a}"; done\ncase "${1}" in */rules/house.md) printf "other bytes\\n" > "${last}" || exit 1; printf "%%s\\n" "${last}" >> %q; exit 0 ;; esac\nexec %q "$@"\n' \
     "${SANDBOX}/faulty-copies" "$(command -v cp)" > "${standin}/cp"
@@ -308,8 +307,7 @@ setup() {
   assert_success
   mkdir -p "${scratch}"
 
-  # A regression that reads the FIFO fails in 30 seconds instead of hanging the suite.
-  # A killed run keeps its scratch in that folder, never in the machine's TMPDIR.
+  # A FIFO read fails in 30 seconds, not by hanging; a killed run's scratch stays there, not TMPDIR.
   # shellcheck disable=SC2016
   run run_bounded 30 env TMPDIR="${scratch}" bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" --update --yes example-project "${repo}"
@@ -590,8 +588,7 @@ setup() {
   cp -R "${instance}/rules" "${SANDBOX}/rules-before"
   local standin="${SANDBOX}/cp-standin"
   mkdir -p "${standin}"
-  # The single quotes are the point: the stand-in is a script, written literally.
-  # A write that fails must fail the stand-in, before it logs a copy it did not falsify.
+  # The single quotes write the stand-in literally; a failed write must fail it before a false log.
   # shellcheck disable=SC2016
   printf '#!/usr/bin/env bash\nlast=""\nfor a in "$@"; do last="${a}"; done\ncase "${1}" in */rules/B.md) printf "other bytes\\n" > "${last}" || exit 1; printf "%%s\\n" "${last}" >> %q; exit 0 ;; esac\nexec %q "$@"\n' \
     "${SANDBOX}/faulty-copies" "$(command -v cp)" > "${standin}/cp"

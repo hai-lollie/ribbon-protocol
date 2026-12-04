@@ -347,7 +347,7 @@ setup() {
   run install example-project "${repo}"
   assert_success
 
-  # Both streams in one file: the message must be the last line printed, a NUL after it included.
+  # Both streams in one file; the last line compared as text, so a NUL after it is dropped.
   run run_saving_report "${SANDBOX}/report" uninstall example-project --remove-ribbon --yes
 
   assert_success

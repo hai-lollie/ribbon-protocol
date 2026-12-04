@@ -115,7 +115,7 @@ project_unchanged_since() {
   assert_success
 }
 
-# The line after the first line starting with the text; a file with a NUL is refused.
+# The line after the first line starting with the text; match at EOF, empty, 0, else; NUL refused.
 line_after() {
   while IFS= read -r -d '' _; do
     printf 'line_after: %s holds a NUL byte; no line is handed on\n' "$2" >&2

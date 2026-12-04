@@ -528,7 +528,7 @@ setup() {
 }
 
 @test 'full uninstall without a worktree hook previews as before' {
-  # The expected bytes are the receipt's, read by the base's own rule, never the program's output.
+  # Expected from the receipt, not the program's output; a name with a newline would add a line.
   SANDBOX="$(mktemp -d "${BATS_TEST_TMPDIR}/sandbox.XXXXXX")"
   SANDBOX="$(cd -P "${SANDBOX}" && pwd -P)"
   mkdir -p "${SANDBOX}/repos/example-project"

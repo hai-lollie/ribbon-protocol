@@ -9,8 +9,7 @@
 # HOST_GNU_REALPATH is found in setup_file before the tool set goes first on PATH, and exported.
 # The gate reads the next line and runs the suite again with RIBBON_TEST_TOOLS=macos-coreutils.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
-# The old suite these tests come from was removed at 097cd35; read it with
-# git show 097cd35^:scripts/test-ribbon-new-project.sh.
+# The old suite was removed at 097cd35: git show 097cd35^:scripts/test-ribbon-new-project.sh
 
 setup_file() {
   bats_require_minimum_version 1.5.0

@@ -255,7 +255,7 @@ setup() {
 }
 
 @test 'update preserves existing project rules byte for byte' {
-  # No README.md among the project's files: the instance has held the guide since the install.
+  # The fixture omits rules/README.md: a differing guide takes the conflict path, not this update.
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   local name listing

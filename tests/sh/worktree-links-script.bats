@@ -157,7 +157,7 @@ setup() {
     bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
   chmod 0755 "${WT}"
   assert_failure
-  # Nothing on stdout, and ln's own message at the start of stderr's first line: the raw files.
+  # Nothing on stdout; a raw 'ln: ' line with no leading space, though not always the first line.
   [[ ! -s "${BATS_TEST_TMPDIR}/stdout" ]]
   grep -q '^ln: ' "${BATS_TEST_TMPDIR}/stderr"
   [[ ! -e "${WT}/AGENTS.local.md" && ! -L "${WT}/AGENTS.local.md" ]]

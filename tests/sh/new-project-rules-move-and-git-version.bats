@@ -264,8 +264,7 @@ EOF
     env PATH="${standin}:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
 
   assert_success
-  # The single quotes are the point: the bash -c expands "$1" and "$2" itself.
-  # The last grep reads all it is given: one that stops at its match closes the pipe on the first.
+  # The single quotes let bash -c expand "$1" and "$2"; the last grep reads all, so no early close.
   # shellcheck disable=SC2016
   run --separate-stderr bash -o pipefail -c \
     'grep -A1 -E "^  moved rules:" "$1" | grep -Fx -- "$2" > /dev/null' bash \

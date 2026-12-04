@@ -67,7 +67,7 @@ setup() {
   run run_saving_streams "${BATS_TEST_TMPDIR}/summary.out" "${BATS_TEST_TMPDIR}/summary.err" \
     install example-project "${PROJ}"
   assert_success
-  # The summary's worktrees line, whole and on stdout alone: a longer line or a stderr one fails.
+  # The summary's worktrees line, whole on raw stdout: a NUL, a longer line or a stderr line fails.
   grep -Fxq "  worktrees:       a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree" \
     "${BATS_TEST_TMPDIR}/summary.out"
   assert_files_equal "${hook}" "${SANDBOX}/foreign-hook-copy"

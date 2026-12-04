@@ -708,8 +708,7 @@ EOF
   assert_dir_exists "${PROJECTS}/example-project/docs/tasks"
   run --separate-stderr grep -Fq 'holds an older standalone block' "${SANDBOX}/stderr"
   assert_success
-  # No byte on stdout (a lone line feed is one): the old test's own check, on the raw file.
-  # The file is there first: assert_file_empty also passes on a file that does not exist.
+  # A lone line feed is a byte: stdout is empty, and the empty check would pass on a missing file.
   assert_file_exists "${SANDBOX}/stdout"
   assert_file_empty "${SANDBOX}/stdout"
 }
