@@ -18,6 +18,10 @@
 # It goes from the renderer into a file as the renderer wrote it, never
 # through `run`, whose capture drops trailing newlines; a file that the
 # installer wrote is then compared with it byte for byte.
+# A whole line of a stream, a refusal or a summary line, and a stream that must
+# end with a given line are read from a file of the raw stream, by the old
+# test's own grep or tail: bats 1.14.0's capture drops a NUL and trims the
+# ends of stderr.
 # Each test builds its own throwaway projects dir under its scratch; the real
 # template repo provides the seeds. The installer runs with no terminal on
 # stdin (test_helper/new-project.bash, install and uninstall).
@@ -26,6 +30,8 @@
 # Homebrew coreutils' grealpath first on PATH, as the old runner's second run
 # did. The next comment line is that second run's marker: the gate reads it.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
+# The old suite these tests come from was removed at 097cd35; read it with
+# git show 097cd35^:scripts/test-ribbon-new-project.sh.
 
 setup_file() {
   bats_require_minimum_version 1.5.0
@@ -48,11 +54,14 @@ setup() {
   mkdir -p "${repo}/rules"
   printf 'custom testing rules\n' > "${repo}/rules/testing.md"
 
-  run --separate-stderr install example-project "${repo}" --yes --rule testing
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    install example-project "${repo}" --yes --rule testing
 
   assert_success
-  # On the installer's summary, read before another run replaces its output.
-  assert_line '  rules:           wrote rules/README.md; kept 1 existing'
+  # The summary line is a whole line of the raw stdout, by the old test's own grep.
+  run --separate-stderr grep -Fxq \
+    '  rules:           wrote rules/README.md; kept 1 existing' "${SANDBOX}/stdout"
+  assert_success
   run --separate-stderr grep -Fxq 'custom testing rules' "${instance}/rules/testing.md"
   assert_success
   assert_not_exists "${repo}/rules"
@@ -181,10 +190,13 @@ setup() {
   cp "${instance}/docs/README.md" "${SANDBOX}/before-readme"
   cp "${instance}/.ribbon/protocol/actors/architect.md" "${SANDBOX}/before-seat"
 
-  run --separate-stderr install --ribbon-home "${fake}" example-project --update
+  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    install --ribbon-home "${fake}" example-project --update
 
   assert_failure 1
-  assert_stderr_line 'ribbon-new-project: cannot render the protocol: boom'
+  run --separate-stderr grep -Fxq 'ribbon-new-project: cannot render the protocol: boom' "${SANDBOX}/stderr"
+  assert_success
   assert_files_equal "${SANDBOX}/before-local" "${repo}/AGENTS.local.md"
   assert_files_equal "${SANDBOX}/before-readme" "${instance}/docs/README.md"
   assert_files_equal "${SANDBOX}/before-seat" "${instance}/.ribbon/protocol/actors/architect.md"
@@ -236,16 +248,24 @@ setup() {
   cp "${repo}/.git/ribbon/worktree-links" "${SANDBOX}/copy.before"
   cp "${repo}/.git/config" "${SANDBOX}/config.before"
 
-  run --separate-stderr uninstall example-project
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" uninstall example-project
 
   assert_success
-  # Each line of the plan whole: its two leading spaces are part of it.
-  assert_line 'Would remove Ribbon-owned blocks, lines and files:'
-  assert_line '  AGENTS.local.md (Ribbon block only)'
-  assert_line '  AGENTS.md (Ribbon pointer line only)'
-  assert_line "  ${repo}/.git/config (hook.ribbon-worktree-links section)"
-  assert_line "  ${repo}/.git/ribbon/worktree-links"
-  assert_line 'Dry run only; use --uninstall --remove-ribbon to apply.'
+  # Each line of the plan whole, a line of the raw stdout by the old test's
+  # own grep: its two leading spaces are part of it.
+  run --separate-stderr grep -Fxq 'Would remove Ribbon-owned blocks, lines and files:' "${SANDBOX}/stdout"
+  assert_success
+  run --separate-stderr grep -Fxq '  AGENTS.local.md (Ribbon block only)' "${SANDBOX}/stdout"
+  assert_success
+  run --separate-stderr grep -Fxq '  AGENTS.md (Ribbon pointer line only)' "${SANDBOX}/stdout"
+  assert_success
+  run --separate-stderr grep -Fxq "  ${repo}/.git/config (hook.ribbon-worktree-links section)" \
+    "${SANDBOX}/stdout"
+  assert_success
+  run --separate-stderr grep -Fxq "  ${repo}/.git/ribbon/worktree-links" "${SANDBOX}/stdout"
+  assert_success
+  run --separate-stderr grep -Fxq 'Dry run only; use --uninstall --remove-ribbon to apply.' "${SANDBOX}/stdout"
+  assert_success
   assert_files_equal "${SANDBOX}/agents.before" "${repo}/AGENTS.md"
   assert_files_equal "${SANDBOX}/local.before" "${repo}/AGENTS.local.md"
   assert_files_equal "${SANDBOX}/copy.before" "${repo}/.git/ribbon/worktree-links"
@@ -279,7 +299,9 @@ setup() {
 
   assert_success
   assert_files_equal "${SANDBOX}/agents.before" "${repo}/AGENTS.md"
+  # Gone is gone, a link left behind included.
   assert_not_exists "${repo}/AGENTS.local.md"
+  assert_link_not_exists "${repo}/AGENTS.local.md"
 }
 
 @test 'uninstall keeps the rest of agents local md' {
@@ -307,7 +329,9 @@ setup() {
   run uninstall example-project --remove-ribbon --yes
 
   assert_success
+  # Gone is gone, a link left behind included.
   assert_not_exists "${repo}/.git/ribbon"
+  assert_link_not_exists "${repo}/.git/ribbon"
   # Git's own status says the section is gone: 1 is its answer for no such key.
   run --separate-stderr git -C "${repo}" config --local --get-regexp '^hook\.ribbon-worktree-links\.'
   assert_failure 1
@@ -320,6 +344,8 @@ setup() {
   git -C "${repo}" init -q
   mkdir -p "${repo}/.git/hooks"
   printf '#!/bin/sh\n# my own hook\nexit 0\n' > "${hook}"
+  # A hook is executable: the fixture's is too.
+  chmod 755 "${hook}"
   run install example-project "${repo}"
   assert_success
   printf '#!/bin/sh\n# my own hook\nexit 0\n' > "${SANDBOX}/hook.expected"
@@ -328,6 +354,8 @@ setup() {
 
   assert_success
   assert_files_equal "${SANDBOX}/hook.expected" "${hook}"
+  # Its mode stays with its bytes.
+  assert_file_executable "${hook}"
   assert_line --partial "${repo}/.git/hooks/post-checkout (not Ribbon's hook)"
 }
 
@@ -339,13 +367,16 @@ setup() {
 
   # The two streams stay together here, as in the old test's one file: the
   # completion message has to be the last line the uninstall prints, on
-  # either of them. --keep-empty-lines keeps a blank last line in sight.
-  run --keep-empty-lines uninstall example-project --remove-ribbon --yes
+  # either of them. The last line is read from that file, by the old test's
+  # own tail: bats' capture drops a NUL, and read through it a NUL printed
+  # after the message would leave the message the last line.
+  run run_saving_report "${SANDBOX}/report" uninstall example-project --remove-ribbon --yes
 
   assert_success
   assert_dir_exists "${instance}/docs/tasks"
-  assert_line --index "$(( ${#lines[@]} - 1 ))" \
-    "Standalone removal complete. The instance stays: ${instance}."
+  run --separate-stderr tail -n 1 "${SANDBOX}/report"
+  assert_success
+  assert_output "Standalone removal complete. The instance stays: ${instance}."
 }
 
 @test 'uninstall leaves herdr config and names it' {
@@ -376,7 +407,9 @@ setup() {
   assert_success
   assert_files_equal "${SANDBOX}/AGENTS.md.expected" "${repo}/AGENTS.md"
   assert_files_equal "${SANDBOX}/AGENTS.local.md.expected" "${repo}/AGENTS.local.md"
+  # Gone is gone, a link left behind included.
   assert_not_exists "${repo}/.git/hooks/post-checkout"
+  assert_link_not_exists "${repo}/.git/hooks/post-checkout"
   assert_file_exists "${PROJECTS}/example-project/docs/tasks/live-plan.yaml"
 }
 
@@ -407,12 +440,16 @@ setup() {
   run uninstall example-project "${repo}" --remove-ribbon --yes
 
   assert_success
-  # The uninstall removed AGENTS.local.md altogether, as it held the block and
-  # nothing else: grep fails for the missing file as it fails for a missing
-  # mark, as in the old test. A check of the file's lines would need the file.
-  run --separate-stderr grep -q 'ribbon:standalone:start' "${repo}/AGENTS.local.md"
-  assert_failure
-  assert_file_not_contains "${repo}/AGENTS.md" 'AGENTS\.local\.md'
+  # AGENTS.local.md held the block and nothing else, so its removal is the
+  # contract: nothing is there, a link left behind included.
+  assert_not_exists "${repo}/AGENTS.local.md"
+  assert_link_not_exists "${repo}/AGENTS.local.md"
+  # AGENTS.md lost its pointer line and is still a file that can be read: grep
+  # answers 1, a line it looked for and did not find (2 is a file it could not
+  # read). A search of the old kind, any failure, passed for a folder there.
+  assert_file_exists "${repo}/AGENTS.md"
+  run --separate-stderr grep -q 'AGENTS\.local\.md' "${repo}/AGENTS.md"
+  assert_failure 1
 }
 
 @test 'uninstall then install brings the new layout' {

@@ -6,7 +6,7 @@
 # <command...>, so the status is run's to assert.
 run_saving_streams() {
   local out="$1" err="$2"
-  shift 2
+  shift 2 || return 1
   "$@" > "${out}" 2> "${err}"
 }
 
@@ -15,6 +15,6 @@ run_saving_streams() {
 # command's own status. Call it as run run_saving_report <file> <command...>.
 run_saving_report() {
   local file="$1"
-  shift
+  shift || return 1
   "$@" > "${file}" 2>&1
 }

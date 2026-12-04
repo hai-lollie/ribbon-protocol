@@ -13,6 +13,8 @@
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
 # Each test runs in its own process, where the sandbox's home is HOME: new_repo
 # sets it in test_helper/seed-project.bash, and one test sets it itself.
+# The old suite these tests come from was removed at 097cd35; read it with
+# git show 097cd35^:scripts/test-ribbon-seed-project.sh.
 # ShellCheck reads the whole file as one script, and takes that for a change
 # lost with a subshell.
 # shellcheck disable=SC2030,SC2031
@@ -137,7 +139,8 @@ setup() {
 
   assert_success
   assert_file_exists "${SANDBOX}/example-project/rules/one.md"
-  assert_file_not_exists "${SANDBOX}/example-project/rules/two.md"
+  assert_not_exists "${SANDBOX}/example-project/rules/two.md"
+  assert_link_not_exists "${SANDBOX}/example-project/rules/two.md"
   run --separate-stderr git -C "${SANDBOX}/example-project" ls-files --error-unmatch rules/one.md
   assert_success
 }

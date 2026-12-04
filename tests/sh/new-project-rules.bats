@@ -15,6 +15,9 @@
 # refusal on stderr cannot pass for a summary line on stdout, nor the other way
 # round. An old test that read two streams together, through one file, reads
 # its stdout here, where what it looked for is printed.
+# A whole refusal line, a whole summary line and the line that follows another
+# are read from a file of the raw stream, by the old test's own grep: bats
+# 1.14.0's capture trims the ends of a stream and drops a NUL.
 # The installer prints its questions and the rules picker on stderr. A test
 # that answers them runs through run_on_a_terminal_answers
 # (test_helper/new-project.bash), which prints the installer's stderr on its
@@ -31,6 +34,8 @@
 # Homebrew coreutils' grealpath first on PATH, as the old runner's second run
 # did. The next comment line is that second run's marker: the gate reads it.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
+# The old suite these tests come from was removed at 097cd35; read it with
+# git show 097cd35^:scripts/test-ribbon-new-project.sh.
 
 setup_file() {
   bats_require_minimum_version 1.5.0
@@ -205,11 +210,14 @@ setup() {
   ln -s rules/AGENTS.local.md "${repo}/AGENTS.local.md"
   cp "${repo}/rules/AGENTS.local.md" "${SANDBOX}/rule-before"
 
-  run --separate-stderr install example-project "${repo}" --yes
+  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    install example-project "${repo}" --yes
 
   assert_failure 1
-  assert_stderr_line \
-    'ribbon-new-project: cannot move rules/AGENTS.local.md: AGENTS.local.md links to it'
+  run --separate-stderr grep -Fxq \
+    'ribbon-new-project: cannot move rules/AGENTS.local.md: AGENTS.local.md links to it' "${SANDBOX}/stderr"
+  assert_success
   assert_files_equal "${SANDBOX}/rule-before" "${repo}/rules/AGENTS.local.md"
   assert_link_exists "${repo}/AGENTS.local.md"
   assert_equal 'rules/AGENTS.local.md' "$(readlink "${repo}/AGENTS.local.md")"
@@ -233,11 +241,14 @@ setup() {
   ln -s rules/AGENTS.local.md "${repo}/AGENTS.local.md"
   cp "${repo}/rules/AGENTS.local.md" "${SANDBOX}/rule-before"
 
-  run --separate-stderr install example-project "${repo}" --force --yes
+  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    install example-project "${repo}" --force --yes
 
   assert_failure 1
-  assert_stderr_line \
-    'ribbon-new-project: cannot move rules/AGENTS.local.md: AGENTS.local.md links to it'
+  run --separate-stderr grep -Fxq \
+    'ribbon-new-project: cannot move rules/AGENTS.local.md: AGENTS.local.md links to it' "${SANDBOX}/stderr"
+  assert_success
   assert_files_equal "${SANDBOX}/rule-before" "${repo}/rules/AGENTS.local.md"
   assert_link_exists "${repo}/AGENTS.local.md"
   assert_equal 'rules/AGENTS.local.md' "$(readlink "${repo}/AGENTS.local.md")"
@@ -262,11 +273,14 @@ setup() {
   ln -s rules/AGENTS.local.md "${repo}/AGENTS.local.md"
   cp "${repo}/rules/AGENTS.local.md" "${SANDBOX}/rule-before"
 
-  run --separate-stderr install example-project "${repo}" --update --yes
+  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    install example-project "${repo}" --update --yes
 
   assert_failure 1
-  assert_stderr_line \
-    'ribbon-new-project: cannot move rules/AGENTS.local.md: AGENTS.local.md links to it'
+  run --separate-stderr grep -Fxq \
+    'ribbon-new-project: cannot move rules/AGENTS.local.md: AGENTS.local.md links to it' "${SANDBOX}/stderr"
+  assert_success
   assert_files_equal "${SANDBOX}/rule-before" "${repo}/rules/AGENTS.local.md"
   assert_link_exists "${repo}/AGENTS.local.md"
   assert_equal 'rules/AGENTS.local.md' "$(readlink "${repo}/AGENTS.local.md")"
@@ -401,18 +415,27 @@ setup() {
   printf 'house conventions\r\nNo trailing newline' > "${SANDBOX}/house.md"
   cp "${SANDBOX}/house.md" "${repo}/rules/house.md"
 
-  run --separate-stderr install example-project "${repo}" --yes --rule testing
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    install example-project "${repo}" --yes --rule testing
   assert_success
 
   assert_files_equal "${SANDBOX}/house.md" "${instance}/rules/house.md"
+  # Gone is gone, a link left behind included.
   assert_not_exists "${repo}/rules"
+  assert_link_not_exists "${repo}/rules"
   assert_files_equal "${RIBBON_HOME}/protocol/rules/README.md" "${instance}/rules/README.md"
   assert_files_equal "${RIBBON_HOME}/protocol/rules/testing_rule.md" "${instance}/rules/testing.md"
-  assert_line '  rules:           wrote rules/README.md, rules/testing.md'
-  # The moved-rules line is the whole line right after a line that starts with
-  # '  rules:': a newline, that start, the rest of its line, a newline, the line.
-  local moved="  moved rules:     1 file(s) from the project into ${instance}/rules; not a git repository, nothing committed"
-  [[ "${output}" == *$'\n  rules:'*$'\n'"${moved}"$'\n'* ]]
+  # The summary is read from the raw stdout, by the old test's own greps.
+  run --separate-stderr grep -Fxq '  rules:           wrote rules/README.md, rules/testing.md' "${SANDBOX}/stdout"
+  assert_success
+  # The moved-rules line is the whole line right after the line that starts
+  # with '  rules:': the old test's own grep -A1, then the whole-line match.
+  # The single quotes are the point: the inner shell expands the arguments, not this one.
+  # shellcheck disable=SC2016
+  run --separate-stderr bash -c 'grep -A1 -- "$1" "$2" | grep -Fxq -- "$3"' _ '^  rules:' \
+    "${SANDBOX}/stdout" \
+    "  moved rules:     1 file(s) from the project into ${instance}/rules; not a git repository, nothing committed"
+  assert_success
 }
 
 @test 'force keeps the instance rules' {
@@ -428,7 +451,9 @@ setup() {
 
   run --separate-stderr grep -Fxq '# edited in the instance' "${instance}/rules/testing.md"
   assert_success
+  # Gone is gone, a link left behind included.
   assert_not_exists "${instance}/docs/tasks/live-card.yaml"
+  assert_link_not_exists "${instance}/docs/tasks/live-card.yaml"
   assert_file_exists "${instance}/docs/tasks/README.md"
 }
 

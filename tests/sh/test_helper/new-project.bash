@@ -8,6 +8,8 @@
 # Load it after test_helper/common, which sets RIBBON_HOME.
 
 load 'test_helper/macos-tools'
+load 'test_helper/git-stand-in'
+load 'test_helper/streams'
 
 INSTALLER="${RIBBON_HOME}/scripts/ribbon-new-project"
 # The installer's refusal, before any write, of a Git work tree with an
@@ -40,6 +42,20 @@ new_sandbox() {
 }
 
 #######################################
+# Make the sandbox project a Git repository with one commit.
+# Arguments:
+#   The project repo path.
+#######################################
+make_git_project() {
+  local repo="$1"
+  git -C "${repo}" init -q || return 1
+  git -C "${repo}" config user.email test@example.com || return 1
+  git -C "${repo}" config user.name test || return 1
+  git -C "${repo}" add AGENTS.md || return 1
+  git -C "${repo}" commit -qm init
+}
+
+#######################################
 # Run the installer against the sandbox projects dir, with no terminal on
 # stdin: it asks its questions of a terminal and waits, and the old runner's
 # tests ran it from a shell whose stdin was none.
@@ -68,7 +84,8 @@ uninstall() {
 # Run a command with stdin on a pseudo-terminal, answering its question
 # with the given answer: the installer asks its questions of a terminal
 # and waits, as install and uninstall never let it. The exit code is the
-# command's, and its stderr is printed on stdout, so a test calls this
+# command's, or 128 plus the signal's number when a signal ends it, as the
+# shell gives; its stderr is printed on stdout, so a test calls this
 # through run and reads the question on stdout, on no other stream. The
 # command runs in its own session and gets at most 60 seconds; on timeout
 # its whole process group is killed, and the helper exits 124.
@@ -79,7 +96,7 @@ uninstall() {
 #######################################
 run_on_a_terminal() {
   local answer="$1"
-  shift
+  shift || return 1
   python3 - "${answer}" "$@" <<'PY'
 import os
 import pty
@@ -104,7 +121,8 @@ except subprocess.TimeoutExpired:
     sys.exit(124)
 os.close(master)
 sys.stdout.buffer.write(stderr)
-sys.exit(process.returncode)
+status = process.returncode
+sys.exit(128 - status if status < 0 else status)
 PY
 }
 
@@ -112,10 +130,11 @@ PY
 # Run a command with stdin on a pseudo-terminal, answering its questions
 # with the given lines in order: the installer asks its questions of a
 # terminal and waits, as install and uninstall never let it. The exit code
-# is the command's, and its stderr is printed on stdout, so a test calls
-# this through run and reads the questions and the rules picker on stdout,
-# on no other stream. The command runs in its own session and gets at most
-# 60 seconds; on timeout its whole process group is killed, and the helper
+# is the command's, or 128 plus the signal's number when a signal ends it,
+# as the shell gives; its stderr is printed on stdout, so a test calls this
+# through run and reads the questions and the rules picker on stdout, on no
+# other stream. The command runs in its own session and gets at most 60
+# seconds; on timeout its whole process group is killed, and the helper
 # exits 124.
 # Arguments:
 #   The answer lines, each ending in a newline, then the command and its
@@ -125,7 +144,7 @@ PY
 #######################################
 run_on_a_terminal_answers() {
   local answers="$1"
-  shift
+  shift || return 1
   python3 - "${answers}" "$@" <<'PY'
 import os
 import pty
@@ -150,7 +169,8 @@ except subprocess.TimeoutExpired:
     sys.exit(124)
 os.close(master)
 sys.stdout.buffer.write(stderr)
-sys.exit(process.returncode)
+status = process.returncode
+sys.exit(128 - status if status < 0 else status)
 PY
 }
 
@@ -158,25 +178,31 @@ PY
 # Run a command with no stdin and no terminal, printing its stderr on
 # stdout; the command gets at most the given seconds, so a regression that
 # blocks (for example on a FIFO) fails the test instead of hanging the
-# suite. On timeout the helper exits 124.
+# suite. The command runs in its own session, so on timeout its whole
+# process group is killed, the command is reaped, and the helper exits 124.
 # Arguments:
 #   The bound in seconds, then the command and its arguments.
 #######################################
 run_bounded() {
   local seconds="$1"
-  shift
+  shift || return 1
   python3 - "${seconds}" "$@" <<'PY'
+import os
+import signal
 import subprocess
 import sys
 
 seconds, command = float(sys.argv[1]), sys.argv[2:]
+process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                           start_new_session=True)
 try:
-    process = subprocess.run(command, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                             timeout=seconds)
+    _, stderr = process.communicate(timeout=seconds)
 except subprocess.TimeoutExpired:
+    os.killpg(process.pid, signal.SIGKILL)
+    _, stderr = process.communicate()
     sys.exit(124)
-sys.stdout.buffer.write(process.stderr)
+sys.stdout.buffer.write(stderr)
 sys.exit(process.returncode)
 PY
 }
@@ -204,11 +230,13 @@ belt_count() {
 
 #######################################
 # Write to a file the bytes of an AGENTS.local.md outside the standalone
-# block: the prefix before the start mark, a NUL, the suffix after the end
-# mark. Two such files of one project are equal, byte for byte, when a run
-# changed nothing outside the block. The bytes go to a file, never through
-# `run`: a shell variable cannot hold the NUL, and a command substitution
-# trims the newlines the file ends with.
+# block: the prefix before the start mark's line, a NUL, the suffix after the
+# end mark. Two such files of one project are equal, byte for byte, when a run
+# changed nothing outside the block. A mark counts only as a whole line, one
+# start before one end, as the installer reads them; a file without that pair
+# stops the test with a message on stderr. The bytes go to a file, never
+# through `run`: a shell variable cannot hold the NUL, and a command
+# substitution trims the newlines the file ends with.
 # Arguments:
 #   1: the AGENTS.local.md to read.
 #   2: the file to write.
@@ -218,11 +246,21 @@ block_outside() {
 import sys
 
 source, target = sys.argv[1:3]
-data = open(source, "rb").read()
 start = b"<!-- ribbon:standalone:start -->"
 end = b"<!-- ribbon:standalone:end -->"
-pre = data.split(start, 1)[0]
-post = data.split(end, 1)[1]
+data = open(source, "rb").read()
+lines = data.split(b"\n")
+
+def mark_lines(mark):
+    return [index for index, line in enumerate(lines)
+            if line == mark or (index < len(lines) - 1 and line == mark + b"\r")]
+
+starts, ends = mark_lines(start), mark_lines(end)
+if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
+    sys.exit(f"block_outside: {source} has no single standalone block: its start "
+             "mark and its end mark must each fill one line, in that order")
+pre = b"\n".join(lines[:starts[0]]) + (b"\n" if starts[0] else b"")
+post = b"\n".join(lines[ends[0]:])[len(end):]
 open(target, "wb").write(pre + b"\x00" + post)
 PY
 }
@@ -304,10 +342,12 @@ render_standalone() {
 
 #######################################
 # Fail the test unless the standalone block body of an AGENTS.local.md is
-# the given rendering, without trailing whitespace, byte for byte. The
-# failure message names the two files compared and the first line where the
-# block and the rendering differ. A test calls it as it calls an assertion,
-# never in a condition, where its failure would not stop the test.
+# the given rendering, without trailing whitespace, byte for byte. The start
+# mark and the end mark count only as whole lines, exactly one of each, start
+# before end, as the installer reads them. The failure message names the two
+# files compared and the first line where the block and the rendering
+# differ. A test calls it as it calls an assertion, never in a condition,
+# where its failure would not stop the test.
 # Arguments:
 #   1: the AGENTS.local.md to read.
 #   2: the file that holds the rendering.
@@ -319,18 +359,26 @@ import itertools
 import sys
 
 local_md, rendering_file = sys.argv[1:3]
-start = b"<!-- ribbon:standalone:start -->\n"
-end = b"\n<!-- ribbon:standalone:end -->"
+start = b"<!-- ribbon:standalone:start -->"
+end = b"<!-- ribbon:standalone:end -->"
 with open(local_md, "rb") as stream:
     content = stream.read()
 with open(rendering_file, "rb") as stream:
     expected = stream.read().rstrip()
-if start not in content or end not in content:
+lines = content.split(b"\n")
+
+def mark_lines(mark):
+    return [index for index, line in enumerate(lines)
+            if line == mark or (index < len(lines) - 1 and line == mark + b"\r")]
+
+starts, ends = mark_lines(start), mark_lines(end)
+if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
     print(f"the standalone block body of {local_md} is not the rendering "
           f"{rendering_file} holds, without trailing whitespace: {local_md} has "
-          "no standalone block between its start mark and its end mark")
+          "no single standalone block: its start mark and its end mark must each "
+          "fill one line, in that order")
     sys.exit(1)
-body = content.split(start, 1)[1].split(end, 1)[0]
+body = b"\n".join(lines[starts[0] + 1:ends[0]])
 for number, (have, want) in enumerate(
         itertools.zip_longest(body.split(b"\n"), expected.split(b"\n")), 1):
     if have != want:
@@ -344,18 +392,76 @@ PY
 
 #######################################
 # Fail the test unless a project is exactly as a copy of it taken before
-# a run: every file, the index and HEAD included, nothing added and nothing
-# removed. The failure message names the copy, the project and every line
-# diff -r prints. A test calls it as it calls an assertion, never in a
-# condition, where its failure would not stop the test.
+# a run: the same entries, each of the same type, the same mode, the same
+# link target (not followed) and the same bytes, the index and HEAD
+# included, nothing added and nothing removed. The failure message names
+# the copy, the project and each difference. A test calls it as it calls
+# an assertion, never in a condition, where its failure would not stop the
+# test.
 # Arguments:
 #   1: The copy.
 #   2: The project.
 #######################################
 assert_project_unchanged_since() {
-  local copy="$1" project="$2" differences status=0
-  differences="$(diff -r "${copy}" "${project}" 2>&1)" || status=$?
-  (( status == 0 )) && return 0
-  fail "the project ${project} is not as the copy ${copy} took before the run (diff -r exit ${status}):" \
-    $'\n'"${differences}"
+  local difference
+  difference="$(python3 - "$1" "$2" <<'PY'
+import os
+import stat
+import sys
+
+copy, project = sys.argv[1:3]
+
+def tree(root):
+    entries = {}
+
+    def walk(relative):
+        base = os.path.join(root, relative) if relative else root
+        with os.scandir(base) as scan:
+            for entry in scan:
+                path = os.path.join(relative, entry.name) if relative else entry.name
+                info = entry.stat(follow_symlinks=False)
+                if stat.S_ISLNK(info.st_mode):
+                    kind, extra = "link", os.readlink(os.path.join(root, path))
+                elif stat.S_ISDIR(info.st_mode):
+                    kind, extra = "dir", None
+                elif stat.S_ISREG(info.st_mode):
+                    kind, extra = "file", None
+                else:
+                    kind, extra = "other", None
+                entries[path] = (kind, stat.S_IMODE(info.st_mode), extra)
+                if kind == "dir":
+                    walk(path)
+
+    walk("")
+    return entries
+
+def contents(root, path):
+    with open(os.path.join(root, path), "rb") as stream:
+        return stream.read()
+
+before, after = tree(copy), tree(project)
+differences = []
+for path in sorted(set(before) | set(after)):
+    if path not in after:
+        differences.append(f"only in {copy}: {path}")
+    elif path not in before:
+        differences.append(f"only in {project}: {path}")
+    else:
+        kind, mode, extra = before[path]
+        other_kind, other_mode, other_extra = after[path]
+        if kind != other_kind:
+            differences.append(f"{path}: {kind} in {copy}, {other_kind} in {project}")
+        elif mode != other_mode:
+            differences.append(
+                f"{path}: mode {mode:04o} in {copy}, {other_mode:04o} in {project}")
+        elif kind == "link" and extra != other_extra:
+            differences.append(
+                f"{path}: link to {extra!r} in {copy}, to {other_extra!r} in {project}")
+        elif kind == "file" and contents(copy, path) != contents(project, path):
+            differences.append(f"{path}: the bytes differ")
+for difference in differences:
+    print(difference)
+sys.exit(1 if differences else 0)
+PY
+)" || fail "the project ${2} is not as the copy ${1} took before the run:" $'\n'"${difference}"
 }

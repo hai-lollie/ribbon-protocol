@@ -8,11 +8,16 @@
 # Each test builds its own throwaway projects dir under its scratch; the real
 # template repo provides the seeds. The installer runs with no terminal on
 # stdin (test_helper/new-project.bash, install).
+# A whole refusal line is compared on a file of the raw stderr, by the old
+# test's own grep: bats 1.14.0's $stderr loses the whitespace at the stream's
+# two edges, and a refusal is often the only line.
 # The suite runs twice: as it is, on the host's tools, and with
 # RIBBON_TEST_TOOLS=macos-coreutils, which puts a stock Mac's realpath and
 # Homebrew coreutils' grealpath first on PATH, as the old runner's second run
 # did. The next comment line is that second run's marker: the gate reads it.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
+# The old suite these tests come from was removed at 097cd35; read it with
+# git show 097cd35^:scripts/test-ribbon-new-project.sh.
 
 setup_file() {
   bats_require_minimum_version 1.5.0
@@ -223,7 +228,8 @@ setup() {
 
   assert_success
   assert_file_exists "${instance}/rules/one.md"
-  assert_file_not_exists "${instance}/rules/two.md"
+  assert_not_exists "${instance}/rules/two.md"
+  assert_link_not_exists "${instance}/rules/two.md"
   assert_not_exists "${repo}/rules"
 }
 
@@ -295,10 +301,14 @@ setup() {
   ln "${repo}/AGENTS.md" "${repo}/rules/testing.md"
   cp "${repo}/AGENTS.md" "${SANDBOX}/before"
 
-  run --separate-stderr install example-project "${repo}" --update
+  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    install example-project "${repo}" --update
 
   assert_failure 1
-  assert_stderr_line 'ribbon-new-project: cannot move rules/testing.md: it has other hard links'
+  run --separate-stderr grep -Fxq \
+    'ribbon-new-project: cannot move rules/testing.md: it has other hard links' "${SANDBOX}/stderr"
+  assert_success
   assert_files_equal "${SANDBOX}/before" "${repo}/AGENTS.md"
   [[ "${repo}/AGENTS.md" -ef "${repo}/rules/testing.md" ]]
 }
@@ -312,10 +322,14 @@ setup() {
     ln -s "${SANDBOX}/missing-target" "${repo}/rules/${name}"
   done
 
-  run --separate-stderr install example-project "${repo}" --rule testing --import-rules personal.md
+  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    install example-project "${repo}" --rule testing --import-rules personal.md
 
   assert_failure 1
-  assert_stderr_line 'ribbon-new-project: cannot move rules/personal.md: not a regular file'
+  run --separate-stderr grep -Fxq \
+    'ribbon-new-project: cannot move rules/personal.md: not a regular file' "${SANDBOX}/stderr"
+  assert_success
   for name in testing.md personal.md; do
     assert_equal "$(readlink "${repo}/rules/${name}")" "${SANDBOX}/missing-target"
     assert_not_exists "${repo}/rules/${name}"
