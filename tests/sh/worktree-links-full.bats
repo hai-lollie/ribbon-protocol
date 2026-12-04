@@ -2,7 +2,7 @@
 # Tests for the worktree links of the full installer, scripts/ribbon-seed-project.
 # Its seed's hook, --update's refresh, --uninstall's retirement, and the worktrees summary line.
 # One test per old test of this slice.
-# A summary's or a preview's fact is read from a file of both streams, byte for byte.
+# A summary's or a preview's fact is read from the stdout file as bytes, an exact preview from both.
 # The hook's command is a literal string, so some shell code stays in single quotes on purpose.
 # ShellCheck takes each @test body for a subshell: bats runs it and its helpers in one shell.
 # shellcheck disable=SC2016,SC2030,SC2031
@@ -17,11 +17,18 @@ setup() {
 @test 'full install writes the worktree hook' {
   new_sandbox
   local copy="${PROJ}/.git/ribbon/worktree-links"
-  run run_saving_report "${BATS_TEST_TMPDIR}/summary" seed_install "${PROJ}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/summary.out" "${BATS_TEST_TMPDIR}/summary.err" \
+    seed_install "${PROJ}"
   assert_success
-  # The line after the temporary directory's, as the contract places it.
-  [[ "$(awk -v text='  .ribbon/tmp/' 'index($0, text) { getline; print; exit }' "${BATS_TEST_TMPDIR}/summary")" \
-    = "${WORKTREES_INSTALLED_LINE}" ]]
+  # One temporary directory line, exactly: a second would hide the line after it from the reader.
+  run --separate-stderr grep -cF -- '  .ribbon/tmp/' "${BATS_TEST_TMPDIR}/summary.out"
+  assert_success
+  assert_output 1
+  # The line after the temporary directory's, as bytes, on stdout alone.
+  sed -n '/  \.ribbon\/tmp\//{n;p;q;}' "${BATS_TEST_TMPDIR}/summary.out" \
+    > "${BATS_TEST_TMPDIR}/worktrees-line"
+  printf '%s\n' "${WORKTREES_INSTALLED_LINE}" > "${BATS_TEST_TMPDIR}/worktrees-expected"
+  assert_files_equal "${BATS_TEST_TMPDIR}/worktrees-expected" "${BATS_TEST_TMPDIR}/worktrees-line"
   run gitc config --local --get hook.ribbon-worktree-links.event
   assert_success
   assert_output post-checkout
@@ -54,9 +61,10 @@ setup() {
   run gitc config --local --unset hook.ribbon-worktree-links.event
   assert_success
   head="$(gitc rev-parse HEAD)"
-  run run_saving_report "${BATS_TEST_TMPDIR}/summary" seed_update "${PROJ}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/summary.out" "${BATS_TEST_TMPDIR}/summary.err" \
+    seed_update "${PROJ}"
   assert_success
-  grep -Fxq "${WORKTREES_INSTALLED_LINE}" "${BATS_TEST_TMPDIR}/summary"
+  grep -Fxq "${WORKTREES_INSTALLED_LINE}" "${BATS_TEST_TMPDIR}/summary.out"
   assert_files_equal "${copy}" "${HOOK_TEMPLATE}"
   run gitc config --local --get hook.ribbon-worktree-links.event
   assert_success
@@ -93,12 +101,13 @@ setup() {
   assert_success
   cp "${copy}" "${SANDBOX}/copy.before"
   chmod 0555 "${PROJ}/.git/ribbon"
-  run run_saving_report "${BATS_TEST_TMPDIR}/summary" seed_update "${PROJ}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/summary.out" "${BATS_TEST_TMPDIR}/summary.err" \
+    seed_update "${PROJ}"
   # The mode is given back, whatever the assertions find.
   chmod 0755 "${PROJ}/.git/ribbon"
   assert_success
   assert_files_equal "${copy}" "${SANDBOX}/copy.before"
-  grep -Fxq "${WORKTREES_UNWRITABLE_LINE}" "${BATS_TEST_TMPDIR}/summary"
+  grep -Fxq "${WORKTREES_UNWRITABLE_LINE}" "${BATS_TEST_TMPDIR}/summary.out"
 }
 
 @test 'full install outside git gets no worktree hook' {
@@ -107,11 +116,12 @@ setup() {
   printf '# example-project AGENTS\n' > "${project}/AGENTS.md"
   PROJ="${project}"
   WT=''
-  run run_saving_report "${BATS_TEST_TMPDIR}/summary" seed_install "${PROJ}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/summary.out" "${BATS_TEST_TMPDIR}/summary.err" \
+    seed_install "${PROJ}"
   assert_success
   assert_file_exists "${PROJ}/docs/README.md"
   assert_not_exists "${PROJ}/.git"
-  grep -Fxq "${WORKTREES_NO_GIT_LINE}" "${BATS_TEST_TMPDIR}/summary"
+  grep -Fxq "${WORKTREES_NO_GIT_LINE}" "${BATS_TEST_TMPDIR}/summary.out"
 }
 
 @test 'full install in a subdirectory gets no worktree hook' {
@@ -119,9 +129,10 @@ setup() {
   local sub="${PROJ}/subdir"
   mkdir -p "${sub}"
   printf '# subdir AGENTS\n' > "${sub}/AGENTS.md"
-  run run_saving_report "${BATS_TEST_TMPDIR}/summary" seed_install "${sub}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/summary.out" "${BATS_TEST_TMPDIR}/summary.err" \
+    seed_install "${sub}"
   assert_success
-  grep -Fxq "${WORKTREES_NOT_MAIN_LINE}" "${BATS_TEST_TMPDIR}/summary"
+  grep -Fxq "${WORKTREES_NOT_MAIN_LINE}" "${BATS_TEST_TMPDIR}/summary.out"
   run gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
   assert_failure
   assert_not_exists "${PROJ}/.git/ribbon/worktree-links"
@@ -133,9 +144,10 @@ setup() {
   run gitc worktree add -q -b wt-main "${WT}"
   assert_success
   WT=''
-  run run_saving_report "${BATS_TEST_TMPDIR}/summary" seed_install "${SANDBOX}/example-wt"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/summary.out" "${BATS_TEST_TMPDIR}/summary.err" \
+    seed_install "${SANDBOX}/example-wt"
   assert_success
-  grep -Fxq "${WORKTREES_NOT_MAIN_LINE}" "${BATS_TEST_TMPDIR}/summary"
+  grep -Fxq "${WORKTREES_NOT_MAIN_LINE}" "${BATS_TEST_TMPDIR}/summary.out"
   run gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
   assert_failure
   assert_not_exists "${PROJ}/.git/ribbon/worktree-links"
@@ -144,9 +156,10 @@ setup() {
 @test 'full install skips a checkout whose git folder lies outside it' {
   new_sandbox git
   local git_dir="${SANDBOX}/git"
-  run run_saving_report "${BATS_TEST_TMPDIR}/summary" seed_install "${PROJ}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/summary.out" "${BATS_TEST_TMPDIR}/summary.err" \
+    seed_install "${PROJ}"
   assert_success
-  grep -Fxq "${WORKTREES_GIT_FOLDER_OUTSIDE_LINE}" "${BATS_TEST_TMPDIR}/summary"
+  grep -Fxq "${WORKTREES_GIT_FOLDER_OUTSIDE_LINE}" "${BATS_TEST_TMPDIR}/summary.out"
   assert_not_exists "${git_dir}/ribbon/worktree-links"
   run gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
   assert_failure
@@ -273,11 +286,12 @@ setup() {
   new_sandbox
   run seed_install "${PROJ}"
   assert_success
-  run run_saving_report "${BATS_TEST_TMPDIR}/preview" seed_uninstall "${PROJ}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/preview.out" "${BATS_TEST_TMPDIR}/preview.err" \
+    seed_uninstall "${PROJ}"
   assert_success
-  grep -Fxq "  ${PROJ}/.git/config (hook.ribbon-worktree-links section)" "${BATS_TEST_TMPDIR}/preview"
-  grep -Fxq "  ${PROJ}/.git/ribbon/worktree-links" "${BATS_TEST_TMPDIR}/preview"
-  grep -Fxq "  ${PROJ}/.git/ribbon (empty folder)" "${BATS_TEST_TMPDIR}/preview"
+  grep -Fxq "  ${PROJ}/.git/config (hook.ribbon-worktree-links section)" "${BATS_TEST_TMPDIR}/preview.out"
+  grep -Fxq "  ${PROJ}/.git/ribbon/worktree-links" "${BATS_TEST_TMPDIR}/preview.out"
+  grep -Fxq "  ${PROJ}/.git/ribbon (empty folder)" "${BATS_TEST_TMPDIR}/preview.out"
   run seed_uninstall --remove-ribbon --yes "${PROJ}"
   assert_success
   run gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
@@ -305,9 +319,10 @@ setup() {
   run seed_install "${PROJ}"
   assert_success
   rm "${PROJ}/.git/ribbon/worktree-links"
-  run run_saving_report "${BATS_TEST_TMPDIR}/preview" seed_uninstall "${PROJ}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/preview.out" "${BATS_TEST_TMPDIR}/preview.err" \
+    seed_uninstall "${PROJ}"
   assert_success
-  grep -Fxq "  ${PROJ}/.git/ribbon (empty folder)" "${BATS_TEST_TMPDIR}/preview"
+  grep -Fxq "  ${PROJ}/.git/ribbon (empty folder)" "${BATS_TEST_TMPDIR}/preview.out"
   run seed_uninstall --remove-ribbon --yes "${PROJ}"
   assert_success
   assert_not_exists "${PROJ}/.git/ribbon"
@@ -321,10 +336,11 @@ setup() {
   rm "${PROJ}/.git/ribbon/worktree-links"
   mkdir "${PROJ}/.git/ribbon/worktree-links"
   # A directory at the copy's path is not the copy: the folder is named under "Left in place:".
-  run run_saving_report "${BATS_TEST_TMPDIR}/report" seed_uninstall --remove-ribbon --yes "${PROJ}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/report.out" "${BATS_TEST_TMPDIR}/report.err" \
+    seed_uninstall --remove-ribbon --yes "${PROJ}"
   assert_success
   assert_dir_exists "${PROJ}/.git/ribbon/worktree-links"
-  sed -n '/^Left in place:$/,$p' "${BATS_TEST_TMPDIR}/report" \
+  sed -n '/^Left in place:$/,$p' "${BATS_TEST_TMPDIR}/report.out" \
     | grep -Fxq "  ${PROJ}/.git/ribbon (holds other files)"
   assert_files_equal "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
 }
@@ -335,10 +351,11 @@ setup() {
   assert_success
   local git_dir="${SANDBOX}/git metadata"
   git -C "${PROJ}" init -q --separate-git-dir "${git_dir}"
-  run run_saving_report "${BATS_TEST_TMPDIR}/preview" seed_uninstall "${PROJ}"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/preview.out" "${BATS_TEST_TMPDIR}/preview.err" \
+    seed_uninstall "${PROJ}"
   assert_success
-  grep -Fxq "  ${git_dir}/config (hook.ribbon-worktree-links section)" "${BATS_TEST_TMPDIR}/preview"
-  grep -Fxq "  ${git_dir}/ribbon/worktree-links" "${BATS_TEST_TMPDIR}/preview"
+  grep -Fxq "  ${git_dir}/config (hook.ribbon-worktree-links section)" "${BATS_TEST_TMPDIR}/preview.out"
+  grep -Fxq "  ${git_dir}/ribbon/worktree-links" "${BATS_TEST_TMPDIR}/preview.out"
   run seed_uninstall --remove-ribbon --yes "${PROJ}"
   assert_success
   run gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
