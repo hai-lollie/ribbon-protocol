@@ -29,6 +29,13 @@
 # both streams, and a usage its greps read, are read from such a file by the
 # old test's own pipeline, since run's $output drops a NUL inside a line. A
 # path an old test read from a command's stdout is read on stdout alone.
+# An entry that must be gone is gone as a link too: assert_not_exists tests
+# -e alone, which a dangling link passes, so assert_link_not_exists follows it.
+# A refusal of the clean-tree rule is compared as stderr's last line with its
+# line feed, as the old suite's test of a Git folder named by a newline
+# compared it: the expected bytes are written with printf to a file, and the
+# raw file's last line is compared with diff, so a missing or an extra line
+# feed fails there.
 # The three scratch-folder tests set TMPDIR on the installer's run line, over a
 # folder mode 0555; its mode goes back right after the installer's status is
 # asserted, before any other assertion can stop the test.
@@ -43,6 +50,8 @@
 # sets it in test_helper/new-project.bash. HOST_GNU_REALPATH is found before the
 # tool set goes first on PATH and exported, as the old runner found it once at
 # startup and used it to word a refusal and an expected line.
+# The old suite these tests come from was removed at 097cd35; read it with
+# git show 097cd35^:scripts/test-ribbon-new-project.sh.
 
 setup_file() {
   bats_require_minimum_version 1.5.0
@@ -160,6 +169,8 @@ setup() {
   assert_success
   assert_files_equal "${SANDBOX}/note-expected" "${instance}/tmp/plan-x/note"
   assert_not_exists "${instance}/docs/tasks/stale.yaml"
+  # assert_not_exists tests -e alone, which a dangling link passes.
+  assert_link_not_exists "${instance}/docs/tasks/stale.yaml"
 }
 
 @test 'uninstall keeps the temporary directory' {
@@ -239,11 +250,17 @@ setup() {
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
 
   assert_failure 1
-  run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
+  # The refusal is stderr's last line with its line feed, against the file written here
+  # (the header says why).
+  printf '%s\n' "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's, and the bash -c
+  # expands "$1" and "$2" itself.
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
-  assert_output "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}"
   assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}"
   assert_not_exists "${PROJECTS}/example-project"
+  assert_link_not_exists "${PROJECTS}/example-project"
 }
 
 @test 'install refuses a staged change' {
@@ -264,11 +281,17 @@ setup() {
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
 
   assert_failure 1
-  run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
+  # The refusal is stderr's last line with its line feed, against the file written here
+  # (the header says why).
+  printf '%s\n' "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's, and the bash -c
+  # expands "$1" and "$2" itself.
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
-  assert_output "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}"
   assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}"
   assert_not_exists "${PROJECTS}/example-project"
+  assert_link_not_exists "${PROJECTS}/example-project"
 }
 
 @test 'force refuses an unstaged change' {
@@ -295,9 +318,14 @@ setup() {
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --force --yes </dev/null
 
   assert_failure 1
-  run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
+  # The refusal is stderr's last line with its line feed, against the file written here
+  # (the header says why).
+  printf '%s\n' "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's, and the bash -c
+  # expands "$1" and "$2" itself.
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
-  assert_output "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}"
   assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}"
   assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
 }
@@ -326,9 +354,14 @@ setup() {
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
 
   assert_failure 1
-  run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
+  # The refusal is stderr's last line with its line feed, against the file written here
+  # (the header says why).
+  printf '%s\n' "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's, and the bash -c
+  # expands "$1" and "$2" itself.
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
-  assert_output "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}"
   assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}"
   assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
 }
@@ -372,11 +405,18 @@ setup() {
   run --separate-stderr grep -Fxq 'fatal: .git/index: index file smaller than expected' \
     "${SANDBOX}/stderr"
   assert_success
-  run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
+  # The refusal is stderr's last line with its line feed, against the file written here
+  # (the header says why).
+  printf '%s\n' "ribbon-new-project: cannot tell whether ${repo} has uncommitted changes: git diff failed (its message is above)" \
+    > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's, and the bash -c
+  # expands "$1" and "$2" itself.
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
-  assert_output "ribbon-new-project: cannot tell whether ${repo} has uncommitted changes: git diff failed (its message is above)"
   assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}"
   assert_not_exists "${PROJECTS}/example-project"
+  assert_link_not_exists "${PROJECTS}/example-project"
 }
 
 @test 'help names the clean tree rule' {
@@ -389,7 +429,8 @@ setup() {
 
   assert_success
   # The old test's own pipeline reads the file: the paragraph's words joined across the wrap.
-  # The single quotes are the point: the pipeline is one shell's, and the bash -c expands "$1" and "$2" itself.
+  # The single quotes are the point: the pipeline is one shell's, and the bash -c
+  # expands "$1" and "$2" itself.
   # shellcheck disable=SC2016
   run bash -o pipefail -c 'tr "\n" " " < "$2" | tr -s " " | grep -Fq -- "$1"' bash \
     'In a Git repository, an install, --force and --update also need a work tree with no uncommitted change to a tracked file (untracked files are fine), and stop before writing anything otherwise.' \
@@ -425,11 +466,17 @@ setup() {
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${app}" </dev/null
 
   assert_failure 1
-  run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
+  # The refusal is stderr's last line with its line feed, against the file written here
+  # (the header says why).
+  printf '%s\n' "ribbon-new-project: ${app} ${UNCOMMITTED_CHANGES_REFUSAL}" > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's, and the bash -c
+  # expands "$1" and "$2" itself.
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
-  assert_output "ribbon-new-project: ${app} ${UNCOMMITTED_CHANGES_REFUSAL}"
   assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}"
   assert_not_exists "${PROJECTS}/example-project"
+  assert_link_not_exists "${PROJECTS}/example-project"
 }
 
 @test 'install refuses a staged change outside its subdirectory under diff relative' {
@@ -462,11 +509,17 @@ setup() {
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${app}" </dev/null
 
   assert_failure 1
-  run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
+  # The refusal is stderr's last line with its line feed, against the file written here
+  # (the header says why).
+  printf '%s\n' "ribbon-new-project: ${app} ${UNCOMMITTED_CHANGES_REFUSAL}" > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's, and the bash -c
+  # expands "$1" and "$2" itself.
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
-  assert_output "ribbon-new-project: ${app} ${UNCOMMITTED_CHANGES_REFUSAL}"
   assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}"
   assert_not_exists "${PROJECTS}/example-project"
+  assert_link_not_exists "${PROJECTS}/example-project"
 }
 
 @test 'a refused install leaves every index as it was' {
@@ -511,13 +564,19 @@ setup() {
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
 
   assert_failure 1
-  run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
+  # The refusal is stderr's last line with its line feed, against the file written here
+  # (the header says why).
+  printf '%s\n' "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's, and the bash -c
+  # expands "$1" and "$2" itself.
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
-  assert_output "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}"
   assert_files_equal "${SANDBOX}/index-before" "${repo}/.git/index"
   assert_files_equal "${SANDBOX}/submodule-index-before" "${repo}/.git/modules/sub/index"
   assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}"
   assert_not_exists "${PROJECTS}/example-project"
+  assert_link_not_exists "${PROJECTS}/example-project"
 }
 
 @test 'install installs beside a submodule holding only untracked files' {
@@ -596,6 +655,7 @@ setup() {
   assert_output "ribbon-new-project: the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${project}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again"
   assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}"
   assert_not_exists "${PROJECTS}/example-project"
+  assert_link_not_exists "${PROJECTS}/example-project"
 }
 
 @test 'install refuses a scratch folder inside the git folder' {
@@ -636,6 +696,7 @@ setup() {
   assert_output "ribbon-new-project: the run's scratch folder ${scratch} (TMPDIR, or /tmp) is inside ${git_folder}; set TMPDIR outside the project, its Git folder and the instance, then run the installer again"
   assert_project_unchanged_since "${SANDBOX}/project-before" "${repo}"
   assert_not_exists "${PROJECTS}/example-project"
+  assert_link_not_exists "${PROJECTS}/example-project"
 }
 
 @test 'update refuses a scratch folder inside the instance' {

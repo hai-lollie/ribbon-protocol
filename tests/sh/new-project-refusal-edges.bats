@@ -20,6 +20,9 @@
 # A file the old test compared as raw bytes, a CR LF line or an empty one, is
 # compared as a file here, never as captured output, which loses a stream's
 # final newlines.
+# A whole refusal line is compared on a file of the raw stderr, by the old
+# test's own grep: bats 1.14.0's $stderr loses the whitespace at the stream's
+# two edges.
 # Each test builds its own throwaway projects dir under its scratch; the real
 # template repo provides the seeds.
 # The suite runs twice: as it is, on the host's tools, and with
@@ -27,6 +30,8 @@
 # Homebrew coreutils' grealpath first on PATH, as the old runner's second run
 # did. The next comment line is that second run's marker: the gate reads it.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
+# The old suite these tests come from was removed at 097cd35; read it with
+# git show 097cd35^:scripts/test-ribbon-new-project.sh.
 
 setup_file() {
   bats_require_minimum_version 1.5.0
@@ -204,7 +209,9 @@ PY
 
   printf '# example-project AGENTS\r\n' > "${SANDBOX}/AGENTS.md.expected"
   assert_files_equal "${SANDBOX}/AGENTS.md.expected" "${repo}/AGENTS.md"
+  # Gone is gone, a link left behind included.
   assert_not_exists "${repo}/AGENTS.local.md"
+  assert_link_not_exists "${repo}/AGENTS.local.md"
 }
 
 @test 'force refuses a version with a second line' {
@@ -237,15 +244,17 @@ PY
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   run install example-project "${repo}"
   assert_success
-  printf 'witness\n' > "${SANDBOX}/witness.md"
+  # The witness file, and a copy of its bytes as they are now: the run must
+  # leave them exactly as they are, not only keep their one line.
+  printf 'witness\n' > "${SANDBOX}/witness.expected"
+  cp "${SANDBOX}/witness.expected" "${SANDBOX}/witness.md"
   ln -s "${SANDBOX}/witness.md" "${instance}/.ribbon/protocol/actors/architect.md.ribbon-new"
   printf '\nUser edit.\n' >> "${instance}/.ribbon/protocol/actors/architect.md"
 
   run install example-project --update
   assert_success
 
-  run --separate-stderr grep -Fxq 'witness' "${SANDBOX}/witness.md"
-  assert_success
+  assert_files_equal "${SANDBOX}/witness.expected" "${SANDBOX}/witness.md"
   # The seat list comes from the renderer: each row names a template and the
   # seat file the instance holds it as.
   render_standalone --seat-files standalone-structure.md > "${SANDBOX}/seats"
@@ -384,11 +393,16 @@ PY
   cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
   printf 'ribbon 2\n' > "${fake}/VERSION"
 
-  run --separate-stderr install example-project --update --ribbon-home "${fake}"
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    install example-project --update --ribbon-home "${fake}"
   chmod u+w "${instance}/.ribbon/protocol/flows"
 
   assert_failure 1
-  assert_stderr_line --partial 'not writable:'
+  # The refusal is a whole line of the raw stderr, and it names the folder
+  # that is not writable: a refusal that names another path does not pass.
+  run --separate-stderr grep -Fxq \
+    "ribbon-new-project: not writable: ${instance}/.ribbon/protocol/flows" "${SANDBOX}/stderr"
+  assert_success
   assert_files_equal "${SANDBOX}/before-block" "${repo}/AGENTS.local.md"
   assert_files_equal "${SANDBOX}/before-seat" "${instance}/.ribbon/protocol/flows/adr.md"
 }
@@ -401,11 +415,15 @@ PY
   cp "${repo}/AGENTS.local.md" "${SANDBOX}/before-block"
   chmod 0555 "${instance}/rules"
 
-  run --separate-stderr install example-project --update --rule testing
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    install example-project --update --rule testing
   chmod u+w "${instance}/rules"
 
   assert_failure 1
-  assert_stderr_line --partial 'not writable:'
+  # The refusal is a whole line of the raw stderr, and it names the folder
+  # that is not writable: a refusal that names another path does not pass.
+  run --separate-stderr grep -Fxq "ribbon-new-project: not writable: ${instance}/rules" "${SANDBOX}/stderr"
+  assert_success
   assert_not_exists "${instance}/rules/testing.md"
   assert_files_equal "${SANDBOX}/before-block" "${repo}/AGENTS.local.md"
 }
@@ -551,11 +569,15 @@ PY
   cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
   printf 'ribbon 2\n' > "${fake}/VERSION"
 
-  run --separate-stderr install example-project --update --ribbon-home "${fake}" "${wt}"
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    install example-project --update --ribbon-home "${fake}" "${wt}"
   chmod u+w "${repo}"
 
   assert_failure 1
-  assert_stderr_line --partial "not writable: ${repo}"
+  # The refusal names the main checkout itself, as a whole line of the raw
+  # stderr: the same path and a file under it is another path.
+  run --separate-stderr grep -Fxq "ribbon-new-project: not writable: ${repo}" "${SANDBOX}/stderr"
+  assert_success
   assert_files_equal "${SANDBOX}/readme.before" "${instance}/docs/README.md"
   assert_files_equal "${SANDBOX}/pointer.before" "${instance}/project-repo"
   run --separate-stderr diff -r "${SANDBOX}/seats.before" "${instance}/.ribbon/protocol"
