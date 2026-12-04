@@ -17,11 +17,11 @@
 #######################################
 make_git_stand_in_line() {
   local line="$1" bin="${SANDBOX}/git-stand-in"
-  mkdir -p "${bin}"
+  mkdir -p "${bin}" || return 1
   # The single quotes are the point: the stand-in is a script, written literally.
   # shellcheck disable=SC2016
   printf '#!/usr/bin/env bash\nfor argument in "$@"; do\n  if [[ "${argument}" == --version ]]; then\n    printf "%%s\\n" %q\n    exit 0\n  fi\ndone\nexec %q "$@"\n' \
-    "${line}" "$(command -v git)" > "${bin}/git"
+    "${line}" "$(command -v git)" > "${bin}/git" || return 1
   chmod +x "${bin}/git" || return 1
   printf '%s\n' "${bin}"
 }

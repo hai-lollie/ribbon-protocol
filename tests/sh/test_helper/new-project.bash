@@ -96,7 +96,7 @@ uninstall() {
 #######################################
 run_on_a_terminal() {
   local answer="$1"
-  shift
+  shift || return 1
   python3 - "${answer}" "$@" <<'PY'
 import os
 import pty
@@ -144,7 +144,7 @@ PY
 #######################################
 run_on_a_terminal_answers() {
   local answers="$1"
-  shift
+  shift || return 1
   python3 - "${answers}" "$@" <<'PY'
 import os
 import pty
@@ -185,7 +185,7 @@ PY
 #######################################
 run_bounded() {
   local seconds="$1"
-  shift
+  shift || return 1
   python3 - "${seconds}" "$@" <<'PY'
 import os
 import signal

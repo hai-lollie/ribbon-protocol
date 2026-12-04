@@ -402,7 +402,7 @@ PY
 #######################################
 run_a_command_swapping_the_hooks_at_the_prompt() {
   local hooks="$1" shared="$2"
-  shift 2
+  shift 2 || return 1
   python3 - "${hooks}" "${shared}" "$@" <<'PY'
 import os
 import pty
@@ -467,7 +467,7 @@ PY
 #######################################
 run_a_command_editing_a_file_at_the_prompt() {
   local file="$1"
-  shift
+  shift || return 1
   python3 - "${file}" "$@" <<'PY'
 import os
 import pty

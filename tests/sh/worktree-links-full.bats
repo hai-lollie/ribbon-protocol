@@ -28,7 +28,7 @@ setup() {
   run run_saving_report "${BATS_TEST_TMPDIR}/summary" seed_install "${PROJ}"
   assert_success
   # The line after the temporary directory's, as the contract places it.
-  [[ "$(grep -A1 -F -- '  .ribbon/tmp/' "${BATS_TEST_TMPDIR}/summary" | tail -n 1)" \
+  [[ "$(awk -v text='  .ribbon/tmp/' 'index($0, text) { getline; print; exit }' "${BATS_TEST_TMPDIR}/summary")" \
     = "${WORKTREES_INSTALLED_LINE}" ]]
   run gitc config --local --get hook.ribbon-worktree-links.event
   assert_success

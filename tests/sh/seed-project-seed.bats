@@ -139,7 +139,8 @@ setup() {
 
   assert_success
   assert_file_exists "${SANDBOX}/example-project/rules/one.md"
-  assert_file_not_exists "${SANDBOX}/example-project/rules/two.md"
+  assert_not_exists "${SANDBOX}/example-project/rules/two.md"
+  assert_link_not_exists "${SANDBOX}/example-project/rules/two.md"
   run --separate-stderr git -C "${SANDBOX}/example-project" ls-files --error-unmatch rules/one.md
   assert_success
 }

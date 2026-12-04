@@ -94,10 +94,9 @@ setup() {
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${SANDBOX}/repos/example-project" </dev/null
 
   assert_success
-  # The old test's own pipeline reads the file: the line after the working files line.
-  # The single quotes are the point: the pipeline is one shell's, and the bash -c expands "$1" itself.
-  # shellcheck disable=SC2016
-  run bash -o pipefail -c 'grep -A1 -E "^  working files:" "$1" | tail -n 1' bash "${SANDBOX}/summary"
+  # The line after the first working files line, read from the file (the old test's grep -A1 | tail -n 1 read
+  # the line after the last one).
+  run --separate-stderr awk '/^  working files:/ { getline; print; exit }' "${SANDBOX}/summary"
   assert_success
   assert_output "  temporary dir:   ${instance}/tmp — the architect's and the coders' scratch; kept by --force and --uninstall"
 }
