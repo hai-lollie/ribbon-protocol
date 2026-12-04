@@ -1,55 +1,14 @@
 #!/usr/bin/env bats
 # The standalone installer's suite: scripts/ribbon-new-project. This file holds
-# the suite's tests 223 to 245 of scripts/test-ribbon-new-project.sh, its last
-# slice, in its order: the instance's temporary directory (made empty at an
-# install, named in the summary, made at --update when missing, kept with what
-# it holds at --update and at --force, kept at an uninstall, a linked one left
-# alone, and one a dangling project link points to, which --update refuses);
-# the usage; the clean-tree rule (an unstaged or a staged change refused at an
-# install, at --force and at --update, an untracked file and a submodule's
-# untracked files accepted, a git diff that fails, a change outside a
-# subdirectory under diff.relative, and every index left as it was); and the
-# run's scratch folder, refused inside the project, its Git folder and the
-# instance.
-# Each old test function is one test here, named by its function's name without
-# test_ and with underscores as spaces, so a reviewer maps old to new one to
-# one; every assertion of an old test is one assertion here, as strict or
-# stricter, and every command run here has its own status asserted. A fixture
-# command an old test guarded with `|| return 1` runs under run here, and its
-# status is asserted; a write to a file stays a plain redirection, since run
-# would capture what it writes, and a failing plain command fails the test, as
+# the suite's tests 223 to 245 of scripts/test-ribbon-new-project.sh, its last slice,
+# in its order: the instance's temporary directory, the usage, the clean-tree rule and
+# the run's scratch folder, refused inside the project, its Git folder and the instance.
+# One test per old test function, named after it; a failing plain command fails the test, as
 # bats runs a test under errexit.
-# A fact is read where it is written and nowhere else. A whole refusal line, or
-# the last line of stderr, is compared on a file of the raw stream, by the old
-# test's own grep or tail: bats 1.14.0's $stderr loses the whitespace at the
-# stream's two edges, and a refusal can be the only line or the last one. Such
-# a test runs the installer through bash -c, which puts its stderr in that
-# file; the status is the installer's own, and that direct run reads /dev/null
-# on stdin, as install does. A summary line the old test grepped in a file of
-# both streams, and a usage its greps read, are read from such a file by the
-# old test's own pipeline, since run's $output drops a NUL inside a line. A
-# path an old test read from a command's stdout is read on stdout alone.
-# An entry that must be gone is gone as a link too: assert_not_exists tests
-# -e alone, which a dangling link passes, so assert_link_not_exists follows it.
-# A refusal of the clean-tree rule is compared as stderr's last line with its
-# line feed, as the old suite's test of a Git folder named by a newline
-# compared it: the expected bytes are written with printf to a file, and the
-# raw file's last line is compared with diff, so a missing or an extra line
-# feed fails there.
-# The three scratch-folder tests set TMPDIR on the installer's run line, over a
-# folder mode 0555; its mode goes back right after the installer's status is
-# asserted, before any other assertion can stop the test.
-# Each test builds its own throwaway projects dir under its scratch; the real
-# template repo provides the seeds.
-# The suite runs twice: as it is, on the host's tools, and with
-# RIBBON_TEST_TOOLS=macos-coreutils, which puts a stock Mac's realpath and
-# Homebrew coreutils' grealpath first on PATH, as the old runner's second run
-# did. The next comment line is that second run's marker: the gate reads it.
+# The capture of bats 1.14.0 trims a stream's ends and drops a NUL, so raw bytes come from a file.
+# HOST_GNU_REALPATH is found in setup_file before the tool set goes first on PATH, and exported.
+# The gate reads the next line and runs the suite again with RIBBON_TEST_TOOLS=macos-coreutils.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
-# Each test runs in its own process, where the sandbox's home is HOME: new_sandbox
-# sets it in test_helper/new-project.bash. HOST_GNU_REALPATH is found before the
-# tool set goes first on PATH and exported, as the old runner found it once at
-# startup and used it to word a refusal and an expected line.
 # The old suite these tests come from was removed at 097cd35; read it with
 # git show 097cd35^:scripts/test-ribbon-new-project.sh.
 
@@ -87,15 +46,13 @@ setup() {
   new_sandbox
   local instance="${PROJECTS}/example-project"
 
-  # Both streams go to one file, as the old test wrote them: the summary is read there.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Both streams go to one file; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" >"$0" 2>&1' "${SANDBOX}/summary" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${SANDBOX}/repos/example-project" </dev/null
 
   assert_success
-  # The line after the first working files line, read from the file (the old test's grep -A1 | tail -n 1 read
-  # the line after the last one).
+  # The line after the first working files line; the old test read the one after the last.
   run --separate-stderr awk '/^  working files:/ { getline; print; exit }' "${SANDBOX}/summary"
   assert_success
   assert_output "  temporary dir:   ${instance}/tmp — the architect's and the coders' scratch; kept by --force and --uninstall"
@@ -190,8 +147,7 @@ setup() {
 @test 'usage says force keeps rules and tmp' {
   new_sandbox
 
-  # The usage goes to one file of both streams, as the old test wrote it; the old test's own greps read it.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Both streams go to one file; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" >"$0" 2>&1' "${SANDBOX}/usage" "${INSTALLER}" -h </dev/null
 
@@ -215,8 +171,7 @@ setup() {
   mkdir "${repo}/docs"
   ln -s "${instance}/tmp" "${repo}/docs/README.md"
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project --update --yes </dev/null
@@ -242,18 +197,15 @@ setup() {
   run cp -a "${repo}" "${SANDBOX}/project-before"
   assert_success
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
 
   assert_failure 1
-  # The refusal is stderr's last line with its line feed, against the file written here
-  # (the header says why).
+  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
   printf '%s\n' "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" > "${SANDBOX}/refusal"
-  # The single quotes are the point: the pipeline is one shell's, and the bash -c
-  # expands "$1" and "$2" itself.
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
   # shellcheck disable=SC2016
   run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
@@ -273,18 +225,15 @@ setup() {
   run cp -a "${repo}" "${SANDBOX}/project-before"
   assert_success
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
 
   assert_failure 1
-  # The refusal is stderr's last line with its line feed, against the file written here
-  # (the header says why).
+  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
   printf '%s\n' "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" > "${SANDBOX}/refusal"
-  # The single quotes are the point: the pipeline is one shell's, and the bash -c
-  # expands "$1" and "$2" itself.
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
   # shellcheck disable=SC2016
   run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
@@ -310,18 +259,15 @@ setup() {
   run cp -a "${instance}" "${SANDBOX}/instance-before"
   assert_success
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --force --yes </dev/null
 
   assert_failure 1
-  # The refusal is stderr's last line with its line feed, against the file written here
-  # (the header says why).
+  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
   printf '%s\n' "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" > "${SANDBOX}/refusal"
-  # The single quotes are the point: the pipeline is one shell's, and the bash -c
-  # expands "$1" and "$2" itself.
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
   # shellcheck disable=SC2016
   run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
@@ -346,18 +292,15 @@ setup() {
   run cp -a "${instance}" "${SANDBOX}/instance-before"
   assert_success
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
 
   assert_failure 1
-  # The refusal is stderr's last line with its line feed, against the file written here
-  # (the header says why).
+  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
   printf '%s\n' "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" > "${SANDBOX}/refusal"
-  # The single quotes are the point: the pipeline is one shell's, and the bash -c
-  # expands "$1" and "$2" itself.
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
   # shellcheck disable=SC2016
   run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
@@ -393,8 +336,7 @@ setup() {
   run cp -a "${repo}" "${SANDBOX}/project-before"
   assert_success
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
@@ -404,12 +346,10 @@ setup() {
   run --separate-stderr grep -Fxq 'fatal: .git/index: index file smaller than expected' \
     "${SANDBOX}/stderr"
   assert_success
-  # The refusal is stderr's last line with its line feed, against the file written here
-  # (the header says why).
+  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
   printf '%s\n' "ribbon-new-project: cannot tell whether ${repo} has uncommitted changes: git diff failed (its message is above)" \
     > "${SANDBOX}/refusal"
-  # The single quotes are the point: the pipeline is one shell's, and the bash -c
-  # expands "$1" and "$2" itself.
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
   # shellcheck disable=SC2016
   run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
@@ -421,15 +361,12 @@ setup() {
 @test 'help names the clean tree rule' {
   local usage="${BATS_TEST_TMPDIR}/usage"
 
-  # The usage goes to a file as the run wrote it, on stdout alone as the old test's pipe read it.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stdout goes to a file as written; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" >"$0" </dev/null' "${usage}" "${INSTALLER}" --help
 
   assert_success
-  # The old test's own pipeline reads the file: the paragraph's words joined across the wrap.
-  # The single quotes are the point: the pipeline is one shell's, and the bash -c
-  # expands "$1" and "$2" itself.
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
   # shellcheck disable=SC2016
   run bash -o pipefail -c 'tr "\n" " " < "$2" | tr -s " " | grep -Fq -- "$1"' bash \
     'In a Git repository, an install, --force and --update also need a work tree with no uncommitted change to a tracked file (untracked files are fine), and stop before writing anything otherwise.' \
@@ -458,18 +395,15 @@ setup() {
   run cp -a "${repo}" "${SANDBOX}/project-before"
   assert_success
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${app}" </dev/null
 
   assert_failure 1
-  # The refusal is stderr's last line with its line feed, against the file written here
-  # (the header says why).
+  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
   printf '%s\n' "ribbon-new-project: ${app} ${UNCOMMITTED_CHANGES_REFUSAL}" > "${SANDBOX}/refusal"
-  # The single quotes are the point: the pipeline is one shell's, and the bash -c
-  # expands "$1" and "$2" itself.
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
   # shellcheck disable=SC2016
   run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
@@ -501,18 +435,15 @@ setup() {
   run cp -a "${repo}" "${SANDBOX}/project-before"
   assert_success
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${app}" </dev/null
 
   assert_failure 1
-  # The refusal is stderr's last line with its line feed, against the file written here
-  # (the header says why).
+  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
   printf '%s\n' "ribbon-new-project: ${app} ${UNCOMMITTED_CHANGES_REFUSAL}" > "${SANDBOX}/refusal"
-  # The single quotes are the point: the pipeline is one shell's, and the bash -c
-  # expands "$1" and "$2" itself.
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
   # shellcheck disable=SC2016
   run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
@@ -556,18 +487,15 @@ setup() {
   run cp -a "${repo}" "${SANDBOX}/project-before"
   assert_success
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
 
   assert_failure 1
-  # The refusal is stderr's last line with its line feed, against the file written here
-  # (the header says why).
+  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
   printf '%s\n' "ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" > "${SANDBOX}/refusal"
-  # The single quotes are the point: the pipeline is one shell's, and the bash -c
-  # expands "$1" and "$2" itself.
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
   # shellcheck disable=SC2016
   run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
@@ -634,8 +562,7 @@ setup() {
   run cp -a "${repo}" "${SANDBOX}/project-before"
   assert_success
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   TMPDIR="${scratch}" run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
@@ -644,9 +571,7 @@ setup() {
   # The mode goes back before any other assertion can stop the test.
   run chmod 0755 "${repo}/scratch"
   assert_success
-  # cp -a copied the scratch folder with its 0555 mode, and the snapshot compares
-  # modes: the copy's mode goes back too, so the test compares two trees it made
-  # equal again.
+  # The snapshot compares modes: cp -a copied the folder's 0555, so the copy's mode goes back too.
   run chmod 0755 "${SANDBOX}/project-before/scratch"
   assert_success
   run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
@@ -675,8 +600,7 @@ setup() {
   run cp -a "${repo}" "${SANDBOX}/project-before"
   assert_success
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   TMPDIR="${scratch}" run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
@@ -685,9 +609,7 @@ setup() {
   # The mode goes back before any other assertion can stop the test.
   run chmod 0755 "${repo}/.git/scratch"
   assert_success
-  # cp -a copied the scratch folder with its 0555 mode, and the snapshot compares
-  # modes: the copy's mode goes back too, so the test compares two trees it made
-  # equal again.
+  # The snapshot compares modes: cp -a copied the folder's 0555, so the copy's mode goes back too.
   run chmod 0755 "${SANDBOX}/project-before/.git/scratch"
   assert_success
   run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
@@ -725,8 +647,7 @@ setup() {
   run cp -a "${instance}" "${SANDBOX}/instance-before"
   assert_success
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   TMPDIR="${scratch}" run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
@@ -735,9 +656,7 @@ setup() {
   # The mode goes back before any other assertion can stop the test.
   run chmod 0755 "${instance}/scratch"
   assert_success
-  # cp -a copied the scratch folder with its 0555 mode, and the snapshot compares
-  # modes: the copy's mode goes back too, so the test compares two trees it made
-  # equal again.
+  # The snapshot compares modes: cp -a copied the folder's 0555, so the copy's mode goes back too.
   run chmod 0755 "${SANDBOX}/instance-before/scratch"
   assert_success
   run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
