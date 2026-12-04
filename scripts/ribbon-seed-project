@@ -6,11 +6,12 @@
 
 # Seeds the missing docs and rules, writes a full-install record, renders the protocol's block into
 # AGENTS.md (created when absent) and each seat's file under .ribbon/protocol/, and makes
-# .ribbon/tmp/ in the main checkout only, ignored by Git and kept by --uninstall. Leaves the Claude
-# instruction files untouched and commits as "Seed the Ribbon Protocol, ribbon N". A project seeded
-# before rules/ existed gets a rules-only amendment; a coding rule installs only by choice.
-# --ribbon-home DIR is the template checkout, this script's repository by default. Needs bash 4.4
-# (macOS ships 3.2): before it, `set -u` treats an empty array as unbound; this script expands them.
+# .ribbon/tmp/ in the main checkout only, ignored by Git through its own .gitignore, unless one was
+# there before, and kept by --uninstall. Leaves the Claude instruction files untouched and commits
+# as "Seed the Ribbon Protocol, ribbon N". A project seeded before rules/ existed gets a rules-only
+# amendment; a coding rule installs only by choice. --ribbon-home DIR is the template checkout, this
+# script's repository by default. Needs bash 4.4 (macOS ships 3.2): before it, `set -u` treats an
+# empty array as unbound; this script expands them.
 if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
   printf 'ribbon-seed-project: needs bash 4.4 or newer, not %s; on macOS: brew install bash\n' \
     "${BASH_VERSION}" >&2
@@ -422,7 +423,7 @@ refuse_a_repository_git_cannot_read() {
   die "cannot tell whether ${project} is in a Git repository: git rev-parse failed (its message is above)"
 }
 
-# "Unclean" is what git diff shows: untracked files never count, and no ignore file is read (HC2).
+# After the last question, so a change while one waits is caught; untracked files never count (HC2).
 refuse_an_unclean_work_tree() {
   local inside status comparison
   local -a comparisons=('' '--cached')
@@ -1632,7 +1633,7 @@ finally:
 PY
 }
 
-# Only a regular file is opened, so a FIFO, a device or a link never blocks the run; no Git runs.
+# A regular file only; fstat's device and inode must match lstat's, so a swapped path is refused.
 ribbon_owns_the_temporary_gitignore() {
   python3 - "${PROJECT_REPO}/.ribbon/tmp/.gitignore" <<'PY'
 import os

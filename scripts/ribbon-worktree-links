@@ -4,7 +4,7 @@
 # A post-checkout hook runs it from the worktree root.
 # ribbon-link-worktree runs it for a worktree no hook reached.
 # A file or link the worktree has stays; a relative link is remade only if it names an entry inside.
-# Targets go absolute to the main checkout's file; CLAUDE.md -> AGENTS.md reads the worktree's.
+# Other targets are the main checkout's file, absolute; CLAUDE.md -> AGENTS.md reads the worktree's.
 # Bytes are kept; the first failed link ends the script with the status and message of ln.
 # The main checkout holds its own .git; a checkout with its Git folder outside it is unsupported.
 

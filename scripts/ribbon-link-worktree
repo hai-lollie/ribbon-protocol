@@ -32,6 +32,7 @@ case $0 in
   */*) beside=${0%/*} ;;
   *) beside=. ;;
 esac
+# The x keeps a newline at the end of the folder's name; %?x drops pwd's newline and the x.
 beside_dir=$(cd -P "${beside}" && pwd -P && printf x) || beside_dir=
 beside_dir=${beside_dir%?x}
 script=${beside_dir}/ribbon-worktree-links

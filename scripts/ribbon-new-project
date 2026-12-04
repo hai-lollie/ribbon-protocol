@@ -361,7 +361,7 @@ in_a_git_work_tree() {
   [[ "${inside}" == true ]]
 }
 
-# Git 2.56.1 or newer is needed for the worktree hook (H1); checked before any write (H1.1 rev. 4).
+# Git 2.56.1 or newer for the worktree hook (H1); an unreadable version is refused, never guessed.
 refuse_an_old_git() {
   in_a_git_work_tree || return 0
   local output version numbers rest major=0 minor=0 patch=0
@@ -401,7 +401,7 @@ refuse_a_repository_git_cannot_read() {
   fi
 }
 
-# Tracked changes only, index and HEAD compared, --no-relative; no ignore file read (HC2, HC2.6).
+# After the last question, so a tracked change while one waits is caught; no ignore file read (HC2).
 refuse_an_unclean_work_tree() {
   local inside status comparison
   local -a comparisons=('' '--cached')
@@ -991,7 +991,7 @@ for match in re.finditer(r"`([^`]*)`", text):
 PY
 }
 
-# Only when each directory below the instance is real, not a link, and the leaf is a plain file.
+# Each folder below the instance is real, not a link; the leaf is a regular file with one hard link.
 validate_seat_files() {
   python3 - "${INSTANCE}" "${SEAT_LIST_FILE}" <<'PY'
 import os
@@ -1055,7 +1055,7 @@ validate_instruction_link_safety() {
   done
 }
 
-# A Claude file linking to the AGENTS file is supported; a hard link fails the one-link check.
+# A Claude file linking to the AGENTS file is supported; a hard link fails the one-hard-link check.
 resolve_instruction_chain() {
   python3 - "${PROJECT_REPO}" "$1" <<'PY'
 import os
@@ -1695,7 +1695,7 @@ pick_rules() {
   PICKED_RULE_NUMBERS=("${picked[@]}")
 }
 
-# Three tests: a work tree whose top and git dir are the project's, compared physically (rev. 6).
+# In a work tree, top is the project and git dir is the common dir, compared physically (rev. 6).
 is_the_main_worktree() {
   WORKTREE_REASON='no git repository — '
   local inside top git_dir common_dir

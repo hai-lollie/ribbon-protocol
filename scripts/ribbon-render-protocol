@@ -192,7 +192,7 @@ def mark_of(line: str) -> tuple[str, str] | None:
 def scan_regions(
     lines: list[str], where: str, kept_names: set[str] | None = None
 ) -> list[tuple[str, int, int]]:
-    """Check region marks; return (NAME, start, end) per region, with kept_names."""
+    """Return (NAME, start, end) per kept NAME: a start then an end, no mark between."""
     regions = []
     closed = set()
     open_name = None
@@ -227,7 +227,7 @@ def kept_bodies(
     old_text: str,
     path_as_written: str,
 ) -> str:
-    """Replace each region's body with the old body of that NAME, byte for byte."""
+    """Keep the old body of each region the old file holds by NAME, byte for byte."""
     old_lines = lf_lines(old_text)
     kept = {
         name: (start, end)
@@ -291,7 +291,7 @@ def seat_file_paths(
 
 
 def seat_files(protocol_root: str, read_pieces: set[str]) -> list[tuple[str, str]]:
-    """Return (path, installed) per seat file; skip the protocol's own rules/."""
+    """Return (path, installed) sorted by path bytes; skip the protocol's own rules/."""
     listing = []
     installed = set()
 
