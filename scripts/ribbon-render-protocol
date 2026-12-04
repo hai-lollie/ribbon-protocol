@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
 """Render a protocol template and the pieces it includes.
 
-One template of the protocol directory is rendered by replacing each include
-line with the rendered piece and each placeholder with the value of its
---set NAME=VALUE. A region, a pair of mark lines around a body, can take the
-body of the same region in an old block (--keep-from), and --seat-files
-lists the pieces that an install copies on their own. On a failure the
-command writes nothing on stdout and one line on stderr. See cards p1-01
-and p2-01 of the protocol-pieces plan for the contract.
+Each include line becomes its piece; each {{NAME}} takes its --set NAME=VALUE value.
+A --keep-from region keeps the old block's body of that name.
+--seat-files lists the pieces an install copies on their own.
+On failure: nothing on stdout, one line on stderr (cards p1-01, p2-01).
 """
 
 from __future__ import annotations
@@ -32,10 +29,7 @@ class RenderError(Exception):
 
 
 def message_path(path_as_written: str) -> str:
-    r"""Return a path for a one-line message.
-
-    Control characters and undecodable bytes become \xNN.
-    """
+    r"""Return a one-line message path; control and undecodable bytes become \xNN."""
     parts = []
     for char in path_as_written:
         code = ord(char)
@@ -67,11 +61,7 @@ def outside_protocol_directory(real: str, protocol_root: str) -> bool:
 def resolve_piece(
     path_as_written: str, protocol_root: str, read_pieces: set[str]
 ) -> str:
-    """Resolve one template path and check it.
-
-    The path must be relative, inside the protocol directory, existing and
-    not read before.
-    """
+    """Resolve one template path; it must be relative, inside, existing and unread."""
     if "\x00" in path_as_written:
         raise RenderError(f"no such template: {message_path(path_as_written)}")
     if os.path.isabs(path_as_written):
@@ -121,10 +111,7 @@ def replace_placeholders(
 
 
 def lf_lines(text: str) -> list[str]:
-    """Cut text into lines at LF only.
-
-    Each line keeps its LF; a bare CR stays inside.
-    """
+    """Cut text into lines at LF only: each keeps its LF, a bare CR stays inside."""
     lines = []
     start = 0
     while True:
@@ -145,11 +132,7 @@ def render_piece(
     pieces: list[str],
     depth: int,
 ) -> str:
-    """Render one template to text; record every file read, in reading order.
-
-    The template on the command line is depth 0 and each include adds one; a
-    piece past MAX_INCLUDE_DEPTH is refused before it is read.
-    """
+    """Render one template, recording each file read in order, to MAX_INCLUDE_DEPTH."""
     if depth > MAX_INCLUDE_DEPTH:
         raise RenderError(
             f"includes nested deeper than {MAX_INCLUDE_DEPTH}: "
@@ -193,11 +176,7 @@ def render_piece(
 
 
 def mark_of(line: str) -> tuple[str, str] | None:
-    """Return (NAME, start or end) when the line is exactly a region mark, else None.
-
-    A mark line may end in LF, in CR LF, or at the end of the text; a bare CR
-    never ends a line.
-    """
+    """Return (NAME, start or end) for a region mark line, else None."""
     if line.endswith("\r\n"):
         body = line[:-2]
     elif line.endswith("\n"):
@@ -213,12 +192,7 @@ def mark_of(line: str) -> tuple[str, str] | None:
 def scan_regions(
     lines: list[str], where: str, kept_names: set[str] | None = None
 ) -> list[tuple[str, int, int]]:
-    """Check region marks; return (NAME, start line, end line) per region.
-
-    Each NAME has at most one start and one end, the start comes first, and
-    no other region's mark lies between them. When kept_names is given, only
-    the marks of those names count; the marks of other names are ignored.
-    """
+    """Return (NAME, start, end) per kept NAME: start then end, no kept mark between."""
     regions = []
     closed = set()
     open_name = None
@@ -253,10 +227,7 @@ def kept_bodies(
     old_text: str,
     path_as_written: str,
 ) -> str:
-    """Replace each region's body with the old block's body of the same NAME.
-
-    The old block's body is taken byte for byte.
-    """
+    """Keep the old body of each region the old file holds by NAME, byte for byte."""
     old_lines = lf_lines(old_text)
     kept = {
         name: (start, end)
@@ -281,21 +252,14 @@ def kept_bodies(
 
 
 def installed_path(path: str) -> str:
-    """Return the path an install writes for a piece.
-
-    A final _template.md becomes .md.
-    """
+    """Return the path an install writes; a final _template.md becomes .md."""
     if path.endswith(TEMPLATE_SUFFIX):
         return path.removesuffix(TEMPLATE_SUFFIX) + ".md"
     return path
 
 
 def is_seat_file(name: str) -> bool:
-    """Return True when a file name is a seat file.
-
-    A seat file is a .md piece that an install copies on its own: README.md
-    and the structure files are not seat files.
-    """
+    """Return True for a seat file: .md, copied alone, not README or structure."""
     return (
         name.endswith(".md")
         and name != "README.md"
@@ -306,12 +270,7 @@ def is_seat_file(name: str) -> bool:
 def seat_file_paths(
     path: str, protocol_root: str, read_pieces: set[str]
 ) -> tuple[str, str] | None:
-    """Return (relative path, installed path) of one seat file.
-
-    None when the path is not a file or the rendering already read the piece.
-    Fail closed when the file escapes the protocol directory or a path cannot
-    be listed.
-    """
+    """Return (relative, installed) for a seat file or None; escape fails closed."""
     if not os.path.isfile(path):
         return None
     real = os.path.realpath(path)
@@ -332,15 +291,7 @@ def seat_file_paths(
 
 
 def seat_files(protocol_root: str, read_pieces: set[str]) -> list[tuple[str, str]]:
-    """Return (path, installed path) for every .md piece the rendering does not read.
-
-    The path is relative to the protocol directory with '/' separators, sorted
-    in byte order. README.md and the structure files are not seat files. The
-    protocol directory's own rules/ holds the coding rules an install offers a
-    project, so the walk leaves it out; a rules/ deeper in the tree is walked
-    as before. An enumeration error, and a path that one UTF-8 line cannot
-    carry, fail closed.
-    """
+    """Return (path, installed) sorted by path bytes; skip the protocol's own rules/."""
     listing = []
     installed = set()
 

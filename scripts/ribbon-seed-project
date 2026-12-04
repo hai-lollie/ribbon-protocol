@@ -1,34 +1,17 @@
 #!/usr/bin/env bash
 # ribbon-seed-project — the full install: seed a project repository with the
 # Ribbon Protocol, committed for every collaborator and agent.
-#
 # Usage: scripts/ribbon-seed-project [--ribbon-home DIR] [--yes]
 #     [--rule NAME]... [--import-rules F]... <project-repo-path>
-#
-# Seeds missing project docs and rules, writes a separate full-install
-# record, renders the protocol's block of a full install into the project's
-# AGENTS.md (or creates one), writes each seat's own file under
-# .ribbon/protocol/, and, in the main checkout of a repository, makes
-# .ribbon/tmp/, the architect's and the coders' scratch: ignored by Git
-# through its own .gitignore, never committed, kept by --uninstall. A linked
-# worktree makes none: the temporary directory is the main checkout's.
-# Leaves Claude instruction files untouched and commits as "Seed the Ribbon
-# Protocol, ribbon N".
-#
-# An already-seeded project that predates rules/ gets a rules-only amendment
-# instead of a refusal. A coding rule installs only when picked in a terminal
-# or named by a flag: --rule NAME (repeatable) writes the template's
-# protocol/rules/NAME_rule.md as the project's rules/NAME.md, and
-# --import-rules F (repeatable) copies F from ~/.claude/rules into the
-# project's rules/ so every engineer gets the user's conventions; in a
-# terminal the script offers a multi-select picker over both.
-#
-# --ribbon-home DIR points at the template checkout; it defaults to the
-# repository containing this script, so a clone at ~/ribbon-protocol needs
-# no flags.
 
-# macOS ships bash 3.2 as /bin/bash. Before 4.4, `set -u` treats an empty
-# array as unbound, and this script expands empty arrays on purpose.
+# Seeds the missing docs and rules, writes a full-install record, renders the protocol's block into
+# AGENTS.md (created when absent) and each seat's file under .ribbon/protocol/, and makes
+# .ribbon/tmp/ in the main checkout only, ignored by Git through its own .gitignore, unless one was
+# there before, and kept by --uninstall. Leaves the Claude instruction files untouched and commits
+# as "Seed the Ribbon Protocol, ribbon N". A project seeded before rules/ existed gets a rules-only
+# amendment; a coding rule installs only by choice. --ribbon-home DIR is the template checkout, this
+# script's repository by default. Needs bash 4.4 (macOS ships 3.2): before it, `set -u` treats an
+# empty array as unbound; this script expands them.
 if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) )); then
   printf 'ribbon-seed-project: needs bash 4.4 or newer, not %s; on macOS: brew install bash\n' \
     "${BASH_VERSION}" >&2
@@ -87,29 +70,16 @@ SEAT_LIST_FILE=''
 SEED_VERSION=''
 EXISTING_PROJECT_DOCS_AND_RULES=()
 GNU_REALPATH=''
-# The worktree hook, as the last seed or --update planned it (H3): why the
-# project has no place for it, where its copy goes, and the summary's note.
+# The worktree hook as the last seed or --update planned it (H3): why none, its copy, the note.
 WORKTREE_REASON=''
 WORKTREE_SCRIPT=''
 WORKTREE_NOTE=''
 
-#######################################
-# Print an error message to STDERR and exit.
-# Arguments:
-#   Message text.
-# Outputs:
-#   Writes to STDERR.
-#######################################
 die() {
   printf 'ribbon-seed-project: %s\n' "$*" >&2
   exit 1
 }
 
-#######################################
-# Print usage to STDOUT.
-# Outputs:
-#   Writes to STDOUT.
-#######################################
 usage() {
   cat <<'EOF'
 Usage:
@@ -162,12 +132,7 @@ Examples:
 EOF
 }
 
-#######################################
-# Validate every --import-rules file before any mutating step, so a typo
-# fails fast instead of halfway through an install.
-# Globals:
-#   HOME, IMPORT_RULES
-#######################################
+# Checked before any mutating step, so a typo in --import-rules fails before anything is written.
 validate_import_rules() {
   [[ "${#IMPORT_RULES[@]}" -gt 0 ]] || return 0
   local f
@@ -178,13 +143,6 @@ validate_import_rules() {
   done
 }
 
-#######################################
-# Parse the command line into the state globals.
-# Globals:
-#   RIBBON_HOME, PROJECT_REPO
-# Arguments:
-#   The raw command line.
-#######################################
 parse_args() {
   local ribbon_home_override=''
   local -a positional=()
@@ -226,12 +184,7 @@ path_present() {
   [[ -L "$1" || -e "$1" ]]
 }
 
-#######################################
-# Refuse a project repo path that holds a character below U+0020 or
-# U+007F: a canonicalization could trim it into another pathname.
-# Arguments:
-#   What the path is, the path.
-#######################################
+# Refuses a character below U+0020 or U+007F: a canonicalization could trim it into another path.
 validate_path_characters() {
   python3 - "$1" "$2" <<'PY'
 import sys
@@ -264,8 +217,7 @@ record_owned_doc() {
   esac
 }
 
-# A planned write may use only real project directories, never a link or
-# another entry where a directory is needed.
+# A planned write goes only through real project directories, never a link or a non-directory entry.
 validate_project_directory() {
   local directory="${PROJECT_REPO}/$1"
   while [[ "${directory}" != "${PROJECT_REPO}" ]]; do
@@ -300,13 +252,7 @@ collect_existing_project_docs_and_rules() {
   done
 }
 
-#######################################
-# Find GNU realpath, whose -m resolves a path that does not exist yet: the
-# system's realpath on Linux, Homebrew coreutils' grealpath on macOS, whose
-# own realpath has no -m (and none at all before macOS 13).
-# Globals:
-#   GNU_REALPATH (set)
-#######################################
+# GNU realpath's -m resolves a path that does not exist yet; macOS's own realpath has no -m.
 find_gnu_realpath() {
   local candidate
   for candidate in realpath grealpath; do
@@ -318,30 +264,12 @@ find_gnu_realpath() {
   die "needs GNU realpath to resolve paths that do not exist yet; on macOS: brew install coreutils"
 }
 
-#######################################
-# Print the canonical form of a path: every link followed, `.` and `..`
-# folded, and components that do not exist yet kept as written.
-# Globals:
-#   GNU_REALPATH
-# Arguments:
-#   A path.
-# Outputs:
-#   The canonical path on STDOUT.
-#######################################
+# realpath -m: links followed, '.' and '..' folded, missing components kept as written.
 canonical_path() {
   "${GNU_REALPATH}" -m -- "$1"
 }
 
-#######################################
-# Set PROJECT_REPO from the canonical form of a path, keeping every byte:
-# a command substitution trims trailing LFs, so the value is captured with
-# a sentinel, which is removed together with the one LF realpath prints.
-# H8's character rule then applies to that canonical value too.
-# Globals:
-#   PROJECT_REPO (set)
-# Arguments:
-#   A path.
-#######################################
+# The sentinel x keeps a trailing LF that a command substitution trims; realpath's LF goes with it.
 canonicalize_project_repo() {
   local canonical
   canonical="$(canonical_path "$1" && printf x)" || return 1
@@ -395,11 +323,6 @@ validate_existing_project_paths() {
   done
 }
 
-#######################################
-# Validate inputs and resolve the project repository path.
-# Globals:
-#   RIBBON_HOME, PROJECT_REPO (set)
-#######################################
 resolve_repo() {
   [[ -n "${PROJECT_REPO}" ]] || { usage; die "missing <project-repo-path>"; }
   [[ -d "${RIBBON_HOME}/docs" && -d "${RIBBON_HOME}/protocol/rules" \
@@ -437,13 +360,7 @@ resolve_repo() {
   fi
 }
 
-#######################################
-# Refuse the classic misinstalls — the user's home directory and the template
-# repository itself — and, in a terminal, ask for confirmation before any
-# write. Non-interactive runs proceed so agents never hang.
-# Globals:
-#   PROJECT_REPO, RIBBON_HOME, HOME, ASSUME_YES
-#######################################
+# Refuses home and the template repository; with no terminal, no question: agents never hang.
 confirm_target() {
   local home_resolved ribbon_resolved
   home_resolved="$(canonical_path "${HOME}")"
@@ -462,35 +379,14 @@ confirm_target() {
   fi
 }
 
-#######################################
-# Succeed when the project is inside a git work tree, where the removal
-# of tracked rules is committed. A bare repository answers 'false' with
-# exit 0, and is no work tree (R6.4).
-# Globals:
-#   PROJECT_REPO
-#######################################
+# A bare repository answers 'false' with exit 0, and is no work tree (R6.4).
 in_a_git_work_tree() {
   local inside
   inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2>/dev/null)" || return 1
   [[ "${inside}" == true ]]
 }
 
-#######################################
-# Refuse a Git older than 2.56.1 when the project is a Git work tree: the
-# worktree links come from a hook in the repository's own Git config, which
-# needs it (H1). The version is read only when 'git --version' prints
-# 'git version ' first, and its numbers are one to three dot-separated digit
-# runs ending at the end of the output, at a '.' or at a space, so
-# 2.56.1.windows.1 and 2.39.5 (Apple Git-154) read and 2.57garbage does not.
-# Any other output is a version the run cannot read, refused with the same
-# line, which names what follows 'git version ', or the whole output when
-# that prefix is absent (H1.1 revision 4). The first three numbers compare as
-# numbers, so 2.100 is newer than 2.56, and a missing one counts as 0. A
-# project outside Git is never checked, and --uninstall never reaches this
-# function. Runs before any write and any question.
-# Globals:
-#   PROJECT_REPO
-#######################################
+# The worktree links need Git 2.56.1 or newer (H1); an unreadable version is refused, never guessed.
 refuse_an_old_git() {
   in_a_git_work_tree || return 0
   local output version numbers rest major=0 minor=0 patch=0
@@ -516,22 +412,9 @@ refuse_an_old_git() {
   fi
 }
 
-#######################################
-# Refuse a repository Git cannot read (HC2.1). A project is outside Git
-# only when Git says so: git rev-parse --is-inside-work-tree fails and
-# its stderr begins with "fatal: not a git repository (or any ", the
-# start of both of Git's discovery messages. Any other failure, a config
-# Git cannot parse, a .git file whose folder is missing, a GIT_DIR that
-# names nothing, refuses: Git's message on stderr, then the die. The
-# call runs with LC_ALL=C, so Git's message is never translated.
-# Nothing is written and no here-document or mktemp runs, so this may
-# run before the scratch check has passed (HC9).
-# Arguments:
-#   The project's path.
-# Outputs:
-#   Git's message on STDERR, when it refuses.
-#######################################
+# LC_ALL=C keeps Git's "not a git repository" message untranslated, so the match holds (HC2.1).
 refuse_a_repository_git_cannot_read() {
+  # Writes nothing, with no here-document or mktemp, so it may run before the scratch check (HC9).
   local project="$1" message
   message="$(LC_ALL=C git -C "${project}" rev-parse --is-inside-work-tree 2>&1 >/dev/null)" \
     && return 0
@@ -540,35 +423,7 @@ refuse_a_repository_git_cannot_read() {
   die "cannot tell whether ${project} is in a Git repository: git rev-parse failed (its message is above)"
 }
 
-#######################################
-# Refuse, before the first write of a seed, a rules amendment or
-# --update, a Git repository without a work tree and a tree with an
-# uncommitted change to a tracked file (HC2). A project outside Git
-# passes, and nothing else changes for it. Untracked files never count
-# and no ignore file is read: the work tree is compared with the index
-# (git diff --quiet), then the index with HEAD (git diff --cached
-# --quiet), so on an unborn branch a staged file refuses and an empty
-# index passes, and what git diff does not show does not count. The
-# whole work tree counts, also for a project in a subdirectory. A git
-# diff that fails refuses with a message of its own, after Git's line,
-# which stays on stderr. Runs once per run, after the last question and
-# right before the write block, so a change made while a question waits
-# is caught; --uninstall and --help never reach it. Each comparison
-# runs with --no-relative, which keeps the whole work tree in view
-# under diff.relative; with diff.autoRefreshIndex=false and
-# GIT_OPTIONAL_LOCKS=0, which keep Git from rewriting the project's
-# index or a submodule's; and with status.showUntrackedFiles=no, which
-# reaches Git's child status in each submodule, so a submodule's
-# untracked files never count and no ignore file is read there,
-# whatever diff.ignoreSubmodules says. A submodule Git is told to
-# ignore still does not count (HC2.6).
-# A rev-parse that fails goes to refuse_a_repository_git_cannot_read,
-# which returns only when Git's stderr begins with 'fatal: not a git
-# repository (or any ', Git's word for a project outside Git, and
-# refuses any other failure with Git's message first (HC2.1).
-# Globals:
-#   PROJECT_REPO
-#######################################
+# After the last question, so a change while one waits is caught; untracked files never count (HC2).
 refuse_an_unclean_work_tree() {
   local inside status comparison
   local -a comparisons=('' '--cached')
@@ -578,6 +433,7 @@ refuse_an_unclean_work_tree() {
     || die "${PROJECT_REPO} is a Git repository without a work tree; run the installer in a checkout of it"
   for comparison in "${comparisons[@]}"; do
     status=0
+    # --no-relative sees the whole tree; these settings write no index and read no ignore file.
     GIT_OPTIONAL_LOCKS=0 git -C "${PROJECT_REPO}" -c diff.autoRefreshIndex=false \
       -c status.showUntrackedFiles=no diff --no-relative ${comparison:+"${comparison}"} --quiet \
       || status=$?
@@ -589,29 +445,7 @@ refuse_an_unclean_work_tree() {
   done
 }
 
-#######################################
-# Refuse a scratch folder inside what the run writes (HC9). The run's
-# scratch is every file mktemp makes and, under Bash older than 5.1,
-# every here-document and here-string Bash writes; both go under TMPDIR
-# when it is set, not empty and a folder, and otherwise under /tmp. So
-# a TMPDIR inside the project or its Git folder would get the run's
-# files made and removed there, before any check of the work tree,
-# which is why this runs before the run's first here-document,
-# here-string or mktemp and writes nothing itself. The destinations
-# are, in order, the project's Git folder and its common folder when
-# the project is an existing folder in Git (git rev-parse; a failure
-# gives none), then the project itself when it is an existing folder;
-# a project that does not exist makes none, and the later checks
-# refuse it as before. Every path is compared canonical: a scratch
-# folder that equals a destination or lies inside one refuses with the
-# first such destination. --uninstall and --help never reach it.
-# refuse_a_repository_git_cannot_read runs first for a project that is
-# an existing folder (HC2.1): a repository Git cannot read refuses
-# here, before any scratch is made, and the Git folders read below are
-# Git's own, a project outside Git having none.
-# Globals:
-#   PROJECT_REPO, GNU_REALPATH
-#######################################
+# Runs before any here-document, here-string or mktemp: before Bash 5.1 they go under TMPDIR (HC9).
 refuse_scratch_inside_a_destination() {
   local scratch git_folder common_folder destination
   if [[ -n "${TMPDIR:-}" && -d "${TMPDIR}" ]]; then
@@ -644,10 +478,6 @@ refuse_scratch_inside_a_destination() {
   done
 }
 
-#######################################
-# Compare planned destinations by identity, or by resolved path for a
-# dangling symlink that a new file would populate.
-#######################################
 validate_refresh_destination() {
   local destination="$1" name instruction resolved_destination resolved_instruction
   validate_existing_project_paths "${destination}"
@@ -667,16 +497,7 @@ validate_refresh_destination() {
   done
 }
 
-#######################################
-# Say whether the project is its repository's main worktree: a Git work
-# tree whose top level is the project, and whose Git folder and common Git
-# folder are the same one, compared physically (revision 6, item 1). A bare
-# repository fails the first test, a subdirectory the second, a linked
-# worktree the third, and WORKTREE_REASON says why not, ready for the
-# summary.
-# Globals:
-#   PROJECT_REPO, WORKTREE_REASON (set)
-#######################################
+# Three tests; WORKTREE_REASON says which one failed, for the summary (revision 6, item 1).
 is_the_main_worktree() {
   WORKTREE_REASON='no git repository — '
   local inside top git_dir common_dir
@@ -698,14 +519,7 @@ is_the_main_worktree() {
   [[ "$(canonical_path "${git_dir}")" == "$(canonical_path "${common_dir}")" ]]
 }
 
-#######################################
-# Say whether Git names the project as its first worktree: the path the link
-# script reads as the main checkout. A checkout whose Git folder lies
-# outside it (git init --separate-git-dir) gets that Git folder named
-# instead, and a hook written there would link nothing (K2, answer 8).
-# Globals:
-#   PROJECT_REPO
-#######################################
+# A checkout whose Git folder lies outside it is not listed first: a hook there links nothing (K2).
 git_lists_the_project_first() {
   local listing first
   listing="$(git -C "${PROJECT_REPO}" worktree list --porcelain 2>/dev/null)" \
@@ -715,15 +529,7 @@ git_lists_the_project_first() {
     && "$(canonical_path "${first}")" == "$(canonical_path "${PROJECT_REPO}")" ]]
 }
 
-#######################################
-# Locate the worktree hook, read only: the script copy in the repository's
-# own Git folder. A project that is no Git work tree, or not the main one,
-# has no place for it, and WORKTREE_REASON says why. The install and the
-# uninstall both read this locator, so the uninstall finds Ribbon's own
-# whatever its layout (item 4).
-# Globals:
-#   PROJECT_REPO, WORKTREE_SCRIPT, WORKTREE_REASON (set)
-#######################################
+# Read only; the uninstall reads it too, so it finds Ribbon's own hook whatever the layout (item 4).
 locate_worktree_hook() {
   WORKTREE_SCRIPT=''
   is_the_main_worktree || return 1
@@ -735,15 +541,7 @@ locate_worktree_hook() {
   return 0
 }
 
-#######################################
-# Pick the worktree hook's destinations without writing anything. The hook
-# lives in the repository's local Git config, so a hooks folder another
-# tool owns plays no part. A main worktree Git does not list first gets no
-# hook and no copy, since nothing would replace it, and the summary says
-# why (revision 6, item 2).
-# Globals:
-#   PROJECT_REPO, WORKTREE_NOTE, WORKTREE_SCRIPT (set)
-#######################################
+# The hook lives in the repository's local Git config: no hooks folder of another tool is touched.
 prepare_worktree_hook() {
   if ! locate_worktree_hook; then
     WORKTREE_NOTE="${WORKTREE_REASON}worktree hook not installed"
@@ -758,16 +556,7 @@ prepare_worktree_hook() {
   validate_refresh_destination "${WORKTREE_SCRIPT}"
 }
 
-#######################################
-# Write the worktree hook: the script copy through a temporary file (#27),
-# then the two keys in the repository's local config. A write that fails is
-# reported and does not stop the run. The folder the copy goes in is the
-# uninstall's to judge too: when it is a link, or is there and is not a real
-# directory, nothing is written through it, neither the copy nor the keys,
-# and the summary says so (revision 7, item 6, applied at the install).
-# Globals:
-#   PROJECT_REPO, RIBBON_HOME, WORKTREE_NOTE, WORKTREE_SCRIPT
-#######################################
+# A failed write is reported, never stops the run; nothing goes through a linked or unreal folder.
 wire_worktree_links() {
   [[ -n "${WORKTREE_SCRIPT}" ]] || return 0
   local hook_dir="${WORKTREE_SCRIPT%/*}"
@@ -787,12 +576,6 @@ wire_worktree_links() {
   fi
 }
 
-#######################################
-# Set the two local keys of the hook: the event and the command, which runs
-# the copy from the repository's common Git folder in the new worktree.
-# Globals:
-#   PROJECT_REPO
-#######################################
 write_worktree_hook_keys() {
   # Git runs the command, not this script: the value is written literally.
   # shellcheck disable=SC2016
@@ -803,11 +586,7 @@ write_worktree_hook_keys() {
       'sh "$(git rev-parse --git-common-dir)/ribbon/worktree-links"' 2>/dev/null
 }
 
-#######################################
-# Plan only missing template paths; an occupied entry belongs to the project.
-# Globals:
-#   RIBBON_HOME, PROJECT_REPO
-#######################################
+# Plans only missing template paths: an occupied entry belongs to the project.
 prepare_doc_seeds() {
   local raw_list f rel
   local -a missing=()
@@ -897,10 +676,7 @@ uninstall_full_install() {
   [[ "${PROJECT_REPO}" != / && "${PROJECT_REPO}" != "${home_resolved}" \
     && "${PROJECT_REPO}" != "${ribbon_resolved}" ]] \
     || die "refusing to uninstall from the filesystem root, home, or template repository"
-  # The hook lives outside the project tree, in the repository's own Git
-  # folder. The locator asks only whether this is the main worktree, so a Git
-  # folder moved out of the checkout keeps its hook found (item 4), and a
-  # linked worktree, a bare repository or a project outside Git has none.
+  # Only the main-worktree test is asked, so a Git folder moved out of the checkout keeps its hook.
   if locate_worktree_hook; then
     hook_copy="${WORKTREE_SCRIPT}"
   fi
@@ -1466,14 +1242,7 @@ PY
     "${hook_copy}" "${REMOVE_RIBBON}" "${ASSUME_YES}"
 }
 
-#######################################
-# The template's coding rules: every protocol/rules/<name>_rule.md regular
-# file whose <name> matches [a-z0-9]+(-[a-z0-9]+)*, in byte order of <name>.
-# Globals:
-#   RIBBON_HOME
-# Outputs:
-#   One rule name per line on STDOUT.
-#######################################
+# Every protocol/rules/<name>_rule.md whose <name> is [a-z0-9]+(-[a-z0-9]+)*, in byte order.
 list_template_rules() {
   local f name
   for f in "${RIBBON_HOME}/protocol/rules/"*_rule.md; do
@@ -1485,16 +1254,7 @@ list_template_rules() {
   done | LC_ALL=C sort
 }
 
-#######################################
-# Write the coding rules this run installs: the rules guide when the project
-# has no rules/README.md, then each selected template rule and user rule
-# whose destination is absent. A selected rule whose destination exists is
-# kept as it is, never overwritten, and counted as kept. Builds the summary
-# line's text: what was written, in the order written, then the kept count.
-# Globals:
-#   RIBBON_HOME, PROJECT_REPO, HOME, SELECTED_TEMPLATE_RULES, SELECTED_RULES,
-#   WRITTEN_PATHS (appended), RULES_SUMMARY (set), RULES_KEPT (set)
-#######################################
+# A selected rule whose destination exists is kept as it is, never overwritten, and counted as kept.
 write_selected_rules() {
   mkdir -p "${PROJECT_REPO}/rules"
   local -a written=()
@@ -1533,13 +1293,7 @@ write_selected_rules() {
   fi
 }
 
-#######################################
-# Refuse a destination that is the same file as another instruction file,
-# including a dangling link whose target the write would create. Claude ->
-# AGENTS.md is intentional wiring, not a Claude-owned destination.
-# Globals:
-#   PROJECT_REPO
-#######################################
+# CLAUDE.md as a link to AGENTS.md is intentional wiring, not a Claude-owned destination.
 validate_instruction_alias() {
   local name="$1" destination="${PROJECT_REPO}/$1" instruction path resolved_destination resolved_instruction
   for instruction in AGENTS.md AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
@@ -1558,13 +1312,6 @@ validate_instruction_alias() {
   done
 }
 
-#######################################
-# Refuse any seed that would write through an instruction alias (see
-# validate_instruction_alias), or would change an existing project doc or
-# rule that a write passes through.
-# Globals:
-#   PROJECT_REPO
-#######################################
 validate_instruction_destination() {
   local name="$1" destination="${PROJECT_REPO}/$1"
   if [[ "${name}" == AGENTS.md ]] \
@@ -1575,11 +1322,7 @@ validate_instruction_destination() {
   validate_instruction_alias "${name}"
 }
 
-#######################################
-# Refuse a project whose AGENTS.md already holds a Ribbon block.
-# Globals:
-#   PROJECT_REPO, START_MARK
-#######################################
+# Refuses an AGENTS.md that already holds a Ribbon block, or is a link or has other names.
 prepare_agents_md() {
   local agents="${PROJECT_REPO}/AGENTS.md"
   if [[ -f "${agents}" ]]; then
@@ -1598,11 +1341,6 @@ prepare_agents_md() {
   fi
 }
 
-#######################################
-# Refuse a project that already has a standalone install.
-# Globals:
-#   PROJECT_REPO
-#######################################
 has_standalone_install() {
   local local_agents="${PROJECT_REPO}/AGENTS.local.md"
   [[ -f "${local_agents}" ]] \
@@ -1621,18 +1359,7 @@ refuse_standalone_update() {
   fi
 }
 
-#######################################
-# Hold when <project>/.ribbon is what an uninstall leaves behind: a real
-# directory whose only entry is named tmp. In the main checkout, and outside
-# Git, tmp must be a real directory. In a linked worktree it is an entry of
-# any kind, whose type the run neither tests nor touches: the temporary
-# directory is the main checkout's. A link, a file, an empty directory, any
-# other entry (a hidden one too) and, outside a linked worktree, a tmp that
-# is not a real directory do not hold. The entry named exactly tmp must be
-# there: ls alone trims a trailing newline, so another name could read as tmp.
-# Globals:
-#   PROJECT_REPO
-#######################################
+# ls trims a trailing newline, so another name could read as tmp: an entry named tmp is asked again.
 ribbon_holds_only_the_temporary_directory() {
   local reserved="${PROJECT_REPO}/.ribbon" entries
   [[ -d "${reserved}" && ! -L "${reserved}" ]] || return 1
@@ -1642,14 +1369,7 @@ ribbon_holds_only_the_temporary_directory() {
   is_linked_worktree || [[ -d "${reserved}/tmp" && ! -L "${reserved}/tmp" ]]
 }
 
-#######################################
-# Refuse a project that already holds .ribbon, as anything, a link included.
-# The one .ribbon that passes is what an uninstall leaves behind, a real
-# directory holding only tmp, of the kind its rule above accepts: the
-# install keeps it and goes on.
-# Globals:
-#   PROJECT_REPO
-#######################################
+# The one .ribbon that passes is what an uninstall leaves behind: the install keeps it and goes on.
 refuse_existing_ribbon_path() {
   local reserved="${PROJECT_REPO}/.ribbon"
   if path_present "${reserved}" && ! ribbon_holds_only_the_temporary_directory; then
@@ -1657,24 +1377,12 @@ refuse_existing_ribbon_path() {
   fi
 }
 
-#######################################
-# Remove the render directory when the run ends.
-# Globals:
-#   RENDER_DIR
-#######################################
 cleanup_render_dir() {
   [[ -n "${RENDER_DIR}" ]] || return 0
   rm -f "${RENDER_DIR}"/* 2>/dev/null || true
   rmdir "${RENDER_DIR}" 2>/dev/null || true
 }
 
-#######################################
-# Run the template's renderer once; a failure stops the run before any write.
-# Globals:
-#   RIBBON_HOME
-# Arguments:
-#   1: the output file, then the renderer's arguments.
-#######################################
 run_renderer() {
   local output="$1"
   shift
@@ -1685,11 +1393,6 @@ run_renderer() {
   fi
 }
 
-#######################################
-# Create the render directory once, and remove it when the run ends.
-# Globals:
-#   RENDER_DIR (set)
-#######################################
 prepare_render_dir() {
   if [[ -z "${RENDER_DIR}" ]]; then
     RENDER_DIR="$(mktemp -d)"
@@ -1697,12 +1400,6 @@ prepare_render_dir() {
   fi
 }
 
-#######################################
-# Render the block, the seat list and every seat file, before any write.
-# Globals:
-#   RIBBON_HOME, RENDER_DIR, BLOCK_FILE, SEAT_LIST_FILE, SEAT_PATHS,
-#   SEAT_FILES, SEAT_RENDERS (set)
-#######################################
 render_protocol() {
   prepare_render_dir
   BLOCK_FILE="${RENDER_DIR}/block"
@@ -1728,11 +1425,6 @@ render_protocol() {
   done
 }
 
-#######################################
-# Validate every seat destination before any write.
-# Globals:
-#   PROJECT_REPO, SEAT_FILES
-#######################################
 prepare_seat_files() {
   local rel
   for rel in "${SEAT_FILES[@]}"; do
@@ -1743,11 +1435,7 @@ prepare_seat_files() {
   done
 }
 
-#######################################
-# Refuse a block whose backticked seat paths are not the seats to install.
-# Globals:
-#   BLOCK_FILE, SEAT_FILES, RENDER_DIR
-#######################################
+# Refuses a block whose backticked seat paths are not the seats to install.
 prepare_block_seat_pointers() {
   local pointer candidate found marks="${RENDER_DIR}/seat-pointers"
   grep -o "\`\\.ribbon/protocol/[^\`]*\`" "${BLOCK_FILE}" \
@@ -1766,13 +1454,6 @@ prepare_block_seat_pointers() {
   done < "${marks}"
 }
 
-#######################################
-# The rule files the run will write: the rules guide when the project has
-# none, and the selected template and user rules whose destination is absent.
-# Globals:
-#   PROJECT_REPO, SELECTED_TEMPLATE_RULES, SELECTED_RULES,
-#   PLANNED_RULE_PATHS (set)
-#######################################
 collect_planned_rule_paths() {
   PLANNED_RULE_PATHS=()
   local name f
@@ -1789,14 +1470,7 @@ collect_planned_rule_paths() {
   done
 }
 
-#######################################
-# Before any write: no planned path is ignored by Git, and the nearest existing
-# ancestor of each, and the file itself when it exists, are writable.
-# Arguments:
-#   The paths the run will write or remove, relative to the project.
-# Globals:
-#   PROJECT_REPO
-#######################################
+# Each path: not ignored by Git; its nearest existing folder, and the file itself, writable.
 prepare_write_paths() {
   local rel path directory
   for rel in "$@"; do
@@ -1817,14 +1491,7 @@ prepare_write_paths() {
   done
 }
 
-#######################################
-# Holds when the project is a linked worktree: a Git work tree whose
-# `git rev-parse --git-dir` and `--git-common-dir`, each entered with cd -P
-# and read with pwd -P, name two folders. The temporary directory is the main
-# checkout's, so a linked worktree neither makes, checks nor writes one.
-# Globals:
-#   PROJECT_REPO
-#######################################
+# The temporary directory is the main checkout's: a linked worktree makes, checks and writes none.
 is_linked_worktree() {
   local git_dir common_dir
   git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 1
@@ -1835,21 +1502,7 @@ is_linked_worktree() {
   [[ "${git_dir}" != "${common_dir}" ]]
 }
 
-#######################################
-# Validate the temporary directory's two paths before any write. A linked
-# worktree is left alone: it makes, checks and writes neither path. An entry
-# at .ribbon/tmp that is not a real directory is refused. A missing path goes
-# through validate_instruction_destination, as every other planned write does.
-# The .gitignore is to be written only when nothing is there, and then the
-# writer opens the project root, .ribbon and .ribbon/tmp, each one that
-# exists: each must be readable and searchable, and the first that exists of
-# .ribbon/tmp, .ribbon and the project root, where the writer makes an entry,
-# must be writable too. With a .gitignore of any kind there, the writer opens
-# nothing and no permission is asked of these folders. Neither path goes
-# through prepare_write_paths: Git is meant to ignore them.
-# Globals:
-#   PROJECT_REPO
-#######################################
+# Neither path goes through prepare_write_paths: Git is meant to ignore them.
 prepare_temporary_directory() {
   local temporary="${PROJECT_REPO}/.ribbon/tmp" folder
   if is_linked_worktree; then
@@ -1874,12 +1527,7 @@ prepare_temporary_directory() {
   [[ -w "${temporary}" ]] || die "not writable: ${temporary}"
 }
 
-#######################################
-# The sha256 of a block without the bodies of its belt and gate regions, so
-# each start mark line is followed directly by its end mark line.
-# Outputs:
-#   The digest on STDOUT.
-#######################################
+# The sha256 of a block without the bodies of its belt and gate regions: start mark, then end mark.
 normalized_block_digest() {
   awk '
     {
@@ -1896,9 +1544,6 @@ normalized_block_digest() {
   ' | file_digest
 }
 
-#######################################
-# Append the marked protocol to AGENTS.md, or create it when absent.
-#######################################
 full_instruction_block() {
   printf '\n%s\n' "${START_MARK}"
   cat "${BLOCK_FILE}"
@@ -1908,12 +1553,7 @@ full_instruction_block() {
   printf '%s\n' "${END_MARK}"
 }
 
-#######################################
-# Append the block to AGENTS.md, or write it as a new AGENTS.md, and record
-# the digest of its normalized bytes.
-# Globals:
-#   PROJECT_REPO, AGENTS_BLOCK_KIND, AGENTS_BLOCK_DIGEST (set)
-#######################################
+# Appends the block to AGENTS.md, or writes a new AGENTS.md; the digest is of its normalized bytes.
 write_agents_block() {
   AGENTS_BLOCK_DIGEST="$(full_instruction_block | normalized_block_digest)"
   if [[ -f "${PROJECT_REPO}/AGENTS.md" ]]; then
@@ -1926,11 +1566,6 @@ write_agents_block() {
   WRITTEN_PATHS+=("AGENTS.md")
 }
 
-#######################################
-# Write each seat file at .ribbon/protocol/<installed path>.
-# Globals:
-#   PROJECT_REPO, SEAT_FILES, SEAT_RENDERS, WRITTEN_PATHS (appended)
-#######################################
 write_seat_files() {
   local rel index=0
   for rel in "${SEAT_FILES[@]}"; do
@@ -1941,23 +1576,7 @@ write_seat_files() {
   done
 }
 
-#######################################
-# Make <project>/.ribbon and .ribbon/tmp when nothing is there, then write
-# .ribbon/tmp/.gitignore, '*' and a newline, by exclusive creation and only
-# when nothing is there: an entry of any kind, a link included, is left as it
-# is, also one that appears between the check and the creation. With an entry
-# already there and .ribbon/tmp a real directory, the writer opens no folder,
-# so none needs a permission. The project root is opened once, then each
-# folder O_DIRECTORY|O_NOFOLLOW relative to its parent's descriptor, and the
-# file O_CREAT|O_EXCL|O_NOFOLLOW relative to tmp's, so no write passes
-# through a link at any component: a folder that is a link or not a directory
-# at that moment ends the run with the unsafe-destination message, and the
-# file is not written. The mode, 0644, is the umask's to lower. A linked
-# worktree makes none. Both paths stay out of WRITTEN_PATHS: the uninstall
-# keeps them.
-# Globals:
-#   PROJECT_REPO
-#######################################
+# Each folder and the file is opened relative to a descriptor, O_NOFOLLOW: no write follows a link.
 write_temporary_directory() {
   local temporary="${PROJECT_REPO}/.ribbon/tmp"
   if is_linked_worktree; then
@@ -1967,6 +1586,7 @@ write_temporary_directory() {
     && path_present "${temporary}/.gitignore"; then
     return 0
   fi
+  # Both paths stay out of WRITTEN_PATHS: the uninstall keeps them.
   python3 - "${PROJECT_REPO}" <<'PY'
 import errno
 import os
@@ -2013,15 +1633,7 @@ finally:
 PY
 }
 
-#######################################
-# Holds when .ribbon/tmp/.gitignore is Ribbon's own marker: a regular file,
-# not a link, whose bytes are exactly '*' and a newline. Only a regular file
-# is opened: lstat says so first, and fstat on the open descriptor says so
-# again, with lstat's device and inode, before a byte is read. So a FIFO, a
-# device or a link is never opened, and no Git runs.
-# Globals:
-#   PROJECT_REPO
-#######################################
+# A regular file only; fstat's device and inode must match lstat's, so a swapped path is refused.
 ribbon_owns_the_temporary_gitignore() {
   python3 - "${PROJECT_REPO}/.ribbon/tmp/.gitignore" <<'PY'
 import os
@@ -2052,16 +1664,7 @@ with stream:
 PY
 }
 
-#######################################
-# Print the temporary directory's summary line: not made, in a linked
-# worktree, whose directory is the main checkout's; ignored by Git, only when
-# the marker is Ribbon's own; the honest line for any other entry.
-# Globals:
-#   TEMPORARY_DIRECTORY_LINE, TEMPORARY_DIRECTORY_UNIGNORED_LINE,
-#   TEMPORARY_DIRECTORY_NOT_MADE_LINE
-# Outputs:
-#   The line on STDOUT.
-#######################################
+# Only Ribbon's own marker earns "ignored by Git"; any other entry gets the honest line.
 temporary_directory_line() {
   if is_linked_worktree; then
     printf '%s\n' "${TEMPORARY_DIRECTORY_NOT_MADE_LINE}"
@@ -2072,10 +1675,7 @@ temporary_directory_line() {
   fi
 }
 
-#######################################
-# Warn about existing Claude files without a direct AGENTS import or link.
-# Never create, modify or stage either Claude file.
-#######################################
+# Linked is a link to the AGENTS file or an @ import of it; neither Claude file is ever touched.
 warn_unlinked_claude_files() {
   local suffix agents claude
   for suffix in .md .local.md; do
@@ -2090,15 +1690,7 @@ warn_unlinked_claude_files() {
   done
 }
 
-#######################################
-# Commit the seed as one commit when the project is a git repository. A
-# write that only restores the committed bytes leaves nothing to commit:
-# the run then reports the write with 'nothing to commit, the files match
-# HEAD' instead of an empty commit. That comparison needs a commit to
-# compare with: where HEAD does not exist yet, the install commits.
-# Globals:
-#   PROJECT_REPO, WRITTEN_PATHS, COMMIT_NOTE (set)
-#######################################
+# "Nothing to commit" needs a commit to compare with: with no HEAD yet, the install commits.
 commit_seed() {
   local version
   version="$(head -1 "${RIBBON_HOME}/VERSION")"
@@ -2122,13 +1714,7 @@ commit_seed() {
   fi
 }
 
-#######################################
-# Print a summary of what happened. The worktrees line follows the
-# temporary directory's line (HB2.4).
-# Globals:
-#   PROJECT_REPO, COMMIT_NOTE, START_MARK, END_MARK, RIBBON_HOME,
-#   WORKTREE_NOTE
-#######################################
+# The worktrees line follows the temporary directory's line (HB2.4).
 print_summary() {
   local version
   version="$(head -1 "${RIBBON_HOME}/VERSION")"
@@ -2151,17 +1737,7 @@ the gate, between their ribbon:belt and ribbon:gate marks.
 EOF
 }
 
-#######################################
-# Every source this run will actually copy is readable, checked once the
-# selection is final and before any write (Q3.8). "Will actually copy"
-# follows the writer's order: the guide first — when rules/README.md is
-# absent, its destination is already filled — then the selected template
-# rules, then the selected user rules; a destination that is present, or
-# that an earlier copy of this run fills, is kept and its source is never
-# read.
-# Globals:
-#   RIBBON_HOME, PROJECT_REPO, HOME, SELECTED_TEMPLATE_RULES, SELECTED_RULES
-#######################################
+# In the writer's order: a destination present, or filled earlier in this run, is never read (Q3.8).
 validate_rule_source_readability() {
   local name f destination filled_destination seen
   local -a filled=()
@@ -2194,18 +1770,7 @@ validate_rule_source_readability() {
   done
 }
 
-#######################################
-# The coding rules this run installs (Q3). With --rule or --import-rules,
-# the selection is exactly the flags' rules and no picker runs. Otherwise,
-# on a terminal without --yes, the picker offers every template rule and
-# every user rule whose destination the project lacks. Otherwise the
-# selection is empty, with a note when there were candidates. Every --rule
-# name, every selected destination and every source this run will copy is
-# checked before any write.
-# Globals:
-#   RIBBON_HOME, PROJECT_REPO, HOME, TEMPLATE_RULES, IMPORT_RULES,
-#   ASSUME_YES, SELECTED_TEMPLATE_RULES (set), SELECTED_RULES (set)
-#######################################
+# With --rule or --import-rules the selection is exactly theirs; else a terminal gets a picker (Q3).
 select_rules() {
   local -a template_names=() candidates=()
   local name f picked list known t
@@ -2269,15 +1834,6 @@ select_rules() {
   validate_rule_source_readability
 }
 
-#######################################
-# Interactive multi-select over the candidate rule files. Sets PICKED.
-# Arguments:
-#   Candidate file names.
-# Globals:
-#   PICKED (set)
-# Outputs:
-#   Prompt and menu to STDERR.
-#######################################
 pick_rules() {
   local -a picked=() options=("$@")
   local input tok opt p mark
@@ -2333,11 +1889,6 @@ pick_rules() {
   PICKED=("${picked[@]}")
 }
 
-#######################################
-# Commit a rules-only amendment when the project is a git repository.
-# Globals:
-#   RIBBON_HOME, PROJECT_REPO, COMMIT_NOTE (set)
-#######################################
 commit_amend() {
   local version
   version="$(head -1 "${RIBBON_HOME}/VERSION")"
@@ -2356,11 +1907,6 @@ commit_amend() {
   fi
 }
 
-#######################################
-# Print the amendment summary.
-# Globals:
-#   PROJECT_REPO, COMMIT_NOTE, RULES_SUMMARY
-#######################################
 print_amend_summary() {
   cat <<EOF
 Added Ribbon coding rules to the already-seeded project ${PROJECT_REPO}:
@@ -2372,24 +1918,13 @@ Next: run --update on any standalone instances of this project.
 EOF
 }
 
-#######################################
-# Whether a full-install receipt starts with the v2 signature.
-# Arguments:
-#   The receipt path.
-#######################################
 receipt_is_v2() {
   local receipt="$1"
   [[ -f "${receipt}" ]] || return 1
   head -c 31 "${receipt}" | cmp -s - <(printf 'ribbon-full-install-receipt-v2\0')
 }
 
-#######################################
-# The mode of a --update target: v2, old or none.
-# Globals:
-#   PROJECT_REPO
-# Outputs:
-#   One word on STDOUT.
-#######################################
+# Prints one of v2, old or none.
 update_mode() {
   local receipt="${PROJECT_REPO}/${INSTALL_RECEIPT}"
   local record="${PROJECT_REPO}/${SEED_RECORD}"
@@ -2405,14 +1940,7 @@ update_mode() {
   fi
 }
 
-#######################################
-# Print the old block's belt table rows: the belt table's contiguous
-# rows, from the line that starts '| Role | Agent | Model' through the
-# run of lines that start '|' after it, stopping at the first line that
-# does not.
-# Globals:
-#   PROJECT_REPO, START_MARK, END_MARK
-#######################################
+# The belt table's contiguous rows, from '| Role | Agent | Model' to the last line that starts '|'.
 old_install_belt_rows() {
   awk -v start_mark="${START_MARK}" -v end_mark="${END_MARK}" '
     $0 == start_mark { inside = 1; next }
@@ -2436,11 +1964,6 @@ old_install_belt_rows() {
   ' "${PROJECT_REPO}/AGENTS.md"
 }
 
-#######################################
-# Resolve and validate the project repository for --update.
-# Globals:
-#   RIBBON_HOME, PROJECT_REPO (set)
-#######################################
 resolve_update_repo() {
   [[ -n "${PROJECT_REPO}" ]] || { usage; die "missing <project-repo-path>"; }
   [[ -d "${RIBBON_HOME}/docs" && -d "${RIBBON_HOME}/protocol/rules" \
@@ -2458,13 +1981,7 @@ resolve_update_repo() {
   validate_project_directory docs
 }
 
-#######################################
-# Read the v2 receipt into its docs entries, its seat paths and its block
-# entry kind, and validate it.
-# Globals:
-#   PROJECT_REPO, SEED_RECORD, RECORDED_DOCS, RECORDED_SEATS,
-#   UPDATE_BLOCK_KIND, RENDER_DIR (set)
-#######################################
+# Refuses an invalid v2 receipt; fills RECORDED_DOCS, RECORDED_SEATS and UPDATE_BLOCK_KIND.
 read_update_receipt() {
   python3 - "${PROJECT_REPO}/${INSTALL_RECEIPT}" "${SEED_RECORD}" \
     "${RENDER_DIR}/receipt-docs" "${RENDER_DIR}/receipt-seats" \
@@ -2551,11 +2068,6 @@ PY
   UPDATE_BLOCK_KIND="$(cat "${RENDER_DIR}/receipt-kind")"
 }
 
-#######################################
-# Check AGENTS.md's destination before the update writes it.
-# Globals:
-#   PROJECT_REPO
-#######################################
 prepare_update_agents_md() {
   local agents="${PROJECT_REPO}/AGENTS.md"
   [[ -f "${agents}" ]] \
@@ -2565,13 +2077,6 @@ prepare_update_agents_md() {
   validate_instruction_destination AGENTS.md
 }
 
-#######################################
-# Write the old block, from START_MARK's line through END_MARK's line, to a
-# temporary file. A block that is not exactly one start and one end, in that
-# order, stops the run.
-# Globals:
-#   PROJECT_REPO, START_MARK, END_MARK, OLD_BLOCK_FILE
-#######################################
 extract_agents_block() {
   python3 - "${PROJECT_REPO}/AGENTS.md" "${START_MARK}" "${END_MARK}" \
     "${OLD_BLOCK_FILE}" <<'PY'
@@ -2610,14 +2115,7 @@ with open(output, "wb") as stream:
 PY
 }
 
-#######################################
-# Replace AGENTS.md's block with the frame around the new rendering, keeping
-# the bytes before and after it; write only when a byte changed.
-# Globals:
-#   PROJECT_REPO, START_MARK, END_MARK, BLOCK_FILE
-# Outputs:
-#   'changed' or 'same' on STDOUT.
-#######################################
+# Prints 'changed' or 'same', and writes only when a byte changed.
 splice_agents_block() {
   python3 - "${PROJECT_REPO}/AGENTS.md" "${START_MARK}" "${END_MARK}" \
     "${BLOCK_FILE}" <<'PY'
@@ -2679,11 +2177,6 @@ print("changed")
 PY
 }
 
-#######################################
-# Whether a seat path is one the receipt records.
-# Globals:
-#   RECORDED_SEATS
-#######################################
 recorded_seat() {
   local candidate="$1" name
   for name in "${RECORDED_SEATS[@]}"; do
@@ -2694,11 +2187,7 @@ recorded_seat() {
   return 1
 }
 
-#######################################
-# Refuse a new seat path that holds an entry the receipt does not record.
-# Globals:
-#   PROJECT_REPO, SEAT_FILES, RECORDED_SEATS
-#######################################
+# Refuses a new seat path that holds an entry the receipt does not record.
 prepare_update_seat_ownership() {
   local rel
   for rel in "${SEAT_FILES[@]}"; do
@@ -2708,12 +2197,7 @@ prepare_update_seat_ownership() {
   done
 }
 
-#######################################
-# Collect the recorded seat files that the template no longer names; a link
-# or another entry at one of them stops the run.
-# Globals:
-#   PROJECT_REPO, SEAT_FILES, RECORDED_SEATS, REMOVED_SEAT_PATHS (set)
-#######################################
+# The recorded seats the template no longer names; a link or another entry at one stops the run.
 prepare_update_removals() {
   local rel candidate named
   REMOVED_SEAT_PATHS=()
@@ -2738,14 +2222,7 @@ prepare_update_removals() {
   done
 }
 
-#######################################
-# Before any --update write: each retired seat, the seed record and the
-# receipt is refused when it is the same file as an instruction file. Only
-# the alias comparison applies: the docs-and-rules comparison would refuse
-# the record and the receipt against themselves.
-# Globals:
-#   PROJECT_REPO, REMOVED_SEAT_PATHS, SEED_RECORD, INSTALL_RECEIPT
-#######################################
+# Only the alias comparison applies: the docs-and-rules one would refuse the record against itself.
 validate_update_instruction_aliases() {
   local rel
   for rel in "${REMOVED_SEAT_PATHS[@]}" "${SEED_RECORD}" "${INSTALL_RECEIPT}"; do
@@ -2753,16 +2230,7 @@ validate_update_instruction_aliases() {
   done
 }
 
-#######################################
-# Every --update destination: each directory of its path below the
-# project is a real directory (not a link), and the leaf, when it exists,
-# is a regular file, not a link, with one hard link. Every retired seat
-# joins the parent-chain check. Runs after V4's checks, so their messages
-# fire first where they apply.
-# Globals:
-#   PROJECT_REPO, SEAT_FILES, SEED_RECORD, INSTALL_RECEIPT,
-#   REMOVED_SEAT_PATHS
-#######################################
+# An existing leaf must be a regular file with one hard link; retired seats join the chain check.
 validate_update_destinations() {
   local rel path current component
   local -a parts
@@ -2795,14 +2263,7 @@ validate_update_destinations() {
   done
 }
 
-#######################################
-# Write a file through an exclusively created temporary file (os.open
-# with O_CREAT|O_EXCL, a random name) in the destination's directory,
-# then os.replace; the new file keeps the mode of the file it replaces,
-# or 0644 for a new one.
-# Arguments:
-#   The source file, the target path.
-#######################################
+# Arguments: the source file, then the target, which keeps its mode (0644 for a new file).
 write_update_file() {
   python3 - "$1" "$2" <<'PY'
 import os
@@ -2832,14 +2293,6 @@ finally:
 PY
 }
 
-#######################################
-# Write each seat file whose rendering differs from the file on disk,
-# through an exclusively created temporary file in the same directory
-# and os.replace, never through a staging name.
-# Globals:
-#   PROJECT_REPO, SEAT_FILES, SEAT_RENDERS, UPDATED_PATHS,
-#   UPDATED_SEATS, UPDATE_CHANGED (set)
-#######################################
 write_update_seat_files() {
   local rel index=0
   for rel in "${SEAT_FILES[@]}"; do
@@ -2863,13 +2316,7 @@ write_update_agents_md() {
   fi
 }
 
-#######################################
-# Remove the recorded seat files the template dropped, then the directories
-# they leave empty: os.rmdir, deepest first, .ribbon last, never a link.
-# Globals:
-#   PROJECT_REPO, REMOVED_SEAT_PATHS, UPDATED_PATHS, REMOVED_SEAT_COUNT,
-#   UPDATE_CHANGED (set)
-#######################################
+# Then the directories they leave empty, os.rmdir deepest first, and never through a link.
 remove_update_seats() {
   local rel
   ((${#REMOVED_SEAT_PATHS[@]} > 0)) || return 0
@@ -2923,12 +2370,6 @@ finally:
 PY
 }
 
-#######################################
-# Build the new seed record and the new receipt in the render directory.
-# Globals:
-#   RENDER_DIR, SEED_VERSION, SEED_RECORD, SEAT_FILES, SEAT_RENDERS,
-#   UPDATE_BLOCK_KIND
-#######################################
 build_update_record() {
   printf 'Seeded from the Ribbon Protocol, %s.\n' "${SEED_VERSION}" \
     > "${RENDER_DIR}/record.new"
@@ -2967,14 +2408,6 @@ write_update_records() {
   fi
 }
 
-#######################################
-# Commit the update's own paths when the project is a git repository. A
-# write that only restores the committed bytes leaves nothing to commit:
-# the run then reports the write with 'nothing to commit, the files match
-# HEAD' instead of an empty commit.
-# Globals:
-#   RIBBON_HOME, PROJECT_REPO, UPDATED_PATHS, COMMIT_NOTE (set)
-#######################################
 commit_update() {
   local version
   version="$(head -1 "${RIBBON_HOME}/VERSION")"
@@ -2997,18 +2430,7 @@ commit_update() {
   fi
 }
 
-#######################################
-# Print the update summary. The temporary directory's line comes right after
-# the .ribbon/ line of the full summary, and right after the first line of
-# 'Nothing to update'; the worktrees line follows it in both (HB2.4). The
-# rules line follows Q6: after the worktrees line, in the full summary, and
-# on the 'Nothing to update' path when a selected rule was kept (a kept rule
-# is never written, so it is no change).
-# Globals:
-#   PROJECT_REPO, SEED_VERSION, UPDATED_SEATS, REMOVED_SEAT_COUNT,
-#   COMMIT_NOTE, UPDATE_CHANGED, RULES_SUMMARY, RULES_KEPT, WORKTREE_NOTE,
-#   temporary_directory_line (the line's own globals)
-#######################################
+# The line order is the contract's (HB2.4, Q6): temporary directory, worktrees, then rules.
 print_update_summary() {
   if (( UPDATE_CHANGED == 0 )); then
     printf 'Nothing to update: %s already holds the current rendering.\n' "${PROJECT_REPO}"
@@ -3031,11 +2453,7 @@ $(temporary_directory_line)
 EOF
 }
 
-#######################################
-# Entry point: update a full install in place, or stop before any write.
-# Globals:
-#   PROJECT_REPO, RIBBON_HOME, UPDATE_CHANGED (set)
-#######################################
+# Every prepare and every refusal comes before the first write.
 update_full_install() {
   resolve_update_repo
   refuse_an_old_git
@@ -3104,11 +2522,6 @@ update_full_install() {
   print_update_summary
 }
 
-#######################################
-# Entry point: validate, seed, wire, commit, report.
-# Arguments:
-#   The raw command line.
-#######################################
 main() {
   parse_args "$@"
   find_gnu_realpath
