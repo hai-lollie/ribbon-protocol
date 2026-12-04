@@ -27,9 +27,7 @@ T2_BATS = r"""@test 'the thing is made' {
 }
 """
 
-# A declaration and a plain assignment, which cannot fail; a shift and three
-# commands that can; then the last one. The quotes around || and && are
-# text: they guard nothing; a comment line says nothing.
+# Two steps cannot fail; four can before the last; quoted || && and comment say nothing.
 T2_HELPER = r"""make_thing() {
   local name="$1"
   shift
@@ -118,8 +116,7 @@ T4_REASON = (
     "can forge a fact line"
 )
 
-# Each trap: its text, the lines it is read on, its reason, and the same
-# text with its fix.
+# Each trap: its text, the lines it is read on, its reason, and the fix.
 TRAPS = [
     pytest.param(
         "T1",
@@ -631,11 +628,7 @@ def reading(label: str, files: dict[str, str], printed: str):
 T1_AS_READ = report("T1", [(SUITE, 2)], t1_reason("assert_file_not_exists"))
 T3_AS_READ = report("T3", [(SUITE, 2)], T3_REASON)
 
-# The review's probes of cycle 1, each as the lint reads it once it reads a line and
-# its command words as Bash does: what a comment or single quotes hold is no call,
-# lines Bash reads as one are read as one, a grep stopped at its first match is
-# not read, and a run is forgotten where its capture ends. The last four read
-# as before.
+# Cycle-1 review probes, read as Bash does; the last four read as before.
 READ_AS_BASH = [
     reading(
         "t1-inline-comment", {SUITE: probe("  true # assert_file_not_exists item")}, ""

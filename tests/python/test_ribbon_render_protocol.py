@@ -171,8 +171,7 @@ def test_placeholder_in_an_included_piece_takes_its_value(write_piece, expect_re
 def test_value_is_inserted_literally(write_piece, expect_render):
     write_piece("a.md", b"x {{V}} y\n")
 
-    # The value must stay literal: no expansion of &, \, or $HOME, and
-    # {{OTHER}} is not a placeholder here.
+    # The value stays literal: no expansion of &, \, or $HOME, no {{OTHER}}.
     expect_render(
         "x a&b\\c\\1$HOME{{OTHER}} y",
         "--set",
@@ -967,9 +966,7 @@ def test_the_afk_piece_is_read_by_the_architect_only(render_repository):
     assert readers == {"the architect"}
 
 
-# From here on: renderer behaviours that no earlier test covered (card c-01, plan
-# tests/bats-p1). Each expected value is the card's stated answer, never a run of the
-# renderer.
+# From here on: behaviours no earlier test covered (card c-01); answers, not runs.
 
 
 def test_two_end_marks_without_a_start_are_malformed_in_the_rendering(
@@ -1144,8 +1141,7 @@ def test_list_refuses_a_canonical_path_with_an_undecodable_byte(
     name,
     expected,
 ):
-    # The piece is reached through a link: an include line that held the raw byte would
-    # make the template itself unreadable. The refusal is one line, never a traceback.
+    # A link: a raw byte here would break the template; the refusal is one line.
     write_piece("a.md", b"<!-- ribbon:include link.md -->\n")
     write_piece_with_an_undecodable_name(os.fsdecode(name), b"piece\n")
     (protocol / "link.md").symlink_to(name)
