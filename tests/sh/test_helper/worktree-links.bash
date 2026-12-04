@@ -1,40 +1,25 @@
-# tests/sh/test_helper/worktree-links.bash — the shared helpers of the
-# worktree-links suites (worktree-links-script.bats, worktree-links-link.bats,
-# worktree-links-standalone.bats and worktree-links-full.bats): their creation
-# methods. The two runners that save a command's streams to files,
-# run_saving_streams and run_saving_report, are test_helper/streams's,
-# loaded here.
-# Each test builds its own throwaway sandbox under BATS_TEST_TMPDIR: a projects
-# dir plus one project repository with a minimal committed AGENTS.md. Bats
-# removes the sandbox, so there is no cleanup trap. The Git environment is
-# pinned so no user or system config leaks into the sandboxes. The standalone
-# suite's prompt-window helpers run a command on a pseudo-terminal and change
-# the sandbox while its confirmation question is open.
+# tests/sh/test_helper/worktree-links.bash — the worktree-links suites' shared
+# helpers; each test builds its own sandbox, and the stream runners come from
+# test_helper/streams.
 
 load 'test_helper/streams'
 
+# Pinned, so no user or system config leaks into the sandboxes.
 export GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_NOSYSTEM=1
 
-# The scripts/ folder of the repository under test. The tests run its
-# ribbon-worktree-links and ribbon-link-worktree directly.
+# The scripts the tests run directly: ribbon-worktree-links and ribbon-link-worktree.
 SCRIPT_DIR="${RIBBON_HOME}/scripts"
 readonly SCRIPT_DIR
 
-# The three scripts of that folder the tests run or compare against: the
-# standalone installer, whose hook its tests install, update and uninstall; the
-# full installer, whose seed, --update and --uninstall the full suite's tests
-# run; and the worktree-links script, the bytes both hooks' copies hold. The
-# .bats files read HOOK_TEMPLATE; no function of this file does.
+# The installers the tests run, and HOOK_TEMPLATE, the bytes both hooks' copies hold.
 INSTALLER="${SCRIPT_DIR}/ribbon-new-project"
 FULL_INSTALLER="${SCRIPT_DIR}/ribbon-seed-project"
 HOOK_TEMPLATE="${SCRIPT_DIR}/ribbon-worktree-links"
-# The two refusals this suite's tests quote, word for word as the installer
-# prints them; the .bats file reads them and no function of this file does.
+# The two refusals the tests quote, word for word as the installer prints them.
 UNCOMMITTED_CHANGES_REFUSAL="has uncommitted changes to tracked files; commit or stash them, then run the installer again"
 NO_WORK_TREE_REFUSAL="is a Git repository without a work tree; run the installer in a checkout of it"
-# The full installer's worktrees lines, as the contract words them: two spaces,
-# the label, six spaces, then the note. The full suite's tests read them.
+# The worktrees lines, as the contract words them: two spaces, the label, six, the note.
 WORKTREES_INSTALLED_LINE="  worktrees:      a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree"
 WORKTREES_NO_GIT_LINE="  worktrees:      no git repository — worktree hook not installed"
 WORKTREES_NOT_MAIN_LINE="  worktrees:      not the repository's main worktree — worktree hook not installed"
@@ -45,20 +30,10 @@ readonly INSTALLER FULL_INSTALLER HOOK_TEMPLATE UNCOMMITTED_CHANGES_REFUSAL NO_W
   WORKTREES_INSTALLED_LINE WORKTREES_NO_GIT_LINE WORKTREES_NOT_MAIN_LINE \
   WORKTREES_GIT_FOLDER_OUTSIDE_LINE WORKTREES_UNWRITABLE_LINE
 
-#######################################
-# Replace the sandbox with a fresh one: projects dir plus one project repo
-# with a minimal committed AGENTS.md.
-# Arguments:
-#   A folder of the sandbox to hold the repository's Git folder, outside the
-#   checkout, as git init --separate-git-dir makes it; none for the usual
-#   layout.
-# Globals:
-#   SANDBOX, PROJECTS, PROJ, WT (set)
-#######################################
+# A fresh sandbox; an argument puts the Git folder outside the checkout.
 new_sandbox() {
   SANDBOX="$(mktemp -d "${BATS_TEST_TMPDIR}/sandbox.XXXXXX")"
-  # The physical path, so a path the scripts print with pwd -P compares equal
-  # to the sandbox's own.
+  # The physical path, so a `pwd -P` from a script compares equal.
   SANDBOX="$(cd -P "${SANDBOX}" && pwd -P)"
   mkdir -p "${SANDBOX}/ribbon-projects" "${SANDBOX}/repos/example-project"
   printf '# example-project AGENTS\n' > "${SANDBOX}/repos/example-project/AGENTS.md"
@@ -74,82 +49,35 @@ new_sandbox() {
   gitc commit -q -m 'root'
 }
 
-#######################################
-# Run git in the sandbox project repo, committing as a pinned identity.
-# Arguments:
-#   Remaining git arguments.
-#######################################
 gitc() {
   git -C "${PROJ}" -c user.name='Ribbon Test' -c user.email='ribbon@test.invalid' "$@"
 }
 
-#######################################
-# Run the installer against the sandbox projects dir. Its confirmation and its
-# rule picker read a terminal only, so stdin is not one: the sandbox run is
-# non-interactive, as every agent's and CI's run of the old suite was.
-# Arguments:
-#   Remaining installer arguments.
-#######################################
+# Non-interactive: the confirmation and the rule picker read a terminal only.
 install() {
   "${SCRIPT_DIR}/ribbon-new-project" --projects "${PROJECTS}" "$@" </dev/null
 }
 
-#######################################
-# Run the full installer (ribbon-seed-project) against a sandbox project.
-# Its --yes keeps both its confirmation and its rule picker from waiting for
-# a terminal, whatever runs the suite. The commit identity is pinned for the
-# commits the full install makes, as gitc pins its own.
-# Arguments:
-#   Remaining installer arguments.
-#######################################
+# --yes keeps both prompts from waiting; the commit identity is pinned, as gitc's.
 seed_install() {
   GIT_AUTHOR_NAME='Ribbon Test' GIT_AUTHOR_EMAIL='ribbon@test.invalid' \
   GIT_COMMITTER_NAME='Ribbon Test' GIT_COMMITTER_EMAIL='ribbon@test.invalid' \
     "${FULL_INSTALLER}" --yes "$@"
 }
 
-#######################################
-# Run the full installer's --update against a sandbox project, with the --yes
-# and the commit identity seed_install gives it.
-# Arguments:
-#   Remaining installer arguments.
-#######################################
 seed_update() {
   seed_install --update "$@"
 }
 
-#######################################
-# Run the full installer's --uninstall against a sandbox project, with the
-# --yes and the commit identity seed_install gives it.
-# Arguments:
-#   Remaining installer arguments.
-#######################################
 seed_uninstall() {
   seed_install --uninstall "$@"
 }
 
-#######################################
-# Run the installer's uninstall against the sandbox projects dir. As install
-# runs it, stdin is not a terminal, so a preview that would ask for its
-# confirmation cannot wait for one.
-# Arguments:
-#   Remaining uninstall arguments.
-# Globals:
-#   INSTALLER, PROJECTS
-#######################################
+# Non-interactive, as install: a preview's confirmation cannot wait.
 uninstall() {
   "${INSTALLER}" --projects "${PROJECTS}" --uninstall "$@" </dev/null
 }
 
-#######################################
-# Assert every named local file is a symlink in the worktree to its absolute
-# main-checkout path, failing with a message that names the file and the link
-# it found.
-# Arguments:
-#   File names to check, relative to the worktree root.
-# Globals:
-#   WT, PROJ
-#######################################
 assert_linked() {
   local f target
   for f in "$@"; do
@@ -163,16 +91,7 @@ assert_linked() {
   done
 }
 
-#######################################
-# Add a worktree on a new branch that commits the given bytes as the named
-# file, so that the worktree holds a copy of its own. The main checkout is
-# back on main, as it was, and WT is the new worktree.
-# Arguments:
-#   Branch name, file name, file bytes, and the worktree's path when it is not
-#   the sandbox's wt.
-# Globals:
-#   PROJ, SANDBOX, WT (set)
-#######################################
+# Commits the bytes so the worktree holds its own file; the checkout is back on main.
 worktree_with_own_file() {
   local path=${4-"${SANDBOX}/wt"}
   gitc switch -q -c "$1"
@@ -184,14 +103,7 @@ worktree_with_own_file() {
   gitc worktree add -q "${WT}" "$1"
 }
 
-#######################################
-# Put two repositories beside each other in the sandbox: the first a checkout
-# whose root is 'checkout' plus a newline, the second an ordinary 'checkout'
-# that alone holds AGENTS.local.md. Git's list drops the newline and names the
-# ordinary repository, whose file then reads as the other checkout's.
-# Globals:
-#   SANDBOX, CHECKOUT_LF (set)
-#######################################
+# Git's list drops the newline and names the ordinary repository instead.
 newline_main_checkout_beside_another_repository() {
   CHECKOUT_LF="${SANDBOX}/checkout"$'\n'
   local other="${SANDBOX}/checkout"
@@ -211,14 +123,7 @@ newline_main_checkout_beside_another_repository() {
     -c user.email='ribbon@test.invalid' commit -q -m root
 }
 
-#######################################
-# Write ribbon 2's worktree hook, the bytes an older install left in a hooks
-# folder, and check them against the digest the installer knows, so a drifted
-# literal fails here and not in the assertion it stands behind. The
-# here-document's quotes are the point: the hook's bytes are literal.
-# Arguments:
-#   Where to write it.
-#######################################
+# The digest is the installer's, so a drifted literal fails here, not later.
 write_ribbon_2s_hook() {
   cat > "$1" <<'EOF'
 #!/bin/sh
@@ -243,15 +148,7 @@ EOF
   fi
 }
 
-#######################################
-# Give the sandbox a hooks folder outside every repository that a global
-# core.hooksPath makes the shared hooks folder of this machine, holding
-# ribbon 2's bytes as an older install left them, and point
-# GIT_CONFIG_GLOBAL at that configuration. shared.before is the copy the
-# assertions compare against, its mode included.
-# Globals:
-#   SANDBOX, SHARED_HOOKS, SHARED_GLOBAL (set)
-#######################################
+# shared.before is the copy the assertions compare against, its mode included.
 shared_hooks_folder() {
   SHARED_HOOKS="${SANDBOX}/shared-hooks"
   SHARED_GLOBAL="${SANDBOX}/global-config"
@@ -262,21 +159,11 @@ shared_hooks_folder() {
   printf '[core]\n\thooksPath = %s\n' "${SHARED_HOOKS}" > "${SHARED_GLOBAL}"
 }
 
-#######################################
-# Run one install mode with the shared hooks folder in place, ribbon 2's
-# bytes in .git/hooks as an older install left them. Bats' run turns errexit
-# off for what it runs, so each step before the installer is guarded: a
-# failed fixture step must not hide behind the installer's own success.
-# Arguments:
-#   The mode: install, force or update.
-# Globals:
-#   INSTALLER, PROJECTS, PROJ, SHARED_GLOBAL
-#######################################
+# Bats' run turns errexit off, so each step before the installer is guarded.
 install_with_a_shared_hooks_folder() {
   mkdir -p "${PROJ}/.git/hooks" || return 1
   write_ribbon_2s_hook "${PROJ}/.git/hooks/post-checkout" || return 1
-  # The shared folder, not the repository's own, is the hooks folder of this
-  # machine: every run below reads that configuration, as a user's Git would.
+  # The shared folder is this machine's hooks folder: every run reads that config.
   case "$1" in
     install)
       GIT_CONFIG_GLOBAL="${SHARED_GLOBAL}" "${INSTALLER}" \
@@ -293,14 +180,6 @@ install_with_a_shared_hooks_folder() {
   esac
 }
 
-#######################################
-# Assert the shared hooks folder is as it was, byte for byte with its mode,
-# and that the repository's own .git/hooks copy of Ribbon's bytes is gone.
-# Arguments:
-#   The mode the shared file has.
-# Globals:
-#   SANDBOX, SHARED_HOOKS, PROJ
-#######################################
 assert_shared_hooks_folder_untouched() {
   local mode="$1" shared_mode
   if ! cmp -s "${SHARED_HOOKS}/post-checkout" "${SANDBOX}/shared.before"; then
@@ -315,30 +194,14 @@ assert_shared_hooks_folder_untouched() {
   fi
 }
 
-#######################################
-# Assert a project is exactly as a copy of it taken before a run: every
-# file, the index and HEAD included, nothing added and nothing removed.
-# Arguments:
-#   The copy, the project.
-#######################################
+# Tree against tree with diff -r: the index and HEAD included.
 assert_project_unchanged_since() {
   if ! diff -r "$1" "$2" >/dev/null 2>&1; then
     fail "$2 is not as it was since $1"
   fi
 }
 
-#######################################
-# Give the sandbox a sitecustomize stand-in for the uninstall's confirmation
-# prompt: sys.stdin looks like a terminal, and input() answers yes after it
-# has done what the test needs while the prompt is open. RIBBON_TEST_ANSWER
-# says which: "note" makes <RIBBON_TEST_COMMON>/ribbon/notes.md, "link" moves
-# that folder aside and puts a link to it in its place, "config" moves
-# <RIBBON_TEST_COMMON>/config to the path RIBBON_TEST_AWAY names and puts a
-# link to it in its place, and "receipt" appends one line to the file
-# RIBBON_TEST_RECEIPT names.
-# Globals:
-#   SANDBOX (set)
-#######################################
+# RIBBON_TEST_ANSWER names what happens while the prompt is open; it then answers yes.
 prompt_fixture() {
   mkdir "${SANDBOX}/python"
   cat > "${SANDBOX}/python/sitecustomize.py" <<'PY'
@@ -385,21 +248,7 @@ builtins.input = answer_yes
 PY
 }
 
-#######################################
-# Run a command on a pseudo-terminal and do what the test needs while its
-# confirmation question is open: stderr is read until it holds the question,
-# then the hooks folder is moved aside, a link to the shared folder takes its
-# place, and the answer 'y' goes in. The exit code is the command's, and its
-# stderr is printed on stdout. A stderr that ends before the question is no
-# answer at all: the command is reaped, and the helper exits 125, printing
-# what it read and then the line 'the question never came', whatever the
-# command's own status. The command runs in its own session and gets
-# at most 60 seconds for the question and 60 for the rest; on timeout its
-# whole process group is killed, and the helper exits 124.
-# Arguments:
-#   The hooks folder to move aside, the shared folder to link in its place,
-#   then the command and its arguments.
-#######################################
+# A stderr that ends before the question exits 125; a timeout 124.
 run_a_command_swapping_the_hooks_at_the_prompt() {
   local hooks="$1" shared="$2"
   shift 2 || return 1
@@ -451,20 +300,7 @@ stop(process.returncode, seen, rest)
 PY
 }
 
-#######################################
-# Run a command on a pseudo-terminal and append one line to a file while
-# its confirmation question is open: stderr is read until it holds the
-# question, then the line goes at the end of the file, and the answer 'y'
-# goes in. The exit code is the command's, and its stderr is printed on
-# stdout. A stderr that ends before the question is no answer at all: the
-# command is reaped, and the helper exits 125, printing what it read and
-# then the line 'the question never came', whatever the command's own
-# status. The command runs in its own session and gets at most 60 seconds
-# for the question and 60 for the rest; on timeout its whole process group
-# is killed, and the helper exits 124.
-# Arguments:
-#   The file to append to, then the command and its arguments.
-#######################################
+# Like the swapping helper: stderr to stdout, 125 when no question, 124 on timeout.
 run_a_command_editing_a_file_at_the_prompt() {
   local file="$1"
   shift || return 1

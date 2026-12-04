@@ -1,21 +1,10 @@
-# tests/sh/test_helper/bash-versions.bash — creation methods for bash-versions.bats.
-# The scenarios themselves live in the suite; these two calls build what they
-# run in: one podman image per bash version, and a throwaway container holding
-# the template read-only at /ribbon.
+# tests/sh/test_helper/bash-versions.bash — creation methods for bash-versions.bats:
+# a podman image per bash version, and the container a scenario runs in.
 
 IMAGE_PACKAGES='coreutils git python3'
 readonly IMAGE_PACKAGES
 
-#######################################
-# Build, once, an image of one bash version with the installers' tools. The
-# tag names the packages, so a changed list builds a fresh image.
-# Globals:
-#   IMAGE_PACKAGES
-# Arguments:
-#   1: the bash version, e.g. 3.2.
-# Outputs:
-#   The image name on STDOUT.
-#######################################
+# The tag names the packages, so a changed package list builds a fresh image.
 bash_image() {
   local version="$1" context
   local image="localhost/ribbon-test-bash:${version}-${IMAGE_PACKAGES// /-}"
@@ -31,16 +20,7 @@ bash_image() {
   printf '%s\n' "${image}"
 }
 
-#######################################
-# Run a scenario under one bash version, in a throwaway container holding the
-# template read-only at /ribbon and, under /sandbox, a home, a projects dir
-# and an example project with an AGENTS.md; a Git project there is a Git
-# repository with one commit.
-# Arguments:
-#   1: the bash version.
-#   2: the scenario, shell code whose exit status is the result.
-#   3: 'git' for a project inside a Git repository, 'plain' for one outside.
-#######################################
+# $3: 'git' makes /sandbox/repo a repository with one commit; 'plain' leaves it outside Git.
 in_bash() {
   local image repository_setup
   image="$(bash_image "$1")" || return 1

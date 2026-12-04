@@ -1,20 +1,10 @@
-# tests/sh/test_helper/macos-tools.bash — the tool sets that stand in for a
-# Mac, shared by the suites the old runner ran twice: a suite's own helper
-# loads it (test_helper/seed-project.bash, test_helper/new-project.bash).
-# A suite runs twice: as it is, and with RIBBON_TEST_TOOLS=macos-coreutils,
-# which its setup_file turns into the old runner's stand-ins, first on PATH.
-# The stand-ins are made under the suite file's own scratch (BATS_FILE_TMPDIR).
+# tests/sh/test_helper/macos-tools.bash — the tool sets that stand in for a Mac;
+# a suite's helper loads it, and they are made under BATS_FILE_TMPDIR.
 
 MACOS_BIN="${BATS_FILE_TMPDIR}/macos-bin"
 COREUTILS_BIN="${BATS_FILE_TMPDIR}/coreutils-bin"
 
-#######################################
-# Find the host's GNU realpath, which both stand-ins resolve with: realpath
-# on Linux, grealpath on a Mac with Homebrew coreutils. Run it before any
-# tool set is put first on PATH.
-# Globals:
-#   HOST_GNU_REALPATH (set)
-#######################################
+# Run it before any tool set is put first on PATH.
 find_host_gnu_realpath() {
   local candidate
   for candidate in realpath grealpath; do
@@ -27,15 +17,7 @@ find_host_gnu_realpath() {
   return 1
 }
 
-#######################################
-# Put a stand-in for a stock Mac's realpath in MACOS_BIN. Its realpath is
-# BSD's: it takes only -q, rejects every other option with BSD's message and
-# fails on a path that does not exist (the host's GNU realpath -e resolves).
-# Its grealpath is missing, since Homebrew's coreutils is not installed.
-# Globals:
-#   HOST_GNU_REALPATH
-#   MACOS_BIN (the folder this fills)
-#######################################
+# BSD's realpath: only -q, and a missing path fails; grealpath is missing too.
 make_stock_macos() {
   mkdir -p "${MACOS_BIN}"
   {
@@ -70,28 +52,12 @@ EOF
   chmod +x "${MACOS_BIN}/realpath" "${MACOS_BIN}/grealpath"
 }
 
-#######################################
-# Put Homebrew coreutils' grealpath, which is GNU realpath, in COREUTILS_BIN.
-# Globals:
-#   HOST_GNU_REALPATH
-#   COREUTILS_BIN (the folder this fills)
-#######################################
 make_homebrew_coreutils() {
   mkdir -p "${COREUTILS_BIN}"
   printf '#!/usr/bin/env bash\nexec %q "$@"\n' "${HOST_GNU_REALPATH}" > "${COREUTILS_BIN}/grealpath"
   chmod +x "${COREUTILS_BIN}/grealpath"
 }
 
-#######################################
-# Put the tool set RIBBON_TEST_TOOLS names first on PATH, for a suite's
-# setup_file, after the two stand-ins are made: with nothing, or an empty
-# value, the host's own tools serve, as in the old runner's first run; with
-# macos-coreutils, Homebrew coreutils' grealpath and a stock Mac's realpath
-# come first, as in its second run. Any other value names no tool set.
-# Globals:
-#   RIBBON_TEST_TOOLS, COREUTILS_BIN, MACOS_BIN
-#   PATH (set)
-#######################################
 apply_the_tool_set() {
   case "${RIBBON_TEST_TOOLS:-}" in
     '') ;;
