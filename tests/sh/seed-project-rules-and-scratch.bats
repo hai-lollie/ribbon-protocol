@@ -1,33 +1,12 @@
 #!/usr/bin/env bats
-# The full installer's suite: scripts/ribbon-seed-project. This file holds
-# the suite's fifth slice: thirty-two tests of
-# scripts/test-ribbon-seed-project.sh, in its order, from
-# test_rule_flag_is_refused_with_uninstall to
-# test_update_refuses_a_dangling_instruction_link_to_a_missing_temporary_directory.
-# Each old test function is one test here, named by its function's name without
-# test_ and with underscores as spaces, so a reviewer maps old to new one to
-# one; every assertion of an old test is one assertion here, as strict or
-# stricter, and every command run here has its own status asserted: where an
-# old test read a command's output without its status, the status is asserted
-# as measured.
-# Each test seeds its own throwaway git repository under its scratch; the real
-# template repo provides the seeds, and a copy of it stands in for a template
-# that changed. The seeder runs with no terminal on stdin (</dev/null on its
-# run line): it asks its questions of a terminal and waits.
-# A fact is read where it is written and nowhere else: a refusal on stderr, a
-# summary on stdout, a file's bytes through a byte comparison, and a summary
-# line's place through line_after, which reads the stdout captured in a file.
-# The temporary directory's three summary lines are the contract's, word for
-# word, from test_helper/seed-project.bash.
-# The suite runs twice: as it is, on the host's tools, and with
-# RIBBON_TEST_TOOLS=macos-coreutils, which puts a stock Mac's realpath and
-# Homebrew coreutils' grealpath first on PATH, as the old runner's second run
-# did. The next comment line is that second run's marker: the gate reads it.
+# The full installer's suite, scripts/ribbon-seed-project: its fifth slice, thirty-two tests.
+# One test per old test function, named by its name without test_ and with underscores as spaces.
+# Every old assertion is kept, as strict or stricter; each command's status is asserted as measured.
+# The seeder runs with </dev/null on stdin: it asks its questions of a terminal, and waits.
+# A fact is read where it is written: a refusal on stderr, a summary on stdout, a file's bytes raw.
+# The temporary directory's three summary lines are the contract's (test_helper/seed-project.bash).
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
-# Each test runs in its own process, where the sandbox's home is HOME: new_repo
-# sets it in test_helper/seed-project.bash.
-# The old suite these tests come from was removed at 097cd35; read it with
-# git show 097cd35^:scripts/test-ribbon-seed-project.sh.
+# The old suite was removed at 097cd35: git show 097cd35^:scripts/test-ribbon-seed-project.sh
 
 setup_file() {
   bats_require_minimum_version 1.5.0
@@ -410,8 +389,7 @@ setup() {
     seed --update --ribbon-home "${template}" "${repo}" </dev/null
 
   assert_failure 1
-  # The refusal is stderr's last line, read from the raw file, as the old test
-  # took it.
+  # The refusal is stderr's last line, read from the raw file, as the old test took it.
   [[ "$(tail -n 1 "${SANDBOX}/stderr")" == 'ribbon-seed-project: unsafe destination: .ribbon/tmp' ]]
   run --separate-stderr git -C "${repo}" rev-parse HEAD
   assert_success
@@ -437,8 +415,7 @@ setup() {
     seed --update --ribbon-home "${template}" "${repo}" </dev/null
 
   assert_failure 1
-  # The refusal is stderr's last line, read from the raw file, as the old test
-  # took it.
+  # The refusal is stderr's last line, read from the raw file, as the old test took it.
   [[ "$(tail -n 1 "${SANDBOX}/stderr")" == 'ribbon-seed-project: unsafe destination: .ribbon/tmp' ]]
   run --separate-stderr git -C "${repo}" rev-parse HEAD
   assert_success
@@ -484,8 +461,7 @@ setup() {
   chmod u+w "${repo}/.ribbon/tmp"
 
   assert_failure 1
-  # stderr's last line from the raw file: a trailing space or an extra line
-  # feed of its own fails here.
+  # stderr's last line from the raw file: a trailing space or an extra line feed fails here.
   [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
     == "ribbon-seed-project: not writable: ${repo}/.ribbon/tmp" ]]
   run --separate-stderr git -C "${repo}" rev-parse HEAD
@@ -573,8 +549,7 @@ setup() {
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
 
   assert_success
-  # Git's complaint is absent from both raw files: the old test's one grep read
-  # them merged, and either stream carrying a fatal line fails here.
+  # Git's complaint is absent from both raw files: the old test's one grep read them merged.
   run grep -q '^fatal:' "${SANDBOX}/stdout"
   assert_failure
   run grep -q '^fatal:' "${SANDBOX}/stderr"
@@ -632,9 +607,7 @@ setup() {
   run run_saving_report "${SANDBOX}/output" seed --update --ribbon-home "${template}" "${repo}" </dev/null
   assert_success
 
-  # The summary and the note both reached the one file, as the old test's
-  # merged capture had them: the kept marker's line is there, the ignored-by-Git
-  # claim is not.
+  # The summary and the note both reached the one file, as the old test's merged capture had them.
   grep -Fxq "${TEMPORARY_DIRECTORY_UNIGNORED_LINE}" "${SANDBOX}/output"
   run grep -Fq 'ignored by Git' "${SANDBOX}/output"
   assert_failure

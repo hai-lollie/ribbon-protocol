@@ -1,14 +1,8 @@
 #!/usr/bin/env bats
-# Tests for the worktree links of scripts/ribbon-new-project, a hook in the
-# repository's own Git config; and for scripts/ribbon-worktree-links, which
-# some tests run directly: one test per old test of this slice, each building
-# its own throwaway sandbox with a real git repository and its own projects
-# dir; the real template repo provides the seeds. The Git environment is
-# pinned so no user or system config leaks into the sandboxes. The script is
-# run from a worktree's root, so the exercise enters the directory first and
-# its shell code stays in single quotes on purpose. ShellCheck models each
-# @test body as a subshell, so it cannot see that worktree_with_own_file sets
-# WT for the body that called it; bats runs the body in one shell.
+# Tests for the worktree links of scripts/ribbon-new-project, and for scripts/ribbon-worktree-links.
+# One test per old test of this slice.
+# The script is run from a worktree's root: its shell code stays in single quotes on purpose.
+# ShellCheck takes each @test body for a subshell; bats runs the helper that sets WT in it too.
 # shellcheck disable=SC2016,SC2030,SC2031
 
 bats_require_minimum_version 1.5.0
@@ -163,9 +157,7 @@ setup() {
     bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
   chmod 0755 "${WT}"
   assert_failure
-  # Nothing on stdout, and ln's own message at the start of stderr's first
-  # line: the raw files, as the old test's own readers saw them. A leading
-  # space, which bats' capture drops from the variable, fails here.
+  # Nothing on stdout, and ln's own message at the start of stderr's first line: the raw files.
   [[ ! -s "${BATS_TEST_TMPDIR}/stdout" ]]
   grep -q '^ln: ' "${BATS_TEST_TMPDIR}/stderr"
   [[ ! -e "${WT}/AGENTS.local.md" && ! -L "${WT}/AGENTS.local.md" ]]
@@ -173,8 +165,7 @@ setup() {
 
 @test 'script links a relative link out of the checkout by its absolute path' {
   new_sandbox
-  # The main checkout's CLAUDE.local.md leads out of the checkout, to a file
-  # beside the repository.
+  # The main checkout's CLAUDE.local.md leads out of the checkout, to a file beside the repository.
   mkdir -p "${SANDBOX}/repos/personal"
   printf '# my personal claude\n' > "${SANDBOX}/repos/personal/CLAUDE.local.md"
   ln -s ../personal/CLAUDE.local.md "${PROJ}/CLAUDE.local.md"
@@ -191,10 +182,7 @@ setup() {
 
 @test 'script links a relative link through a linked directory and parent by its absolute path' {
   new_sandbox
-  # The main checkout's CLAUDE.md goes through jump, a link to a folder
-  # outside the repository, and back up to the note beside it. Entering jump
-  # and going up lands in the main checkout; the kernel follows the link
-  # first, so the note is the one outside the repository.
+  # The main checkout's CLAUDE.md goes through jump, a link to a folder outside the repository.
   mkdir -p "${SANDBOX}/repos/outside/child"
   printf '# the note outside the repository\n' \
     > "${SANDBOX}/repos/outside/note"
@@ -210,8 +198,7 @@ setup() {
 
 @test 'script links a relative link to a file untracked in the main checkout by its absolute path' {
   new_sandbox
-  # The main checkout's CLAUDE.md leads to a note that no commit holds, so a
-  # worktree does not have it.
+  # The main checkout's CLAUDE.md leads to a note that no commit holds.
   mkdir -p "${PROJ}/notes"
   printf '# the untracked note\n' > "${PROJ}/notes/note"
   ln -s notes/note "${PROJ}/CLAUDE.md"
@@ -225,9 +212,7 @@ setup() {
 
 @test 'script links a relative link that comes back into the checkout by its absolute path' {
   new_sandbox
-  # The main checkout's CLAUDE.md leaves the checkout and comes back in by the
-  # checkout's own folder name. Inside the main checkout it resolves; from a
-  # worktree elsewhere, the same path names another folder.
+  # The main checkout's CLAUDE.md leaves the checkout and comes back in by its own folder name.
   ln -s "../${PROJ##*/}/AGENTS.md" "${PROJ}/CLAUDE.md"
   WT="${SANDBOX}/wt"
   gitc worktree add -q -b back-in "${WT}"
@@ -239,8 +224,7 @@ setup() {
 
 @test 'script links a link the main checkout cannot resolve when the worktree can' {
   new_sandbox
-  # The main checkout's CLAUDE.md leads to a file that only the worktree's
-  # branch commits: the main checkout cannot resolve it, the worktree can.
+  # The main checkout's CLAUDE.md leads to a file that only the worktree's branch commits.
   worktree_with_own_file branch-only worktree-only.md \
     '# claude of the branch only'
   ln -s worktree-only.md "${PROJ}/CLAUDE.md"
@@ -263,8 +247,7 @@ setup() {
 
 @test 'script keeps a target that starts with a dash' {
   new_sandbox
-  # The main checkout's CLAUDE.md leads to a committed file whose name starts
-  # with a dash, which ln alone would read as an option of its own.
+  # The main checkout's CLAUDE.md leads to a committed file whose name starts with a dash.
   printf '# the dash notes\n' > "${PROJ}/-notes"
   gitc add -- -notes
   gitc commit -q -m 'track -notes'
@@ -279,8 +262,7 @@ setup() {
 
 @test 'script keeps a target that ends with a newline' {
   new_sandbox
-  # The main checkout's CLAUDE.md leads to a committed file whose name ends
-  # with a newline, which command substitution would drop.
+  # The main checkout's CLAUDE.md leads to a committed file whose name ends with a newline.
   local name=$'notes\n'
   printf '# the notes behind a newline\n' > "${PROJ}/${name}"
   gitc add -- "${name}"
@@ -290,8 +272,7 @@ setup() {
   gitc worktree add -q -b newline "${WT}"
   run bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
   assert_success
-  # Byte for byte: readlink names the file's name, its newline, and then
-  # readlink's own.
+  # Byte for byte: readlink names the file's name, its newline, and then readlink's own.
   readlink "${WT}/CLAUDE.md" > "${BATS_TEST_TMPDIR}/target"
   printf '%s\n' "${name}" > "${BATS_TEST_TMPDIR}/expected"
   assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/target"
@@ -303,8 +284,7 @@ setup() {
   printf '# claude\n' > "${PROJ}/CLAUDE.md"
   WT="${SANDBOX}/wt"
   gitc worktree add -q -b own-dangling-link "${WT}"
-  # The worktree's own CLAUDE.md is a link to a file that is gone: -e does not
-  # see it, only -L does.
+  # The worktree's own CLAUDE.md is a link to a file that is gone: -e does not see it, only -L does.
   ln -s gone.md "${WT}/CLAUDE.md"
   run bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
   assert_success
@@ -313,10 +293,7 @@ setup() {
 
 @test 'script links a relative link whose folder lies outside the worktree by its absolute path' {
   new_sandbox
-  # The worktree's branch holds jump too, a link to a folder outside the
-  # worktree: taken from the worktree's root, jump/../note exists, and the
-  # kernel finds the note outside the worktree. Entering jump and going up
-  # lands in the worktree's root instead.
+  # The worktree's branch holds jump too, a link to a folder outside the worktree.
   mkdir -p "${SANDBOX}/repos/outside/child"
   printf '# the note outside the repository\n' \
     > "${SANDBOX}/repos/outside/note"
@@ -338,9 +315,7 @@ setup() {
 
 @test 'script links a relative link whose folder ends with a newline by its absolute path' {
   new_sandbox
-  # The worktree's branch holds jump, a link to a folder beside the worktree,
-  # named as the worktree with a newline at the end. Taken from the worktree's
-  # root, jump/note exists, and the kernel finds it in that other folder.
+  # The worktree's branch holds jump, a link to a folder beside the worktree.
   local name=$'wt\n'
   mkdir "${SANDBOX}/${name}"
   printf '# outside with final LF\n' > "${SANDBOX}/${name}/note"
@@ -349,8 +324,7 @@ setup() {
   gitc add jump
   gitc commit -q -m 'the branch holds jump'
   gitc switch -q main
-  # The main checkout's own jump is a folder inside the checkout, and its
-  # CLAUDE.md leads to the note in it.
+  # The main checkout's own jump is a folder inside the checkout.
   mkdir "${PROJ}/jump"
   printf '# inside checkout\n' > "${PROJ}/jump/note"
   ln -s jump/note "${PROJ}/CLAUDE.md"
@@ -364,8 +338,7 @@ setup() {
 
 @test 'script links a worktree whose root ends with a newline' {
   new_sandbox
-  # The worktree's root is named wt plus a newline. A command substitution
-  # would drop that newline, and so name a path that is not the worktree's.
+  # The worktree's root is named wt plus a newline, which a command substitution would drop.
   local name=$'wt\n'
   worktree_with_own_file newline-root AGENTS.md \
     '# AGENTS.md of the newline-root branch' "${SANDBOX}/${name}"
@@ -378,8 +351,7 @@ setup() {
 
 @test 'script keeps a link to an alias the worktree holds while it resolves nowhere' {
   new_sandbox
-  # The worktree's branch commits alias, a link to later, which no commit
-  # holds: in the worktree, alias is a link that resolves nowhere.
+  # The worktree's branch commits alias, a link to later, which no commit holds.
   gitc switch -q -c alias
   ln -s later "${PROJ}/alias"
   gitc add alias
@@ -400,9 +372,7 @@ setup() {
 
 @test 'script leaves a folder of a name unlinked' {
   new_sandbox
-  # The main checkout holds a folder named CLAUDE.md: not a file, not a link.
-  # Its AGENTS.local.md is a file, which the worktree does get: so the script
-  # ran, and passed the folder by.
+  # Its AGENTS.local.md is a file the worktree gets: so the script ran, and passed the folder by.
   mkdir "${PROJ}/CLAUDE.md"
   printf '# agents local\n' > "${PROJ}/AGENTS.local.md"
   WT="${SANDBOX}/wt"
@@ -415,16 +385,14 @@ setup() {
 
 @test 'script refuses a checkout whose git folder lies outside it' {
   new_sandbox 'git metadata'
-  # The checkout keeps its Git folder outside itself: its .git is a file, and
-  # Git names that folder first, in place of the main checkout.
+  # The checkout keeps its Git folder outside itself: its .git is a file.
   printf '# claude\n' > "${PROJ}/CLAUDE.md"
   WT="${SANDBOX}/wt"
   gitc worktree add -q -b outside "${WT}"
   run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
   assert_failure 1
-  # Nothing on stdout, and exactly the one line on stderr, naming the folder:
-  # the raw streams, byte for byte, as the old test's cmp compared them.
+  # Nothing on stdout, and exactly the one line on stderr, naming the folder: the raw streams.
   [[ ! -s "${BATS_TEST_TMPDIR}/stdout" ]]
   local expected="ribbon-worktree-links: Git names no main checkout here (${SANDBOX}/git metadata); a checkout whose Git folder lies outside it is not supported"
   printf '%s\n' "${expected}" > "${BATS_TEST_TMPDIR}/expected"
@@ -450,8 +418,7 @@ setup() {
   run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
   assert_failure 1
-  # Nothing on stdout, and the refusal's one line on stderr, byte for byte,
-  # as the old test's cmp compared them.
+  # Nothing on stdout, and the refusal's one line on stderr, byte for byte, as the old test's cmp.
   [[ ! -s "${BATS_TEST_TMPDIR}/stdout" ]]
   local expected="ribbon-worktree-links: Git names a main checkout of another repository here (${SANDBOX}/checkout); a main checkout whose path holds a newline is not supported"
   printf '%s\n' "${expected}" > "${BATS_TEST_TMPDIR}/expected"
@@ -465,16 +432,13 @@ setup() {
   WT="${SANDBOX}/wt"
   git -C "${CHECKOUT_LF}" -c user.name='Ribbon Test' \
     -c user.email='ribbon@test.invalid' worktree add -q -b linked "${WT}"
-  # A checkout or a switch in the worktree runs the hook with the worktree's
-  # GIT_DIR exported. Git then answers for this worktree wherever it runs, so
-  # the first path must be asked without what was exported.
+  # A checkout or a switch in the worktree runs the hook with the worktree's GIT_DIR exported.
   run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     bash -c 'cd "$1" && GIT_DIR="$2" GIT_WORK_TREE="$3" "$4"' \
     _ "${WT}" "${CHECKOUT_LF}/.git/worktrees/wt" "${WT}" \
     "${SCRIPT_DIR}/ribbon-worktree-links"
   assert_failure 1
-  # Nothing on stdout, and the refusal's one line on stderr, byte for byte,
-  # as the old test's cmp compared them.
+  # Nothing on stdout, and the refusal's one line on stderr, byte for byte, as the old test's cmp.
   [[ ! -s "${BATS_TEST_TMPDIR}/stdout" ]]
   local expected="ribbon-worktree-links: Git names a main checkout of another repository here (${SANDBOX}/checkout); a main checkout whose path holds a newline is not supported"
   printf '%s\n' "${expected}" > "${BATS_TEST_TMPDIR}/expected"

@@ -1,22 +1,10 @@
 #!/usr/bin/env bats
-# The full installer's suite: scripts/ribbon-seed-project. This file holds the
-# first forty tests of scripts/test-ribbon-seed-project.sh, in its order. Each
-# old test function is one test here, named by its function's name without
-# test_ and with underscores as spaces, so a reviewer maps old to new one to
-# one; every assertion of an old test is one assertion here, as strict or
-# stricter. Each test seeds its own throwaway git repository; the real
-# template repo provides the seeds.
-# The suite runs twice: as it is, on the host's tools, and with
-# RIBBON_TEST_TOOLS=macos-coreutils, which puts a stock Mac's realpath and
-# Homebrew coreutils' grealpath first on PATH, as the old runner's second run
-# did. The next comment line is that second run's marker: the gate reads it.
+# The full installer's suite, scripts/ribbon-seed-project: its first forty tests, in order.
+# One test per old test function, named by its name without test_ and with underscores as spaces.
+# Every assertion of an old test is one assertion here, as strict or stricter.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
-# Each test runs in its own process, where the sandbox's home is HOME: new_repo
-# sets it in test_helper/seed-project.bash, and one test sets it itself.
-# The old suite these tests come from was removed at 097cd35; read it with
-# git show 097cd35^:scripts/test-ribbon-seed-project.sh.
-# ShellCheck reads the whole file as one script, and takes that for a change
-# lost with a subshell.
+# The old suite was removed at 097cd35: git show 097cd35^:scripts/test-ribbon-seed-project.sh
+# ShellCheck reads the whole file as one script, and takes that for a change lost with a subshell.
 # shellcheck disable=SC2030,SC2031
 
 setup_file() {
@@ -76,8 +64,7 @@ setup() {
   run seed "${repo}" </dev/null
 
   assert_success
-  # The file opens with the house rules exactly as they were, end of line and
-  # missing final newline included.
+  # The file opens with the house rules exactly as they were, missing final newline included.
   head -c "$((bytes))" "${repo}/AGENTS.md" > "${SANDBOX}/opening-bytes"
   assert_files_equal "${SANDBOX}/before" "${SANDBOX}/opening-bytes"
   assert_file_contains "${repo}/AGENTS.md" 'multi-LLM engineering belt'
@@ -253,15 +240,13 @@ setup() {
 
   assert_failure 1
   assert_not_exists "${repo}/docs"
-  # The refusal's line, read from the raw stderr file; the old test's grep read
-  # a pattern, not a fixed string.
+  # The old test's grep read a pattern, not a fixed string: so does this one.
   grep -Eq 'AGENTS\.md.*CLAUDE\.md' "${SANDBOX}/stderr"
   assert_files_equal "${SANDBOX}/before" "${repo}/CLAUDE.md"
 }
 
 @test 'seeding rejects dangling instruction aliases before writing' {
-  # One sandbox per row, named by the row's number, so a failure's paths name
-  # the row.
+  # One sandbox per row, named by the row's number, so a failure's paths name the row.
   local number=0 row mode name destination repo head
   local -a flags
   for row in \
@@ -336,8 +321,7 @@ setup() {
   chmod 0555 "${SANDBOX}/example-project"
 
   run seed "${SANDBOX}/example-project" </dev/null
-  # The mode goes back at once, before any assertion can stop the test, so the
-  # scratch can be removed.
+  # The mode goes back at once, before any assertion can stop the test.
   chmod 0700 "${SANDBOX}/example-project"
 
   assert_failure
@@ -371,8 +355,7 @@ setup() {
   grep -Fq 'refusing to seed the template repository itself' "${SANDBOX}/stderr"
 }
 
-# A stock Mac's BSD realpath has no -m, so nothing resolves a path that does
-# not exist yet: the seeder stops before any write or commit and names the fix.
+# A stock Mac's BSD realpath has no -m, so nothing resolves a path that does not exist yet.
 @test 'refuses without gnu realpath' {
   new_repo
   local repo="${SANDBOX}/example-project"
@@ -510,8 +493,7 @@ setup() {
   mkdir "${repo}/docs"
   printf 'Existing project content\n' > "${repo}/docs/original.md"
   ln -s tasks/../original.md "${repo}/docs/README.md"
-  # What the case rests on: the link does not resolve, so a write through it
-  # would create its path.
+  # What the case rests on: the link does not resolve, so a write through it would create its path.
   assert_not_exists "${repo}/docs/README.md"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null

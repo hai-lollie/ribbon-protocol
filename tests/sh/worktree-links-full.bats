@@ -1,18 +1,10 @@
 #!/usr/bin/env bats
-# Tests for the worktree links of scripts/ribbon-seed-project, the full
-# installer: the hook its seed writes in the repository's own Git config, its
-# --update refreshes and reinstalls, its --uninstall previews and retires, and
-# the worktrees line of its summaries: one test per old test of this slice,
-# each building its own throwaway sandbox with a real git repository (the no-git
-# test excepted) and its own project. A summary's or a preview's fact is read
-# from a file of the run's two streams, byte for byte, as the old test's own
-# capture was; a fact on stdout alone is asserted on stdout alone (the installer
-# also prints notes to stderr). The hook's command is a literal string, so some
-# shell code stays in single quotes on purpose. The Git environment is pinned so
-# no user or system config leaks into the sandboxes.
-# ShellCheck models each @test body as a subshell, so it cannot see that the
-# helper methods set SANDBOX, PROJECTS, PROJ and WT for the body that called
-# them; bats runs the body in one shell.
+# Tests for the worktree links of the full installer, scripts/ribbon-seed-project.
+# Its seed's hook, --update's refresh, --uninstall's retirement, and the worktrees summary line.
+# One test per old test of this slice.
+# A summary's or a preview's fact is read from a file of both streams, byte for byte.
+# The hook's command is a literal string, so some shell code stays in single quotes on purpose.
+# ShellCheck takes each @test body for a subshell: bats runs it and its helpers in one shell.
 # shellcheck disable=SC2016,SC2030,SC2031
 
 bats_require_minimum_version 1.5.0
@@ -189,8 +181,7 @@ setup() {
 @test 'full install refuses a hook copy that would overwrite an instruction file' {
   new_sandbox
   local copy="${PROJ}/.git/ribbon/worktree-links" head
-  # The copy's path, in the repository's Git folder, a hard link to the
-  # project's untracked CLAUDE.md.
+  # The copy's path, in the repository's Git folder, a hard link to the untracked CLAUDE.md.
   printf '# claude\n' > "${PROJ}/CLAUDE.md"
   mkdir -p "${PROJ}/.git/ribbon"
   ln "${PROJ}/CLAUDE.md" "${copy}"
@@ -199,8 +190,7 @@ setup() {
   run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     seed_install "${PROJ}"
   assert_failure 1
-  # The refusal's whole line, read raw: bats' capture would drop a trailing
-  # space after 'continue'.
+  # The refusal's whole line, read raw: bats' capture would drop a trailing space after 'continue'.
   grep -Fxq "ribbon-seed-project: ${copy} would overwrite CLAUDE.md; refusing to continue" \
     "${BATS_TEST_TMPDIR}/stderr"
   assert_files_equal "${PROJ}/CLAUDE.md" "${SANDBOX}/claude.before"
@@ -272,8 +262,7 @@ setup() {
   run --separate-stderr seed_install --rule testing "${PROJ}"
   assert_success
   assert_line --partial 'Added Ribbon coding rules'
-  # The summary holds no worktrees line, on either stream: the old test read
-  # the run's whole report for it.
+  # The summary holds no worktrees line, on either stream: the old test read the run's whole report.
   run ! grep -qF -- 'worktrees' <(printf '%s\n%s\n' "${output}" "${stderr-}")
   run gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
   assert_failure
@@ -331,8 +320,7 @@ setup() {
   assert_success
   rm "${PROJ}/.git/ribbon/worktree-links"
   mkdir "${PROJ}/.git/ribbon/worktree-links"
-  # A directory at the copy's path is not the copy: the folder is named under
-  # "Left in place:", and the applied run still finishes.
+  # A directory at the copy's path is not the copy: the folder is named under "Left in place:".
   run run_saving_report "${BATS_TEST_TMPDIR}/report" seed_uninstall --remove-ribbon --yes "${PROJ}"
   assert_success
   assert_dir_exists "${PROJ}/.git/ribbon/worktree-links"
@@ -366,12 +354,10 @@ setup() {
   mv "${folder}/worktree-links" "${SANDBOX}/copy.aside"
   mv "${folder}" "${target}"
   ln -s 'empty storage' "${folder}"
-  # The preview's block around the hook reads exactly as planned, byte for
-  # byte, from a file of both streams as the old test's capture was.
+  # The preview's block around the hook reads exactly as planned, byte for byte.
   run run_saving_report "${BATS_TEST_TMPDIR}/preview" seed_uninstall "${PROJ}"
   assert_success
-  # The merged file holds both streams in the order the run wrote them. An
-  # extra stderr line after the flush would sit inside this block and fail it.
+  # An extra stderr line after the flush would sit inside this block and fail it.
   sed -n '/^Would remove Ribbon-owned paths or blocks:$/,$p' \
     "${BATS_TEST_TMPDIR}/preview" | tail -n 5 > "${BATS_TEST_TMPDIR}/planned"
   printf '%s\n' "  ${PROJ}/.git/config (hook.ribbon-worktree-links section)" \
@@ -419,8 +405,7 @@ setup() {
   run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     seed_uninstall --remove-ribbon --yes "${PROJ}"
   assert_failure 1
-  # The refusal's whole line, read raw: bats' capture would drop a trailing
-  # space after 'removed'.
+  # The refusal's whole line, read raw: bats' capture would drop a trailing space after 'removed'.
   grep -Fxq "ribbon-seed-project: the local Git config is locked (${PROJ}/.git/config.lock exists); nothing removed" \
     "${BATS_TEST_TMPDIR}/stderr"
   assert_files_equal "${SANDBOX}/agents.before" "${PROJ}/AGENTS.md"
@@ -435,8 +420,7 @@ setup() {
   cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before"
   run seed_install "${PROJ}"
   assert_success
-  # The section removed from the local config by hand: this uninstall writes
-  # no config, so it goes on past the lock.
+  # The section removed by hand: this uninstall writes no config, so it goes on past the lock.
   run gitc config --local --remove-section hook.ribbon-worktree-links
   assert_success
   printf 'held by another process\n' > "${PROJ}/.git/config.lock"
@@ -464,9 +448,7 @@ setup() {
     run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     "${FULL_INSTALLER}" --uninstall --remove-ribbon "${PROJ}"
   assert_failure 1
-  # The prompt's own last character is not a newline, so the refusal follows
-  # it on the same text line: the refusal's whole text is matched in the raw
-  # stderr, as the old test's grep did.
+  # The prompt's last character is not a newline, so the refusal follows it on the same text line.
   grep -Fq -- "ribbon-seed-project: path changed since preview: ${folder} (empty folder); nothing removed" \
     "${BATS_TEST_TMPDIR}/stderr"
   run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
@@ -513,8 +495,7 @@ setup() {
   run run_saving_streams "${BATS_TEST_TMPDIR}/linked.out" "${BATS_TEST_TMPDIR}/linked.err" \
     seed_uninstall "${linked}"
   assert_success
-  # The absence facts are read over both of the preview's streams, as the old
-  # test read its merged capture.
+  # The absence facts are read over both streams, as the old test read its merged capture.
   run ! grep -qF -- '(hook.ribbon-worktree-links section)' \
     "${BATS_TEST_TMPDIR}/linked.out" "${BATS_TEST_TMPDIR}/linked.err"
   run ! grep -qF -- '/ribbon/worktree-links' \
@@ -530,13 +511,7 @@ setup() {
 }
 
 @test 'full uninstall without a worktree hook previews as before' {
-  # A full install outside Git plans no hook, so its preview is the base's
-  # preview, byte for byte. The expected bytes are the receipt's, read by the
-  # base's own rule, never the program's output. A receipt's name is printed
-  # only when Python's isprintable() holds for it, which no line break, NUL or
-  # other control character survives; a name that fails it stops the reader
-  # with its repr(), before a byte is written, so no receipt value can start a
-  # line of its own beside the reader's facts.
+  # The expected bytes are the receipt's, read by the base's own rule, never the program's output.
   SANDBOX="$(mktemp -d "${BATS_TEST_TMPDIR}/sandbox.XXXXXX")"
   SANDBOX="$(cd -P "${SANDBOX}" && pwd -P)"
   mkdir -p "${SANDBOX}/repos/example-project"
@@ -695,9 +670,7 @@ PY
     run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     "${FULL_INSTALLER}" --uninstall --remove-ribbon "${PROJ}"
   assert_failure 1
-  # The prompt's own last character is not a newline, so the refusal follows
-  # it on the same text line: the refusal's whole text is matched in the raw
-  # stderr, as the old test's grep did.
+  # The prompt's last character is not a newline, so the refusal follows it on the same text line.
   grep -Fq -- 'ribbon-seed-project: path changed since preview: docs/.ribbon-full-install-receipt; nothing removed' \
     "${BATS_TEST_TMPDIR}/stderr"
   run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
@@ -730,8 +703,7 @@ PY
 }
 
 @test 'full seed of a bare repository refuses before any write' {
-  # A bare repository is a Git repository with no work tree, so nothing in it
-  # can be committed: the seed refuses before anything is written.
+  # A bare repository is a Git repository with no work tree, so nothing in it can be committed.
   SANDBOX="$(mktemp -d "${BATS_TEST_TMPDIR}/sandbox.XXXXXX")"
   SANDBOX="$(cd -P "${SANDBOX}" && pwd -P)"
   PROJ="${SANDBOX}/bare"
@@ -803,9 +775,7 @@ PY
     run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     "${FULL_INSTALLER}" --uninstall --remove-ribbon "${PROJ}"
   assert_failure 1
-  # The prompt's own last character is not a newline, so the refusal follows
-  # it on the same text line: the refusal's whole text is matched in the raw
-  # stderr, as the old test's grep did.
+  # The prompt's last character is not a newline, so the refusal follows it on the same text line.
   grep -Fq -- "ribbon-seed-project: path changed since preview: ${PROJ}/.git/config (hook.ribbon-worktree-links section); nothing removed" \
     "${BATS_TEST_TMPDIR}/stderr"
   run --separate-stderr git config --file "${away}" --get hook.ribbon-worktree-links.event
@@ -829,8 +799,7 @@ PY
     seed_uninstall --remove-ribbon --yes "${PROJ}"
   assert_success
   grep -Fxq -- "  ${target} (hook.ribbon-worktree-links section)" "${BATS_TEST_TMPDIR}/stdout"
-  # The target is read below, so it must still be there: a vanished file would
-  # satisfy the assertion without saying anything about the section.
+  # The target is read below, so it must be there: a vanished file would satisfy the assertion.
   assert_file_exists "${target}"
   run --separate-stderr git config --file "${target}" --get-regexp '^hook\.ribbon-worktree-links\.'
   assert_failure
@@ -846,8 +815,7 @@ PY
     run_a_command_editing_a_file_at_the_prompt "${PROJ}/AGENTS.md" \
     "${FULL_INSTALLER}" --rule testing "${PROJ}"
   assert_failure 1
-  # The question's last character is not a newline, so the refusal follows it
-  # on the same text line: the line's whole text is asserted here.
+  # The question's last character is not a newline, so the refusal follows it on the same text line.
   [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stdout")" \
     = "About to write Ribbon files into ${PROJ}. Proceed? [y/N] ribbon-seed-project: ${PROJ} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
   [[ "$(tail -n 1 "${PROJ}/AGENTS.md")" = "${edit}" ]]
