@@ -2,9 +2,11 @@
 
 The lint is a black box: it runs as a subprocess under the Python that runs
 pytest, with a suite written under pytest's tmp_path, bytes in and bytes out.
+One test calls leads_back in process: no suite can hand the lint '/' to walk.
 """
 
 import os
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -1884,6 +1886,186 @@ def test_a_shape_beside_the_review_fixtures_is_read_as_bash_reads_it(
     assert (completed.returncode, completed.stdout) == (1 if printed else 0, printed)
 
 
+# The second review's fixtures, F13 to F17, and the controls its rules name.
+SECOND_REVIEW = [
+    reading(
+        "python-option-operand-before-c",
+        {
+            SUITE: probe(
+                "  run python3 -X utf8 -c 'print(\"used argument\")' <<'PY'\n"
+                'print(b"record\\nfixture fact".decode())\n'
+                "PY\n"
+                "  [[ $status == 0 && $output == 'used argument' ]]"
+            )
+        },
+        "",
+    ),
+    reading(
+        "python-script-then-c-argument",
+        {
+            SUITE: probe(
+                "  printf '%s\\n' 'import sys' 'print(sys.stdin.read(), end=\"\")'"
+                " > script.py\n"
+                "  run python3 script.py -c <<'PY'\n"
+                'print(b"record\\nfixture fact".decode())\n'
+                "PY\n"
+                "  [[ $status == 0 && $output == *'fixture fact'* ]]"
+            )
+        },
+        "",
+    ),
+    reading(
+        "python-module-option-takes-the-next-word",
+        {
+            SUITE: probe(
+                "  run python3 -m json.tool <<'PY'\n"
+                'print(b"record\\nfixture fact".decode())\n'
+                "PY\n"
+                "  [[ $status == 1 ]]"
+            )
+        },
+        "",
+    ),
+    reading(
+        "python-double-dash-ends-the-options",
+        {
+            SUITE: probe(
+                "  run python3 -- - <<'PY'\n"
+                'print(b"record\\nfixture fact".decode())\n'
+                "PY\n"
+                "  [[ $status == 0 && $output == $'record\\nfixture fact' ]]"
+            )
+        },
+        report("T4", [(SUITE, 3)], T4_REASON),
+    ),
+    reading(
+        "python-hash-pycs-option-takes-the-next-word",
+        {
+            SUITE: probe(
+                "  run python3 --check-hash-based-pycs always"
+                " -c 'print(\"used argument\")' <<'PY'\n"
+                'print(b"record\\nfixture fact".decode())\n'
+                "PY\n"
+                "  [[ $status == 0 && $output == 'used argument' ]]"
+            )
+        },
+        "",
+    ),
+    reading(
+        "join-starred-tuple-can-hold-two-values",
+        {
+            SUITE: probe(
+                "  run python3 - <<'PY'\n"
+                'xs = ["record", "fixture fact"]\n'
+                'print(b"\\n".decode().join((*xs,)))\n'
+                "PY\n"
+                "  [[ $status == 0 && $output == $'record\\nfixture fact' ]]"
+            )
+        },
+        report("T4", [(SUITE, 4)], T4_REASON),
+    ),
+    reading(
+        "join-one-decoded-value-is-still-a-sink",
+        {
+            SUITE: probe(
+                "  run python3 - <<'PY'\n"
+                'print(b"record".decode().join((b"fixture fact".decode(),)))\n'
+                "PY\n"
+                "  [[ $status == 0 && $output == 'fixture fact' ]]"
+            )
+        },
+        report("T4", [(SUITE, 3)], T4_REASON),
+    ),
+    reading(
+        "ampersand-redirection-only-step",
+        {
+            SUITE: failed_step_suite("run --separate-stderr make_thing"),
+            HELPER: "make_thing() {\n  &> absent/file\n  printf ok\n}\n",
+        },
+        report("T2", [(HELPER, 2)], t2_reason("make_thing")),
+    ),
+    reading(
+        "ampersand-append-redirection-only-step",
+        {
+            SUITE: failed_step_suite("run --separate-stderr make_thing"),
+            HELPER: "make_thing() {\n  &>> absent/file\n  printf ok\n}\n",
+        },
+        report("T2", [(HELPER, 2)], t2_reason("make_thing")),
+    ),
+    reading(
+        "negative-zero-output-index",
+        {
+            SUITE: probe(
+                '  run bash -c \'printf "path\\n"; printf "note\\n" >&2\'\n'
+                "  output[-0]=replacement\n"
+                '  selected="${output}"\n'
+                "  [[ $selected == replacement ]]"
+            )
+        },
+        "",
+    ),
+    reading(
+        "very-long-decimal-output-index",
+        {
+            SUITE: probe(
+                '  run bash -c \'printf "path\\n"; printf "note\\n" >&2\'\n'
+                f"  output[{'1' * 5000}]=replacement\n"
+                '  selected="${output}"\n'
+                "  [[ $selected == $'path\\nnote' ]]"
+            )
+        },
+        report("T5", [(SUITE, 2)], t5_reason(4)),
+    ),
+    reading(
+        "output-index-two-to-the-sixty-fourth",
+        {
+            SUITE: probe(
+                '  run bash -c \'printf "path\\n"; printf "note\\n" >&2\'\n'
+                "  output[18446744073709551616]=replacement\n"
+                '  selected="${output}"\n'
+                "  [[ $selected == replacement ]]"
+            )
+        },
+        "",
+    ),
+    reading(
+        "negative-one-output-index",
+        {
+            SUITE: probe(
+                '  run bash -c \'printf "path\\n"; printf "note\\n" >&2\'\n'
+                "  output[-1]=replacement\n"
+                '  selected="${output}"\n'
+                "  [[ $selected == replacement ]]"
+            )
+        },
+        report("T5", [(SUITE, 2)], t5_reason(4)),
+    ),
+    reading(
+        "output-index-in-arithmetic-is-not-read",
+        {
+            SUITE: probe(
+                '  run bash -c \'printf "path\\n"; printf "note\\n" >&2\'\n'
+                "  output[$((1))]=unrelated\n"
+                '  selected="${output}"\n'
+                "  [[ $selected == $'path\\nnote' ]]"
+            )
+        },
+        report("T5", [(SUITE, 2)], t5_reason(4)),
+    ),
+]
+
+
+@pytest.mark.parametrize("label, files, printed", SECOND_REVIEW)
+def test_a_fixture_of_the_second_review_is_read_as_its_language_reads_it(
+    lint, write_suite, label, files, printed
+):
+    folder = write_suite(files)
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (1 if printed else 0, printed)
+
+
 def test_the_join_fixture_runs_its_python_and_prints_two_lines():
     """Run the review's join program, so a lost xs binding fails this test."""
     completed = subprocess.run(
@@ -1937,6 +2119,55 @@ def test_a_walk_never_enters_a_link_to_its_own_parent(lint, tmp_path):
     completed = lint(".", cwd=scan)
 
     assert (completed.returncode, completed.stdout) == (0, "")
+
+
+def test_a_scan_of_dot_with_two_slashes_reads_and_prints_its_files(lint, write_suite):
+    folder = write_suite(
+        {
+            SUITE: (
+                "load test_helper/helper\n"
+                "@test 'probe' {\n"
+                "  assert_file_not_exists item\n"
+                "  [[ $called == yes ]]\n"
+                "}\n"
+            ),
+            HELPER: CASE_BRANCH_HELPER,
+        }
+    )
+
+    completed = lint(".//", cwd=folder)
+
+    assert (completed.returncode, completed.stdout) == (
+        1,
+        report("T1", [(SUITE, 3)], T1_REASON, at=""),
+    )
+
+
+# The root, an ancestor and the folder itself lead back; a sibling and a child do not.
+LEADS_BACK = [
+    pytest.param("/", "/tmp/example", True, id="root"),
+    pytest.param("/tmp", "/tmp/example/tests", True, id="nested-ancestor"),
+    pytest.param("/tmp/example", "/tmp/example", True, id="the-folder-itself"),
+    pytest.param("/tmp/other", "/tmp/example", False, id="sibling"),
+    pytest.param("/tmp/example/tests", "/tmp/example", False, id="child"),
+]
+
+
+@pytest.fixture
+def leads_back():
+    """The lint's leads_back, loaded into this process for its one direct test."""
+    if "def leads_back(" not in TOOL.read_text():
+        pytest.skip(
+            "a tracer stands in for the lint: a line measure runs it in a child"
+        )
+    return runpy.run_path(str(TOOL), run_name="bats_traps")["leads_back"]
+
+
+@pytest.mark.parametrize("child, parent, expected", LEADS_BACK)
+def test_leads_back_is_true_for_the_root_an_ancestor_and_the_folder_itself(
+    leads_back, child, parent, expected
+):
+    assert leads_back(child, parent) is expected
 
 
 def test_a_quoted_close_parenthesis_is_data(lint, write_suite):

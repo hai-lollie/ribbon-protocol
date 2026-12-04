@@ -41,6 +41,7 @@ Known limits, by trap:
 T1  a call behind env, command, exec or builtin is not read (T3 too)
 T1  a call in a bash -c string or a command substitution is not read
 T2  a command in a declaration's substitution or in an if, case or loop is not a step
+T2  a redirection-only command with another command on its line is not a step
 T2  a same-named helper in a file no suite loads is bound too
 T2  a helper behind env or bash -c, or named by a variable, is not bound
 T3  a grep stopped at its first match (-m 1) is not read
@@ -77,7 +78,22 @@ EXCEPTION = re.compile(r"#\s*lint:\s*T(\d)\s+(\S.*?)\s*$")
 # A word that assigns: a name, an optional subscript, then += or =.
 ASSIGNING = re.compile(r"([A-Za-z_]\w*)(\[[^\]]*\])?\+?=")
 FROM_OUTPUT = re.compile(r"\$\{output\}|\$output(?!\w)")
+# An output subscript's number: a sign, then 0x hex, a leading 0's octal, or decimal.
+SUBSCRIPT_NUMBER = re.compile(
+    r"[+-]?(?:0[xX](?P<hex>[0-9a-fA-F]+)|0(?P<octal>[0-7]*)|(?P<decimal>[0-9]+))"
+)
+SUBSCRIPT_BASES = {"hex": 16, "octal": 8, "decimal": 10}
+# Bash's arithmetic wraps an array index modulo 2 to the 64th.
+WRAP = 2**64
 PYTHON = re.compile(r"python[0-9.]*")
+
+# The one-letter python options whose value is the rest of their word or the next word.
+VALUED_OPTIONS = frozenset("cmWX")
+CODE_OPTIONS = frozenset("cm")
+
+# The long python option whose value stands in the next word.
+HASH_PYCS_OPTION = "--check-hash-based-pycs"
+
 HERE_DOCUMENT = re.compile(r"(?<!<)<<(?!<)(-?)")
 DELIMITER_END = frozenset(" \t\n;&|<>()")
 FUNCTION = re.compile(
@@ -97,7 +113,7 @@ CLOSING_COMPOUNDS = frozenset({"fi", "esac", "done", "}"})
 # What ends one of a helper's top-level commands.
 STEP_OPERATORS = frozenset({";", "&", "&&", "||", "|", "|&", "\n"})
 SHELLS = frozenset({"bash", "sh"})
-# The shell's or python's option whose next word is commands or code: -c, or -ec.
+# The shell's option whose next word is its commands: -c, or -ec.
 COMMAND_STRING = re.compile(r"-[A-Za-z]*c")
 # The shell options whose value stands in the next word: -o pipefail, --rcfile f.
 SHELL_ARGUMENTS = frozenset({"-o", "-O", "--rcfile", "--init-file"})
@@ -791,9 +807,10 @@ def decoded(node: ast.AST, names: set[str], joined: bool = False) -> bool:
 
 
 def join_writes_separator(elements: ast.expr | None) -> bool:
-    """Return True unless join gets a literal tuple or list of fewer than two."""
+    """Return True unless join gets an unstarred literal of fewer than two elements."""
     if isinstance(elements, (ast.Tuple, ast.List)):
-        return len(elements.elts) >= 2
+        starred = any(isinstance(element, ast.Starred) for element in elements.elts)
+        return starred or len(elements.elts) >= 2
     return True
 
 
@@ -967,18 +984,47 @@ def around(tokens: Tokens, group: int | None, position: int) -> list[Word]:
 
 
 def is_python(words: Words) -> bool:
-    """Return True when a command runs python on its here-document, not -c code."""
+    """Return True when a command has python run its here-document as the program."""
     start = command_starts(words)
     if start == len(words):
         return False
     if PYTHON.fullmatch(os.path.basename(words[start].value)) is None:
         return False
-    for word in words[start + 1 :]:
-        if word.value == "-" or not word.value.startswith("-"):
-            return True  # the document holds its program
-        if COMMAND_STRING.fullmatch(word.value):
+    return reads_document([word.value for word in words[start + 1 :]])
+
+
+def is_option(word: str) -> bool:
+    """Return True for a word python reads as an option; '-' alone is never one."""
+    return word.startswith("-") and word != "-"
+
+
+def first_valued(option: str) -> str | None:
+    """Return the first of c, m, W or X in a word of one-letter options, or None."""
+    if option.startswith("--"):
+        return None
+    return next((letter for letter in option[1:] if letter in VALUED_OPTIONS), None)
+
+
+def takes_next_word(option: str) -> bool:
+    """Return True when a python option takes its value from the word after it."""
+    if option == HASH_PYCS_OPTION:
+        return True
+    letter = first_valued(option)
+    return letter in ("W", "X") and option.endswith(letter)
+
+
+def reads_document(arguments: Sequence[str]) -> bool:
+    """Return True when python's words make the here-document its program."""
+    words = list(arguments)
+    while words and is_option(words[0]):
+        option = words.pop(0)
+        if option == "--":
+            break
+        if first_valued(option) in CODE_OPTIONS:
             return False
-    return True
+        if takes_next_word(option) and words:
+            words.pop(0)  # the option's value
+    return not words or words[0] == "-"
 
 
 def assignments(words: Words) -> list[tuple[Word, re.Match[str]]]:
@@ -1009,12 +1055,23 @@ def is_zero_index(subscript: str | None) -> bool:
     """Return True when Bash evaluates an output subscript to element zero."""
     if subscript is None:
         return True
-    text = subscript.strip("[]").strip()
-    if re.fullmatch(r"0[xX][0-9a-fA-F]+", text):
-        return int(text, 16) == 0
-    if re.fullmatch(r"0[0-7]*", text):
-        return int(text, 8) == 0
-    return text.isdigit() and int(text) == 0
+    return wraps_to_zero(subscript.strip("[]").strip())
+
+
+def wraps_to_zero(subscript: str) -> bool:
+    """Return True when a number is zero modulo 2^64, as Bash wraps an array index."""
+    found = SUBSCRIPT_NUMBER.fullmatch(subscript)
+    if found is None:
+        return False  # a name or an expression: not read, as before
+    return wrapped_value(found[found.lastgroup], SUBSCRIPT_BASES[found.lastgroup]) == 0
+
+
+def wrapped_value(digits: str, base: int) -> int:
+    """Return the number the digits spell in base, kept below 2^64 as Bash keeps it."""
+    value = 0
+    for digit in digits:
+        value = (value * base + int(digit, base)) % WRAP
+    return value
 
 
 def replaces_output(words: Words) -> bool:
@@ -1175,7 +1232,7 @@ def advance_depth(word: Word, words: Sequence[Word], depth: int) -> int:
 
 def starts_with_redirection(code: str) -> bool:
     """Return True when a statement's code starts with a redirection."""
-    return re.match(r"\d*(?:<|>)", code.lstrip()) is not None
+    return re.match(r"\d*(?:<|>|&>)", code.lstrip()) is not None
 
 
 def redirection_step(statement: Statement) -> Step:
@@ -1288,8 +1345,8 @@ def walked(folder: str) -> list[str]:
 
 
 def read_name(file: str) -> str:
-    """Return the lint's spelling of a file; a scan of '.' drops its './'."""
-    return file.removeprefix("./")
+    """Return the lint's spelling of a file: a leading './' drops with its slashes."""
+    return re.sub(r"^\./+", "", file)
 
 
 def leads_back(child: str, parent: str) -> bool:
