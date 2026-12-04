@@ -1,38 +1,12 @@
 #!/usr/bin/env bats
 # The standalone installer's suite: scripts/ribbon-new-project. This file holds
-# the suite's tests 136 to 163 of scripts/test-ribbon-new-project.sh, in its
-# order: --rule, the coding rules picker on a terminal, the rules --update
-# writes and keeps, a standalone block through a link into the project's rules
-# or a linked directory, the rules in the instance (the project's rules moved
-# into it, kept by --force, mapped by the block, a linked rules directory
-# refused), a malformed template rule name, and an unreadable rule or a missing
-# rules guide. Each old test function is one test here, named by its function's
-# name without test_ and with underscores as spaces, so a reviewer maps old to
-# new one to one; every assertion of an old test is one assertion here, as
-# strict or stricter, and every command run here has its own status asserted.
-# A fact the old test read on one stream is asserted on that stream alone: the
-# installer runs with run --separate-stderr wherever its stderr is read, so a
-# refusal on stderr cannot pass for a summary line on stdout, nor the other way
-# round. An old test that read two streams together, through one file, reads
-# its stdout here, where what it looked for is printed.
-# A whole refusal line, a whole summary line and the line that follows another
-# are read from a file of the raw stream, by the old test's own grep: bats
-# 1.14.0's capture trims the ends of a stream and drops a NUL.
-# The installer prints its questions and the rules picker on stderr. A test
-# that answers them runs through run_on_a_terminal_answers
-# (test_helper/new-project.bash), which prints the installer's stderr on its
-# own stdout: those assertions read that stdout, and the status is the
-# installer's own. Every other installer run has no terminal on stdin
-# (test_helper/new-project.bash, install and uninstall).
-# A file the old test compared as raw bytes, a CR LF line or a missing final
-# newline, is compared as a file here, never as captured output, which loses a
-# stream's final newlines.
-# Each test builds its own throwaway projects dir under its scratch; the real
-# template repo provides the seeds.
-# The suite runs twice: as it is, on the host's tools, and with
-# RIBBON_TEST_TOOLS=macos-coreutils, which puts a stock Mac's realpath and
-# Homebrew coreutils' grealpath first on PATH, as the old runner's second run
-# did. The next comment line is that second run's marker: the gate reads it.
+# the suite's tests 136 to 163 of scripts/test-ribbon-new-project.sh, in its order:
+# --rule, the coding rules picker on a terminal, the rules --update writes and
+# keeps, a standalone block through a link, the rules in the instance, a malformed
+# template rule name, and an unreadable rule or a missing rules guide.
+# One test per old test function, named after it; every old assertion kept, as strict or stricter.
+# The capture of bats 1.14.0 trims a stream's ends and drops a NUL, so raw bytes come from a file.
+# The gate reads the next line and runs the suite again with RIBBON_TEST_TOOLS=macos-coreutils.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
 # The old suite these tests come from was removed at 097cd35; read it with
 # git show 097cd35^:scripts/test-ribbon-new-project.sh.
@@ -299,8 +273,7 @@ setup() {
     render_standalone standalone-structure.md
     printf '%s\n' '<!-- ribbon:standalone:end -->'
   } > "${shared}/docs/AGENTS.local.md"
-  # Through shared-link, '..' is <sandbox>/shared: the system opens the shared
-  # file, and only the path's text looks like the project's docs/.
+  # Through shared-link, '..' is <sandbox>/shared: only the path's text looks like docs/.
   ln -s "${shared}/nested" "${repo}/shared-link"
   ln -s shared-link/../docs/AGENTS.local.md "${repo}/AGENTS.local.md"
   {
@@ -428,8 +401,6 @@ setup() {
   # The summary is read from the raw stdout, by the old test's own greps.
   run --separate-stderr grep -Fxq '  rules:           wrote rules/README.md, rules/testing.md' "${SANDBOX}/stdout"
   assert_success
-  # The moved-rules line is the whole line right after the line that starts
-  # with '  rules:': the old test's own grep -A1, then the whole-line match.
   # The single quotes are the point: the inner shell expands the arguments, not this one.
   # shellcheck disable=SC2016
   run --separate-stderr bash -c 'grep -A1 -- "$1" "$2" | grep -Fxq -- "$3"' _ '^  rules:' \

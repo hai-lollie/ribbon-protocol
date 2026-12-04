@@ -1,38 +1,11 @@
 #!/usr/bin/env bats
 # The standalone installer's suite: scripts/ribbon-new-project. This file holds
-# the suite's tests 164 to 188 of scripts/test-ribbon-new-project.sh, in its
-# order: an unreadable template rule, and the move of the project's rules/ into
-# the instance on an install or an --update (the commit of the removal in a Git
-# work tree, a commit Git refuses, the refusals before any write, and the
-# question a terminal is asked). Each old test function is one test here, named
-# by its function's name without test_ and with underscores as spaces, so a
-# reviewer maps old to new one to one; every assertion of an old test is one
-# assertion here, as strict or stricter, and every command run here has its own
-# status asserted. A fixture command an old test guarded with `|| return 1`
-# runs under run here, and its status is asserted.
-# A fact the old test read on one stream is asserted on that stream alone: the
-# installer runs with run --separate-stderr wherever a test reads its stderr
-# through bats, so a refusal on stderr cannot pass for a summary line on
-# stdout, nor the other way round. A line an old test looked for in a raw file
-# of the run - a refusal line, the last line of stderr, or a summary line on
-# stdout - is compared on a file of that stream, byte for byte, by the old
-# test's own grep or tail: bats 1.14.0's captures drop a NUL and lose the
-# whitespace at a stream's two edges, and a refusal is often the only line.
-# Such a test saves the stream through run_saving_streams, or runs the
-# installer through bash -c, which puts its stderr in that file; the status is
-# the installer's own, and that direct run reads /dev/null on stdin, as install
-# does. A refusal an old test looked for as a substring is looked for as one.
-# The installer prints its questions and the rules picker on stderr. A test
-# that answers them runs through run_on_a_terminal_answers
-# (test_helper/new-project.bash), which prints the installer's stderr on its
-# own stdout: those assertions read that stdout, which keeps a line's
-# whitespace, and the status is the installer's own.
-# Each test builds its own throwaway projects dir under its scratch; the real
-# template repo provides the seeds.
-# The suite runs twice: as it is, on the host's tools, and with
-# RIBBON_TEST_TOOLS=macos-coreutils, which puts a stock Mac's realpath and
-# Homebrew coreutils' grealpath first on PATH, as the old runner's second run
-# did. The next comment line is that second run's marker: the gate reads it.
+# the suite's tests 164 to 188 of scripts/test-ribbon-new-project.sh, in its order:
+# an unreadable template rule, and the move of the project's rules/ into the
+# instance on an install or an --update.
+# One test per old test function, named after it; every old assertion kept, as strict or stricter.
+# The capture of bats 1.14.0 trims a stream's ends and drops a NUL, so raw bytes come from a file.
+# The gate reads the next line and runs the suite again with RIBBON_TEST_TOOLS=macos-coreutils.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
 # The old suite these tests come from was removed at 097cd35; read it with
 # git show 097cd35^:scripts/test-ribbon-new-project.sh.
@@ -83,9 +56,7 @@ setup() {
   cp "${RIBBON_HOME}/VERSION" "${fake}/"
   chmod 000 "${fake}/protocol/rules/testing_rule.md"
 
-  # The refusal is compared on a file of the raw stderr, as a substring, as the
-  # old test looked for it: bats' capture drops a NUL.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # The refusal is looked for as a substring, on the raw stderr file, as the old test did.
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" --ribbon-home "${fake}" example-project "${repo}" --rule testing </dev/null
@@ -141,8 +112,7 @@ setup() {
 
   assert_success
   assert_files_equal "${SANDBOX}/before" "${instance}/rules/testing.md"
-  # The summary line is compared on a file of the run's stdout, byte for byte,
-  # as the old test grepped it: bats' capture drops a NUL.
+  # The summary line is compared on a file of the run's stdout: bats' capture drops a NUL.
   run --separate-stderr grep -Fxq '  rules:           nothing written; kept 1 existing' "${SANDBOX}/summary"
   assert_success
 }
@@ -290,24 +260,19 @@ setup() {
   mkdir -p "${repo}/rules"
   printf '# house conventions\n' > "${repo}/rules/house.md"
 
-  # Every answer but y or yes stops the run: n, an empty line, x and an
-  # uppercase Y all refuse, each asked of the same sandbox in turn.
+  # Every answer but y or yes stops the run: n, an empty line, x and an uppercase Y all refuse.
   for answer in 'n' '' 'x' 'Y'; do
     run run_saving_streams "${SANDBOX}/terminal-out" "${SANDBOX}/terminal-err" \
       run_on_a_terminal_answers $'y\n'"${answer}"$'\n' \
       "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}"
 
     assert_failure 1
-    # The installer's questions are on its stderr, which the helper prints on
-    # its stdout: compared here on a file of that stream, as the old test
-    # grepped its file.
+    # The installer's questions are on its stderr, which the helper prints on its stdout.
     run --separate-stderr grep -Fq "These coding rules move from the project into ${PROJECTS}/example-project/rules:" "${SANDBOX}/terminal-out"
     assert_success
     run --separate-stderr grep -Fxq '  rules/house.md' "${SANDBOX}/terminal-out"
     assert_success
-    # The question is printed without a newline, so the refusal that follows it
-    # shares its line: both are looked for as substrings, the question with the
-    # space it ends in.
+    # The question is printed without a newline, so the refusal that follows shares its line.
     run --separate-stderr grep -Fq "Move these coding rules out of the project into ${PROJECTS}/example-project/rules? [y/N] " "${SANDBOX}/terminal-out"
     assert_success
     run --separate-stderr grep -Fq "ribbon-new-project: nothing changed: the coding rules stay in ${repo}/rules" "${SANDBOX}/terminal-out"
@@ -401,9 +366,7 @@ setup() {
   head_before="$(git -C "${repo}" rev-parse HEAD)"
   cp "${repo}/AGENTS.local.md" "${SANDBOX}/before"
 
-  # The system's Git config is left out. The refusal is compared as a whole
-  # line: the run's stderr goes to a file as it is. The single quotes are the
-  # point: the bash -c expands "$@" and "$0" itself.
+  # The system's Git config is left out; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run env GIT_CONFIG_NOSYSTEM=1 bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
@@ -434,9 +397,7 @@ setup() {
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}"
 
   assert_success
-  # The picker's menu is on the installer's stderr, which the helper prints on
-  # its stdout: compared here on a file of that stream, as the old test
-  # grepped its file.
+  # The picker's menu is on the installer's stderr, which the helper prints on its stdout.
   run --separate-stderr grep -Fxq '  [ ] 1) xunit-patterns  (Ribbon Protocol)' "${SANDBOX}/terminal-out"
   assert_success
   # grep answers 1 when no line holds the text, and 2 for a file it cannot read.
@@ -525,9 +486,7 @@ setup() {
   chmod 755 "${repo}/rules"
 
   assert_failure 1
-  # The installer's refusal is on its stderr, which the helper prints on its
-  # stdout: compared here on a file of that stream, as the old test grepped
-  # its file.
+  # The installer's refusal is on its stderr, which the helper prints on its stdout.
   run --separate-stderr grep -Fxq "ribbon-new-project: not writable: ${repo}/rules" "${SANDBOX}/terminal-out"
   assert_success
   # grep answers 1 when no line holds the text, and 2 for a file it cannot read.
@@ -725,9 +684,7 @@ setup() {
     "${SANDBOX}/stderr"
   assert_success
   assert_link_exists "${repo}/rules/house.md"
-  # readlink's target is compared on a file of its stdout, byte for byte: a
-  # command substitution would trim a target's trailing newline, and the status
-  # is readlink's own.
+  # readlink's target is compared on a file of its stdout: a command substitution would trim it.
   run run_saving_streams "${SANDBOX}/link-target" "${SANDBOX}/link-target.stderr" \
     readlink "${repo}/rules/house.md"
   assert_success
@@ -769,8 +726,7 @@ setup() {
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}"
 
   assert_success
-  # The move's question was asked and read the spelled-out answer: the list and
-  # the question prove the run did not move the rules without asking.
+  # The list and the question prove the run did not move the rules without asking.
   assert_line '  rules/house.md'
   assert_line --partial "Move these coding rules out of the project into ${PROJECTS}/example-project/rules? [y/N] "
   assert_files_equal "${SANDBOX}/house.md" "${instance}/rules/house.md"

@@ -1,34 +1,12 @@
 #!/usr/bin/env bats
-# The full installer's suite: scripts/ribbon-seed-project. This file holds
-# the suite's fourth slice: twenty-five tests of
-# scripts/test-ribbon-seed-project.sh, in its order, from
-# test_update_keeps_the_crlf_bytes_around_the_block to
-# test_update_import_rules_writes_a_user_rule. Each old test function is one
-# test here, named by its function's name without test_ and with underscores
-# as spaces, so a reviewer maps old to new one to one; every assertion of an
-# old test is one assertion here, as strict or stricter, and every command run
-# here has its own status asserted: where an old test read a command's output
-# without its status, the status is asserted as measured.
-# Each test seeds its own throwaway git repository under its scratch; the real
-# template repo provides the seeds, and a copy of it stands in for a template
-# that changed. The seeder runs with no terminal on stdin (</dev/null on its
-# run line): it asks its questions of a terminal and waits. The three picker
-# tests answer their questions through run_on_a_terminal, whose status is the
-# seeder's own.
-# A fact is read where it is written and nowhere else: a refusal on stderr, a
-# summary, a report or a menu on stdout, a file's bytes through a byte
-# comparison, the receipt as the raw NUL-separated record the old test read.
-# The menu reaches stdout through run_on_a_terminal, which prints the seeder's
-# stderr, the menu's own stream, there.
-# The suite runs twice: as it is, on the host's tools, and with
-# RIBBON_TEST_TOOLS=macos-coreutils, which puts a stock Mac's realpath and
-# Homebrew coreutils' grealpath first on PATH, as the old runner's second run
-# did. The next comment line is that second run's marker: the gate reads it.
+# The full installer's suite, scripts/ribbon-seed-project: its fourth slice, twenty-five tests.
+# One test per old test function, named by its name without test_ and with underscores as spaces.
+# Every old assertion is kept, as strict or stricter; each command's status is asserted as measured.
+# The seeder runs with </dev/null on stdin: it asks its questions of a terminal, and waits.
+# A fact is read where it is written: a refusal on stderr, a menu on stdout, a file's bytes raw.
+# The three picker tests answer through run_on_a_terminal, whose status is the seeder's own.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
-# Each test runs in its own process, where the sandbox's home is HOME: new_repo
-# sets it in test_helper/seed-project.bash.
-# The old suite these tests come from was removed at 097cd35; read it with
-# git show 097cd35^:scripts/test-ribbon-seed-project.sh.
+# The old suite was removed at 097cd35: git show 097cd35^:scripts/test-ribbon-seed-project.sh
 
 setup_file() {
   bats_require_minimum_version 1.5.0
@@ -68,8 +46,7 @@ PY
   assert_success
 
   assert_file_contains "${repo}/AGENTS.md" 'An edited sentence of guidance\.'
-  # The bytes on either side of the block, the CRLF frame included, are the
-  # ones the file held before the update.
+  # The bytes on either side of the block, CRLF frame included, are those the file held before.
   run --separate-stderr python3 - "${SANDBOX}/agents-before" "${repo}/AGENTS.md" <<'PY'
 import sys
 
@@ -139,8 +116,7 @@ PY
 
   assert_failure 1
   grep -Fq 'holds an older full install' "${SANDBOX}/stderr"
-  # The old install has no block to print the belt rows of: stdout's raw file
-  # stays empty, a lone line feed inside it failing here.
+  # The old install has no block to print the belt rows of: stdout's raw file stays empty.
   [[ ! -s "${SANDBOX}/stdout" ]]
 }
 
@@ -200,8 +176,7 @@ PY
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" </dev/null
 
   assert_failure 1
-  # The refusal is stderr's last line, read from the raw file and compared byte
-  # for byte, as the old test took it.
+  # The refusal is stderr's last line, read from the raw file and compared byte for byte.
   [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
     == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
   run --separate-stderr tail -n 1 "${repo}/.ribbon/protocol/flows/adr.md"
@@ -245,7 +220,6 @@ PY
   run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" </dev/null
   assert_success
 
-  # The staging name stays a link to the witness, and the seat is a real file.
   run --separate-stderr grep -Fxq 'witness' "${SANDBOX}/witness.md"
   assert_success
   assert_file_exists "${repo}/${seat}"
@@ -431,8 +405,7 @@ EOF
   run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
   assert_success
 
-  # The preview and the report are the run's own bytes, both streams in one
-  # file in their order, as the old test's merged capture read them.
+  # The preview and the report are the run's own bytes, both streams in one file.
   grep -Fxq "  ${seat}" "${SANDBOX}/output"
   assert_not_exists "${repo}/${seat}"
   run grep -Fq 'Review changed files manually' "${SANDBOX}/output"
@@ -505,8 +478,7 @@ EOF
   run run_saving_report "${SANDBOX}/menu" run_on_a_terminal 'y' '1 3' 'd' -- "${SEEDER}" "${repo}"
   assert_success
 
-  # The menu is the terminal run's stdout, kept in a file as the run wrote it,
-  # whole lines compared.
+  # The menu is the terminal run's stdout, kept in a file as the run wrote it.
   grep -Fxq 'Choose the coding rules to write into rules/ (only those the project lacks are listed):' \
     "${SANDBOX}/menu"
   grep -Fxq '  [ ] 1) testing  (Ribbon Protocol)' "${SANDBOX}/menu"
@@ -552,8 +524,7 @@ EOF
   assert_file_exists "${repo}/rules/README.md"
   assert_not_exists "${repo}/rules/testing.md"
   assert_not_exists "${repo}/rules/xunit-patterns.md"
-  # Neither the picker nor its absence is a matter of the captured variable:
-  # both facts are read from the file as the run wrote it.
+  # Neither the picker nor its absence is a matter of the captured variable.
   run grep -Fq 'Choose the coding rules' "${SANDBOX}/menu"
   assert_failure
   grep -Fq 'note: 2 coding rule(s) not installed (not interactive): run in a terminal, or pass --rule NAME or --import-rules FILE' \

@@ -1,35 +1,12 @@
 #!/usr/bin/env bats
-# The full installer's suite: scripts/ribbon-seed-project. This file holds
-# the suite's sixth and last slice: thirty tests of
-# scripts/test-ribbon-seed-project.sh, in its order, from
-# test_seed_in_a_linked_worktree_accepts_a_tmp_of_any_kind to
-# test_update_refuses_a_scratch_folder_inside_the_project. Each old test
-# function is one test here, named by its function's name without test_ and
-# with underscores as spaces, so a reviewer maps old to new one to one; every
-# assertion of an old test is one assertion here, as strict or stricter, and
-# every command run here has its own status asserted: where an old test read a
-# command's output without its status, the status is asserted as measured.
-# Each test seeds its own throwaway git repository under its scratch; the real
-# template repo provides the seeds, and a copy of it stands in for a template
-# that changed. The git-version tests put a stand-in git first on PATH, whose
-# --version answers a fixture's line and whose every other call is the real
-# git (test_helper/git-stand-in). The seeder runs with no terminal on stdin
-# (</dev/null on its run line): it asks its questions of a terminal and waits.
-# A fact is read where it is written and nowhere else: a refusal on stderr, a
-# summary or a preview on stdout, a file's bytes through a byte comparison,
-# Git's own list through Git's own run, and a summary line's place through
-# line_after, which reads the stdout captured in a file.
-# The suite runs twice: as it is, on the host's tools, and with
-# RIBBON_TEST_TOOLS=macos-coreutils, which puts a stock Mac's realpath and
-# Homebrew coreutils' grealpath first on PATH, as the old runner's second run
-# did. The next comment line is that second run's marker: the gate reads it.
+# The full installer's suite, scripts/ribbon-seed-project: its sixth and last slice, thirty tests.
+# One test per old test function, named by its name without test_ and with underscores as spaces.
+# Every old assertion is kept, as strict or stricter; each command's status is asserted as measured.
+# The seeder runs with </dev/null on stdin: it asks its questions of a terminal, and waits.
+# A fact is read where it is written: a refusal on stderr, a summary on stdout, a file's bytes raw.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
-# Each test runs in its own process, where the sandbox's home is HOME: new_repo
-# sets it in test_helper/seed-project.bash. HOST_GNU_REALPATH is found before
-# the tool set goes first on PATH and exported, as the old runner found it once
-# at startup and used it to word a refusal.
-# The old suite these tests come from was removed at 097cd35; read it with
-# git show 097cd35^:scripts/test-ribbon-seed-project.sh.
+# HOST_GNU_REALPATH is found before the tool set goes first on PATH; it words a refusal.
+# The old suite was removed at 097cd35: git show 097cd35^:scripts/test-ribbon-seed-project.sh
 
 setup_file() {
   bats_require_minimum_version 1.5.0
@@ -178,8 +155,7 @@ setup() {
   run run_saving_report "${SANDBOX}/output" seed --update --ribbon-home "${template}" "${repo}" </dev/null
 
   assert_success
-  # The summary's line and the absence of the ignored-by-Git claim, both from
-  # the one file as the old test's merged capture read them.
+  # The summary's line and the absent ignored-by-Git claim, from the one file the old test read.
   grep -Fxq "${TEMPORARY_DIRECTORY_UNIGNORED_LINE}" "${SANDBOX}/output"
   run grep -Fq 'ignored by Git' "${SANDBOX}/output"
   assert_failure
@@ -198,8 +174,7 @@ setup() {
     seed "${repo}" </dev/null
 
   assert_failure 1
-  # The refusal's whole line, from the raw file: a trailing space after 'git'
-  # fails here.
+  # The refusal's whole line, from the raw file: a trailing space after 'git' fails here.
   grep -Fxq 'ribbon-seed-project: needs git 2.56.1 or newer for its worktree links, not 2.56.0; on macOS: brew install git' \
     "${SANDBOX}/stderr"
   assert_not_exists "${repo}/docs"
@@ -210,8 +185,7 @@ setup() {
 }
 
 @test 'accepts git 2.56.1 and newer' {
-  # One sandbox per version, named by the row's number, so a failure's paths
-  # name the row.
+  # One sandbox per version, named by the row's number, so a failure's paths name the row.
   local number=0 version repo bin
   for version in 2.56.1 2.100.0; do
     number=$((number + 1))
@@ -259,9 +233,7 @@ setup() {
     seed --uninstall --yes "${repo}" </dev/null
 
   assert_success
-  # The preview's line, from the one file as the old test's merged capture read
-  # it: a NUL inside the phrase breaks the match there, where bats' capture
-  # would have dropped it.
+  # The preview's line, from the one file as the old test's merged capture read it.
   grep -Fq 'Dry run only; use --uninstall --remove-ribbon to apply.' "${SANDBOX}/preview"
 }
 
@@ -294,8 +266,7 @@ setup() {
 }
 
 @test 'refuses a git version it cannot read' {
-  # One sandbox per line, named by the row's number, so a failure's paths name
-  # the row.
+  # One sandbox per line, named by the row's number, so a failure's paths name the row.
   local number=0 line repo bin
   for line in '2.56.1' 'git version 2.57garbage' 'git version unknown'; do
     number=$((number + 1))
@@ -316,8 +287,7 @@ setup() {
 }
 
 @test 'refuses a git older by its minor or major number' {
-  # One sandbox per version, named by the row's number, so a failure's paths
-  # name the row.
+  # One sandbox per version, named by the row's number, so a failure's paths name the row.
   local number=0 version repo bin
   for version in 2.55.9 1.99.0; do
     number=$((number + 1))
@@ -338,8 +308,7 @@ setup() {
 }
 
 @test 'accepts a newer git with a vendor suffix' {
-  # One sandbox per version, named by the row's number, so a failure's paths
-  # name the row.
+  # One sandbox per version, named by the row's number, so a failure's paths name the row.
   local number=0 version repo bin
   for version in '2.56.1.windows.1' '2.57.0 (Apple Git-155)'; do
     number=$((number + 1))
@@ -622,8 +591,7 @@ setup() {
   chmod 0755 "${repo}/scratch"
 
   assert_failure 1
-  # stderr's last line, read from the raw file: an extra line feed of its own
-  # fails here.
+  # stderr's last line, read from the raw file: an extra line feed of its own fails here.
   [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: ${refusal}" ]]
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"
 }

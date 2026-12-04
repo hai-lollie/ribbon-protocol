@@ -1,52 +1,11 @@
 #!/usr/bin/env bats
 # The standalone installer's suite: scripts/ribbon-new-project. This file holds
-# the suite's tests 189 to 209 of scripts/test-ribbon-new-project.sh, in its
-# order: the move's question in a Git work tree; an instance destination that
-# is refused (an instruction file links to it, the instance's rules/ is not
-# writable, a symlink, a FIFO, a file with other hard links); a copy that
-# differs and an instance that --force cannot list; a block and a pointer that
-# would be written through a link into the instance's rules/; a name with a
-# line break; a path Git holds under an entry, and a rule Git marks
-# assume-unchanged or skip-worktree; a bare repository; and a removal or a git
-# add that fails. Each old test function is one test here, named by its
-# function's name without test_ and with underscores as spaces, so a reviewer
-# maps old to new one to one; every assertion of an old test is one assertion
-# here, as strict or stricter, and every command run here has its own status
-# asserted. A fixture command an old test guarded with `|| return 1` runs
-# under run here, and its status is asserted.
-# A fact the old test read on one stream is asserted on that stream alone: an
-# old test that read two streams together, through one file, reads each fact
-# here on the stream that prints it, a summary line on stdout and rm's own
-# error on stderr, each from a file of that stream as it is
-# (run_saving_streams, test_helper/streams.bash): run's capture drops a NUL
-# inside a line.
-# An entry that must be gone is gone as a link too: assert_not_exists tests
-# -e alone, which a dangling link passes, so assert_link_not_exists follows it.
-# The bare refusal is compared as stderr's last line with its line feed, as
-# the old suite's test of a Git folder named by a newline compared it: the
-# expected bytes are written with printf to a file, and the raw file's last
-# line is compared with diff, so a missing or an extra line feed fails there.
-# A whole refusal line, or the last line of stderr, is compared on a file of
-# the raw stream, by the old test's own grep or tail: bats 1.14.0's $stderr
-# loses the whitespace at the stream's two edges, and a refusal can be the only
-# line or the last one. Such a test runs the installer through bash -c, which
-# puts its stderr in that file; the status is the installer's own, and that
-# direct run reads /dev/null on stdin, as install does. A refusal an old test
-# looked for as a substring is looked for as one.
-# A test that gives a cp, a find or an rm stand-in first on PATH gives it to
-# that one run alone, through env.
-# The installer prints its questions on stderr. The test that answers them
-# runs through run_on_a_terminal_answers (test_helper/new-project.bash), which
-# prints the installer's stderr on its own stdout: its assertions read that
-# stdout, which keeps a line's whitespace, and the status is the installer's
-# own. The FIFO test runs the installer through run_bounded (the same file),
-# which gives it 30 seconds.
-# Each test builds its own throwaway projects dir under its scratch; the real
-# template repo provides the seeds.
-# The suite runs twice: as it is, on the host's tools, and with
-# RIBBON_TEST_TOOLS=macos-coreutils, which puts a stock Mac's realpath and
-# Homebrew coreutils' grealpath first on PATH, as the old runner's second run
-# did. The next comment line is that second run's marker: the gate reads it.
+# the suite's tests 189 to 209 of scripts/test-ribbon-new-project.sh, in its order:
+# the move's question in a Git work tree, its refusals, a bare repository, and a
+# copy, a removal or a git add that fails.
+# One test per old test function, named after it; every old assertion kept, as strict or stricter.
+# The capture of bats 1.14.0 trims a stream's ends and drops a NUL, so raw bytes come from a file.
+# The gate reads the next line and runs the suite again with RIBBON_TEST_TOOLS=macos-coreutils.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
 # The old suite these tests come from was removed at 097cd35; read it with
 # git show 097cd35^:scripts/test-ribbon-new-project.sh.
@@ -91,8 +50,7 @@ setup() {
   # The list's header follows the first question's prompt, so it is looked for as a substring.
   assert_line --partial \
     "These coding rules move from the project into ${PROJECTS}/example-project/rules, and their removal is committed:"
-  # The move's question is a line of its own, the answer's refusal on it: a transcript
-  # that holds the header alone fails here.
+  # The question and its refusal are one whole line: a transcript with the header alone fails here.
   assert_line \
     "Move these coding rules out of the project into ${PROJECTS}/example-project/rules? [y/N] ribbon-new-project: nothing changed: the coding rules stay in ${repo}/rules"
   assert_files_equal "${SANDBOX}/house.md" "${repo}/rules/house.md"
@@ -170,8 +128,7 @@ setup() {
   : > "${SANDBOX}/faulty-copies"
   chmod +x "${standin}/cp"
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run env PATH="${standin}:${PATH}" bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes </dev/null
@@ -181,8 +138,7 @@ setup() {
     "ribbon-new-project: the copy of rules/house.md differs from the project's; nothing was removed" \
     "${SANDBOX}/stderr"
   assert_success
-  # The refusal is for the copy the stand-in falsified: exactly one, at the top of the move's
-  # staging folder in the instance, under the entry's own name, where the installer compares.
+  # One falsified copy exactly, at the top of the move's staging folder, under its own name.
   mapfile -t faulty_copies < "${SANDBOX}/faulty-copies"
   assert_equal "${#faulty_copies[@]}" 1
   assert_equal "${faulty_copies[0]%/*/*}" "${instance}"
@@ -211,8 +167,7 @@ setup() {
     "$(command -v find)" > "${standin}/find"
   chmod +x "${standin}/find"
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run env PATH="${standin}:${PATH}" bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --force </dev/null
@@ -337,8 +292,6 @@ setup() {
   assert_success
 
   # A regression that reads the FIFO fails in 30 seconds instead of hanging the suite.
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
   # shellcheck disable=SC2016
   run run_bounded 30 bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" --update --yes example-project "${repo}"
@@ -379,8 +332,7 @@ setup() {
   assert_files_equal "${SANDBOX}/house.md" "${repo}/rules/B.md"
   assert_files_equal "${SANDBOX}/house.md" "${SANDBOX}/outside-house.md"
   [[ "${SANDBOX}/outside-house.md" -ef "${instance}/rules/B.md" ]]
-  # -ef follows a link: the destination is that inode and no link, so a replacement
-  # link to it fails here.
+  # -ef follows a link: the destination is that inode and no link, so a replacement link fails here.
   assert_link_not_exists "${instance}/rules/B.md"
   assert_files_equal "${SANDBOX}/before-block" "${repo}/AGENTS.local.md"
 }
@@ -425,8 +377,7 @@ setup() {
   run --separate-stderr grep -Fxq '# topic as one file' "${repo}/rules/topic"
   assert_success
 
-  # A path only HEAD holds under the entry is refused by HEAD's listing alone: the nested
-  # rule's removal is staged, so the index no longer holds it.
+  # A path only HEAD holds under the entry: its removal is staged, so the index no longer holds it.
   run git -C "${repo}" rm -q --cached rules/topic/nested.md
   assert_success
   index_before="$(git -C "${repo}" ls-files -s)"
@@ -555,8 +506,7 @@ setup() {
   assert_success
   head_before="$(git -C "${repo}" rev-parse HEAD)"
   index_before="$(git -C "${repo}" ls-files -s)"
-  # The mark is Git's own listing of the flags: a refusal that cleared the one it refused
-  # shows here.
+  # The mark is Git's listing of the flags: a refusal that cleared the one it refused shows here.
   tags_before="$(git -C "${repo}" ls-files -v -- rules)"
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
@@ -596,11 +546,9 @@ setup() {
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes </dev/null
 
   assert_failure 1
-  # The refusal is stderr's last line with its line feed, against the file written here
-  # (the header says why).
+  # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
   printf '%s\n' "ribbon-new-project: ${repo} ${NO_WORK_TREE_REFUSAL}" > "${SANDBOX}/refusal"
-  # The single quotes are the point: the pipeline is one shell's, and the bash -c
-  # expands "$1" and "$2" itself.
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
   # shellcheck disable=SC2016
   run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
@@ -631,8 +579,7 @@ setup() {
   : > "${SANDBOX}/faulty-copies"
   chmod +x "${standin}/cp"
 
-  # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
-  # The single quotes are the point: the bash -c expands "$@" and "$0" itself.
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run env PATH="${standin}:${PATH}" bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
@@ -642,17 +589,14 @@ setup() {
     "ribbon-new-project: the copy of rules/B.md differs from the project's; nothing was removed" \
     "${SANDBOX}/stderr"
   assert_success
-  # The refusal is for the copy the stand-in falsified: exactly one, at the top of the move's
-  # staging folder in the instance, under the entry's own name, where the installer compares.
+  # One falsified copy exactly, at the top of the move's staging folder, under its own name.
   mapfile -t faulty_copies < "${SANDBOX}/faulty-copies"
   assert_equal "${#faulty_copies[@]}" 1
   assert_equal "${faulty_copies[0]%/*/*}" "${instance}"
   assert_regex "${faulty_copies[0]#"${instance}/"}" '^\.rules-move\.[^/]+/B\.md$'
-  # The instance's rules are listed again, and the two listings are compared byte for byte.
   find "${instance}/rules" -mindepth 1 -maxdepth 1 > "${SANDBOX}/instance-rules-after"
   assert_files_equal "${SANDBOX}/instance-rules-before" "${SANDBOX}/instance-rules-after"
-  # The listing holds names alone: the rules' bytes are compared with the copy of rules/
-  # taken before the run.
+  # The listing holds names alone: the rules' bytes are compared with the copy taken before the run.
   run --separate-stderr diff -r "${SANDBOX}/rules-before" "${instance}/rules"
   assert_success
   refute_output
@@ -666,8 +610,7 @@ setup() {
 @test 'a removal that fails finishes and names what is left' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" version
-  # The installer names the template's version in its commit, and the summary's note
-  # names that commit.
+  # The installer names the template's version in its commit, and the summary's note names it.
   version="$(head -n 1 "${RIBBON_HOME}/VERSION")"
   run git -C "${repo}" init -q
   assert_success
@@ -702,18 +645,12 @@ EOF
   } > "${standin}/rm"
   chmod +x "${standin}/rm"
 
-  # The summary is on stdout and rm's error on stderr, each kept in a file as it is: the old
-  # test read both from one file of the two streams, and run's capture would drop a NUL
-  # inside a summary line.
+  # The summary is on stdout, rm's error on stderr, each kept in a file: bats' capture drops a NUL.
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" env PATH="${standin}:${PATH}" \
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
 
   assert_success
-  # The old test's own pipeline reads the summary's file: the not-removed line is the one
-  # after the moved rules line, whose note says the removal was committed. grep -q would
-  # exit at its match and could cost the first grep a SIGPIPE under pipefail, a false red:
-  # the match goes to /dev/null instead.
-  # The single quotes are the point: the bash -c expands "$1", "$2" and "$3" itself.
+  # grep -q exits at its match and could cost the first grep a SIGPIPE under pipefail: a false red.
   # shellcheck disable=SC2016
   run bash -o pipefail -c 'grep -A1 -Fx -- "$2" "$1" | grep -Fx -- "$3" > /dev/null' bash \
     "${SANDBOX}/stdout" \

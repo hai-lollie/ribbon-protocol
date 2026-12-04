@@ -1,34 +1,11 @@
 #!/usr/bin/env bats
 # The standalone installer's suite: scripts/ribbon-new-project. This file holds
-# the suite's tests 82 to 112 of scripts/test-ribbon-new-project.sh, in its
-# order: what an install and an update render (the block and the seat files),
-# the refusals around them, and the uninstall. Each old test function is one
-# test here, named by its function's name without test_ and with underscores as
-# spaces, so a reviewer maps old to new one to one; every assertion of an old
-# test is one assertion here, as strict or stricter, and every command run
-# here has its own status asserted.
-# A fact the old test read on one stream is asserted on that stream alone: the
-# installer runs with run --separate-stderr wherever its output is read, so a
-# refusal on stderr cannot pass for a fact on stdout, nor the other way round.
-# An old test that read the installer's two streams together, through one
-# file, reads its stdout here, where what it looked for is printed. One test
-# keeps the streams together on purpose: the one that names the last line the
-# uninstall prints.
-# The renderer's own output is the oracle of the block and of the seat files.
-# It goes from the renderer into a file as the renderer wrote it, never
-# through `run`, whose capture drops trailing newlines; a file that the
-# installer wrote is then compared with it byte for byte.
-# A whole line of a stream, a refusal or a summary line, and a stream that must
-# end with a given line are read from a file of the raw stream, by the old
-# test's own grep or tail: bats 1.14.0's capture drops a NUL and trims the
-# ends of stderr.
-# Each test builds its own throwaway projects dir under its scratch; the real
-# template repo provides the seeds. The installer runs with no terminal on
-# stdin (test_helper/new-project.bash, install and uninstall).
-# The suite runs twice: as it is, on the host's tools, and with
-# RIBBON_TEST_TOOLS=macos-coreutils, which puts a stock Mac's realpath and
-# Homebrew coreutils' grealpath first on PATH, as the old runner's second run
-# did. The next comment line is that second run's marker: the gate reads it.
+# the suite's tests 82 to 112 of scripts/test-ribbon-new-project.sh, in its order:
+# what an install and an update render (the block and the seat files), the refusals
+# around them, and the uninstall.
+# One test per old test function, named after it; every old assertion kept, as strict or stricter.
+# The capture of bats 1.14.0 trims a stream's ends and drops a NUL, so raw bytes come from a file.
+# The gate reads the next line and runs the suite again with RIBBON_TEST_TOOLS=macos-coreutils.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
 # The old suite these tests come from was removed at 097cd35; read it with
 # git show 097cd35^:scripts/test-ribbon-new-project.sh.
@@ -88,8 +65,7 @@ setup() {
   run install example-project "${repo}"
 
   assert_success
-  # The seat list comes from the renderer: each row names a template and the
-  # seat file the instance holds it as.
+  # The seat list comes from the renderer: each row names a template and the seat file for it.
   render_standalone --seat-files standalone-structure.md > "${SANDBOX}/seats"
   assert_file_not_empty "${SANDBOX}/seats"
   mapfile -t seats < "${SANDBOX}/seats"
@@ -251,8 +227,7 @@ setup() {
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" uninstall example-project
 
   assert_success
-  # Each line of the plan whole, a line of the raw stdout by the old test's
-  # own grep: its two leading spaces are part of it.
+  # Each plan line is compared whole, on the raw stdout: its two leading spaces are part of it.
   run --separate-stderr grep -Fxq 'Would remove Ribbon-owned blocks, lines and files:' "${SANDBOX}/stdout"
   assert_success
   run --separate-stderr grep -Fxq '  AGENTS.local.md (Ribbon block only)' "${SANDBOX}/stdout"
@@ -365,11 +340,7 @@ setup() {
   run install example-project "${repo}"
   assert_success
 
-  # The two streams stay together here, as in the old test's one file: the
-  # completion message has to be the last line the uninstall prints, on
-  # either of them. The last line is read from that file, by the old test's
-  # own tail: bats' capture drops a NUL, and read through it a NUL printed
-  # after the message would leave the message the last line.
+  # Both streams in one file: the message must be the last line printed, a NUL after it included.
   run run_saving_report "${SANDBOX}/report" uninstall example-project --remove-ribbon --yes
 
   assert_success
@@ -440,13 +411,10 @@ setup() {
   run uninstall example-project "${repo}" --remove-ribbon --yes
 
   assert_success
-  # AGENTS.local.md held the block and nothing else, so its removal is the
-  # contract: nothing is there, a link left behind included.
+  # AGENTS.local.md held the block and nothing else: nothing is there, a link left behind included.
   assert_not_exists "${repo}/AGENTS.local.md"
   assert_link_not_exists "${repo}/AGENTS.local.md"
-  # AGENTS.md lost its pointer line and is still a file that can be read: grep
-  # answers 1, a line it looked for and did not find (2 is a file it could not
-  # read). A search of the old kind, any failure, passed for a folder there.
+  # grep answers 1 for a missing line, 2 for an unreadable file: the old search took any failure.
   assert_file_exists "${repo}/AGENTS.md"
   run --separate-stderr grep -q 'AGENTS\.local\.md' "${repo}/AGENTS.md"
   assert_failure 1
@@ -538,8 +506,7 @@ setup() {
     "$(command -v find)" > "${standin}/find"
   chmod +x "${standin}/find"
 
-  # The installer runs directly, under the stand-in; it reads /dev/null on
-  # stdin here too, as it does through install and uninstall.
+  # The installer runs directly, under the stand-in, and reads /dev/null on stdin, as install does.
   run --separate-stderr env PATH="${standin}:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" \
     --update example-project </dev/null
 
