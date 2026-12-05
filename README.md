@@ -167,7 +167,7 @@ and commit only the final artifacts — `docs/adrs/` and `docs/diagrams/` — to
 the coding rules live in the instance too. See "Standalone: Ribbon for me" below.
 
 **Requirements.** Both installers need bash 4.4 or newer, GNU `realpath` and python3; in a
-Git project, the standalone installer also needs git 2.56.1 or newer. Start them from any shell, zsh included: their first
+Git project, both also need git 2.56.1 or newer to install or update. Start them from any shell, zsh included: their first
 line runs them under bash. On macOS, `/bin/bash` is 3.2, `realpath` is BSD's and the git of
 Xcode's Command Line Tools is older; python3 comes with those tools. Install the other three
 once:
@@ -178,6 +178,13 @@ brew install bash coreutils git
 
 Homebrew's `bin` must come before `/bin` on `PATH`, which `brew shellenv` arranges. The
 installers find Homebrew's `grealpath` on their own.
+
+**A clean Git tree.** In a Git repository, a seed, a rules amendment, an update and a standalone
+install or `--force` need a work tree with no uncommitted change to a tracked file; untracked
+files are fine. They stop before writing anything otherwise: commit or stash the change, then run
+the installer again. A project outside Git installs, and nothing is committed. The standalone
+commits its own pointer line in `AGENTS.md`, so its next run finds the tree clean (see
+"Standalone: Ribbon for me").
 
 ## Seed a project (full install) 👥
 
@@ -214,6 +221,19 @@ that predates `rules/` gets a rules-only amendment instead. When a new `ribbon N
 appears, `--update` renders the block and the seat files again (see "Versioning").
 Point `--ribbon-home` at the template when it does not live at `~/ribbon-protocol`.
 
+Each `git worktree` you add gets symlinks to this machine's untracked Ribbon files
+(`AGENTS.local.md`, `CLAUDE.md`, `CLAUDE.local.md`, each that the main checkout has and the
+worktree lacks) through a hook the installer sets in the repository's own Git config
+(`hook.ribbon-worktree-links`), with its script copy in the Git folder's `ribbon/`, when it seeds
+or updates from the main checkout. The hook runs even when another tool owns `core.hooksPath`, and
+nothing is written into any hooks folder. A linked worktree, a subdirectory of the repository and
+a checkout whose Git folder lies outside it (`git init --separate-git-dir`) get no hook, and the
+summary says so. A refresh that finds that `ribbon/` folder as a link, or as anything but a folder,
+leaves it and an existing hook as they are, usable or not, and the summary says so. A worktree
+added with `--no-checkout` gets its links from the hook when `git checkout`, `git switch` or
+`git restore --source=HEAD` fills it. One filled by `git reset --hard`, or added before the seed,
+gets them from `scripts/ribbon-link-worktree <path>`, run once its files are there.
+
 Neither installer creates or edits `CLAUDE.md` or `CLAUDE.local.md`. After a successful
 install or update, the installer warns when both files in a pair exist but the Claude
 file has no direct AGENTS import or symlink. See the wiring examples below to link them
@@ -237,8 +257,12 @@ The uninstall starts with a read-only preview:
 
 The second command shows the plan and asks `[y/N]`. For a non-interactive
 removal, add `--yes`; `--yes` alone does not turn a preview into a removal.
-No uninstall command stages or commits changes. If a permission error occurs,
+The full uninstall stages and commits nothing. If a permission error occurs,
 the command stops and reports the affected path and any paths already processed.
+
+It also removes the worktree hook (see "Seed a project"): its section in the repository's Git
+config, its script copy, and the Git folder's `ribbon/` when that folder holds nothing else. A
+`ribbon/` folder that holds other files, or that is a link or not a folder, stays and is named.
 
 The uninstall also removes the seat files under `.ribbon/protocol/` and the directories
 it empties. It keeps `.ribbon/tmp/` with what it holds, so `.ribbon/` stays, and a later seed
@@ -299,7 +323,10 @@ the instance's `rules/` (see "Coding rules"). Into the project it writes two sma
 things: `AGENTS.local.md` — a marked block with the rules that bind every seat, where
 each file lives, and which seat files each seat reads; and a one-line pointer in
 `AGENTS.md` so agents find that block. `AGENTS.local.md` is personal to your machine:
-add it to the project's `.gitignore`.
+add it to the project's `.gitignore`. In a Git work tree, the installer commits the pointer line
+as `Point AGENTS.md at the Ribbon block, ribbon N` when it is the file's only change and a Git
+identity is set; otherwise the summary says why it is left for you to commit. That commit keeps
+the tree clean for the next run (see "Requirements").
 
 Each `git worktree` you add gets symlinks to this machine's untracked Ribbon files
 (`AGENTS.local.md`, `CLAUDE.md`, `CLAUDE.local.md`, each that the main checkout has and the
@@ -353,7 +380,10 @@ To take a standalone install out of a project, preview first:
 ```
 
 The second command removes the standalone block, the pointer line and Ribbon's own
-hook after a `[y/N]` (or with `--yes`). It leaves the instance, with its plans,
+hook after a `[y/N]` (or with `--yes`). In a Git work tree it commits the pointer line's removal
+as `Remove the Ribbon pointer from AGENTS.md` when that is the file's only change and a Git
+identity is set, and the preview says so first; otherwise it says why the removal is left for you
+to commit. It leaves the instance, with its plans,
 reports and `tmp/`, and any `herdr-config.md`, and names them; a ribbon 1 `herdr-config.md` is no
 longer read, since the overlay is the architect's seat file now. It removes an older (ribbon 1)
 install too, which is the way to ribbon 2: uninstall, then run
