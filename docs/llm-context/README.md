@@ -32,8 +32,10 @@ A finding, a learning or an intervention is one entry:
   lesson: <one line a later session can act on>
 ```
 
-What to record is the writer's judgment, with one test: record what a later session cannot see in the files or in git (a tested rule, a surprise, an approach that failed and why); never restate what the files show.
-An entry checked by a command says so in `known_by` and takes `status: checked`; any other is `unconfirmed`.
+What to record is the writer's judgment, with one test: record what a later session cannot see in
+the files or in git (a tested rule, a surprise, an approach that failed and why); never restate
+what the files show. An entry checked by a command says so in `known_by` and takes
+`status: checked`; any other is `unconfirmed`.
 
 ## Rules
 
@@ -62,6 +64,16 @@ An entry checked by a command says so in `known_by` and takes `status: checked`;
   monitoring, timeouts, interventions and AFK evidence. Timed-out decisions stay under its exact
   `SENIOR ARCHITECT: TIMED-OUT DECISION` heading until acknowledged or reversed. A coder receives
   the consequences through a revised card, not by reading another agent's records.
+- **A growing record is compacted at its cap**: the Herdr orchestration report and an
+  architect's journal, at 300 lines or 24 KB, whichever comes first. The architect keeps the
+  newest 100 lines in full and turns each older entry into one line under `## Compacted`: its
+  lesson, and where its evidence lies. A `SENIOR ARCHITECT: TIMED-OUT DECISION` entry and an
+  unanswered question are never compacted. A card report, a note, a review and a security
+  report are never compacted.
+- **Unconfirmed entries are checked at clean-up.** Before a plan's files move into
+  `history/`, the architect checks each `status: unconfirmed` entry of the plan's records
+  against its evidence. Only a checked lesson may enter a later record or the lessons index;
+  the records themselves stay as they are.
 - **`history/` is the architect's attic:** the files of a plan once it merges or is
   abandoned, outside reviews, comparisons, the journals of closed work. The architect
   moves them there with `git mv` at every clean-up, in one commit with the references

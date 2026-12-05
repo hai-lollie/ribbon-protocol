@@ -22,6 +22,10 @@ JUDGMENT_SENTENCE = (
     "session cannot see in the files or in git (a tested rule, a surprise, an approach "
     "that failed and why); never restate what the files show."
 )
+CAP_PHRASES = ("300 lines or 24 KB", "newest 100 lines")
+CAP_LINE_START = "Cap: 300 lines or 24 KB, whichever comes first"
+COMPACTED_HEADING = "## Compacted"
+HOMES = REPO / "protocol" / "homes.md"
 
 
 def text_of(name):
@@ -40,6 +44,29 @@ def section_of(text, heading):
             end = offset
             break
     return lines[start:end]
+
+
+def flattened(lines):
+    """The lines joined, every run of whitespace a single space."""
+    return " ".join(" ".join(lines).split())
+
+
+def intro_of(text):
+    """The lines before the first that starts "## "."""
+    intro = []
+    for line in text.splitlines():
+        if line.startswith("## "):
+            break
+        intro.append(line)
+    return intro
+
+
+def homes_row(text, path):
+    """The row of protocol/homes.md whose first cell reads path."""
+    for line in text.splitlines():
+        if line.startswith(f"| `{path}`"):
+            return line
+    raise AssertionError(f"protocol/homes.md holds no row for {path}")
 
 
 def yaml_fences(lines):
@@ -109,4 +136,41 @@ def test_the_readme_entries_section_holds_the_judgment_sentence():
     flattened = " ".join(" ".join(section).split())
     assert JUDGMENT_SENTENCE in flattened, (
         "the '## Entries' section of README.md does not hold the judgment sentence"
+    )
+
+
+def test_the_readme_rules_state_the_record_cap():
+    rules = flattened(section_of(text_of("README.md"), "## Rules"))
+
+    missing = [phrase for phrase in CAP_PHRASES if phrase not in rules]
+    assert not missing, f"the README's '## Rules' lacks {missing}"
+
+
+def test_the_orchestration_template_states_the_cap_before_its_first_section():
+    intro = flattened(intro_of(text_of("_orchestration.md")))
+
+    assert CAP_LINE_START in intro, (
+        f"_orchestration.md before its first '## ' lacks {CAP_LINE_START!r}"
+    )
+
+
+def test_the_orchestration_template_ends_with_the_compacted_section():
+    headings = [
+        line
+        for line in text_of("_orchestration.md").splitlines()
+        if line.startswith("## ")
+    ]
+
+    assert headings[-1] == COMPACTED_HEADING, (
+        f"_orchestration.md's last section heading is {headings[-1]!r}, "
+        f"not {COMPACTED_HEADING!r}"
+    )
+
+
+def test_the_homes_row_of_the_orchestration_report_names_the_compaction_cap():
+    row = homes_row(HOMES.read_text(encoding="utf-8"), "docs/llm-context/")
+
+    assert "compacted at 300 lines or 24 KB" in row, (
+        "the llm-context row of protocol/homes.md lacks "
+        "'compacted at 300 lines or 24 KB'"
     )
