@@ -31,6 +31,8 @@ CHECKOUT_STEP = [
 SETUP_PYTHON_USES = f"      - uses: actions/setup-python@{SETUP_PYTHON_COMMIT} # v7.1.0"
 # The commit bats v1.14.0 is pinned to; both jobs check a clone against it.
 BATS_COMMIT = "eb7f42f8d608ac693d7a4b67474f6714ea68cfc5"
+# The line that installs bats: a slashed path lets $0 find its own folder.
+BATS_INSTALL = '          bash ./install.sh "$RUNNER_TEMP/bats"'
 # What the gate job checks each download against, and the command that takes the check.
 VERIFIED_PINS = [
     (
@@ -377,6 +379,16 @@ def test_the_macos_job_checks_bats_against_its_commit_as_the_gate_job_does():
     gate_check = checked_by(block(lines, "  gate:"), BATS_COMMIT, "rev-parse HEAD")
     macos = block(lines, "  macos:")
     assert gate_check and gate_check[0] in macos
+
+
+def test_every_job_that_installs_bats_runs_install_sh_by_a_path_with_a_slash():
+    installs = [
+        line
+        for job in JOBS
+        for line in block(workflow_lines(), f"  {job}:")
+        if "install.sh" in line
+    ]
+    assert installs and set(installs) == {BATS_INSTALL}
 
 
 def test_the_macos_job_probes_whether_the_volume_is_case_insensitive():
