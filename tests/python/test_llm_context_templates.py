@@ -1,0 +1,112 @@
+"""The entry shape of the llm-context records: where it is defined, and who holds it."""
+
+import re
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+LLM_CONTEXT = REPO / "docs" / "llm-context"
+ENTRY_KEYS = ("attempt", "prompt", "desired", "real", "known_by", "status", "lesson")
+INTERVENTION_KEYS = ("card", "repairs", "budget_left", "solution")
+ORCHESTRATION_ATTEMPTS = ("_orchestration.md", "## Attempts and repair interventions")
+ENTRY_SECTIONS = [
+    ("_report.md", "## Findings and learnings"),
+    ("_note.md", "## What I found"),
+    ("_review.md", "## Learnings"),
+    ("_security.md", "## Learnings"),
+    ORCHESTRATION_ATTEMPTS,
+]
+JUDGMENT_SENTENCE = (
+    "What to record is the writer's judgment, with one test: record what a later "
+    "session cannot see in the files or in git (a tested rule, a surprise, an approach "
+    "that failed and why); never restate what the files show."
+)
+
+
+def text_of(name):
+    """The text of one file of docs/llm-context."""
+    return (LLM_CONTEXT / name).read_text(encoding="utf-8")
+
+
+def section_of(text, heading):
+    """The heading line and the lines up to the next that starts "## ", or the end."""
+    lines = text.splitlines()
+    assert heading in lines, f"no line reads exactly {heading!r}"
+    start = lines.index(heading)
+    end = len(lines)
+    for offset in range(start + 1, len(lines)):
+        if lines[offset].startswith("## "):
+            end = offset
+            break
+    return lines[start:end]
+
+
+def yaml_fences(lines):
+    """The lines inside each fence that opens with "```yaml" and closes with "```"."""
+    fences = []
+    body = None
+    for line in lines:
+        stripped = line.strip()
+        if body is None:
+            if stripped == "```yaml":
+                body = []
+        elif stripped == "```":
+            fences.append(body)
+            body = None
+        else:
+            body.append(line)
+    return fences
+
+
+def keys_missing_from(fence, keys):
+    """The keys no line of the fence starts with, its indentation and "- " aside."""
+    starts = [re.match(r"\s*(?:- )?([A-Za-z_]+):", line) for line in fence]
+    held = {start.group(1) for start in starts if start}
+    return [key for key in keys if key not in held]
+
+
+def assert_a_yaml_fence_holds(place, section, keys):
+    """Fail, naming the keys, when no yaml fence of the section holds every key."""
+    fences = yaml_fences(section)
+    lacking = [keys_missing_from(fence, keys) for fence in fences]
+    assert [] in lacking, (
+        f"{place} holds no yaml fence with the keys {', '.join(keys)}; "
+        f"the keys each yaml fence lacks: {lacking}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "heading"),
+    ENTRY_SECTIONS,
+    ids=[name for name, _ in ENTRY_SECTIONS],
+)
+def test_the_section_holds_a_yaml_fence_with_the_seven_entry_keys(name, heading):
+    section = section_of(text_of(name), heading)
+
+    assert_a_yaml_fence_holds(f"{name}, section {heading!r}", section, ENTRY_KEYS)
+
+
+def test_the_orchestration_attempts_section_holds_the_intervention_keys_too():
+    name, heading = ORCHESTRATION_ATTEMPTS
+    section = section_of(text_of(name), heading)
+
+    assert_a_yaml_fence_holds(
+        f"{name}, section {heading!r}", section, ENTRY_KEYS + INTERVENTION_KEYS
+    )
+
+
+def test_the_readme_entries_section_comes_before_its_rules():
+    lines = text_of("README.md").splitlines()
+
+    assert "## Entries" in lines, "README.md holds no '## Entries' heading"
+    assert lines.index("## Entries") < lines.index("## Rules")
+
+
+def test_the_readme_entries_section_holds_the_judgment_sentence():
+    section = section_of(text_of("README.md"), "## Entries")
+
+    flattened = " ".join(" ".join(section).split())
+    assert JUDGMENT_SENTENCE in flattened, (
+        "the '## Entries' section of README.md does not hold the judgment sentence"
+    )

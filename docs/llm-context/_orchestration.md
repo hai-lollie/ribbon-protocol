@@ -106,9 +106,19 @@ not execute an untracked autonomous default.
 
 ## Attempts and repair interventions
 
-| Card | Every implementation/repair attempt and result | Cumulative repairs | Remaining budget in briefing | Exact architect solution and card revision | Mechanical application and one verification |
-|---|---|---|---|---|---|
-| <task-id> | <dated attempts across every coder and respawn> | 2 | 0 | <complete contract text and briefing id> | <report, checks and commit, or blocked without another edit> |
+```yaml
+- card: <task-id>
+  attempt: <n, and what was tried; every implementation and repair attempt, across coders and respawns>
+  prompt: <the instruction or the command given>
+  desired: <the output wanted>
+  real: <the result: report, checks and commit, or blocked without another edit>
+  known_by: <command, exit code and artifact; or the reason it is not checked>
+  status: checked              # checked | unconfirmed
+  lesson: <one line a later session can act on>
+  repairs: 2                   # cumulative across coders, respawns and card revisions
+  budget_left: 0
+  solution: <the architect's complete contract text and card revision, or none>
+```
 
 The count is cumulative across coders, respawns and card revisions. After two repairs, only a
 mechanical application of the architect's complete solution and one verification remain. A need

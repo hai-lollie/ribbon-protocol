@@ -18,6 +18,23 @@ review or a journal. What a card needs from one, the architect copies into the c
 | `<plan-id>-review.md` | the reviewer | after the plan's last card, over the branch's commit range; it verifies the coder's five and runs the boot again | `_review.md` |
 | `<plan-id>-orchestration.md` | the Herdr architect | from the first assignment until the plan closes: model verification, exclusive ownership, monitoring, interventions, question deadlines and AFK ranges | `_orchestration.md` |
 
+## Entries
+
+A finding, a learning or an intervention is one entry:
+
+```yaml
+- attempt: <n, and what was tried>
+  prompt: <the instruction or the command given>
+  desired: <the output wanted>
+  real: <the output that came, quoted short, or the artifact path>
+  known_by: <command, exit code and artifact; or the reason it is not checked>
+  status: checked              # checked | unconfirmed
+  lesson: <one line a later session can act on>
+```
+
+What to record is the writer's judgment, with one test: record what a later session cannot see in the files or in git (a tested rule, a surprise, an approach that failed and why); never restate what the files show.
+An entry checked by a command says so in `known_by` and takes `status: checked`; any other is `unconfirmed`.
+
 ## Rules
 
 - **Lowercase ids**, the same spelling as `docs/tasks/`.
