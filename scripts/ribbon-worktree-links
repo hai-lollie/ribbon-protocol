@@ -8,6 +8,8 @@
 # Bytes are kept; the first failed link ends the script with the status and message of ln.
 # The main checkout holds its own .git; a checkout with its Git folder outside it is unsupported.
 
+# shellcheck enable=require-variable-braces,add-default-case,deprecate-which
+# shellcheck enable=avoid-nullary-conditions,check-extra-masked-returns
 set -e
 unset CDPATH
 
@@ -16,72 +18,73 @@ main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 top=$(git rev-parse --show-toplevel && printf x)
 top=${top%?x}
 # Refused after the root: outside a repository, git's message and status end the script first.
-if [ ! -e "$main/.git" ] && [ ! -L "$main/.git" ]; then
-  printf 'ribbon-worktree-links: Git names no main checkout here (%s); %s\n' "$main" \
+if [ ! -e "${main}/.git" ] && [ ! -L "${main}/.git" ]; then
+  printf 'ribbon-worktree-links: Git names no main checkout here (%s); %s\n' "${main}" \
     'a checkout whose Git folder lies outside it is not supported' >&2
   exit 1
 fi
 # Main checkout: the Git folder is the common folder; in a linked worktree the first lies inside it.
 git_dir=$(git rev-parse --git-dir && printf x)
 git_dir=${git_dir%?x}
-git_dir=$(cd -P "$git_dir" && pwd -P && printf x)
+git_dir=$(cd -P "${git_dir}" && pwd -P && printf x)
 git_dir=${git_dir%?x}
 common_dir=$(git rev-parse --git-common-dir && printf x)
 common_dir=${common_dir%?x}
-common_dir=$(cd -P "$common_dir" && pwd -P && printf x)
+common_dir=$(cd -P "${common_dir}" && pwd -P && printf x)
 common_dir=${common_dir%?x}
-[ "$git_dir" = "$common_dir" ] && exit 0
+[ "${git_dir}" = "${common_dir}" ] && exit 0
 
 # Git exports GIT_DIR; the subshells unset the three GIT_* vars so Git answers for the first path.
 first_common=$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR \
-  && cd -P "$main" 2> /dev/null && git rev-parse --git-common-dir 2> /dev/null \
+  && cd -P "${main}" 2> /dev/null && git rev-parse --git-common-dir 2> /dev/null \
   && printf x) || first_common=
 first_common=${first_common%?x}
-if [ -n "$first_common" ]; then
+if [ -n "${first_common}" ]; then
   first_common=$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR \
-    && cd -P "$main" 2> /dev/null && cd -P "$first_common" 2> /dev/null \
+    && cd -P "${main}" 2> /dev/null && cd -P "${first_common}" 2> /dev/null \
     && pwd -P && printf x) || first_common=
   first_common=${first_common%?x}
 fi
-if [ -z "$first_common" ] || [ "$first_common" != "$common_dir" ]; then
+if [ -z "${first_common}" ] || [ "${first_common}" != "${common_dir}" ]; then
   printf 'ribbon-worktree-links: Git names a main checkout of another repository here (%s); %s\n' \
-    "$main" 'a main checkout whose path holds a newline is not supported' >&2
+    "${main}" 'a main checkout whose path holds a newline is not supported' >&2
   exit 1
 fi
-root=$(cd -P "$top" && pwd -P && printf x)
+root=$(cd -P "${top}" && pwd -P && printf x)
 root=${root%?x}
 
 for f in AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
   # Eligible is a file or a link: a folder of the name is not.
-  if { [ -f "$main/$f" ] || [ -L "$main/$f" ]; } \
-    && [ ! -e "$top/$f" ] && [ ! -L "$top/$f" ]; then
-    target=$main/$f
-    if [ -L "$main/$f" ]; then
-      link=$(readlink "$main/$f" && printf x)
+  if { [ -f "${main}/${f}" ] || [ -L "${main}/${f}" ]; } \
+    && [ ! -e "${top}/${f}" ] && [ ! -L "${top}/${f}" ]; then
+    target=${main}/${f}
+    if [ -L "${main}/${f}" ]; then
+      link=$(readlink "${main}/${f}" && printf x)
       link=${link%?x}
-      case $link in
+      case ${link} in
         /*) ;;
         *)
           # From the worktree's root, the target's folder by cd -P must be the root or below.
-          case $link in
+          case ${link} in
             */*) directory=${link%/*} ;;
             *) directory=. ;;
           esac
-          resolved=$(cd -P "$top/$directory" 2> /dev/null && pwd -P && printf x) \
+          resolved=$(cd -P "${top}/${directory}" 2> /dev/null && pwd -P && printf x) \
             || resolved=
           resolved=${resolved%?x}
-          case $resolved in
-            "$root" | "$root"/*)
+          case ${resolved} in
+            "${root}" | "${root}"/*)
               # -L admits a link that resolves nowhere; the new link reads the worktree's own.
-              if [ -e "$top/$link" ] || [ -L "$top/$link" ]; then
-                target=$link
+              if [ -e "${top}/${link}" ] || [ -L "${top}/${link}" ]; then
+                target=${link}
               fi
               ;;
+            *) ;;
           esac
           ;;
       esac
     fi
-    ln -s -- "$target" "$top/$f"
+    ln -s -- "${target}" "${top}/${f}"
   fi
 done
 exit 0
