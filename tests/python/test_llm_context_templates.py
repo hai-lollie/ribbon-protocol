@@ -33,20 +33,26 @@ COMPACTION_KEEPS_STATUS = "its status, its lesson"
 COMPACTION_BOUNDS_SECTION = "When `## Compacted` passes 100 lines"
 COMPACTION_WHOLE_ENTRY = "appends each older entry, whole, to"
 COMPACTION_ATTIC_FILE = "-compacted.md"
+COMPACTION_BESIDE_RECORD = "-compacted.md` beside the record"
+COMPACTION_HISTORY_PATH = "history/<"
 COMPACTION_CAP_HANDOFF = "it stays above until clean-up, and the handoff says so"
 CLEAN_UP_ITEM = "- **Unconfirmed entries are checked at clean-up.**"
+CLEAN_UP_CONFIRMS_COMPACTED_LINE = "the architect changes `unconfirmed` to `checked`"
 CLEAN_UP_LESSON_PHRASE = (
     "Only a checked lesson, or one this check confirms, may enter a later record "
     "or the lessons index"
 )
 ATTIC_ITEM = "- **`history/` is the architect's attic:**"
-ATTIC_FULL_ENTRIES = "the full entries that compaction moved out of a live record"
+ATTIC_MOVES_COMPACTED_FILE = "A record's `-compacted.md` file moves with it"
+ATTIC_LIVE_RECORD_PHRASE = "moved out of a live record"
 ROOT_PATH_SENTENCE = "starts at the project's root"
-COMPACTED_FULL_ENTRY_PATH = "<the path of its full entry in history/>"
+COMPACTED_FULL_ENTRY_PATH = "<the path of its full entry in the -compacted.md file>"
+COMPACTED_FILE_ROW = "| `<record>-compacted.md` |"
 LESSONS_CAP = "At most 200 lines"
 LESSONS_CLEAN_UP_CHECK = "one the architect checked then against its evidence"
 LESSONS_HISTORY = "history/lessons.md"
 HOMES = REPO / "protocol" / "homes.md"
+HOMES_COMPACTED_FILE = "`<plan-id>-orchestration-compacted.md`"
 KEY_LINE = re.compile(r"\s*(?:- )?([A-Za-z_]+):(.*)")
 
 
@@ -266,6 +272,23 @@ def test_the_readme_compaction_item_names_the_attic_file_of_the_older_entries():
     )
 
 
+def test_the_readme_compaction_item_names_the_compacted_file_beside_the_record():
+    item = flattened(rule_item_of(text_of("README.md"), COMPACTION_ITEM))
+
+    assert COMPACTION_BESIDE_RECORD in item, (
+        f"the compaction item of the README lacks {COMPACTION_BESIDE_RECORD!r}"
+    )
+
+
+def test_the_readme_compaction_item_names_no_history_path():
+    item = flattened(rule_item_of(text_of("README.md"), COMPACTION_ITEM))
+
+    assert COMPACTION_HISTORY_PATH not in item, (
+        f"the compaction item of the README still names {COMPACTION_HISTORY_PATH!r}: "
+        "the full entries lie in the file beside the record"
+    )
+
+
 def test_the_readme_compaction_item_keeps_an_over_cap_record_until_clean_up():
     item = flattened(rule_item_of(text_of("README.md"), COMPACTION_ITEM))
 
@@ -282,11 +305,28 @@ def test_the_readme_clean_up_item_lets_only_a_checked_lesson_enter_a_record():
     )
 
 
-def test_the_readme_attic_item_holds_the_full_entries_of_a_live_record():
+def test_the_readme_clean_up_item_marks_a_confirmed_compacted_line_checked():
+    item = flattened(rule_item_of(text_of("README.md"), CLEAN_UP_ITEM))
+
+    assert CLEAN_UP_CONFIRMS_COMPACTED_LINE in item, (
+        f"the clean-up item of the README lacks {CLEAN_UP_CONFIRMS_COMPACTED_LINE!r}"
+    )
+
+
+def test_the_readme_attic_item_moves_a_compacted_file_with_its_record():
     item = flattened(rule_item_of(text_of("README.md"), ATTIC_ITEM))
 
-    assert ATTIC_FULL_ENTRIES in item, (
-        f"the attic item of the README lacks {ATTIC_FULL_ENTRIES!r}"
+    assert ATTIC_MOVES_COMPACTED_FILE in item, (
+        f"the attic item of the README lacks {ATTIC_MOVES_COMPACTED_FILE!r}"
+    )
+
+
+def test_the_readme_attic_item_names_no_full_entry_moved_out_of_a_live_record():
+    item = flattened(rule_item_of(text_of("README.md"), ATTIC_ITEM))
+
+    assert ATTIC_LIVE_RECORD_PHRASE not in item, (
+        f"the attic item of the README still holds {ATTIC_LIVE_RECORD_PHRASE!r}: "
+        "the full entries stay beside their live record until it moves"
     )
 
 
@@ -337,6 +377,14 @@ def test_the_homes_row_of_the_orchestration_report_names_the_compaction_cap():
     )
 
 
+def test_the_homes_row_of_the_orchestration_report_names_its_compacted_file():
+    row = homes_row(HOMES.read_text(encoding="utf-8"), "docs/llm-context/")
+
+    assert HOMES_COMPACTED_FILE in row, (
+        f"the llm-context row of protocol/homes.md lacks {HOMES_COMPACTED_FILE!r}"
+    )
+
+
 def test_the_lessons_template_states_its_cap():
     intro = flattened(intro_of(text_of("_lessons.md")))
 
@@ -379,6 +427,18 @@ def test_the_readme_table_names_the_lessons_index_and_its_template():
     assert rows, "the table of README.md holds no row that starts '| `lessons.md` |'"
     assert "`_lessons.md`" in rows[0], (
         "the `lessons.md` row of README.md does not name its template `_lessons.md`"
+    )
+
+
+def test_the_readme_table_names_the_compacted_file_of_a_record():
+    rows = [
+        line
+        for line in intro_of(text_of("README.md"))
+        if line.startswith(COMPACTED_FILE_ROW)
+    ]
+
+    assert rows, (
+        f"the table of README.md holds no row that starts {COMPACTED_FILE_ROW!r}"
     )
 
 

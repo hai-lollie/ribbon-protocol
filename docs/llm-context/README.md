@@ -16,6 +16,7 @@ lessons index. What a card needs from one, the architect copies into the card.
 | `<plan-id>-done.md` | the coder | at the plan's last card: the five of "Done, and when the loop stops", each with its evidence, the boot run by the coder itself | `_done.md` |
 | `<plan-id>-review.md` | the reviewer | after the plan's last card, over the branch's commit range; it verifies the coder's five and runs the boot again | `_review.md` |
 | `<plan-id>-orchestration.md` | the Herdr architect | from the first assignment until the plan closes: model verification, exclusive ownership, monitoring, interventions, question deadlines and AFK ranges | `_orchestration.md` |
+| `<record>-compacted.md` | the architect | when its record passes its cap: the record's older entries, whole, beside it until the record moves to `history/` | none |
 | `lessons.md` | the architect | at a plan's clean-up: each checked lesson of the plan's records, one line; at most 200 lines, the oldest moved to `history/lessons.md` to make room | `_lessons.md` |
 
 ## Entries
@@ -69,20 +70,22 @@ install), never relative to its file, so a line keeps its meaning when it moves.
 - **A growing record is compacted at its cap**: the Herdr orchestration report and an
   architect's journal, at 300 lines or 24 KB, whichever comes first. The architect keeps the
   newest 100 lines in full, appends each older entry, whole, to
-  `history/<the record's name without .md>-compacted.md`, and leaves one line for it under
-  `## Compacted`: its status, its lesson and where its full entry lies. When `## Compacted`
-  passes 100 lines, its oldest `checked` lines are dropped, their full entries staying in
-  `history/`; an `unconfirmed` line stays until it is checked. A
+  `<the record's name without .md>-compacted.md` beside the record, and leaves one line for it
+  under `## Compacted`: its status, its lesson and where its full entry lies. When
+  `## Compacted` passes 100 lines, its oldest `checked` lines are dropped, their full entries
+  staying in that file; an `unconfirmed` line stays until it is checked. A
   `SENIOR ARCHITECT: TIMED-OUT DECISION` entry and an unanswered question are never compacted.
   When what may not leave keeps a record above its cap, it stays above until clean-up, and the
   handoff says so. A card report, a note, a review and a security report are never compacted.
 - **Unconfirmed entries are checked at clean-up.** Before a plan's files move into `history/`,
   the architect checks each `unconfirmed` entry and compacted line of the plan's records against
-  its evidence. The records stay as they are. Only a checked lesson, or one this check confirms,
-  may enter a later record or the lessons index, which names the evidence checked.
+  its evidence. The full entries stay as they are; on each compacted line the check confirms,
+  the architect changes `unconfirmed` to `checked` and adds the evidence it checked. Only a
+  checked lesson, or one this check confirms, may enter a later record or the lessons index,
+  which names the evidence checked.
 - **`history/` is the architect's attic:** the files of a plan once it merges or is
-  abandoned, outside reviews, comparisons, the journals of closed work, and the full entries
-  that compaction moved out of a live record. The architect moves them there with `git mv` at
+  abandoned, outside reviews, comparisons, the journals of closed work. A record's
+  `-compacted.md` file moves with it. The architect moves them there with `git mv` at
   every clean-up, in one commit with the references that name them. A coder never opens it. A
   Herdr orchestration report with an unacknowledged timed-out decision remains live instead;
   its decision-log entry and handoff link to it until the senior architect's disposition.
