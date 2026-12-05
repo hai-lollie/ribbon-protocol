@@ -68,7 +68,13 @@ jobs:
         if: github.event_name == 'push'
         env:
           BEFORE_SHA: ${{ github.event.before }}
-        run: git diff --check "${BEFORE_SHA}..HEAD"
+        run: |
+          if git cat-file -e "${BEFORE_SHA}^{commit}"; then
+            git diff --check "${BEFORE_SHA}..HEAD"
+          else
+            echo 'the earlier tip of this push is not in the checkout: checking the head commit alone'
+            git diff-tree --check --root --no-commit-id -r HEAD
+          fi
 
   python-3.9:
     runs-on: ubuntu-24.04

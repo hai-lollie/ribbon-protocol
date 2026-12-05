@@ -36,7 +36,9 @@ remove_own_files() {
   for written in "${WRITTEN[@]}"; do
     rm -f -- "${written}"
   done
-  rmdir -- "${OUTPUT_FOLDER}"
+  if [[ -d "${OUTPUT_FOLDER}" ]]; then
+    rmdir -- "${OUTPUT_FOLDER}"
+  fi
 }
 
 # check <name> <command...>: the command's output goes to one file, then one line says how it went.
@@ -107,30 +109,26 @@ for suite in "${EXCLUDED_SUITES[@]}"; do
   [[ -f "$(dirname -- "${BASH_SOURCE[0]}")/sh/${suite}.bats" ]] || refuse_arguments
 done
 
-# DIR is made when missing. An absolute path now keeps a relative DIR or TMPDIR the caller's.
+# DIR is made when missing; its absolute path keeps a relative DIR the caller's.
 if [[ -n "${EVIDENCE}" ]]; then
   mkdir -p -- "${EVIDENCE}" || exit 2
   OUTPUT_FOLDER="$(cd -- "${EVIDENCE}" && pwd)" || exit 2
 else
-  temporary="$(mktemp -d)" || exit 2
-  OUTPUT_FOLDER="$(cd -- "${temporary}" && pwd)" || exit 2
+  # The name stands before the folder: an interrupt in between finds nothing to remove.
+  OUTPUT_FOLDER="${TMPDIR:-/tmp}/ribbon-gate.$$.${RANDOM}"
   trap remove_own_files EXIT
+  mkdir -m 0700 -- "${OUTPUT_FOLDER}" || exit 2
 fi
 readonly OUTPUT_FOLDER
 
 # The gate runs from the repository that holds it, whatever the caller's folder.
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." || exit 2
 
-# suite_name <suite_file>: the suite's name, its file's name without .bats.
-suite_name() {
-  local suite="${1##*/}"
-  printf '%s\n' "${suite%.bats}"
-}
-
 # Before any check runs: a suite name of another shape, or one ending in -macos, is refused.
 for suite_file in tests/sh/*.bats; do
   [[ -f "${suite_file}" ]] || continue
-  suite="$(suite_name "${suite_file}")"
+  suite="${suite_file##*/}"
+  suite="${suite%.bats}"
   if ! is_name "${suite}" || [[ "${suite}" == *-macos ]]; then
     printf "tests/gate.sh: a suite name must be letters, digits, '.', '_' or '-' and must not end in -macos: %s\n" \
       "${suite_file}" >&2
@@ -179,7 +177,8 @@ refuse_shfmt_defaults() {
 # An excluded suite is not run: in its place its line says excluded, and no exit code changes.
 for suite_file in tests/sh/*.bats; do
   [[ -f "${suite_file}" ]] || continue
-  suite="$(suite_name "${suite_file}")"
+  suite="${suite_file##*/}"
+  suite="${suite%.bats}"
   if is_excluded "${suite}"; then
     printf 'bats-%s excluded\n' "${suite}"
     if holds_macos_line "${suite_file}"; then

@@ -67,3 +67,18 @@ done
 STAND_IN
   chmod +x "$1" || return 1
 }
+
+# write_gate_interrupt_fixture <file>: a BASH_ENV that sends TERM once the gate's folder exists.
+write_gate_interrupt_fixture() {
+  cat > "$1" << 'FIXTURE' || return 1
+# The gate's BASH_ENV: TERM right after the folder exists, before the gate's next line.
+mkdir() {
+  command mkdir "$@"
+  kill -TERM $$
+}
+mktemp() {
+  command mktemp "$@"
+  kill -TERM $$
+}
+FIXTURE
+}

@@ -210,6 +210,22 @@ OUTPUT
   assert_output ''
 }
 
+@test 'a TERM the moment the gate writes its folder: no folder is left in TMPDIR, a folder of the test' {
+  local temporary="${BATS_TEST_TMPDIR}/temporary" fixture="${BATS_TEST_TMPDIR}/bash-env"
+  mkdir "${temporary}"
+  make_gate_tools "${TOOLS}"
+  write_gate_interrupt_fixture "${fixture}"
+  # The fixture sends TERM as the folder is made: the gate ends before its next line.
+  run --separate-stderr env TMPDIR="${temporary}" BASH_ENV="${fixture}" \
+    BATS="${TOOLS}/bats" SHELLCHECK="${TOOLS}/shellcheck" SHFMT="${TOOLS}/shfmt" \
+    RUFF="${TOOLS}/ruff" PYTHON="${TOOLS}/python3" "${REPOSITORY}/tests/gate.sh"
+  assert_equal "${status}" 143
+  # The folder of the test still stands, and find lists nothing in it.
+  run --separate-stderr find "${temporary}" -mindepth 1 -print -quit
+  assert_success
+  assert_output ''
+}
+
 @test '--exclude-suite NAME: the suite is not run, its line says excluded, and the gate exits 0' {
   # The stand-in of bats fails suite a: run, its line would say exit 1 and the gate would exit 1.
   make_gate_tools "${TOOLS}" bats tests/sh/a.bats
@@ -272,5 +288,17 @@ OUTPUT
   gate_with_stand_ins
   assert_equal "${status}" 2
   assert_stderr "${message}: tests/sh/b-macos.bats"
+  assert_output ''
+}
+
+@test 'a suite named a<newline>.bats beside a.bats: the gate exits 2, names it, and runs no check' {
+  # A trailing newline is no letter: read through one, the name would pass as a and share its file.
+  local message="tests/gate.sh: a suite name must be letters, digits, '.', '_' or '-' and must not end in -macos"
+  local suite_file="${REPOSITORY}/tests/sh/"$'a\n.bats'
+  make_gate_tools "${TOOLS}"
+  printf '#!/usr/bin/env bats\n' > "${suite_file}"
+  gate_with_stand_ins
+  assert_equal "${status}" 2
+  assert_stderr "${message}: tests/sh/"$'a\n'.bats
   assert_output ''
 }

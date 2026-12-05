@@ -57,6 +57,11 @@ GATE_CHECKOUT_STEP = CHECKOUT_STEP + ["          fetch-depth: 0"]
 GATE_RUN = "        run: tests/gate.sh --label ci --exclude-suite bash-versions"
 # The committed range's two checks, one per event: its if, its env line, its command.
 RANGE_STEP_NAME = "      - name: Check the committed range for whitespace"
+# The push step's message when the event's earlier tip is not in the checkout.
+RANGE_FALLBACK_MESSAGE = (
+    "the earlier tip of this push is not in the checkout: "
+    "checking the head commit alone"
+)
 RANGE_CHECK_STEPS = [
     [
         RANGE_STEP_NAME,
@@ -70,7 +75,13 @@ RANGE_CHECK_STEPS = [
         "        if: github.event_name == 'push'",
         "        env:",
         "          BEFORE_SHA: ${{ github.event.before }}",
-        '        run: git diff --check "${BEFORE_SHA}..HEAD"',
+        "        run: |",
+        '          if git cat-file -e "${BEFORE_SHA}^{commit}"; then',
+        '            git diff --check "${BEFORE_SHA}..HEAD"',
+        "          else",
+        f"            echo '{RANGE_FALLBACK_MESSAGE}'",
+        "            git diff-tree --check --root --no-commit-id -r HEAD",
+        "          fi",
     ],
 ]
 
