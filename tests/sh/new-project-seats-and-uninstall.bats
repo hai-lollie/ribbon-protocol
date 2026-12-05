@@ -515,7 +515,7 @@ setup() {
 
   # The installer runs directly, under the stand-in, and reads /dev/null on stdin, as install does.
   run --separate-stderr env PATH="${standin}:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" \
-    --update example-project </dev/null
+    --update example-project < /dev/null
 
   assert_failure 1
   assert_stderr_line --partial 'cannot list'
@@ -540,7 +540,7 @@ setup() {
 @test 'gate mark inside a sentence is no region' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project"
-  cat > "${repo}/AGENTS.local.md" <<'EOF'
+  cat > "${repo}/AGENTS.local.md" << 'EOF'
 <!-- ribbon:standalone:start -->
 # Ribbon Protocol, standalone mode
 <!-- ribbon:belt:start -->

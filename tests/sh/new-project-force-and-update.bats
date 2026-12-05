@@ -171,7 +171,7 @@ setup() {
   local local_md="${repo}/AGENTS.local.md"
   run install example-project "${repo}"
   assert_success
-  cat > "${local_md}" <<'EOF'
+  cat > "${local_md}" << 'EOF'
 # my local notes
 
 <!-- ribbon:standalone:start -->
@@ -343,7 +343,7 @@ EOF
 
 @test 'usage without args' {
   # The installer runs directly: it reads /dev/null on stdin, as install has it.
-  run "${INSTALLER}" </dev/null
+  run "${INSTALLER}" < /dev/null
 
   assert_failure
 }
@@ -375,7 +375,7 @@ EOF
   ln -s "${repo}" "${SANDBOX}/repo-link"
 
   # The installer runs directly: it reads /dev/null on stdin, as install has it.
-  run --separate-stderr "${INSTALLER}" --projects "${SANDBOX}/repo-link" example-project "${repo}" </dev/null
+  run --separate-stderr "${INSTALLER}" --projects "${SANDBOX}/repo-link" example-project "${repo}" < /dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/example-project"
@@ -462,7 +462,7 @@ EOF
   local instance="${PROJECTS}/example-project"
   run install example-project "${SANDBOX}/repos/example-project"
   assert_success
-  cat > "${SANDBOX}/repos/example-project/AGENTS.local.md" <<'EOF'
+  cat > "${SANDBOX}/repos/example-project/AGENTS.local.md" << 'EOF'
 <!-- ribbon:standalone:start -->
 # Ribbon Protocol, standalone mode
 <!-- ribbon:belt:start -->
@@ -551,9 +551,9 @@ EOF
   # A sandbox per row, named by its instruction file and link kind: a failure's paths name the row.
   local row name destination kind repo
   for row in \
-      'CLAUDE.md docs/README.md symlink' \
-      'CLAUDE.local.md docs/tasks/_template.task.yaml hardlink' \
-      'AGENTS.local.md project-repo hardlink'; do
+    'CLAUDE.md docs/README.md symlink' \
+    'CLAUDE.local.md docs/tasks/_template.task.yaml hardlink' \
+    'AGENTS.local.md project-repo hardlink'; do
     read -r name destination kind <<< "${row}"
     new_sandbox "${name}-${kind}"
     repo="${SANDBOX}/repos/example-project"
@@ -628,12 +628,12 @@ EOF
   local row mode name rule origin repo instance
   local -a flags
   for row in \
-      'install CLAUDE.md testing' \
-      'update CLAUDE.md testing' \
-      'force CLAUDE.local.md testing' \
-      'install CLAUDE.local.md personal' \
-      'update CLAUDE.local.md personal' \
-      'force CLAUDE.local.md personal'; do
+    'install CLAUDE.md testing' \
+    'update CLAUDE.md testing' \
+    'force CLAUDE.local.md testing' \
+    'install CLAUDE.local.md personal' \
+    'update CLAUDE.local.md personal' \
+    'force CLAUDE.local.md personal'; do
     read -r mode name rule <<< "${row}"
     new_sandbox "${mode}-${name}-${rule}"
     repo="${SANDBOX}/repos/example-project"
@@ -690,7 +690,7 @@ EOF
   local repo="${SANDBOX}/repos/example-project"
   run install example-project "${repo}"
   assert_success
-  cat > "${repo}/AGENTS.local.md" <<'EOF'
+  cat > "${repo}/AGENTS.local.md" << 'EOF'
 <!-- ribbon:standalone:start -->
 # Ribbon Protocol, standalone mode
 ## The belt
@@ -753,7 +753,7 @@ EOF
 
   # The installer runs directly: it reads /dev/null on stdin, as install has it.
   run --separate-stderr env PATH="${MACOS_BIN}:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" \
-    example-project "${repo}" </dev/null
+    example-project "${repo}" < /dev/null
 
   assert_failure 1
   assert_not_exists "${PROJECTS}/example-project"

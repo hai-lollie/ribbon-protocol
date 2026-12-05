@@ -41,7 +41,7 @@ setup() {
   # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   TMPDIR=/tmp run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project / </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project / < /dev/null
 
   assert_failure 1
   # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
@@ -89,11 +89,11 @@ setup() {
   # Stderr goes to a file as it is, newline kept; the single quotes let bash -c expand "$@", "$0".
   # shellcheck disable=SC2016
   TMPDIR="${scratch}" run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" < /dev/null
 
   assert_failure 1
   # The mode as the run left it, read before the restore; a failed read reads as empty.
-  scratch_mode="$(stat -c %a "${git_folder}/scratch" 2>/dev/null || true)"
+  scratch_mode="$(stat -c %a "${git_folder}/scratch" 2> /dev/null || true)"
   # The mode goes back before any other assertion can stop the test.
   run chmod 0755 "${git_folder}/scratch"
   assert_success
@@ -127,7 +127,7 @@ setup() {
   # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   TMPDIR="${scratch}" run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${project}" </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${project}" < /dev/null
 
   assert_failure 1
   # The old test's own tail reads the file: its last line.
@@ -154,7 +154,7 @@ setup() {
   # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" < /dev/null
 
   assert_failure 1
   # Git's line, and the installer's line after it, both from the raw stderr file.
@@ -177,7 +177,7 @@ setup() {
   # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" < /dev/null
 
   assert_failure 1
   # Git's line, and the installer's line after it, both from the raw stderr file.
@@ -201,7 +201,7 @@ setup() {
   # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   GIT_DIR="${SANDBOX}/missing" run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" < /dev/null
 
   assert_failure 1
   # Git's line, and the installer's line after it, both from the raw stderr file.

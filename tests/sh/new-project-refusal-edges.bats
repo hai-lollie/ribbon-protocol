@@ -59,7 +59,7 @@ setup() {
 @test 'mark text inside prose is no frame' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project"
-  cat > "${repo}/AGENTS.local.md" <<'EOF'
+  cat > "${repo}/AGENTS.local.md" << 'EOF'
 # My notes
 The start mark <!-- ribbon:standalone:start --> appears in this sentence.
 project rules stay here
@@ -82,7 +82,7 @@ EOF
 @test 'uninstall refuses a real start without a real end' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project"
-  cat > "${repo}/AGENTS.local.md" <<'EOF'
+  cat > "${repo}/AGENTS.local.md" << 'EOF'
 <!-- ribbon:standalone:start -->
 # Ribbon Protocol, standalone mode
 The end mark <!-- ribbon:standalone:end --> is only prose here.
@@ -126,7 +126,7 @@ EOF
   run install example-project "${repo}"
   assert_success
   # An older install's hook file sits in the hooks folder, which this user cannot write into.
-  cat > "${hook}" <<'EOF'
+  cat > "${hook}" << 'EOF'
 #!/bin/sh
 # ribbon:standalone:post-checkout
 # Links this machine's untracked Ribbon Protocol files into each linked worktree.
@@ -170,7 +170,7 @@ EOF
   local repo="${SANDBOX}/repos/example-project"
   run install example-project "${repo}"
   assert_success
-  python3 - "${repo}/AGENTS.md" <<'PY'
+  python3 - "${repo}/AGENTS.md" << 'PY'
 import sys
 
 path = sys.argv[1]
@@ -308,7 +308,7 @@ PY
   # shellcheck disable=SC2016
   run --separate-stderr bash -c \
     'cd "${1}" && exec "${2}" --projects ribbon-projects example-project "${3}"' \
-    _ "${SANDBOX}" "${INSTALLER}" "${repo}" </dev/null
+    _ "${SANDBOX}" "${INSTALLER}" "${repo}" < /dev/null
   assert_success
 
   # The single quotes are the point: the backticks are literal Markdown.
@@ -411,7 +411,7 @@ PY
 
   # The installer runs directly: it reads /dev/null on stdin, as install has it.
   run --separate-stderr "${INSTALLER}" --projects "${SANDBOX}/projects-link" \
-    example-project "${repo}" </dev/null
+    example-project "${repo}" < /dev/null
 
   assert_failure 1
   assert_stderr_line --partial 'unsupported character in the projects directory'
@@ -426,7 +426,7 @@ PY
   # shellcheck disable=SC2016
   run --separate-stderr bash -c \
     'cd "${1}" && exec "${2}" --projects "${3}" --ribbon-home "${4}" example-project "${5}"' \
-    _ "${RIBBON_HOME}/.." "${INSTALLER}" "${PROJECTS}" "${RIBBON_HOME##*/}" "${repo}" </dev/null
+    _ "${RIBBON_HOME}/.." "${INSTALLER}" "${PROJECTS}" "${RIBBON_HOME##*/}" "${repo}" < /dev/null
   assert_success
 
   # The single quotes are the point: the backticks are literal Markdown.

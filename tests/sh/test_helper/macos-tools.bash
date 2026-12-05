@@ -8,7 +8,7 @@ COREUTILS_BIN="${BATS_FILE_TMPDIR}/coreutils-bin"
 find_host_gnu_realpath() {
   local candidate
   for candidate in realpath grealpath; do
-    if "${candidate}" -m -- / >/dev/null 2>&1; then
+    if "${candidate}" -m -- / > /dev/null 2>&1; then
       HOST_GNU_REALPATH="$(command -v "${candidate}")"
       return 0
     fi
@@ -22,7 +22,7 @@ make_stock_macos() {
   mkdir -p "${MACOS_BIN}"
   {
     printf '#!/usr/bin/env bash\ngnu_realpath=%q\n' "${HOST_GNU_REALPATH}"
-    cat <<'EOF'
+    cat << 'EOF'
 quiet=0
 while getopts ':q' flag; do
   case "${flag}" in
@@ -44,7 +44,7 @@ done
 exit "${status}"
 EOF
   } > "${MACOS_BIN}/realpath"
-  cat > "${MACOS_BIN}/grealpath" <<'EOF'
+  cat > "${MACOS_BIN}/grealpath" << 'EOF'
 #!/usr/bin/env bash
 printf 'grealpath: command not found\n' >&2
 exit 127

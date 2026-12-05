@@ -29,7 +29,7 @@ setup() {
 @test 'seeds docs' {
   new_repo
 
-  run seed "${SANDBOX}/example-project" </dev/null
+  run seed "${SANDBOX}/example-project" < /dev/null
 
   assert_success
   assert_file_exists "${SANDBOX}/example-project/docs/README.md"
@@ -43,7 +43,7 @@ setup() {
   local repo="${SANDBOX}/example-project" stamp
   stamp="Seeded from the Ribbon Protocol, $(template_version)."
 
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
 
   assert_success
   run --separate-stderr head -n 1 "${repo}/docs/README.md"
@@ -62,7 +62,7 @@ setup() {
   bytes="$(wc -c < "${SANDBOX}/before")"
   git -C "${repo}" commit -qm "house rules" -- AGENTS.md
 
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
 
   assert_success
   # The file opens with the house rules exactly as they were, missing final newline included.
@@ -77,7 +77,7 @@ setup() {
 @test 'seeds rules' {
   new_repo
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${SANDBOX}/example-project" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${SANDBOX}/example-project" < /dev/null
 
   assert_success
   # The note, read from the raw stderr file, as the old test's grep read it.
@@ -99,7 +99,7 @@ setup() {
   git -C "${repo}" commit -qm "before rules" -- AGENTS.md
   printf 'unrelated\n' > "${repo}/app.js"
 
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
 
   assert_success
   assert_file_exists "${repo}/rules/README.md"
@@ -123,7 +123,7 @@ setup() {
   printf '# one\n' > "${HOME}/.claude/rules/one.md"
   printf '# two\n' > "${HOME}/.claude/rules/two.md"
 
-  run seed "${SANDBOX}/example-project" --import-rules one.md </dev/null
+  run seed "${SANDBOX}/example-project" --import-rules one.md < /dev/null
 
   assert_success
   assert_file_exists "${SANDBOX}/example-project/rules/one.md"
@@ -136,7 +136,7 @@ setup() {
 @test 'import rules missing file fails' {
   new_repo
 
-  run seed "${SANDBOX}/example-project" --import-rules nope.md </dev/null
+  run seed "${SANDBOX}/example-project" --import-rules nope.md < /dev/null
 
   assert_failure
 }
@@ -146,7 +146,7 @@ setup() {
   mkdir -p "${HOME}/.claude/rules"
   printf '# one\n' > "${HOME}/.claude/rules/one.md"
 
-  run seed "${SANDBOX}/example-project" </dev/null
+  run seed "${SANDBOX}/example-project" < /dev/null
 
   assert_success
   assert_not_exists "${SANDBOX}/example-project/rules/one.md"
@@ -157,7 +157,7 @@ setup() {
   new_repo
   local repo="${SANDBOX}/example-project"
 
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
 
   assert_success
   assert_not_exists "${repo}/CLAUDE.md"
@@ -169,7 +169,7 @@ setup() {
 @test 'commits seed' {
   new_repo
 
-  run seed "${SANDBOX}/example-project" </dev/null
+  run seed "${SANDBOX}/example-project" < /dev/null
 
   assert_success
   run --separate-stderr git -C "${SANDBOX}/example-project" log --oneline
@@ -180,10 +180,10 @@ setup() {
 @test 'refuses reseed' {
   new_repo
 
-  run seed "${SANDBOX}/example-project" </dev/null
+  run seed "${SANDBOX}/example-project" < /dev/null
   assert_success
 
-  run seed "${SANDBOX}/example-project" </dev/null
+  run seed "${SANDBOX}/example-project" < /dev/null
   assert_failure
 }
 
@@ -194,7 +194,7 @@ setup() {
   printf '# Existing local Claude rules' > "${SANDBOX}/CLAUDE.local.md"
   cp "${SANDBOX}/CLAUDE.md" "${SANDBOX}/CLAUDE.local.md" "${repo}/"
 
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
 
   assert_success
   assert_files_equal "${SANDBOX}/CLAUDE.md" "${repo}/CLAUDE.md"
@@ -208,7 +208,7 @@ setup() {
   printf '# Local Claude rules\n' > "${repo}/CLAUDE.local.md"
   printf '# Local agent notes\n' > "${repo}/AGENTS.local.md"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_success
   # Both warnings, from the raw stderr file.
@@ -221,7 +221,7 @@ setup() {
   local repo="${SANDBOX}/example-project"
   ln -s AGENTS.md "${repo}/CLAUDE.md"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_success
   assert_equal "$(readlink "${repo}/CLAUDE.md")" 'AGENTS.md'
@@ -237,7 +237,7 @@ setup() {
   cp "${repo}/CLAUDE.md" "${SANDBOX}/before"
   ln -f "${repo}/CLAUDE.md" "${repo}/AGENTS.md"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs"
@@ -251,12 +251,12 @@ setup() {
   local number=0 row mode name destination repo head
   local -a flags
   for row in \
-      'seed CLAUDE.md .ribbon/protocol/actors/architect.md' \
-      'seed AGENTS.local.md .ribbon/protocol/flows/adr.md' \
-      'seed CLAUDE.md docs/.ribbon-full-install' \
-      'seed CLAUDE.local.md docs/tasks/_template.task.yaml' \
-      'amend CLAUDE.md rules/testing.md' \
-      'amend CLAUDE.local.md rules/personal.md'; do
+    'seed CLAUDE.md .ribbon/protocol/actors/architect.md' \
+    'seed AGENTS.local.md .ribbon/protocol/flows/adr.md' \
+    'seed CLAUDE.md docs/.ribbon-full-install' \
+    'seed CLAUDE.local.md docs/tasks/_template.task.yaml' \
+    'amend CLAUDE.md rules/testing.md' \
+    'amend CLAUDE.local.md rules/personal.md'; do
     number=$((number + 1))
     read -r mode name destination <<< "${row}"
     new_repo "alias-${number}"
@@ -279,7 +279,7 @@ setup() {
     ln -s "${destination}" "${repo}/${name}"
     cp "${repo}/AGENTS.md" "${SANDBOX}/before-agents"
 
-    run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${flags[@]}" "${repo}" </dev/null
+    run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${flags[@]}" "${repo}" < /dev/null
 
     assert_failure 1
     assert_not_exists "${repo}/${destination}"
@@ -303,7 +303,7 @@ setup() {
   git -C "${SANDBOX}/example-project" rm -q AGENTS.md
   git -C "${SANDBOX}/example-project" commit -qm "no AGENTS.md"
 
-  run seed "${SANDBOX}/example-project" </dev/null
+  run seed "${SANDBOX}/example-project" < /dev/null
 
   assert_success
   assert_file_contains "${SANDBOX}/example-project/AGENTS.md" 'multi-LLM engineering belt'
@@ -312,7 +312,7 @@ setup() {
 @test 'rejects missing directory' {
   new_repo
 
-  run seed "${SANDBOX}/nope" </dev/null
+  run seed "${SANDBOX}/nope" < /dev/null
 
   assert_failure
 }
@@ -321,7 +321,7 @@ setup() {
   new_repo
   chmod 0555 "${SANDBOX}/example-project"
 
-  run seed "${SANDBOX}/example-project" </dev/null
+  run seed "${SANDBOX}/example-project" < /dev/null
   # The mode goes back at once, before any assertion can stop the test.
   chmod 0700 "${SANDBOX}/example-project"
 
@@ -329,7 +329,7 @@ setup() {
 }
 
 @test 'usage without args' {
-  run "${SEEDER}" </dev/null
+  run "${SEEDER}" < /dev/null
 
   assert_failure
 }
@@ -339,7 +339,7 @@ setup() {
   mkdir "${HOME}"
   printf '# home AGENTS\n' > "${HOME}/AGENTS.md"
 
-  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" seed "${HOME}" </dev/null
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" seed "${HOME}" < /dev/null
 
   assert_failure 1
   assert_not_exists "${HOME}/docs"
@@ -350,7 +350,7 @@ setup() {
 @test 'refuses template as project repo' {
   new_repo
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${RIBBON_HOME}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${RIBBON_HOME}" < /dev/null
 
   assert_failure 1
   grep -Fq 'refusing to seed the template repository itself' "${SANDBOX}/stderr"
@@ -362,7 +362,7 @@ setup() {
   local repo="${SANDBOX}/example-project"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    env PATH="${MACOS_BIN}:${PATH}" "${SEEDER}" "${repo}" </dev/null
+    env PATH="${MACOS_BIN}:${PATH}" "${SEEDER}" "${repo}" < /dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs"
@@ -376,7 +376,7 @@ setup() {
 @test 'seed commit includes docs subdirs' {
   new_repo
 
-  run seed "${SANDBOX}/example-project" </dev/null
+  run seed "${SANDBOX}/example-project" < /dev/null
 
   assert_success
   run --separate-stderr git -C "${SANDBOX}/example-project" ls-files --error-unmatch docs/adrs/README.md
@@ -390,7 +390,7 @@ setup() {
   mkdir -p "${SANDBOX}/example-project/rules"
   printf 'house rules\n' > "${SANDBOX}/example-project/rules/house.md"
 
-  run seed --rule testing "${SANDBOX}/example-project" </dev/null
+  run seed --rule testing "${SANDBOX}/example-project" < /dev/null
 
   assert_success
   run --separate-stderr cat "${SANDBOX}/example-project/rules/house.md"
@@ -405,7 +405,7 @@ setup() {
   mkdir -p "${SANDBOX}/example-project/docs"
   printf 'my notes\n' > "${SANDBOX}/example-project/docs/notes.md"
 
-  run seed "${SANDBOX}/example-project" </dev/null
+  run seed "${SANDBOX}/example-project" < /dev/null
 
   assert_success
   run --separate-stderr cat "${SANDBOX}/example-project/docs/notes.md"
@@ -422,7 +422,7 @@ setup() {
   printf '# My API documentation\r\nNo trailing newline' > "${SANDBOX}/before"
   cp "${SANDBOX}/before" "${repo}/docs/README.md"
 
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
 
   assert_success
   assert_files_equal "${SANDBOX}/before" "${repo}/docs/README.md"
@@ -444,7 +444,7 @@ setup() {
   ln "${repo}/AGENTS.md" "${repo}/docs/README.md"
   cp "${repo}/docs/README.md" "${SANDBOX}/before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs/tasks"
@@ -462,7 +462,7 @@ setup() {
   ln -s "${repo}/AGENTS.md" "${outside}/README.md"
   cp "${outside}/README.md" "${SANDBOX}/before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs/.ribbon-full-install"
@@ -478,7 +478,7 @@ setup() {
   ln -s tasks "${repo}/docs/README.md"
   cp "${repo}/AGENTS.md" "${SANDBOX}/before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs/tasks"
@@ -497,7 +497,7 @@ setup() {
   # What the case rests on: the link does not resolve, so a write through it would create its path.
   assert_not_exists "${repo}/docs/README.md"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs/tasks"
@@ -513,7 +513,7 @@ setup() {
   printf 'Existing project content\n' > "${repo}/docs/original.md"
   ln -s archive/../original.md "${repo}/docs/README.md"
 
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
 
   assert_success
   assert_file_exists "${repo}/docs/tasks/_template.plan.yaml"
@@ -526,11 +526,11 @@ setup() {
   local repo="${SANDBOX}/example-project" head
   mkdir "${repo}/docs"
   printf '# Project docs\n' > "${repo}/docs/README.md"
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
   assert_success
   head="$(git -C "${repo}" rev-parse HEAD)"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq 'already full-installed' "${SANDBOX}/stderr"
@@ -546,7 +546,7 @@ setup() {
   printf 'Seeded from the Ribbon Protocol, ribbon notes for an unrelated project.\n' > "${SANDBOX}/before"
   cp "${SANDBOX}/before" "${repo}/docs/README.md"
 
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
 
   assert_success
   assert_files_equal "${SANDBOX}/before" "${repo}/docs/README.md"
@@ -561,7 +561,7 @@ setup() {
   printf 'project-owned bytes\r\n' > "${SANDBOX}/before"
   cp "${SANDBOX}/before" "${repo}/docs/.ribbon-full-install"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs/README.md"
@@ -581,7 +581,7 @@ setup() {
   cp "${RIBBON_HOME}/VERSION" "${template}/"
   printf 'Seeded from the Ribbon Protocol, ribbon 999.\n' > "${template}/docs/.ribbon-full-install"
 
-  run seed --ribbon-home "${template}" "${repo}" </dev/null
+  run seed --ribbon-home "${template}" "${repo}" < /dev/null
 
   assert_success
   run --separate-stderr git -C "${repo}" show HEAD:docs/.ribbon-full-install
@@ -595,7 +595,7 @@ setup() {
   printf 'docs/.*\n' > "${repo}/.gitignore"
   cp "${repo}/AGENTS.md" "${SANDBOX}/before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs"
@@ -613,7 +613,7 @@ setup() {
     ln -s "${SANDBOX}/missing-target" "${repo}/${path}"
   done
 
-  run seed "${repo}" --rule testing --import-rules personal.md </dev/null
+  run seed "${repo}" --rule testing --import-rules personal.md < /dev/null
 
   assert_success
   for path in docs/tasks/README.md rules/testing.md rules/personal.md; do
@@ -641,7 +641,7 @@ setup() {
       printf 'project task index\n' > "${repo}/docs/tasks"
     fi
 
-    run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+    run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
     assert_failure 1
     assert_not_exists "${repo}/docs/adrs"

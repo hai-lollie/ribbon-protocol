@@ -57,7 +57,7 @@ setup() {
   printf '%s\n' "${WT}: worktree links ensured" > "${BATS_TEST_TMPDIR}/expected"
   assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/stdout"
   assert_linked AGENTS.local.md CLAUDE.md
-  [[ ! -e "${SANDBOX}/elsewhere/wt/AGENTS.local.md" \
+  [[ ! -e "${SANDBOX}/elsewhere/wt/AGENTS.local.md"
     && ! -L "${SANDBOX}/elsewhere/wt/AGENTS.local.md" ]]
 }
 

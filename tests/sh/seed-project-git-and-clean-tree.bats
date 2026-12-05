@@ -31,7 +31,7 @@ setup() {
   mkdir "${linked}/.ribbon"
   mkfifo "${linked}/.ribbon/tmp"
 
-  run run_saving_report "${SANDBOX}/output" seed "${linked}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed "${linked}" < /dev/null
 
   assert_success
   assert_fifo_exists "${linked}/.ribbon/tmp"
@@ -41,7 +41,7 @@ setup() {
 @test 'update refuses a temporary directory it cannot read' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   copy_template "${template}"
   printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
@@ -52,14 +52,13 @@ setup() {
   cp "${repo}/docs/.ribbon-full-install-receipt" "${SANDBOX}/receipt-expected"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --update --ribbon-home "${template}" "${repo}" </dev/null
+    seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   # The mode goes back at once, before any assertion can stop the test.
   chmod u+rwx "${repo}/.ribbon/tmp"
 
   assert_failure 1
   # stderr's last line, read from the raw file, as the old test took it.
-  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
-    == "ribbon-seed-project: not readable: ${repo}/.ribbon/tmp" ]]
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: not readable: ${repo}/.ribbon/tmp" ]]
   run --separate-stderr git -C "${repo}" rev-parse HEAD
   assert_success
   assert_output "${head}"
@@ -73,14 +72,14 @@ setup() {
 @test 'update keeps a marker in a temporary directory it cannot read' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   copy_template "${template}"
   printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
   cp "${repo}/.ribbon/tmp/.gitignore" "${SANDBOX}/gitignore-expected"
   chmod 0100 "${repo}/.ribbon/tmp"
 
-  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" </dev/null
+  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   # The mode goes back at once, before any assertion can stop the test.
   chmod u+rwx "${repo}/.ribbon/tmp"
 
@@ -101,12 +100,11 @@ setup() {
   cp "${entry}" "${SANDBOX}/entry-expected"
   head="$(git -C "${linked}" rev-parse HEAD)"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${linked}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${linked}" < /dev/null
 
   assert_failure 1
   # stderr's last line, read from the raw file, as the old test took it.
-  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
-    == "ribbon-seed-project: reserved path exists: ${linked}/.ribbon; left untouched" ]]
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: reserved path exists: ${linked}/.ribbon; left untouched" ]]
   run --separate-stderr git -C "${linked}" rev-parse HEAD
   assert_success
   assert_output "${head}"
@@ -123,14 +121,13 @@ setup() {
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-expected"
   chmod 0300 "${repo}"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
   # The mode goes back at once, before any assertion can stop the test.
   chmod u+rwx "${repo}"
 
   assert_failure 1
   # stderr's last line, read from the raw file, as the old test took it.
-  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
-    == "ribbon-seed-project: project repo is not readable with your permissions: ${repo}" ]]
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: project repo is not readable with your permissions: ${repo}" ]]
   run --separate-stderr git -C "${repo}" rev-parse HEAD
   assert_success
   assert_output "${head}"
@@ -148,11 +145,11 @@ setup() {
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
   copy_template "${template}"
   printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   printf '*\n!notes\n' > "${repo}/.ribbon/tmp/.gitignore"
 
-  run run_saving_report "${SANDBOX}/output" seed --update --ribbon-home "${template}" "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --update --ribbon-home "${template}" "${repo}" < /dev/null
 
   assert_success
   # The summary's line and the absent ignored-by-Git claim, from the one file the old test read.
@@ -171,7 +168,7 @@ setup() {
   bin="${output}"
 
   PATH="${bin}:${PATH}" run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed "${repo}" </dev/null
+    seed "${repo}" < /dev/null
 
   assert_failure 1
   # The refusal's whole line, from the raw file: a trailing space after 'git' fails here.
@@ -195,7 +192,7 @@ setup() {
     assert_success
     bin="${output}"
 
-    PATH="${bin}:${PATH}" run --separate-stderr seed "${repo}" </dev/null
+    PATH="${bin}:${PATH}" run --separate-stderr seed "${repo}" < /dev/null
 
     assert_success
     assert_file_exists "${repo}/docs/README.md"
@@ -213,7 +210,7 @@ setup() {
   assert_success
   bin="${output}"
 
-  PATH="${bin}:${PATH}" run --separate-stderr seed "${repo}" </dev/null
+  PATH="${bin}:${PATH}" run --separate-stderr seed "${repo}" < /dev/null
 
   assert_success
   assert_file_exists "${repo}/docs/README.md"
@@ -223,14 +220,14 @@ setup() {
 @test 'uninstall needs no git version' {
   new_repo
   local repo="${SANDBOX}/example-project" bin
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   run --separate-stderr make_git_stand_in 2.56.0
   assert_success
   bin="${output}"
 
   PATH="${bin}:${PATH}" run run_saving_report "${SANDBOX}/preview" \
-    seed --uninstall --yes "${repo}" </dev/null
+    seed --uninstall --yes "${repo}" < /dev/null
 
   assert_success
   # The preview line, raw: a stray NUL fails grep -Fq, while bats' capture would drop it and match.
@@ -240,24 +237,24 @@ setup() {
 @test 'update refuses a git older than 2.56.1' {
   new_repo
   local repo="${SANDBOX}/example-project" bin head
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   printf '\nAn edit the update rewrites.\n' >> "${repo}/.ribbon/protocol/flows/adr.md"
   head="$(git -C "${repo}" rev-parse HEAD)"
-  ( cd "${repo}" && find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 sha256sum ) \
+  (cd "${repo}" && find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 sha256sum) \
     > "${SANDBOX}/project-before"
   run --separate-stderr make_git_stand_in 2.56.0
   assert_success
   bin="${output}"
 
   PATH="${bin}:${PATH}" run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --update "${repo}" </dev/null
+    seed --update "${repo}" < /dev/null
 
   assert_failure 1
   # The refusal's whole line, from the raw file.
   grep -Fxq 'ribbon-seed-project: needs git 2.56.1 or newer for its worktree links, not 2.56.0; on macOS: brew install git' \
     "${SANDBOX}/stderr"
-  ( cd "${repo}" && find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 sha256sum ) \
+  (cd "${repo}" && find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 sha256sum) \
     > "${BATS_TEST_TMPDIR}/project-after"
   assert_files_equal "${SANDBOX}/project-before" "${BATS_TEST_TMPDIR}/project-after"
   run --separate-stderr git -C "${repo}" rev-parse HEAD
@@ -277,7 +274,7 @@ setup() {
     bin="${output}"
 
     PATH="${bin}:${PATH}" run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-      seed "${repo}" </dev/null
+      seed "${repo}" < /dev/null
 
     assert_failure 1
     grep -Fxq "ribbon-seed-project: needs git 2.56.1 or newer for its worktree links, not ${line#git version }; on macOS: brew install git" \
@@ -298,7 +295,7 @@ setup() {
     bin="${output}"
 
     PATH="${bin}:${PATH}" run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-      seed "${repo}" </dev/null
+      seed "${repo}" < /dev/null
 
     assert_failure 1
     grep -Fxq "ribbon-seed-project: needs git 2.56.1 or newer for its worktree links, not ${version}; on macOS: brew install git" \
@@ -318,7 +315,7 @@ setup() {
     assert_success
     bin="${output}"
 
-    PATH="${bin}:${PATH}" run --separate-stderr seed "${repo}" </dev/null
+    PATH="${bin}:${PATH}" run --separate-stderr seed "${repo}" < /dev/null
 
     assert_success
     assert_file_exists "${repo}/docs/README.md"
@@ -342,7 +339,7 @@ setup() {
   bin="${output}"
 
   PATH="${bin}:${PATH}" run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed "${repo}" </dev/null
+    seed "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fxq 'ribbon-seed-project: needs git 2.56.1 or newer for its worktree links, not 2.56.0; on macOS: brew install git' \
@@ -360,12 +357,11 @@ setup() {
   printf 'edited by hand\n' >> "${repo}/AGENTS.md"
   cp -a "${repo}" "${SANDBOX}/project-before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   # stderr's last line, read from the raw file, as the old test took it.
-  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
-    == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"
 }
 
@@ -376,12 +372,11 @@ setup() {
   git -C "${repo}" add app.js
   cp -a "${repo}" "${SANDBOX}/project-before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   # stderr's last line, read from the raw file, as the old test took it.
-  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
-    == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"
 }
 
@@ -395,12 +390,11 @@ setup() {
   git -C "${repo}" add AGENTS.md
   cp -a "${repo}" "${SANDBOX}/project-before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   # stderr's last line, read from the raw file, as the old test took it.
-  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
-    == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"
 }
 
@@ -411,19 +405,18 @@ setup() {
   printf 'edited at the root\n' >> "${SANDBOX}/example-project/AGENTS.md"
   cp -a "${SANDBOX}/example-project" "${SANDBOX}/project-before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   # stderr's last line, read from the raw file, as the old test took it.
-  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
-    == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
   project_unchanged_since "${SANDBOX}/project-before" "${SANDBOX}/example-project"
 }
 
 @test 'update refuses a staged change' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   printf 'notes\n' > "${repo}/notes.txt"
   git -C "${repo}" add notes.txt
@@ -432,12 +425,11 @@ setup() {
   cp -a "${repo}" "${SANDBOX}/project-before"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --update --ribbon-home "${template}" "${repo}" </dev/null
+    seed --update --ribbon-home "${template}" "${repo}" < /dev/null
 
   assert_failure 1
   # stderr's last line, read from the raw file, as the old test took it.
-  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
-    == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"
 }
 
@@ -446,7 +438,7 @@ setup() {
   local repo="${SANDBOX}/example-project"
   printf 'scratch\n' > "${repo}/scratch.txt"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
 
   assert_success
   run --separate-stderr git -C "${repo}" show -s --format=%s HEAD
@@ -467,19 +459,18 @@ setup() {
   printf 'ab' > "${repo}/.git/index"
   cp -a "${repo}" "${SANDBOX}/project-before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   # Git's line, and the seeder's line after it, both from the raw stderr file.
   grep -Fxq 'fatal: .git/index: index file smaller than expected' "${SANDBOX}/stderr"
-  [[ "$(line_after 'fatal: .git/index' "${SANDBOX}/stderr")" \
-    == "ribbon-seed-project: cannot tell whether ${repo} has uncommitted changes: git diff failed (its message is above)" ]]
+  [[ "$(line_after 'fatal: .git/index' "${SANDBOX}/stderr")" == "ribbon-seed-project: cannot tell whether ${repo} has uncommitted changes: git diff failed (its message is above)" ]]
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"
 }
 
 @test 'help names the clean tree rule' {
   local normalized
-  run --separate-stderr "${SEEDER}" --help </dev/null
+  run --separate-stderr "${SEEDER}" --help < /dev/null
   assert_success
   printf '%s\n' "${output}" > "${BATS_TEST_TMPDIR}/help"
   normalized="$(tr '\n' ' ' < "${BATS_TEST_TMPDIR}/help" | tr -s ' ')"
@@ -494,12 +485,11 @@ setup() {
   git -C "${SANDBOX}/example-project" config diff.relative true
   cp -a "${SANDBOX}/example-project" "${SANDBOX}/project-before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   # stderr's last line, read from the raw file, as the old test took it.
-  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
-    == "ribbon-seed-project: $("${HOST_GNU_REALPATH}" -m -- "${repo}") ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: $("${HOST_GNU_REALPATH}" -m -- "${repo}") ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
   project_unchanged_since "${SANDBOX}/project-before" "${SANDBOX}/example-project"
 }
 
@@ -512,12 +502,11 @@ setup() {
   git -C "${SANDBOX}/example-project" config diff.relative true
   cp -a "${SANDBOX}/example-project" "${SANDBOX}/project-before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   # stderr's last line, read from the raw file, as the old test took it.
-  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
-    == "ribbon-seed-project: $("${HOST_GNU_REALPATH}" -m -- "${repo}") ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: $("${HOST_GNU_REALPATH}" -m -- "${repo}") ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
   project_unchanged_since "${SANDBOX}/project-before" "${SANDBOX}/example-project"
 }
 
@@ -539,12 +528,11 @@ setup() {
   cp -p "${repo}/.git/modules/sub/index" "${SANDBOX}/sub-index-before"
   cp -a "${repo}" "${SANDBOX}/project-before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   # stderr's last line, read from the raw file, as the old test took it.
-  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
-    == "ribbon-seed-project: $("${HOST_GNU_REALPATH}" -m -- "${repo}") ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: $("${HOST_GNU_REALPATH}" -m -- "${repo}") ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
   assert_files_equal "${SANDBOX}/index-before" "${repo}/.git/index"
   assert_files_equal "${SANDBOX}/sub-index-before" "${repo}/.git/modules/sub/index"
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"
@@ -564,7 +552,7 @@ setup() {
   git -C "${repo}" config diff.ignoreSubmodules none
   printf 'scratch\n' > "${repo}/sub/notes.txt"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
 
   assert_success
   printf 'scratch\n' > "${BATS_TEST_TMPDIR}/notes-expected"
@@ -586,7 +574,7 @@ setup() {
   cp -a "${repo}" "${SANDBOX}/project-before"
 
   TMPDIR="${repo}/scratch" run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed "${repo}" </dev/null
+    seed "${repo}" < /dev/null
   # The mode goes back at once, before any assertion can stop the test.
   chmod 0755 "${repo}/scratch"
 
@@ -608,7 +596,7 @@ setup() {
   cp -a "${repo}" "${SANDBOX}/project-before"
 
   TMPDIR="${repo}/.git/scratch" run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed "${repo}" </dev/null
+    seed "${repo}" < /dev/null
   # The mode goes back at once, before any assertion can stop the test.
   chmod 0755 "${repo}/.git/scratch"
 
@@ -621,7 +609,7 @@ setup() {
 @test 'update refuses a scratch folder inside the project' {
   new_repo
   local repo="${SANDBOX}/example-project" scratch destination refusal
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   mkdir -m 0755 "${repo}/scratch"
   chmod 0555 "${repo}/scratch"
@@ -632,7 +620,7 @@ setup() {
   cp -a "${repo}" "${SANDBOX}/project-before"
 
   TMPDIR="${repo}/scratch" run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --update "${repo}" </dev/null
+    seed --update "${repo}" < /dev/null
   # The mode goes back at once, before any assertion can stop the test.
   chmod 0755 "${repo}/scratch"
 

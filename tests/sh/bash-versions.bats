@@ -6,12 +6,12 @@
 setup_file() {
   load 'test_helper/common'
   load 'test_helper/bash-versions'
-  if ! command -v podman >/dev/null 2>&1; then
+  if ! command -v podman > /dev/null 2>&1; then
     printf 'bash-versions: needs podman\n' >&2
     return 1
   fi
-  bash_image 3.2 >/dev/null || return 1
-  bash_image 4.4 >/dev/null || return 1
+  bash_image 3.2 > /dev/null || return 1
+  bash_image 4.4 > /dev/null || return 1
   GIT_VERSION="$(in_bash 4.4 'git --version' plain)" || return 1
   GIT_VERSION="${GIT_VERSION#git version }"
   export GIT_VERSION

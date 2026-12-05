@@ -42,7 +42,7 @@ setup() {
   printf 'ribbon-seed-project: %s\n' "${refusal}" > "${SANDBOX}/refusal"
 
   TMPDIR="${git_folder}/scratch" run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed "${repo}" </dev/null
+    seed "${repo}" < /dev/null
   # The mode goes back at once, before any assertion can stop the test.
   chmod 0755 "${git_folder}/scratch"
 
@@ -61,14 +61,13 @@ setup() {
   printf '[core\n' >> "${repo}/.git/config"
   cp -a "${repo}" "${SANDBOX}/project-before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   # Git's line, and the seeder's line after it, both from the raw stderr file.
   run grep -q '^fatal: bad config line ' "${SANDBOX}/stderr"
   assert_success
-  [[ "$(line_after 'fatal: bad config line' "${SANDBOX}/stderr")" \
-    == "ribbon-seed-project: cannot tell whether ${repo} is in a Git repository: git rev-parse failed (its message is above)" ]]
+  [[ "$(line_after 'fatal: bad config line' "${SANDBOX}/stderr")" == "ribbon-seed-project: cannot tell whether ${repo} is in a Git repository: git rev-parse failed (its message is above)" ]]
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"
 }
 
@@ -79,14 +78,13 @@ setup() {
   printf 'gitdir: %s/missing\n' "${SANDBOX}" > "${repo}/.git"
   cp -a "${repo}" "${SANDBOX}/project-before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   # Git's line, and the seeder's line after it, both from the raw stderr file.
   run grep -q '^fatal: gitfile does not point to a valid repository: ' "${SANDBOX}/stderr"
   assert_success
-  [[ "$(line_after 'fatal: gitfile does not point' "${SANDBOX}/stderr")" \
-    == "ribbon-seed-project: cannot tell whether ${repo} is in a Git repository: git rev-parse failed (its message is above)" ]]
+  [[ "$(line_after 'fatal: gitfile does not point' "${SANDBOX}/stderr")" == "ribbon-seed-project: cannot tell whether ${repo} is in a Git repository: git rev-parse failed (its message is above)" ]]
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"
 }
 
@@ -96,13 +94,12 @@ setup() {
   cp -a "${repo}" "${SANDBOX}/project-before"
 
   GIT_DIR="${SANDBOX}/missing" run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed "${repo}" </dev/null
+    seed "${repo}" < /dev/null
 
   assert_failure 1
   # Git's line, exactly, and the seeder's, both from the raw stderr file.
   run grep -Fxq "fatal: not a git repository: '${SANDBOX}/missing'" "${SANDBOX}/stderr"
   assert_success
-  [[ "$(line_after "fatal: not a git repository: '${SANDBOX}/missing'" "${SANDBOX}/stderr")" \
-    == "ribbon-seed-project: cannot tell whether ${repo} is in a Git repository: git rev-parse failed (its message is above)" ]]
+  [[ "$(line_after "fatal: not a git repository: '${SANDBOX}/missing'" "${SANDBOX}/stderr")" == "ribbon-seed-project: cannot tell whether ${repo} is in a Git repository: git rev-parse failed (its message is above)" ]]
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"
 }

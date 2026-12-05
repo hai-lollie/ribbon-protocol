@@ -135,7 +135,7 @@ line_after() {
 # A sitecustomize.py first on PYTHONPATH fails one removal; RIBBON_FAULT_MODE names it.
 uninstall_fault_fixture() {
   mkdir "${SANDBOX}/python"
-  cat > "${SANDBOX}/python/sitecustomize.py" <<'PY'
+  cat > "${SANDBOX}/python/sitecustomize.py" << 'PY'
 import errno, os
 from pathlib import Path
 
@@ -186,7 +186,7 @@ create_older_full_install() {
 
 # Answers in order; a signal's status is 128+n, a timeout 124, stderr to stdout.
 run_on_a_terminal() {
-  python3 - "$@" <<'PY'
+  python3 - "$@" << 'PY'
 import os
 import pty
 import signal

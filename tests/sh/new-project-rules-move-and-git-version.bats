@@ -80,7 +80,7 @@ assert_git_stand_in_answers() {
   # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq \
@@ -132,7 +132,7 @@ assert_git_stand_in_answers() {
   # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq \
@@ -167,7 +167,7 @@ assert_git_stand_in_answers() {
   # HC2's message is stderr's last line; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
@@ -191,7 +191,7 @@ assert_git_stand_in_answers() {
   # The stand-in speaks as a real cp does: its own error line on stderr, then its status.
   {
     printf '#!/usr/bin/env bash\nreal_cp=%q\n' "$(command -v cp)"
-    cat <<'EOF'
+    cat << 'EOF'
 case "${1}" in
   */rules/B.md)
     printf "cp: cannot open '%s' for reading: Input/output error\n" "${1}" >&2
@@ -206,7 +206,7 @@ EOF
   # Both streams go to files as they are: the captured stderr stops at a NUL.
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
     env PATH="${standin}:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" \
-    example-project "${repo}" --yes </dev/null
+    example-project "${repo}" --yes < /dev/null
 
   assert_failure 1
   # The copy ran and failed: its own line is on stderr, as a whole line of the raw file.
@@ -248,7 +248,7 @@ EOF
   # The stand-in speaks as a real rmdir does: its own error line on stderr, then exit 1.
   {
     printf '#!/usr/bin/env bash\nreal_rmdir=%q\n' "$(command -v rmdir)"
-    cat <<'EOF'
+    cat << 'EOF'
 last=""
 for a in "$@"; do last="${a}"; done
 case "${last}" in
@@ -261,7 +261,7 @@ EOF
 
   # The summary is compared on a file of the run's stdout, rmdir's error on a file of its stderr.
   run run_saving_streams "${SANDBOX}/summary" "${SANDBOX}/stderr" \
-    env PATH="${standin}:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    env PATH="${standin}:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_success
   # The single quotes let bash -c expand "$1" and "$2"; the last grep reads all, so no early close.
@@ -299,7 +299,7 @@ EOF
   # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run env PATH="${bin}:${PATH}" bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq \
@@ -391,7 +391,7 @@ EOF
   # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run env PATH="${bin}:${PATH}" bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project --update --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq \
@@ -421,7 +421,7 @@ EOF
     # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
     # shellcheck disable=SC2016
     run env PATH="${bin}:${PATH}" bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-      "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
+      "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" < /dev/null
 
     assert_failure 1
     run --separate-stderr grep -Fxq \
@@ -451,7 +451,7 @@ EOF
     # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
     # shellcheck disable=SC2016
     run env PATH="${bin}:${PATH}" bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-      "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
+      "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" < /dev/null
 
     assert_failure 1
     run --separate-stderr grep -Fxq \

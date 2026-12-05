@@ -34,19 +34,19 @@ make_git_project() {
 
 # No terminal on stdin: the installer asks its questions of one and waits.
 install() {
-  "${INSTALLER}" --projects "${PROJECTS}" "$@" </dev/null
+  "${INSTALLER}" --projects "${PROJECTS}" "$@" < /dev/null
 }
 
 # No terminal on stdin, as install: the installer asks of one and waits.
 uninstall() {
-  "${INSTALLER}" --projects "${PROJECTS}" --uninstall "$@" </dev/null
+  "${INSTALLER}" --projects "${PROJECTS}" --uninstall "$@" < /dev/null
 }
 
 # A signal's status becomes 128+n and a timeout 124; stderr goes to stdout.
 run_on_a_terminal() {
   local answer="$1"
   shift || return 1
-  python3 - "${answer}" "$@" <<'PY'
+  python3 - "${answer}" "$@" << 'PY'
 import os
 import pty
 import signal
@@ -79,7 +79,7 @@ PY
 run_on_a_terminal_answers() {
   local answers="$1"
   shift || return 1
-  python3 - "${answers}" "$@" <<'PY'
+  python3 - "${answers}" "$@" << 'PY'
 import os
 import pty
 import signal
@@ -112,7 +112,7 @@ PY
 run_bounded() {
   local seconds="$1"
   shift || return 1
-  python3 - "${seconds}" "$@" <<'PY'
+  python3 - "${seconds}" "$@" << 'PY'
 import os
 import signal
 import subprocess
@@ -144,7 +144,7 @@ belt_count() {
 
 # To a file: a variable cannot hold the NUL, and a substitution trims the trailing newlines.
 block_outside() {
-  python3 - "$1" "$2" <<'PY'
+  python3 - "$1" "$2" << 'PY'
 import sys
 
 source, target = sys.argv[1:3]
@@ -176,7 +176,7 @@ make_older_standalone_install() {
   mkdir -p "${instance}/docs/tasks"
   printf 'live plan\n' > "${instance}/docs/tasks/live-plan.yaml"
   printf '%s\n' "${repo}" > "${instance}/project-repo"
-  cat > "${repo}/AGENTS.local.md" <<'EOF'
+  cat > "${repo}/AGENTS.local.md" << 'EOF'
 # my notes
 
 <!-- ribbon:standalone:start -->
@@ -193,7 +193,7 @@ EOF
     >> "${repo}/AGENTS.md"
   mkdir -p "${repo}/.git/hooks"
   # A literal fixture the installer knows by its SHA-256 (40beefad…); the hook no longer ships.
-  cat > "${repo}/.git/hooks/post-checkout" <<'EOF'
+  cat > "${repo}/.git/hooks/post-checkout" << 'EOF'
 #!/bin/sh
 # ribbon:standalone:post-checkout
 # Links this machine's untracked Ribbon Protocol files into each linked worktree.
@@ -229,7 +229,7 @@ render_standalone() {
 # Call it as an assertion, never in a condition, where a failure would not stop the test.
 assert_block_is_rendering() {
   local difference
-  difference="$(python3 - "$1" "$2" <<'PY'
+  difference="$(python3 - "$1" "$2" << 'PY'
 import itertools
 import sys
 
@@ -262,13 +262,13 @@ for number, (have, want) in enumerate(
               f"{number} of the body is {have!r}, of the rendering {want!r}")
         sys.exit(1)
 PY
-)" || fail "${difference}"
+  )" || fail "${difference}"
 }
 
 # Call it as an assertion, never in a condition: a failure must stop the test.
 assert_project_unchanged_since() {
   local difference
-  difference="$(python3 - "$1" "$2" <<'PY'
+  difference="$(python3 - "$1" "$2" << 'PY'
 import os
 import stat
 import sys
@@ -332,5 +332,5 @@ for difference in differences:
     print(difference)
 sys.exit(1 if differences else 0)
 PY
-)" || fail "the project ${2} is not as the copy ${1} took before the run:" $'\n'"${difference}"
+  )" || fail "the project ${2} is not as the copy ${1} took before the run:" $'\n'"${difference}"
 }

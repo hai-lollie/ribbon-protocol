@@ -31,12 +31,12 @@ setup() {
   bytes="$(wc -c < "${SANDBOX}/agents-before")"
   # Each run needs a clean tree, so the house rules are committed before the first seed.
   git -C "${repo}" commit -qm "house rules" -- AGENTS.md
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
 
   copy_template "${template}"
   printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
-  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" </dev/null
+  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
 
   assert_file_contains "${repo}/AGENTS.md" 'An edited sentence of guidance\.'
@@ -48,12 +48,12 @@ setup() {
   new_repo
   local repo="${SANDBOX}/example-project"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   printf '\nUser edit.\n' >> "${repo}/.ribbon/protocol/flows/adr.md"
   git -C "${repo}" commit -qm "user edit" -- .ribbon/protocol/flows/adr.md
 
-  run --separate-stderr seed --update "${repo}" </dev/null
+  run --separate-stderr seed --update "${repo}" < /dev/null
   assert_success
 
   render_protocol flows/adr.md > "${SANDBOX}/seat-expected"
@@ -65,13 +65,13 @@ setup() {
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
   local dropped='.ribbon/protocol/actors/entry-level-coder.md'
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   copy_template "${template}"
   rm "${template}/protocol/actors/entry-level-coder_template.md"
   sed -i '/entry-level-coder/d' "${template}/protocol/seats.md"
 
-  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" </dev/null
+  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
 
   assert_not_exists "${repo}/${dropped}"
@@ -79,7 +79,7 @@ setup() {
   assert_success
   assert_line "${dropped}"
   # The receipt is NUL-separated raw bytes: a reader splits it on the NUL, not on a newline.
-  run --separate-stderr python3 - "${repo}/docs/.ribbon-full-install-receipt" <<'PY'
+  run --separate-stderr python3 - "${repo}/docs/.ribbon-full-install-receipt" << 'PY'
 import sys
 
 fields = open(sys.argv[1], "rb").read().split(b"\0")
@@ -95,13 +95,13 @@ PY
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
   local notes='.ribbon/protocol/notes.md'
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   printf 'mine\n' > "${repo}/${notes}"
   copy_template "${template}"
   printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
 
-  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" </dev/null
+  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
 
   assert_file_contains "${repo}/AGENTS.md" 'An edited sentence of guidance\.'
@@ -118,7 +118,7 @@ PY
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
   local seat='.ribbon/protocol/flows/extra.md'
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   copy_template "${template}"
   printf 'extra\n' > "${template}/protocol/flows/extra.md"
@@ -126,7 +126,7 @@ PY
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
   head="$(git -C "${repo}" rev-parse HEAD)"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update --ribbon-home "${template}" "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update --ribbon-home "${template}" "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq "seat file exists and is not Ribbon's: ${seat}" "${SANDBOX}/stderr"
@@ -143,12 +143,12 @@ PY
   new_repo
   local repo="${SANDBOX}/example-project" head
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
   head="$(git -C "${repo}" rev-parse HEAD)"
 
-  run run_saving_report "${SANDBOX}/output" seed --update "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --update "${repo}" < /dev/null
 
   assert_success
   # Two facts of one merged run, as the old test read them.
@@ -168,13 +168,13 @@ PY
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   printf 'notes\n' > "${repo}/notes.txt"
   copy_template "${template}"
   printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
 
-  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" </dev/null
+  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
 
   run --separate-stderr git -C "${repo}" show -s --format=%s HEAD
@@ -185,7 +185,7 @@ PY
   printf '%s\n' "${output}" > "${SANDBOX}/names"
   awk 'NF && $1 != "AGENTS.md" && $1 !~ /^\.ribbon\/protocol\// \
       && $1 != "docs/.ribbon-full-install-receipt" && $1 != "docs/.ribbon-full-install" { exit 1 }' \
-      "${SANDBOX}/names"
+    "${SANDBOX}/names"
   run --separate-stderr git -C "${repo}" ls-files -- notes.txt
   assert_success
   refute_output
@@ -201,7 +201,7 @@ PY
 | Senior architect | Ana | human | x | y |'
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq '| Senior architect | Ana | human | x | y |' "${SANDBOX}/stdout"
@@ -223,7 +223,7 @@ PY
 |---|---|---|
 | docs/ | everyone | the homes table |'
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq '| Senior architect | Ana | human | x | y |' "${SANDBOX}/stdout"
@@ -241,7 +241,7 @@ PY
   printf '# Local rules\n%s\n' "${STANDALONE_MARK}" > "${repo}/AGENTS.local.md"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq 'has a standalone install in AGENTS.local.md; --update does not switch modes' \
@@ -253,7 +253,7 @@ PY
   new_repo
   local repo="${SANDBOX}/example-project"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" < /dev/null
 
   assert_failure 1
   # The refusal is the whole of stderr, byte for byte, from the raw file.
@@ -266,12 +266,12 @@ PY
   new_repo
   local repo="${SANDBOX}/example-project"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   sed -i '/ribbon:full-install:end/d' "${repo}/AGENTS.md"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq "AGENTS.md's Ribbon block is missing, duplicated or out of order; fix it before re-running" \
@@ -284,18 +284,18 @@ PY
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
 
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   copy_template "${template}"
   printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
 
-  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" </dev/null
+  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
   run --separate-stderr git -C "${repo}" log -1 --format=%s
   assert_success
   assert_output "Update the Ribbon Protocol, $(template_version)"
 
-  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
   assert_success
 
   assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
@@ -306,12 +306,12 @@ PY
   new_repo
   local repo="${SANDBOX}/example-project" head
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   head="$(git -C "${repo}" rev-parse HEAD)"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --update --import-rules x.md "${repo}" </dev/null
+    seed --update --import-rules x.md "${repo}" < /dev/null
 
   assert_failure 1
   # The missing file is the refusal, not the flag's combination with --update.
@@ -334,7 +334,7 @@ PY
   rm "${repo}/AGENTS.md"
   ln -s herdr-config.md "${repo}/AGENTS.md"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq 'AGENTS.md is a link or has other names; refusing to write it' "${SANDBOX}/stderr"
@@ -349,7 +349,7 @@ PY
   ln "${repo}/AGENTS.md" "${repo}/notes.md"
   cp "${repo}/AGENTS.md" "${SANDBOX}/notes-before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq 'AGENTS.md is a link or has other names; refusing to write it' "${SANDBOX}/stderr"
@@ -365,7 +365,7 @@ PY
   printf '/AGENTS.md\n' > "${repo}/.gitignore"
   head="$(git -C "${repo}" rev-parse HEAD)"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq 'AGENTS.md is ignored by Git; allow it before installing' "${SANDBOX}/stderr"
@@ -383,7 +383,7 @@ PY
   mkdir -p "${repo}/docs/tasks"
   chmod a-w "${repo}/docs/tasks"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
   # The mode goes back at once, before any assertion can stop the test.
   chmod u+w "${repo}/docs/tasks"
 
@@ -401,14 +401,14 @@ PY
   copy_template "${template}"
   printf 'a last line without a newline' >> "${template}/protocol/project-structure.md"
 
-  run --separate-stderr seed --ribbon-home "${template}" "${repo}" </dev/null
+  run --separate-stderr seed --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
   # The end mark is a whole line of its own, whatever the piece ended with.
   run --separate-stderr grep -Fx "${END_MARK}" "${repo}/AGENTS.md"
   assert_success
   assert_output "${END_MARK}"
 
-  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
   assert_success
 
   assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
@@ -419,9 +419,9 @@ PY
   new_repo
   local repo="${SANDBOX}/example-project"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
-  python3 - "${repo}/AGENTS.md" <<'PY'
+  python3 - "${repo}/AGENTS.md" << 'PY'
 import sys
 
 path = sys.argv[1]
@@ -432,7 +432,7 @@ PY
   sed -i "s/TODO(belt): a person's name/Lollie/" "${repo}/AGENTS.md"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
 
-  run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
 
   assert_success
   assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
@@ -451,7 +451,7 @@ PY
   head="$(git -C "${repo}" rev-parse HEAD)"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --ribbon-home "${template}" "${repo}" </dev/null
+    seed --ribbon-home "${template}" "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq 'the block names a seat file that the template does not have: .ribbon/protocol/actors/architect.md' \
@@ -472,7 +472,7 @@ PY
   printf 'Seeded from the Ribbon Protocol, ribbon 1.\n' > "${repo}/docs/README.md"
   printf '# Local rules\n%s\n' "${STANDALONE_MARK}" > "${repo}/AGENTS.local.md"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq 'has a standalone install' "${SANDBOX}/stderr"
@@ -483,19 +483,19 @@ PY
   new_repo
   local repo="${SANDBOX}/example-project"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   uninstall_fault_fixture
 
   run run_saving_report "${SANDBOX}/error" env PYTHONPATH="${SANDBOX}/python" RIBBON_FAULT_MODE=rmdir-permission \
-    "${SEEDER}" --uninstall --remove-ribbon --yes "${repo}" </dev/null
+    "${SEEDER}" --uninstall --remove-ribbon --yes "${repo}" < /dev/null
 
   assert_failure
   grep -Fq 'Completed before uninstall stopped:' "${SANDBOX}/error"
   # The receipt stays while a folder it named still stands.
   assert_file_exists "${repo}/docs/.ribbon-full-install-receipt"
 
-  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
   assert_success
   only_the_temporary_directory_remains "${repo}"
 }
@@ -504,7 +504,7 @@ PY
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   copy_template "${template}"
   rm "${template}/protocol/actors/entry-level-coder_template.md"
@@ -512,7 +512,7 @@ PY
   head="$(git -C "${repo}" rev-parse HEAD)"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --update --ribbon-home "${template}" "${repo}" </dev/null
+    seed --update --ribbon-home "${template}" "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq 'the block names a seat file that the template does not have: .ribbon/protocol/actors/entry-level-coder.md' \
@@ -527,7 +527,7 @@ PY
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   printf 'witness\n' > "${SANDBOX}/witness.md"
   rm "${repo}/.ribbon/protocol/flows/adr.md"
@@ -537,7 +537,7 @@ PY
   printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --update --ribbon-home "${template}" "${repo}" </dev/null
+    seed --update --ribbon-home "${template}" "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq 'unsafe destination: .ribbon/protocol/flows/adr.md' "${SANDBOX}/stderr"
@@ -551,7 +551,7 @@ PY
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   chmod 0444 "${repo}/docs/.ribbon-full-install"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
@@ -560,7 +560,7 @@ PY
   printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --update --ribbon-home "${template}" "${repo}" </dev/null
+    seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   # The mode goes back at once, before any assertion can stop the test.
   chmod 0644 "${repo}/docs/.ribbon-full-install"
 
@@ -577,7 +577,7 @@ PY
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
   local dropped='.ribbon/protocol/actors/entry-level-coder.md'
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   # The seat is gone from the tree and the index before the update runs.
   git -C "${repo}" rm -q -- "${dropped}"
@@ -586,12 +586,12 @@ PY
   rm "${template}/protocol/actors/entry-level-coder_template.md"
   sed -i '/entry-level-coder/d' "${template}/protocol/seats.md"
 
-  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" </dev/null
+  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
 
   run --separate-stderr git -C "${repo}" cat-file -e "HEAD:${dropped}"
   assert_failure
-  run --separate-stderr python3 - "${repo}/docs/.ribbon-full-install-receipt" <<'PY'
+  run --separate-stderr python3 - "${repo}/docs/.ribbon-full-install-receipt" << 'PY'
 import sys
 
 fields = open(sys.argv[1], "rb").read().split(b"\0")
@@ -606,12 +606,12 @@ PY
   new_repo
   local repo="${SANDBOX}/example-project"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   # The mark's line ends in CRLF, as a converted file's does.
   printf '# Local rules\r\n%s\r\n' "${STANDALONE_MARK}" > "${repo}/AGENTS.local.md"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq 'has a standalone install in AGENTS.local.md' "${SANDBOX}/stderr"

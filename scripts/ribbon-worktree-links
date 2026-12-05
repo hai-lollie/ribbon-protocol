@@ -34,12 +34,12 @@ common_dir=${common_dir%?x}
 
 # Git exports GIT_DIR; the subshells unset the three GIT_* vars so Git answers for the first path.
 first_common=$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR \
-  && cd -P "$main" 2>/dev/null && git rev-parse --git-common-dir 2>/dev/null \
+  && cd -P "$main" 2> /dev/null && git rev-parse --git-common-dir 2> /dev/null \
   && printf x) || first_common=
 first_common=${first_common%?x}
 if [ -n "$first_common" ]; then
   first_common=$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR \
-    && cd -P "$main" 2>/dev/null && cd -P "$first_common" 2>/dev/null \
+    && cd -P "$main" 2> /dev/null && cd -P "$first_common" 2> /dev/null \
     && pwd -P && printf x) || first_common=
   first_common=${first_common%?x}
 fi
@@ -67,11 +67,11 @@ for f in AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
             */*) directory=${link%/*} ;;
             *) directory=. ;;
           esac
-          resolved=$(cd -P "$top/$directory" 2>/dev/null && pwd -P && printf x) \
+          resolved=$(cd -P "$top/$directory" 2> /dev/null && pwd -P && printf x) \
             || resolved=
           resolved=${resolved%?x}
           case $resolved in
-            "$root"|"$root"/*)
+            "$root" | "$root"/*)
               # -L admits a link that resolves nowhere; the new link reads the worktree's own.
               if [ -e "$top/$link" ] || [ -L "$top/$link" ]; then
                 target=$link
