@@ -85,7 +85,7 @@ OUTPUT
 @test 'an unknown option: the gate exits 2, with the usage line on stderr' {
   gate_with_stand_ins --verbose
   assert_equal "${status}" 2
-  assert_stderr 'usage: tests/gate.sh [--label NAME] [--evidence DIR]'
+  assert_stderr 'usage: tests/gate.sh [--label NAME] [--evidence DIR] [--exclude-suite NAME]'
 }
 
 @test '--evidence DIR: each check writes its output to DIR/<label>-<check>.txt' {
@@ -122,4 +122,58 @@ OUTPUT
   run --separate-stderr find "${temporary}" -mindepth 1 -print -quit
   assert_success
   assert_output ''
+}
+
+@test '--exclude-suite NAME: the suite is not run, its line says excluded, and the gate exits 0' {
+  # The stand-in of bats fails suite a: run, its line would say exit 1 and the gate would exit 1.
+  make_gate_tools "${TOOLS}" bats tests/sh/a.bats
+  gate_with_stand_ins --exclude-suite a
+  assert_success
+  assert_output --stdin << 'OUTPUT'
+bats-a excluded
+bats-b exit 0 ok 1 FAIL 0
+bats-b-macos exit 0 ok 1 FAIL 0
+shellcheck exit 0 ok 1 FAIL 0
+shellcheck-sh exit 0 ok 1 FAIL 0
+shfmt exit 0 ok 1 FAIL 0
+py-compile exit 0 ok 1 FAIL 0
+pytest exit 0 ok 1 FAIL 0
+test-lint exit 0 ok 1 FAIL 0
+ruff-check exit 0 ok 1 FAIL 0
+ruff-format exit 0 ok 1 FAIL 0
+diff-check exit 0 ok 0 FAIL 0
+gate gate: overall exit 0
+OUTPUT
+}
+
+@test '--exclude-suite NAME with a suite that also runs as a Mac: both its lines say excluded' {
+  # The stand-in of bats fails suite b: run, either of its lines would say exit 1.
+  make_gate_tools "${TOOLS}" bats tests/sh/b.bats
+  gate_with_stand_ins --exclude-suite b
+  assert_success
+  assert_output --partial --stdin << 'OUTPUT'
+bats-a exit 0 ok 1 FAIL 0
+bats-b excluded
+bats-b-macos excluded
+shellcheck exit 0 ok 1 FAIL 0
+OUTPUT
+}
+
+@test '--exclude-suite NAME, twice: both suites are excluded, and the gate still exits 0' {
+  # The stand-in of bats fails any call on a suite: run, a line would say exit 1.
+  make_gate_tools "${TOOLS}" bats tests/sh/
+  gate_with_stand_ins --exclude-suite a --exclude-suite b
+  assert_success
+  assert_output --partial --stdin << 'OUTPUT'
+bats-a excluded
+bats-b excluded
+bats-b-macos excluded
+shellcheck exit 0 ok 1 FAIL 0
+OUTPUT
+}
+
+@test '--exclude-suite NAME with no tests/sh/NAME.bats: the gate exits 2, with the usage line on stderr' {
+  gate_with_stand_ins --exclude-suite no-such-suite
+  assert_equal "${status}" 2
+  assert_stderr 'usage: tests/gate.sh [--label NAME] [--evidence DIR] [--exclude-suite NAME]'
 }

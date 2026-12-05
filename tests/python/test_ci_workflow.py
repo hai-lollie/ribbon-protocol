@@ -1,0 +1,141 @@
+"""The workflow that runs the gate on GitHub, read as lines.
+
+No YAML parser reads it: every test names the lines it needs, so a comment
+cannot answer for them.
+"""
+
+import re
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+WORKFLOW = REPO / ".github" / "workflows" / "gate.yml"
+TESTS = REPO / "tests"
+
+# The two jobs of the workflow.
+JOBS = ["gate", "python-3.9"]
+# The commits the two actions are pinned to.
+CHECKOUT_COMMIT = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+SETUP_PYTHON_COMMIT = "6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+# The first step of each job: the checkout, pinned to its commit, no credential kept.
+CHECKOUT_STEP = [
+    f"      - uses: actions/checkout@{CHECKOUT_COMMIT} # v7.0.1",
+    "        with:",
+    "          persist-credentials: false",
+]
+SETUP_PYTHON_USES = f"      - uses: actions/setup-python@{SETUP_PYTHON_COMMIT} # v7.1.0"
+# What the gate job checks each download against, and the command that takes the check.
+VERIFIED_PINS = [
+    (
+        "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198",
+        "sha256sum -c",
+    ),
+    (
+        "f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41",
+        "sha256sum -c",
+    ),
+    ("eb7f42f8d608ac693d7a4b67474f6714ea68cfc5", "rev-parse HEAD"),
+]
+# The two files pip installs with --require-hashes.
+REQUIREMENT_FILES = ["requirements-gate.txt", "requirements-gate-py39.txt"]
+# A hash line: the sha256 of one file of the requirement above it.
+HASH_LINE = re.compile(r"\s+--hash=sha256:[0-9a-f]{64} \\?")
+
+
+def workflow_lines():
+    """The lines of the workflow file."""
+    return WORKFLOW.read_text().splitlines()
+
+
+def uses_lines(lines):
+    """The lines that hold a uses key; a comment line holds none."""
+    return [line for line in lines if line.lstrip().startswith(("- uses:", "uses:"))]
+
+
+def block(lines, header):
+    """The lines under the line header: those more indented, blanks aside."""
+    indentation = len(header) - len(header.lstrip())
+    start = lines.index(header) + 1
+    end = start
+    while end < len(lines):
+        line = lines[end]
+        if line.strip() and len(line) - len(line.lstrip()) <= indentation:
+            break
+        end += 1
+    return [line for line in lines[start:end] if line.strip()]
+
+
+def checked_by(lines, pin, check):
+    """The lines that are no comment and hold the pin and the check that takes it."""
+    return [
+        line
+        for line in lines
+        if pin in line and check in line and not line.lstrip().startswith("#")
+    ]
+
+
+def requirement_numbers(lines):
+    """The numbers of the requirement lines: at column 0, and no comment."""
+    return [
+        number
+        for number, line in enumerate(lines)
+        if line and not line.startswith(("#", " "))
+    ]
+
+
+def test_the_workflow_runs_on_every_pull_request_and_on_every_push_to_main():
+    lines = workflow_lines()
+    assert block(lines, "on:") == ["  pull_request:", "  push:", "    branches: [main]"]
+
+
+def test_the_workflow_is_allowed_to_read_the_repository_and_nothing_more():
+    lines = workflow_lines()
+    assert block(lines, "permissions:") == ["  contents: read"]
+
+
+def test_the_workflow_never_runs_on_pull_request_target():
+    lines = workflow_lines()
+    assert not any("pull_request_target" in line for line in lines)
+
+
+@pytest.mark.parametrize("job", JOBS)
+def test_every_job_stops_after_30_minutes(job):
+    lines = block(workflow_lines(), f"  {job}:")
+    assert "    timeout-minutes: 30" in lines
+
+
+@pytest.mark.parametrize("job", JOBS)
+def test_every_job_opens_with_a_checkout_that_keeps_no_credentials(job):
+    job_lines = block(workflow_lines(), f"  {job}:")
+    assert block(job_lines, "    steps:")[: len(CHECKOUT_STEP)] == CHECKOUT_STEP
+
+
+def test_every_uses_line_names_checkout_or_setup_python_by_commit_sha_and_version():
+    lines = workflow_lines()
+    assert uses_lines(lines) == [
+        CHECKOUT_STEP[0],
+        SETUP_PYTHON_USES,
+        CHECKOUT_STEP[0],
+        SETUP_PYTHON_USES,
+    ]
+
+
+@pytest.mark.parametrize(("pin", "check"), VERIFIED_PINS)
+def test_the_gate_job_checks_a_download_against_its_verified_pin(pin, check):
+    gate = block(workflow_lines(), "  gate:")
+    assert checked_by(gate, pin, check)
+
+
+def test_the_gate_job_runs_the_gate_without_the_bash_versions_suite():
+    gate = block(workflow_lines(), "  gate:")
+    assert "        run: tests/gate.sh --label ci --exclude-suite bash-versions" in gate
+
+
+@pytest.mark.parametrize("requirements", REQUIREMENT_FILES)
+def test_every_requirement_is_pinned_with_a_sha256_hash(requirements):
+    lines = (TESTS / requirements).read_text().splitlines()
+    numbers = requirement_numbers(lines)
+    # The line after a requirement is its first hash; a last line has none after it.
+    first_hashes = [(lines + [""])[number + 1] for number in numbers]
+    assert numbers and all(HASH_LINE.fullmatch(hash_line) for hash_line in first_hashes)

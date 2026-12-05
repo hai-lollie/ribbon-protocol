@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The gate: every check of the belt, in one order, from one script, for a person and for CI.
-# Usage: tests/gate.sh [--label NAME] [--evidence DIR]
+# Usage: tests/gate.sh [--label NAME] [--evidence DIR] [--exclude-suite NAME]
 # The label is gate unless --label names one.
+# --exclude-suite NAME: tests/sh/NAME.bats is not run; in its place, a line says excluded.
 # Each tool comes from its variable (BATS, SHELLCHECK, SHFMT, RUFF, PYTHON), or from PATH by name.
 # A check's output goes to DIR/<label>-<check>.txt, or to a folder the gate removes at its exit.
 # No range check here: the caller adds git diff --check BASE...HEAD with its base.
@@ -14,7 +15,7 @@ fi
 
 set -u
 
-readonly USAGE='usage: tests/gate.sh [--label NAME] [--evidence DIR]'
+readonly USAGE='usage: tests/gate.sh [--label NAME] [--evidence DIR] [--exclude-suite NAME]'
 readonly MACOS_LINE='# ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils'
 readonly BATS="${BATS:-bats}" SHELLCHECK="${SHELLCHECK:-shellcheck}" SHFMT="${SHFMT:-shfmt}" \
   RUFF="${RUFF:-ruff}" PYTHON="${PYTHON:-python3}"
@@ -57,6 +58,7 @@ refuse_arguments() {
 
 LABEL=gate
 EVIDENCE=''
+EXCLUDED_SUITES=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --label)
@@ -69,10 +71,20 @@ while [[ $# -gt 0 ]]; do
       EVIDENCE="$2"
       shift 2
       ;;
+    --exclude-suite)
+      [[ $# -ge 2 ]] || refuse_arguments
+      EXCLUDED_SUITES+=("$2")
+      shift 2
+      ;;
     *)
       refuse_arguments
       ;;
   esac
+done
+
+# An excluded suite is one of the gate's own: any other NAME is refused, as an unknown option is.
+for suite in "${EXCLUDED_SUITES[@]}"; do
+  [[ -f "$(dirname -- "${BASH_SOURCE[0]}")/sh/${suite}.bats" ]] || refuse_arguments
 done
 
 # DIR is made when missing. An absolute path now keeps a relative DIR or TMPDIR the caller's.
@@ -105,13 +117,35 @@ for file in scripts/* tests/sh/*.bats tests/sh/test_helper/*.bash; do
   fi
 done
 
+# is_excluded <suite>: the caller gave --exclude-suite this suite.
+is_excluded() {
+  local excluded
+  for excluded in "${EXCLUDED_SUITES[@]}"; do
+    [[ "${excluded}" == "$1" ]] && return 0
+  done
+  return 1
+}
+
+# holds_macos_line <suite_file>: the suite holds the line that runs it again, as a Mac.
+holds_macos_line() {
+  grep -qx "${MACOS_LINE}" "$1"
+}
+
 # Each suite runs under bats --tap, and one with the exact line again as a Mac with Homebrew tools.
+# An excluded suite is not run: in its place its line says excluded, and no exit code changes.
 for suite_file in tests/sh/*.bats; do
   [[ -f "${suite_file}" ]] || continue
   suite="${suite_file##*/}"
   suite="${suite%.bats}"
+  if is_excluded "${suite}"; then
+    printf 'bats-%s excluded\n' "${suite}"
+    if holds_macos_line "${suite_file}"; then
+      printf 'bats-%s-macos excluded\n' "${suite}"
+    fi
+    continue
+  fi
   check "bats-${suite}" "${BATS}" --tap "${suite_file}"
-  if grep -qx "${MACOS_LINE}" "${suite_file}"; then
+  if holds_macos_line "${suite_file}"; then
     check "bats-${suite}-macos" env RIBBON_TEST_TOOLS=macos-coreutils "${BATS}" --tap "${suite_file}"
   fi
 done
