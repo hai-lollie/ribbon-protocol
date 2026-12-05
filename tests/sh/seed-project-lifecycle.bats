@@ -1,6 +1,8 @@
 #!/usr/bin/env bats
-# The full installer's suite, scripts/ribbon-seed-project: its second slice, thirty-seven tests.
+# The full installer's suite, scripts/ribbon-seed-project: its second slice, forty-one tests.
 # One test per old test function, named by its name without test_ and with underscores as spaces.
+# The last tests are newer than the old suite: a missing or unreadable program, a linked
+# installer, and a folder whose name ends in a newline.
 # Every old assertion is kept, as strict or stricter; each command's status is asserted as measured.
 # The seeder runs with </dev/null on stdin: it asks its questions of a terminal, and waits.
 # A fact is read where it is written: a refusal on stderr, a plan on stdout, bytes through cmp.
@@ -741,4 +743,88 @@ PY
 
   assert_success
   assert_files_equal "${SANDBOX}/agents-original" "${repo}/AGENTS.md"
+}
+
+# An installer copied alone has no program file beside it: it refuses before any change.
+@test 'uninstall refuses when its program is missing' {
+  new_repo
+  local repo="${SANDBOX}/example-project" alone="${SANDBOX}/alone"
+  run seed "${repo}" < /dev/null
+  assert_success
+  cp -a "${repo}" "${SANDBOX}/project-before"
+  # The installer alone in a folder's scripts/, with no program beside it.
+  mkdir -p "${alone}/scripts"
+  cp "${SEEDER}" "${alone}/scripts/"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    "${alone}/scripts/ribbon-seed-project" --uninstall --remove-ribbon --yes "${repo}" < /dev/null
+
+  assert_failure 1
+  # The refusal is the whole of stderr, byte for byte, from the raw file.
+  printf '%s\n' "ribbon-seed-project: missing ${alone}/scripts/ribbon-uninstall-full.py" \
+    > "${SANDBOX}/stderr-expected"
+  assert_files_equal "${SANDBOX}/stderr-expected" "${SANDBOX}/stderr"
+  # Nothing on stdout, and the project tree, .git included, as it was.
+  [[ ! -s "${SANDBOX}/stdout" ]]
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
+# A link elsewhere still reaches the program beside the real installer.
+@test 'uninstall through a linked installer finds its program' {
+  new_repo
+  local repo="${SANDBOX}/example-project" bin="${SANDBOX}/bin"
+  run seed "${repo}" < /dev/null
+  assert_success
+  mkdir -p "${bin}"
+  ln -s "${SEEDER}" "${bin}/ribbon-seed-project"
+
+  run run_saving_report "${SANDBOX}/preview" \
+    "${bin}/ribbon-seed-project" --uninstall --yes "${repo}" < /dev/null
+
+  assert_success
+  # The preview line, raw: a stray NUL fails grep -Fq, while bats' capture would drop it and match.
+  grep -Fq 'Dry run only; use --uninstall --remove-ribbon to apply.' "${SANDBOX}/preview"
+}
+
+# The program exists but is unreadable: the installer refuses before Python starts.
+@test 'uninstall refuses an unreadable program' {
+  new_repo
+  local repo="${SANDBOX}/example-project" copied="${SANDBOX}/copied"
+  run seed "${repo}" < /dev/null
+  assert_success
+  cp -a "${repo}" "${SANDBOX}/project-before"
+  # The installer and its program in another folder's scripts/, the program unreadable.
+  mkdir -p "${copied}/scripts"
+  cp "${SEEDER}" "${RIBBON_HOME}/scripts/ribbon-uninstall-full.py" "${copied}/scripts/"
+  chmod 000 "${copied}/scripts/ribbon-uninstall-full.py"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    "${copied}/scripts/ribbon-seed-project" --uninstall --remove-ribbon --yes "${repo}" < /dev/null
+
+  assert_failure 1
+  # The refusal is stderr's last line, raw in the file; as text, a final newline or NUL is lost.
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: cannot read ${copied}/scripts/ribbon-uninstall-full.py" ]]
+  # Nothing on stdout, and the project tree, .git included, as it was.
+  [[ ! -s "${SANDBOX}/stdout" ]]
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
+# A folder's name may end in a newline: the program is found by its bytes, not a trimmed capture.
+@test 'uninstall through a folder whose name ends in a newline finds its program' {
+  new_repo
+  local repo="${SANDBOX}/example-project" physical="${SANDBOX}/"$'scripts\n'
+  run seed "${repo}" < /dev/null
+  assert_success
+  # The reviewer's counterexample: the real folder's name ends in LF; the link's does not.
+  mkdir -p "${physical}"
+  ln -s "${physical}" "${SANDBOX}/entry"
+  cp "${SEEDER}" "${RIBBON_HOME}/scripts/ribbon-uninstall-full.py" "${physical}/"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    "${SANDBOX}/entry/ribbon-seed-project" --uninstall --yes "${repo}" < /dev/null
+
+  assert_success
+  # The preview line, a whole line of stdout's own; a merged read could match another stream.
+  grep -Fxq 'Dry run only; use --uninstall --remove-ribbon to apply.' "${SANDBOX}/stdout"
+  [[ ! -s "${SANDBOX}/stderr" ]]
 }

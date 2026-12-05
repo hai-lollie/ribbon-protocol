@@ -7,6 +7,8 @@
 # Usage:
 #   ribbon-link-worktree <worktree-path>
 
+# shellcheck enable=require-variable-braces,add-default-case,deprecate-which
+# shellcheck enable=avoid-nullary-conditions,check-extra-masked-returns
 # An exported CDPATH or GIT_* var could point elsewhere; both are unset so the path given wins.
 unset CDPATH
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
@@ -24,6 +26,7 @@ case $1 in
     printf '%s\n' 'ribbon-link-worktree: usage: ribbon-link-worktree <worktree-path>' >&2
     exit 1
     ;;
+  *) ;;
 esac
 path=$1
 
