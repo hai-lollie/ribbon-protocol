@@ -16,7 +16,9 @@ WORKFLOW = REPO / ".github" / "workflows" / "gate.yml"
 TESTS = REPO / "tests"
 
 # The jobs of the workflow.
-JOBS = ["gate", "python-3.9", "macos"]
+JOBS = ["gate", "python-39", "macos"]
+# A job id: a letter or '_' first, then letters, digits, '_' and '-', under 100.
+JOB_ID = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]{0,99}$")
 # The commits the two actions are pinned to.
 CHECKOUT_COMMIT = "3d3c42e5aac5ba805825da76410c181273ba90b1"
 SETUP_PYTHON_COMMIT = "6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
@@ -269,6 +271,17 @@ def test_every_job_stops_after_30_minutes(job):
 def test_every_job_opens_with_a_checkout_that_keeps_no_credentials(job):
     job_lines = block(workflow_lines(), f"  {job}:")
     assert block(job_lines, "    steps:")[: len(CHECKOUT_STEP)] == CHECKOUT_STEP
+
+
+def test_every_job_id_is_one_github_accepts():
+    """The keys under jobs:, at two spaces of indentation, against GitHub's rule."""
+    jobs = block(workflow_lines(), "jobs:")
+    ids = [
+        line.strip()[:-1]
+        for line in jobs
+        if len(line) - len(line.lstrip()) == 2 and not line.lstrip().startswith("#")
+    ]
+    assert ids and all(JOB_ID.fullmatch(job_id) for job_id in ids)
 
 
 def test_every_uses_line_names_checkout_or_setup_python_by_commit_sha_and_version():
