@@ -13,8 +13,8 @@ REPO = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO / ".github" / "workflows" / "gate.yml"
 TESTS = REPO / "tests"
 
-# The two jobs of the workflow.
-JOBS = ["gate", "python-3.9"]
+# The jobs of the workflow.
+JOBS = ["gate", "python-3.9", "macos"]
 # The commits the two actions are pinned to.
 CHECKOUT_COMMIT = "3d3c42e5aac5ba805825da76410c181273ba90b1"
 SETUP_PYTHON_COMMIT = "6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
@@ -25,6 +25,8 @@ CHECKOUT_STEP = [
     "          persist-credentials: false",
 ]
 SETUP_PYTHON_USES = f"      - uses: actions/setup-python@{SETUP_PYTHON_COMMIT} # v7.1.0"
+# The commit bats v1.14.0 is pinned to; both jobs check a clone against it.
+BATS_COMMIT = "eb7f42f8d608ac693d7a4b67474f6714ea68cfc5"
 # What the gate job checks each download against, and the command that takes the check.
 VERIFIED_PINS = [
     (
@@ -35,12 +37,20 @@ VERIFIED_PINS = [
         "f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41",
         "sha256sum -c",
     ),
-    ("eb7f42f8d608ac693d7a4b67474f6714ea68cfc5", "rev-parse HEAD"),
+    (BATS_COMMIT, "rev-parse HEAD"),
 ]
 # The two files pip installs with --require-hashes.
 REQUIREMENT_FILES = ["requirements-gate.txt", "requirements-gate-py39.txt"]
 # A hash line: the sha256 of one file of the requirement above it.
 HASH_LINE = re.compile(r"\s+--hash=sha256:[0-9a-f]{64} \\?")
+# The macos job: its runner, its status until plan F's fix, and its own steps' lines.
+MACOS_RUNS_ON = "    runs-on: macos-26"
+MACOS_INFORMATIONAL = "    continue-on-error: true"
+MACOS_BREW = "        run: brew install bash coreutils git"
+CASE_PROBE_STEP = "      - name: Probe the volume's case"
+CASE_INSENSITIVE = "            echo 'case-insensitive volume'"
+CASE_SENSITIVE = "            echo 'case-sensitive volume'"
+BASH_VERSIONS_SKIPPED = "              */bash-versions.bats) continue ;;"
 
 
 def workflow_lines():
@@ -118,6 +128,7 @@ def test_every_uses_line_names_checkout_or_setup_python_by_commit_sha_and_versio
         SETUP_PYTHON_USES,
         CHECKOUT_STEP[0],
         SETUP_PYTHON_USES,
+        CHECKOUT_STEP[0],
     ]
 
 
@@ -139,3 +150,32 @@ def test_every_requirement_is_pinned_with_a_sha256_hash(requirements):
     # The line after a requirement is its first hash; a last line has none after it.
     first_hashes = [(lines + [""])[number + 1] for number in numbers]
     assert numbers and all(HASH_LINE.fullmatch(hash_line) for hash_line in first_hashes)
+
+
+def test_the_macos_job_runs_on_macos_26_and_is_informational_for_now():
+    macos = block(workflow_lines(), "  macos:")
+    assert MACOS_RUNS_ON in macos
+    assert MACOS_INFORMATIONAL in macos
+
+
+def test_the_macos_job_installs_bash_coreutils_and_git_with_brew():
+    macos = block(workflow_lines(), "  macos:")
+    assert MACOS_BREW in macos
+
+
+def test_the_macos_job_checks_bats_against_its_commit_as_the_gate_job_does():
+    lines = workflow_lines()
+    gate_check = checked_by(block(lines, "  gate:"), BATS_COMMIT, "rev-parse HEAD")
+    macos = block(lines, "  macos:")
+    assert gate_check and gate_check[0] in macos
+
+
+def test_the_macos_job_probes_whether_the_volume_is_case_insensitive():
+    probe = block(block(workflow_lines(), "  macos:"), CASE_PROBE_STEP)
+    assert CASE_INSENSITIVE in probe
+    assert CASE_SENSITIVE in probe
+
+
+def test_the_macos_job_leaves_bash_versions_out_of_its_suites():
+    macos = block(workflow_lines(), "  macos:")
+    assert BASH_VERSIONS_SKIPPED in macos
