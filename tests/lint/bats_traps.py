@@ -41,7 +41,7 @@ Known limits, by trap:
 T1  a call behind env, command, exec or builtin is not read (T3 too)
 T1  a call in a bash -c string or a command substitution is not read
 T2  a command in a declaration's substitution or in an if, case or loop is not a step
-T2  a redirection-only command with another command on its line is not a step
+T2  a redirection-only command with ';' or another command on its line is not a step
 T2  a same-named helper in a file no suite loads is bound too
 T2  a helper behind env or bash -c, or named by a variable, is not bound
 T3  a grep stopped at its first match (-m 1) is not read
@@ -52,6 +52,11 @@ T3  GNU grep's option order is assumed, with POSIXLY_CORRECT unset
 T4  an interpreter in a variable or behind env, exec or command is not read
 T4  a starred argument is not followed
 T4  a value is not followed through a loop, attribute, return, tuple or += assignment
+T4  -X or -W with an attached value that ends in X or W is read as taking the next word
+T4  --help, -h, -V or --version, where python stops before the document, is not read
+T4  a starred literal in a join is taken to hold two or more values
+T5  an output subscript other than a non-negative number is taken as element zero
+T5  output declared associative (declare -A) is read as an indexed array
 """
 
 from __future__ import annotations
@@ -1052,10 +1057,16 @@ def expanding_output(words: Words) -> Word | None:
 
 
 def is_zero_index(subscript: str | None) -> bool:
-    """Return True when Bash evaluates an output subscript to element zero."""
+    """Return True when the lint reads an output subscript as element zero."""
     if subscript is None:
         return True
-    return wraps_to_zero(subscript.strip("[]").strip())
+    index = subscript.strip("[]").strip()
+    # A '-' sign, a name or an expression may be element zero: so the lint reads it
+    return (
+        index.startswith("-")
+        or wraps_to_zero(index)
+        or SUBSCRIPT_NUMBER.fullmatch(index) is None
+    )
 
 
 def wraps_to_zero(subscript: str) -> bool:
@@ -1075,7 +1086,7 @@ def wrapped_value(digits: str, base: int) -> int:
 
 
 def replaces_output(words: Words) -> bool:
-    """Return True when a simple command replaces output or its element zero."""
+    """Return True when a simple command is read as replacing output or element zero."""
     start = command_starts(words)
     declaring = start < len(words) and words[start].value in DECLARATIONS
     for position, word in enumerate(words):

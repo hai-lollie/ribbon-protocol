@@ -3,8 +3,10 @@
 The lint is a black box: it runs as a subprocess under the Python that runs
 pytest, with a suite written under pytest's tmp_path, bytes in and bytes out.
 One test calls leads_back in process: no suite can hand the lint '/' to walk.
+One reads its usage text from the file, which the lint never prints.
 """
 
+import ast
 import os
 import runpy
 import subprocess
@@ -2038,10 +2040,10 @@ SECOND_REVIEW = [
                 "  [[ $selected == replacement ]]"
             )
         },
-        report("T5", [(SUITE, 2)], t5_reason(4)),
+        "",
     ),
     reading(
-        "output-index-in-arithmetic-is-not-read",
+        "limit-output-index-in-arithmetic",
         {
             SUITE: probe(
                 '  run bash -c \'printf "path\\n"; printf "note\\n" >&2\'\n'
@@ -2050,7 +2052,7 @@ SECOND_REVIEW = [
                 "  [[ $selected == $'path\\nnote' ]]"
             )
         },
-        report("T5", [(SUITE, 2)], t5_reason(4)),
+        "",
     ),
 ]
 
@@ -2078,6 +2080,58 @@ def test_the_join_fixture_runs_its_python_and_prints_two_lines():
 
     assert completed.returncode == 0
     assert completed.stdout.splitlines() == ["record ", "fixture fact"]
+
+
+# The third review's F23 fixtures and the control its rule names.
+THIRD_REVIEW = [
+    reading(
+        "scalar-minus-one",
+        {
+            SUITE: probe(
+                '  run bash -c \'printf "path\\n"; printf "note\\n" >&2\'\n'
+                "  output[-1]=replacement\n"
+                '  selected="${output}"\n'
+                "  [[ $status == 0 && $selected == replacement ]]"
+            )
+        },
+        "",
+    ),
+    reading(
+        "scalar-arithmetic-zero",
+        {
+            SUITE: probe(
+                '  run bash -c \'printf "path\\n"; printf "note\\n" >&2\'\n'
+                "  output[$((1 - 1))]=replacement\n"
+                '  selected="${output}"\n'
+                "  [[ $status == 0 && $selected == replacement ]]"
+            )
+        },
+        "",
+    ),
+    reading(
+        "plus-one-output-index",
+        {
+            SUITE: probe(
+                '  run bash -c \'printf "path\\n"; printf "note\\n" >&2\'\n'
+                "  output[+1]=unrelated\n"
+                '  selected="${output}"\n'
+                "  [[ $status == 0 && $selected == $'path\\nnote' ]]"
+            )
+        },
+        report("T5", [(SUITE, 2)], t5_reason(4)),
+    ),
+]
+
+
+@pytest.mark.parametrize("label, files, printed", THIRD_REVIEW)
+def test_a_fixture_of_the_third_review_is_read_as_its_language_reads_it(
+    lint, write_suite, label, files, printed
+):
+    folder = write_suite(files)
+
+    completed = lint(cwd=folder.parents[1])
+
+    assert (completed.returncode, completed.stdout) == (1 if printed else 0, printed)
 
 
 def symlinked_scan_through_dotdot(tmp_path: Path) -> Path:
@@ -2154,12 +2208,19 @@ LEADS_BACK = [
 
 
 @pytest.fixture
-def leads_back():
-    """The lint's leads_back, loaded into this process for its one direct test."""
-    if "def leads_back(" not in TOOL.read_text():
+def lint_source():
+    """The lint's source text; a skip when a tracer stands in for the lint."""
+    source = TOOL.read_text()
+    if "def leads_back(" not in source:
         pytest.skip(
             "a tracer stands in for the lint: a line measure runs it in a child"
         )
+    return source
+
+
+@pytest.fixture
+def leads_back(lint_source):
+    """The lint's leads_back, loaded into this process for its one direct test."""
     return runpy.run_path(str(TOOL), run_name="bats_traps")["leads_back"]
 
 
@@ -2168,6 +2229,23 @@ def test_leads_back_is_true_for_the_root_an_ancestor_and_the_folder_itself(
     leads_back, child, parent, expected
 ):
     assert leads_back(child, parent) is expected
+
+
+# The usage text's lines the third review asked a test to hold (F25).
+NAMED_LIMITS = """
+T2  a redirection-only command with ';' or another command on its line is not a step
+T4  -X or -W with an attached value that ends in X or W is read as taking the next word
+T4  --help, -h, -V or --version, where python stops before the document, is not read
+T4  a starred literal in a join is taken to hold two or more values
+T5  an output subscript other than a non-negative number is taken as element zero
+T5  output declared associative (declare -A) is read as an indexed array
+""".splitlines()
+
+
+def test_the_usage_text_holds_each_line_a_review_named(lint_source):
+    usage = ast.get_docstring(ast.parse(lint_source)).splitlines()
+
+    assert [line for line in NAMED_LIMITS if line not in usage] == []
 
 
 def test_a_quoted_close_parenthesis_is_data(lint, write_suite):
