@@ -2118,7 +2118,8 @@ def pointer_commit_reason(entry):
         return None
     # Asked first: a line HEAD never holds leaves nothing to commit (h-33, R3).
     head_file = heads_agents_md()
-    if head_file is not None and pointer_removal(head_file) is None:
+    if (head_file is not None and pointer_removal(head_file) is None
+            and index_holds_heads_agents_md()):
         return NEVER_COMMITTED
     # No answer is unsure; any filter attribute plans none, 'unset' included (h-33, R1).
     attributes = agents_md_filter_attributes()
@@ -2584,10 +2585,8 @@ pointer_commit_holds_the_pointer_line_alone() {
   local record_pattern='^:([0-7]{6}) ([0-7]{6}) ([0-9a-f]+) ([0-9a-f]+) M$'
   local -a record=()
   git -C "${PROJECT_REPO}" cat-file blob 'HEAD^:./AGENTS.md' > "${at_parent}" 2> /dev/null || return 1
-  {
-    cat "${at_parent}"
-    printf '\n%s\n' "${POINTER_LINE}"
-  } > "${at_parent}.with-pointer"
+  cat "${at_parent}" > "${at_parent}.with-pointer" || return 1
+  printf '\n%s\n' "${POINTER_LINE}" >> "${at_parent}.with-pointer" || return 1
   blob="$(git -C "${PROJECT_REPO}" hash-object --no-filters --stdin < "${at_parent}.with-pointer")" || return 1
   # The read goes to a file of the run, so Git's exit code is kept: a process substitution loses it.
   git -C "${PROJECT_REPO}" diff-tree -r --raw -z --no-renames --ignore-submodules=none --no-commit-id \

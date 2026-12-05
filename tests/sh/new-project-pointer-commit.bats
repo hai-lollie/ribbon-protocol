@@ -129,6 +129,26 @@ EOF
   chmod +x "${bin}/git" || return 1
 }
 
+# A stand-in cat: the real one, named in the file beside it; a parent read stops short (h-34).
+make_a_parent_read_failing_cat_stand_in() {
+  local bin="${SANDBOX}/cat-stand-in" real_cat
+  mkdir -p "${bin}" || return 1
+  real_cat="$(command -v cat)" || return 1
+  printf '%s\n' "${real_cat}" > "${bin}/real-cat" || return 1
+  cat > "${bin}/cat" << 'EOF'
+#!/bin/sh
+read -r real_cat < "$(dirname "$0")/real-cat"
+case "${1}" in
+  *agents-at-parent)
+    head -n 1 "${1}"
+    exit 37
+    ;;
+esac
+exec "${real_cat}" "$@"
+EOF
+  chmod +x "${bin}/cat" || return 1
+}
+
 # The command's question is read from stderr: the line is appended while it is open, then comes yes.
 answer_yes_after_appending_to() {
   local file="$1" line="$2"
@@ -453,6 +473,33 @@ vendor/component'
   assert_output 'AGENTS.md'
   run --separate-stderr git -C "${repo}" diff --quiet HEAD -- AGENTS.md
   assert_success
+}
+
+@test 'install says the commit holds more when the parent read fails' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  run make_git_project "${repo}"
+  assert_success
+  printf 'second line\n' >> "${repo}/AGENTS.md"
+  run git -C "${repo}" add AGENTS.md
+  assert_success
+  run git -C "${repo}" commit -qm second
+  assert_success
+  make_a_succeeding_pre_commit_hook "${repo}" << 'EOF'
+grep -v '^second line$' AGENTS.md > AGENTS.md.kept
+mv AGENTS.md.kept AGENTS.md
+git add AGENTS.md
+EOF
+  make_a_parent_read_failing_cat_stand_in
+
+  PATH="${SANDBOX}/cat-stand-in:${PATH}" run --separate-stderr install example-project "${repo}" --yes
+
+  assert_success
+  assert_line "  AGENTS.md:       one-line pointer appended (see AGENTS.local.md); committed as 'Point AGENTS.md at the Ribbon block, ribbon 2', but that commit holds more than the pointer line (a Git hook or filter changed it): review it"
+  # The commit's bytes drop the parent's second line, as the note says.
+  run --separate-stderr git -C "${repo}" show HEAD:AGENTS.md
+  assert_success
+  refute_line 'second line'
 }
 
 @test 'install under a Git filter on AGENTS.md leaves the pointer uncommitted' {
@@ -907,6 +954,33 @@ vendor/component'
   run --separate-stderr tail -n 1 "${SANDBOX}/stdout"
   assert_success
   assert_output "The pointer line's removal is left uncommitted: a Git filter applies to AGENTS.md; commit it yourself."
+}
+
+@test 'uninstall leaves a staged pointer uncommitted under a filter' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  run make_git_project "${repo}"
+  assert_success
+  make_a_clean_filter_on_agents_md "${repo}"
+  run --separate-stderr install example-project "${repo}" --yes
+  assert_success
+  run git -C "${repo}" add AGENTS.md
+  assert_success
+  # The index holds the pointer line, so it is not HEAD's file.
+  run --separate-stderr git -C "${repo}" diff --cached --quiet -- AGENTS.md
+  assert_failure
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    uninstall example-project --remove-ribbon --yes
+
+  assert_success
+  run --separate-stderr tail -n 1 "${SANDBOX}/stdout"
+  assert_success
+  assert_output "The pointer line's removal is left uncommitted: a Git filter applies to AGENTS.md; commit it yourself."
+  # The index still holds the pointer line, as the note says.
+  run --separate-stderr git -C "${repo}" show :AGENTS.md
+  assert_success
+  assert_line --partial 'FILTERED POINTER'
 }
 
 @test 'uninstall says nothing to commit for a pointer that was never committed' {
