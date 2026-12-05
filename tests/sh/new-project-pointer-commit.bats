@@ -1,0 +1,403 @@
+#!/usr/bin/env bats
+# The standalone installer's suite: scripts/ribbon-new-project. This file holds
+# the pointer line's commit in AGENTS.md: by an install when the line is the file's
+# only change, by --uninstall --remove-ribbon for its removal, and each case that
+# leaves the line, or its removal, to the user.
+# One test per behavior, named after it, each on its own sandbox; a failing plain
+# command fails the test, as bats runs a test under errexit.
+# The gate reads the next line and runs the suite again with RIBBON_TEST_TOOLS=macos-coreutils.
+# ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
+
+setup_file() {
+  bats_require_minimum_version 1.5.0
+  load 'test_helper/common'
+  load 'test_helper/new-project'
+  find_host_gnu_realpath
+  make_stock_macos
+  make_homebrew_coreutils
+  apply_the_tool_set
+}
+
+setup() {
+  load 'test_helper/common'
+  load 'test_helper/new-project'
+}
+
+# A real install with no identity, its pointer line committed by hand: one state on either code.
+make_a_committed_pointer() {
+  local repo="${SANDBOX}/repos/example-project"
+  git -C "${repo}" init -q
+  "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes < /dev/null \
+    > "${SANDBOX}/install.log" 2>&1
+  git -C "${repo}" add AGENTS.md
+  git -C "${repo}" -c user.name=test -c user.email=test@example.com \
+    commit -qm 'Point AGENTS.md at the Ribbon block, ribbon 2'
+  # The identity comes last: the uninstall may be asked to commit the removal.
+  git -C "${repo}" config user.email test@example.com
+  git -C "${repo}" config user.name test
+}
+
+# A pre-commit hook that refuses, says so on stderr and leaves a line in the sandbox for each run.
+make_a_refusing_pre_commit_hook() {
+  mkdir -p "$1/.git/hooks"
+  cat > "$1/.git/hooks/pre-commit" << EOF
+#!/bin/sh
+printf 'ran\n' >> "${SANDBOX}/hook-ran"
+echo 'refused by the pre-commit hook' >&2
+exit 1
+EOF
+  chmod +x "$1/.git/hooks/pre-commit"
+}
+
+# The command's question is read from stderr: the line is appended while it is open, then comes yes.
+answer_yes_after_appending_to() {
+  local file="$1" line="$2"
+  shift 2 || return 1
+  python3 - "${file}" "${line}" "$@" << 'PY'
+import os
+import pty
+import select
+import subprocess
+import sys
+
+target, line = sys.argv[1:3]
+command = sys.argv[3:]
+question = b"Proceed? [y/N] "
+master, slave = pty.openpty()
+process = subprocess.Popen(command, stdin=slave, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.PIPE, start_new_session=True)
+os.close(slave)
+
+
+def finish(code, report):
+    # A terminal hung up ends a command waiting at its question: none is killed.
+    os.close(master)
+    sys.stdout.buffer.write(report)
+    sys.exit(code)
+
+
+report = b""
+while question not in report:
+    ready, _, _ = select.select([process.stderr.fileno()], [], [], 60)
+    if not ready:
+        finish(124, report)
+    chunk = os.read(process.stderr.fileno(), 4096)
+    if not chunk:
+        finish(125, report + b"the question never came\n")
+    report += chunk
+with open(target, "a") as stream:
+    stream.write(line)
+os.write(master, b"y\n")
+try:
+    _, rest = process.communicate(timeout=60)
+except subprocess.TimeoutExpired:
+    finish(124, report)
+status = process.returncode
+finish(128 - status if status < 0 else status, report + rest)
+PY
+}
+
+@test 'install commits a clean pointer' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  run make_git_project "${repo}"
+  assert_success
+
+  run --separate-stderr install example-project "${repo}" --yes
+
+  assert_success
+  assert_line "  AGENTS.md:       one-line pointer appended (see AGENTS.local.md); committed as 'Point AGENTS.md at the Ribbon block, ribbon 2'"
+  run --separate-stderr git -C "${repo}" log -1 --format=%s
+  assert_success
+  assert_output 'Point AGENTS.md at the Ribbon block, ribbon 2'
+  run --separate-stderr git -C "${repo}" diff-tree -r --name-only --no-commit-id HEAD
+  assert_success
+  assert_output 'AGENTS.md'
+  run --separate-stderr git -C "${repo}" diff --quiet HEAD -- AGENTS.md
+  assert_success
+}
+
+@test 'a second run after the pointer commit passes the clean tree check' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  run make_git_project "${repo}"
+  assert_success
+  run install example-project "${repo}" --yes
+  assert_success
+
+  run --separate-stderr install --update example-project "${repo}" --yes
+
+  assert_success
+}
+
+@test 'install leaves the pointer of an untracked AGENTS.md uncommitted' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  run git -C "${repo}" init -q
+  assert_success
+  run git -C "${repo}" config user.email test@example.com
+  assert_success
+  run git -C "${repo}" config user.name test
+  assert_success
+
+  run --separate-stderr install example-project "${repo}" --yes
+
+  assert_success
+  assert_line "  AGENTS.md:       one-line pointer appended (see AGENTS.local.md); left uncommitted: AGENTS.md has other changes, or HEAD does not hold it; commit the line yourself"
+  # No commit exists: HEAD names nothing.
+  run --separate-stderr git -C "${repo}" rev-parse --verify HEAD
+  assert_failure 128
+}
+
+@test 'install leaves the pointer of a skip-worktree AGENTS.md uncommitted' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" head_before
+  run make_git_project "${repo}"
+  assert_success
+  run git -C "${repo}" update-index --skip-worktree AGENTS.md
+  assert_success
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  head_before="${output}"
+
+  run --separate-stderr install example-project "${repo}" --yes
+
+  assert_success
+  assert_line "  AGENTS.md:       one-line pointer appended (see AGENTS.local.md); left uncommitted: AGENTS.md has other changes, or HEAD does not hold it; commit the line yourself"
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  assert_output "${head_before}"
+}
+
+@test 'install refuses a change to AGENTS.md made at the prompt' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  local edit='changed while the prompt was open'
+  run make_git_project "${repo}"
+  assert_success
+  cp -a "${repo}" "${SANDBOX}/project.before"
+  printf '# example-project AGENTS\n%s\n' "${edit}" > "${SANDBOX}/agents.expected"
+
+  # The helper prints the command's stderr on its stdout, saved here as a file.
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    answer_yes_after_appending_to "${repo}/AGENTS.md" "${edit}"$'\n' \
+    "${INSTALLER}" --projects "${PROJECTS}" --rule testing example-project "${repo}"
+
+  assert_failure 1
+  # The prompt's last character is not a newline, so the refusal follows it on the same text line.
+  [[ "$(tail -n 1 "${SANDBOX}/stdout")" = "About to write Ribbon files into ${repo}. Proceed? [y/N] ribbon-new-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
+  # Only the edit is in the file: no pointer line was appended.
+  assert_files_equal "${SANDBOX}/agents.expected" "${repo}/AGENTS.md"
+  [[ "$(diff -rq "${SANDBOX}/project.before" "${repo}")" = "Files ${SANDBOX}/project.before/AGENTS.md and ${repo}/AGENTS.md differ" ]]
+  [[ ! -e "${PROJECTS}/example-project" ]]
+  [[ "$(git -C "${repo}" rev-parse HEAD)" = "$(git -C "${SANDBOX}/project.before" rev-parse HEAD)" ]]
+}
+
+@test 'install without an identity leaves the pointer uncommitted' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" head_before
+  run git -C "${repo}" init -q
+  assert_success
+  run git -C "${repo}" add AGENTS.md
+  assert_success
+  run git -C "${repo}" -c user.name=test -c user.email=test@example.com commit -qm init
+  assert_success
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  head_before="${output}"
+
+  # The system's Git config is left out, so no identity answers Git.
+  run --separate-stderr env GIT_CONFIG_NOSYSTEM=1 "${INSTALLER}" --projects "${PROJECTS}" \
+    example-project "${repo}" --yes < /dev/null
+
+  assert_success
+  assert_line "  AGENTS.md:       one-line pointer appended (see AGENTS.local.md); left uncommitted: no Git identity is set; commit the line yourself"
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  assert_output "${head_before}"
+}
+
+@test 'install finishes when git refuses the pointer commit' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" head_before
+  run make_git_project "${repo}"
+  assert_success
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  head_before="${output}"
+  make_a_refusing_pre_commit_hook "${repo}"
+  printf 'ran\n' > "${SANDBOX}/hook-ran.expected"
+
+  run --separate-stderr install example-project "${repo}" --yes
+
+  assert_success
+  assert_line "  AGENTS.md:       one-line pointer appended (see AGENTS.local.md); left uncommitted: git failed (its message is above); commit the line yourself"
+  # Git's message is the hook's line, on stderr before the summary.
+  assert_stderr_line --partial 'refused by the pre-commit hook'
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  assert_output "${head_before}"
+  assert_files_equal "${SANDBOX}/hook-ran.expected" "${SANDBOX}/hook-ran"
+}
+
+@test 'install with an existing reference commits nothing' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" head_before
+  printf 'Read AGENTS.local.md for the Ribbon Protocol.\n' >> "${repo}/AGENTS.md"
+  run make_git_project "${repo}"
+  assert_success
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  head_before="${output}"
+
+  run --separate-stderr install example-project "${repo}" --yes
+
+  assert_success
+  assert_line '  AGENTS.md:       existing reference left unchanged'
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  assert_output "${head_before}"
+}
+
+@test 'install outside git keeps the pointer line as before' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+
+  run --separate-stderr install example-project "${repo}" --yes
+
+  assert_success
+  assert_line '  AGENTS.md:       one-line pointer appended (see AGENTS.local.md)'
+  run --separate-stderr tail -n 1 "${repo}/AGENTS.md"
+  assert_success
+  assert_output "Ribbon Protocol (standalone): this machine's working files live outside this repository; read AGENTS.local.md for where each file lives."
+}
+
+@test 'uninstall commits the removal of a clean pointer' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  make_a_committed_pointer
+  printf '# example-project AGENTS\n' > "${SANDBOX}/agents.expected"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    uninstall example-project --remove-ribbon --yes
+
+  assert_success
+  run --separate-stderr git -C "${repo}" log -1 --format=%s
+  assert_success
+  assert_output 'Remove the Ribbon pointer from AGENTS.md'
+  run --separate-stderr git -C "${repo}" diff-tree -r --name-only --no-commit-id HEAD
+  assert_success
+  assert_output 'AGENTS.md'
+  run --separate-stderr git -C "${repo}" show HEAD:AGENTS.md
+  assert_success
+  assert_output '# example-project AGENTS'
+  # The file and the index are the committed one's.
+  run --separate-stderr git -C "${repo}" diff --quiet HEAD -- AGENTS.md
+  assert_success
+  assert_files_equal "${SANDBOX}/agents.expected" "${repo}/AGENTS.md"
+  run --separate-stderr tail -n 1 "${SANDBOX}/stdout"
+  assert_success
+  assert_output "Committed as 'Remove the Ribbon pointer from AGENTS.md'."
+}
+
+@test 'uninstall previews the removal commit' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" head_before
+  make_a_committed_pointer
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  head_before="${output}"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" uninstall example-project
+
+  assert_success
+  # The preview's last two lines, byte for byte from the raw stdout where a person reads them.
+  printf '%s\n' "Would commit the pointer line's removal as 'Remove the Ribbon pointer from AGENTS.md'." \
+    'Dry run only; use --uninstall --remove-ribbon to apply.' > "${SANDBOX}/expected"
+  tail -n 2 "${SANDBOX}/stdout" > "${SANDBOX}/last-two-lines"
+  assert_files_equal "${SANDBOX}/expected" "${SANDBOX}/last-two-lines"
+  # A preview commits nothing.
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  assert_output "${head_before}"
+}
+
+@test 'uninstall leaves the removal uncommitted beside other changes' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" head_before
+  make_a_committed_pointer
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  head_before="${output}"
+  printf 'edited by hand\n' >> "${repo}/AGENTS.md"
+  printf '# example-project AGENTS\nedited by hand\n' > "${SANDBOX}/agents.expected"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    uninstall example-project --remove-ribbon --yes
+
+  assert_success
+  # The pointer line is gone and the other change stays.
+  assert_files_equal "${SANDBOX}/agents.expected" "${repo}/AGENTS.md"
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  assert_output "${head_before}"
+  run --separate-stderr tail -n 1 "${SANDBOX}/stdout"
+  assert_success
+  assert_output "The pointer line's removal is left uncommitted: AGENTS.md has other changes, or HEAD does not hold it; commit it yourself."
+}
+
+@test 'uninstall without an identity leaves the removal uncommitted' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" head_before
+  make_a_committed_pointer
+  run git -C "${repo}" config --unset user.email
+  assert_success
+  run git -C "${repo}" config --unset user.name
+  assert_success
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  head_before="${output}"
+  printf '# example-project AGENTS\n' > "${SANDBOX}/agents.expected"
+
+  # The system's Git config is left out, so no identity answers Git.
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    env GIT_CONFIG_NOSYSTEM=1 "${INSTALLER}" --projects "${PROJECTS}" \
+    --uninstall --remove-ribbon --yes example-project
+
+  assert_success
+  assert_files_equal "${SANDBOX}/agents.expected" "${repo}/AGENTS.md"
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  assert_output "${head_before}"
+  run --separate-stderr tail -n 1 "${SANDBOX}/stdout"
+  assert_success
+  assert_output "The pointer line's removal is left uncommitted: no Git identity is set; commit it yourself."
+}
+
+@test 'uninstall finishes when git refuses the removal commit' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" head_before
+  make_a_committed_pointer
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  head_before="${output}"
+  make_a_refusing_pre_commit_hook "${repo}"
+  printf 'ran\n' > "${SANDBOX}/hook-ran.expected"
+  printf '# example-project AGENTS\n' > "${SANDBOX}/agents.expected"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    uninstall example-project --remove-ribbon --yes
+
+  assert_success
+  # The removal happened; Git's message is the hook's line, on stderr before the last line.
+  assert_files_equal "${SANDBOX}/agents.expected" "${repo}/AGENTS.md"
+  run --separate-stderr grep -Fxq 'refused by the pre-commit hook' "${SANDBOX}/stderr"
+  assert_success
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  assert_output "${head_before}"
+  assert_files_equal "${SANDBOX}/hook-ran.expected" "${SANDBOX}/hook-ran"
+  run --separate-stderr tail -n 1 "${SANDBOX}/stdout"
+  assert_success
+  assert_output "The pointer line's removal is left uncommitted: git failed (its message is above); commit it yourself."
+}
