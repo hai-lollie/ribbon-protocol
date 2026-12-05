@@ -28,7 +28,7 @@ setup() {
   mkdir -p "${repo}/docs/tasks"
   printf 'our own task guide\n' > "${repo}/docs/tasks/README.md"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
 
   assert_success
   run --separate-stderr cat "${repo}/docs/tasks/README.md"
@@ -45,7 +45,7 @@ setup() {
   # A file whose name the flag's name would match as a pattern.
   printf 'decoy\n' > "${repo}/rules/practice1.md"
 
-  run --separate-stderr seed "${repo}" --import-rules 'practice[12].md' </dev/null
+  run --separate-stderr seed "${repo}" --import-rules 'practice[12].md' < /dev/null
 
   assert_success
   run --separate-stderr git -C "${repo}" show --name-only --format= HEAD
@@ -62,7 +62,7 @@ setup() {
   # A directory where the flag names a file.
   mkdir -p "${HOME}/.claude/rules/dir.md"
 
-  run --separate-stderr seed "${SANDBOX}/example-project" --import-rules dir.md </dev/null
+  run --separate-stderr seed "${SANDBOX}/example-project" --import-rules dir.md < /dev/null
 
   assert_failure
 }
@@ -76,12 +76,11 @@ setup() {
   git -C "${repo}" add rules/house.md
   cp -a "${repo}" "${SANDBOX}/project-before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --rule testing "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --rule testing "${repo}" < /dev/null
 
   assert_failure 1
   # The refusal is stderr's last line, raw in the file; as text, a final newline or NUL is lost.
-  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
-    == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"
 }
 
@@ -91,7 +90,7 @@ setup() {
   mkdir -p "${repo}/rules"
   printf 'custom testing rules\n' > "${repo}/rules/testing.md"
 
-  run --separate-stderr seed --rule testing "${repo}" </dev/null
+  run --separate-stderr seed --rule testing "${repo}" < /dev/null
 
   assert_success
   run --separate-stderr cat "${repo}/rules/testing.md"
@@ -106,7 +105,7 @@ setup() {
   printf '# one\n' > "${HOME}/.claude/rules/one.md"
 
   # The flag before the project's path, as the usage line shows it.
-  run seed --import-rules one.md "${SANDBOX}/example-project" </dev/null
+  run seed --import-rules one.md "${SANDBOX}/example-project" < /dev/null
 
   assert_success
   assert_file_exists "${SANDBOX}/example-project/rules/one.md"
@@ -115,7 +114,7 @@ setup() {
 @test 'import rules requires one value' {
   new_repo
 
-  run --separate-stderr seed "${SANDBOX}/example-project" --import-rules </dev/null
+  run --separate-stderr seed "${SANDBOX}/example-project" --import-rules < /dev/null
 
   assert_failure
 }
@@ -126,7 +125,7 @@ setup() {
   mkdir -p "${HOME}/.claude"
   printf '# x\n' > "${HOME}/.claude/x.md"
 
-  run --separate-stderr seed "${repo}" --import-rules ../x.md </dev/null
+  run --separate-stderr seed "${repo}" --import-rules ../x.md < /dev/null
 
   assert_failure
   assert_not_exists "${repo}/docs"
@@ -142,7 +141,7 @@ setup() {
   # The template's docs/adrs cannot be read, so its files cannot be counted.
   chmod 000 "${template}/docs/adrs"
 
-  run --separate-stderr seed --ribbon-home "${template}" "${repo}" </dev/null
+  run --separate-stderr seed --ribbon-home "${template}" "${repo}" < /dev/null
   # The mode goes back at once, before any assertion can stop the test.
   chmod 0755 "${template}/docs/adrs"
 
@@ -159,7 +158,7 @@ setup() {
   printf '@AGENTS.md\nstaged edit\n' > "${repo}/CLAUDE.md"
   git -C "${repo}" add CLAUDE.md
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
 
   # Measured: a staged change to a tracked file makes the seeder refuse before any write.
   assert_failure
@@ -175,12 +174,12 @@ setup() {
 @test 'uninstall preview leaves installation unchanged' {
   new_repo
   local repo="${SANDBOX}/example-project" head
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
   assert_success
   head="$(git -C "${repo}" rev-parse HEAD)"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
 
-  run run_saving_report "${SANDBOX}/preview" seed --uninstall --yes "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/preview" seed --uninstall --yes "${repo}" < /dev/null
 
   assert_success
   # Both streams reached the one file the old test's merged capture read.
@@ -200,10 +199,10 @@ setup() {
 @test 'uninstall without terminal requires explicit yes' {
   new_repo
   local repo="${SANDBOX}/example-project"
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
   assert_success
 
-  run run_saving_report "${SANDBOX}/error" seed --uninstall --remove-ribbon "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/error" seed --uninstall --remove-ribbon "${repo}" < /dev/null
 
   assert_failure
   assert_file_exists "${repo}/docs/tasks/_template.plan.yaml"
@@ -221,14 +220,14 @@ setup() {
   printf '# Project README\r\nNo trailing newline' > "${repo}/docs/README.md"
   cp "${repo}/docs/README.md" "${SANDBOX}/readme-before"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
-  run seed --rule testing "${repo}" </dev/null
+  run seed --rule testing "${repo}" < /dev/null
   assert_success
   head="$(git -C "${repo}" rev-parse HEAD)"
   # A template file the project changed, and a file of its own.
   printf 'changed template bytes\r\n' > "${repo}/docs/tasks/_template.plan.yaml"
   printf '# Live plan\n' > "${repo}/docs/tasks/live.plan.yaml"
 
-  run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
 
   assert_success
   assert_not_exists "${repo}/docs/tasks/_template.task.yaml"
@@ -259,7 +258,7 @@ setup() {
   printf 'Seeded from the Ribbon Protocol, ribbon 1.\n' > "${repo}/docs/.ribbon-full-install"
   printf '# Keep this file\n' > "${repo}/docs/tasks/_template.plan.yaml"
 
-  run run_saving_report "${SANDBOX}/error" seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/error" seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
 
   assert_failure
   assert_file_exists "${repo}/docs/.ribbon-full-install"
@@ -271,11 +270,11 @@ setup() {
 @test 'uninstall refuses the template repository' {
   new_repo
   local repo="${SANDBOX}/example-project"
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
   assert_success
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --ribbon-home "${repo}" --uninstall --remove-ribbon --yes "${repo}" </dev/null
+    seed --ribbon-home "${repo}" --uninstall --remove-ribbon --yes "${repo}" < /dev/null
 
   assert_failure 1
   assert_file_exists "${repo}/docs/tasks/_template.plan.yaml"
@@ -287,12 +286,12 @@ setup() {
 @test 'uninstall stops before removal when a parent is not writable' {
   new_repo
   local repo="${SANDBOX}/example-project"
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
   assert_success
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
   chmod u-w "${repo}/docs/tasks"
 
-  run run_saving_report "${SANDBOX}/error" seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/error" seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
   # The mode goes back at once, before any assertion can stop the test.
   chmod u+w "${repo}/docs/tasks"
 
@@ -308,12 +307,12 @@ setup() {
 @test 'uninstall keeps an edited agents block' {
   new_repo
   local repo="${SANDBOX}/example-project"
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
   assert_success
   sed -i '/ribbon:full-install:start/a project edit inside the installed block' "${repo}/AGENTS.md"
   cp "${repo}/AGENTS.md" "${SANDBOX}/before"
 
-  run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
 
   assert_success
   assert_files_equal "${SANDBOX}/before" "${repo}/AGENTS.md"
@@ -325,11 +324,11 @@ setup() {
 @test 'uninstall default no prompt is visible with stdout redirected' {
   new_repo
   local repo="${SANDBOX}/example-project"
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
   assert_success
 
   # The seeder at a terminal that answers its prompt with the default, an empty line.
-  run python3 - "${SEEDER}" "${repo}" "${SANDBOX}/stdout" "${SANDBOX}/terminal" <<'PY'
+  run python3 - "${SEEDER}" "${repo}" "${SANDBOX}/stdout" "${SANDBOX}/terminal" << 'PY'
 import os, pty, select, subprocess, sys, time
 seeder, repo, log, terminal_path = sys.argv[1:]
 master, slave = pty.openpty()
@@ -368,12 +367,12 @@ PY
 @test 'uninstall reports completed paths when a later removal fails' {
   new_repo
   local repo="${SANDBOX}/example-project"
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
   assert_success
   uninstall_fault_fixture
 
   run run_saving_report "${SANDBOX}/error" env PYTHONPATH="${SANDBOX}/python" RIBBON_FAULT_MODE=permission \
-    "${SEEDER}" --uninstall --remove-ribbon --yes "${repo}" </dev/null
+    "${SEEDER}" --uninstall --remove-ribbon --yes "${repo}" < /dev/null
 
   assert_failure
   assert_not_exists "${repo}/docs/README.md"
@@ -387,14 +386,14 @@ PY
 @test 'uninstall never follows a parent swapped during removal' {
   new_repo
   local repo="${SANDBOX}/example-project" outside="${SANDBOX}/outside"
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
   assert_success
   cp -R "${repo}/docs/tasks" "${outside}"
   uninstall_fault_fixture
 
   run run_saving_report "${SANDBOX}/error" env PYTHONPATH="${SANDBOX}/python" RIBBON_FAULT_MODE=swap \
     RIBBON_TEST_REPO="${repo}" RIBBON_TEST_OUTSIDE="${outside}" \
-    "${SEEDER}" --uninstall --remove-ribbon --yes "${repo}" </dev/null
+    "${SEEDER}" --uninstall --remove-ribbon --yes "${repo}" < /dev/null
 
   assert_failure
   [[ -L "${repo}/docs/tasks" ]]
@@ -415,7 +414,7 @@ PY
     expected_block
   } > "${SANDBOX}/agents-expected"
 
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
 
   assert_success
   assert_files_equal "${SANDBOX}/agents-expected" "${repo}/AGENTS.md"
@@ -428,7 +427,7 @@ PY
   git -C "${repo}" commit -qm "no AGENTS.md"
   expected_block > "${SANDBOX}/agents-expected"
 
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
 
   assert_success
   assert_files_equal "${SANDBOX}/agents-expected" "${repo}/AGENTS.md"
@@ -439,7 +438,7 @@ PY
   local repo="${SANDBOX}/example-project" count=0 path installed
   seat_plan > "${SANDBOX}/seat-plan"
 
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
 
   assert_success
   while IFS=$'\t' read -r path installed; do
@@ -459,7 +458,7 @@ PY
   new_repo
   local repo="${SANDBOX}/example-project"
 
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
 
   assert_success
   assert_file_exists "${repo}/docs/.ribbon-full-install-receipt"
@@ -480,7 +479,7 @@ PY
   cp "${repo}/CLAUDE.local.md" "${SANDBOX}/claude-before"
   ln -s CLAUDE.local.md "${repo}/herdr-config.md"
 
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
 
   assert_success
   assert_file_exists "${repo}/docs/.ribbon-full-install-receipt"
@@ -501,7 +500,7 @@ PY
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
   head="$(git -C "${repo}" rev-parse HEAD)"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs"
@@ -519,7 +518,7 @@ PY
   printf '%s\n' "${START_MARK}" >> "${repo}/AGENTS.md"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs"
@@ -535,7 +534,7 @@ PY
   local repo="${SANDBOX}/example-project"
   mkdir "${repo}/.ribbon"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs"
@@ -555,7 +554,7 @@ PY
   mkdir "${outside}"
   ln -s "${outside}" "${repo}/.ribbon"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs"
@@ -573,7 +572,7 @@ PY
   local repo="${SANDBOX}/example-project"
   printf '.ribbon/\n' > "${repo}/.gitignore"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs"
@@ -584,12 +583,12 @@ PY
 @test 'receipt v2 records the block and the seat files' {
   new_repo
   local repo="${SANDBOX}/example-project"
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
   assert_success
   seat_plan > "${SANDBOX}/seat-plan"
 
   # NUL-separated receipt fields; a seat is one field, and repr keeps a name's newline on one line.
-  run --separate-stderr python3 - "${repo}/docs/.ribbon-full-install-receipt" "${SANDBOX}/seat-plan" <<'PY'
+  run --separate-stderr python3 - "${repo}/docs/.ribbon-full-install-receipt" "${SANDBOX}/seat-plan" << 'PY'
 import sys
 
 receipt, plan = sys.argv[1:]
@@ -620,7 +619,7 @@ PY
   new_repo
   local repo="${SANDBOX}/example-project"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
   assert_success
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-seeded"
   # The roster's name and the gate's line filled, as a project does after a seed.
@@ -630,7 +629,7 @@ PY
   assert_files_not_equal "${SANDBOX}/agents-seeded" "${repo}/AGENTS.md"
   assert_file_contains "${repo}/AGENTS.md" 'Lollie'
 
-  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
 
   assert_success
   assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
@@ -643,11 +642,11 @@ PY
   local repo="${SANDBOX}/example-project"
   git -C "${repo}" rm -q AGENTS.md
   git -C "${repo}" commit -qm "no AGENTS.md"
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
   assert_success
   assert_file_exists "${repo}/AGENTS.md"
 
-  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
 
   assert_success
   assert_not_exists "${repo}/AGENTS.md"
@@ -657,11 +656,11 @@ PY
 @test 'uninstall keeps an edited seat file and removes the rest' {
   new_repo
   local repo="${SANDBOX}/example-project" edited='flows/adr.md' installed
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
   assert_success
   printf '\nA project edit.\n' >> "${repo}/.ribbon/protocol/${edited}"
 
-  run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
 
   assert_success
   seat_plan > "${SANDBOX}/seat-plan"
@@ -691,7 +690,7 @@ PY
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
   create_older_full_install "${repo}"
 
-  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
 
   assert_success
   assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
@@ -702,7 +701,7 @@ PY
 @test 'update keeps the roster and the gate' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
   assert_success
   sed -i "s/TODO(belt): a person's name/Lollie/" "${repo}/AGENTS.md"
   sed -i 's/^The gate: TODO(belt): the exact commands, in order\.$/The gate: make test/' \
@@ -719,7 +718,7 @@ PY
     printf '%s\n' "${END_MARK}"
   } > "${SANDBOX}/block-expected"
 
-  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" </dev/null
+  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" < /dev/null
 
   assert_success
   assert_file_contains "${repo}/AGENTS.md" 'Lollie'
@@ -732,13 +731,13 @@ PY
 @test 'update replaces an edited line of the block' {
   new_repo
   local repo="${SANDBOX}/example-project"
-  run seed "${repo}" </dev/null
+  run seed "${repo}" < /dev/null
   assert_success
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-original"
   sed -i '/ribbon:full-install:start/a a project line inside the block' "${repo}/AGENTS.md"
   git -C "${repo}" commit -qm "a line inside the block" -- AGENTS.md
 
-  run --separate-stderr seed --update "${repo}" </dev/null
+  run --separate-stderr seed --update "${repo}" < /dev/null
 
   assert_success
   assert_files_equal "${SANDBOX}/agents-original" "${repo}/AGENTS.md"

@@ -27,12 +27,12 @@ setup() {
   new_repo
   local repo="${SANDBOX}/example-project" head
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
   head="$(git -C "${repo}" rev-parse HEAD)"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --uninstall --rule testing "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --uninstall --rule testing "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fxq 'ribbon-seed-project: --rule cannot be used with --uninstall' "${SANDBOX}/stderr"
@@ -46,14 +46,14 @@ setup() {
   new_repo
   local repo="${SANDBOX}/example-project" head
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   git -C "${repo}" rm -q rules/README.md
   git -C "${repo}" commit -qm 'remove the rules guide'
   ln -s rules/README.md "${repo}/CLAUDE.md"
   head="$(git -C "${repo}" rev-parse HEAD)"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq 'rules/README.md aliases CLAUDE.md' "${SANDBOX}/stderr"
@@ -71,13 +71,13 @@ setup() {
   new_repo
   local repo="${SANDBOX}/example-project" head
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   chmod a-w "${repo}/rules"
   head="$(git -C "${repo}" rev-parse HEAD)"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --update --rule xunit-patterns "${repo}" </dev/null
+    seed --update --rule xunit-patterns "${repo}" < /dev/null
   # The mode goes back at once, before any assertion can stop the test.
   chmod u+w "${repo}/rules"
 
@@ -98,7 +98,7 @@ setup() {
   head="$(git -C "${repo}" rev-parse HEAD)"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --import-rules locked.md "${repo}" </dev/null
+    seed --import-rules locked.md "${repo}" < /dev/null
   # The mode goes back at once, before any assertion can stop the test.
   chmod 644 "${HOME}/.claude/rules/locked.md"
 
@@ -119,7 +119,7 @@ setup() {
   head="$(git -C "${repo}" rev-parse HEAD)"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --ribbon-home "${template}" "${repo}" </dev/null
+    seed --ribbon-home "${template}" "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq "template not found under ${template} (point --ribbon-home at the template repo)" \
@@ -134,7 +134,7 @@ setup() {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   copy_template "${template}"
   rm "${template}/protocol/rules/README.md"
@@ -143,7 +143,7 @@ setup() {
   head="$(git -C "${repo}" rev-parse HEAD)"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --update --ribbon-home "${template}" "${repo}" </dev/null
+    seed --update --ribbon-home "${template}" "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq "template not found under ${template} (point --ribbon-home at the template repo)" \
@@ -159,14 +159,14 @@ setup() {
   new_repo
   local repo="${SANDBOX}/example-project" head
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   git -C "${repo}" rm -qr rules
   git -C "${repo}" commit -qm 'remove the rules directory'
   ln -s rules "${repo}/CLAUDE.md"
   head="$(git -C "${repo}" rev-parse HEAD)"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq 'rules aliases CLAUDE.md' "${SANDBOX}/stderr"
@@ -187,7 +187,7 @@ setup() {
   printf '# locked\n' > "${HOME}/.claude/rules/testing.md"
   chmod 000 "${HOME}/.claude/rules/testing.md"
 
-  run run_saving_report "${SANDBOX}/output" seed --rule testing --import-rules testing.md "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --rule testing --import-rules testing.md "${repo}" < /dev/null
   # The mode goes back at once, before any assertion can stop the test.
   chmod 644 "${HOME}/.claude/rules/testing.md"
 
@@ -204,7 +204,7 @@ setup() {
   printf '# locked\n' > "${HOME}/.claude/rules/README.md"
   chmod 000 "${HOME}/.claude/rules/README.md"
 
-  run run_saving_report "${SANDBOX}/output" seed --import-rules README.md "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --import-rules README.md "${repo}" < /dev/null
   # The mode goes back at once, before any assertion can stop the test.
   chmod 644 "${HOME}/.claude/rules/README.md"
 
@@ -217,7 +217,7 @@ setup() {
   new_repo
   local repo="${SANDBOX}/example-project"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
 
   assert_success
   assert_dir_exists "${repo}/.ribbon/tmp"
@@ -239,7 +239,7 @@ setup() {
   new_repo
   local repo="${SANDBOX}/example-project"
 
-  run run_saving_report "${SANDBOX}/output" seed "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed "${repo}" < /dev/null
   assert_success
 
   [[ "$(line_after '  .ribbon/        ' "${SANDBOX}/output")" == "${TEMPORARY_DIRECTORY_LINE}" ]]
@@ -248,13 +248,13 @@ setup() {
 @test 'uninstall keeps the temporary directory' {
   new_repo
   local repo="${SANDBOX}/example-project"
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   mkdir -p "${repo}/.ribbon/tmp/plan-x"
   printf 'a plan note\n' > "${repo}/.ribbon/tmp/plan-x/note"
   cp "${repo}/.ribbon/tmp/plan-x/note" "${SANDBOX}/note-expected"
 
-  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
 
   assert_success
   assert_files_equal "${SANDBOX}/note-expected" "${repo}/.ribbon/tmp/plan-x/note"
@@ -265,16 +265,16 @@ setup() {
 @test 'seed accepts a ribbon folder that holds only tmp' {
   new_repo
   local repo="${SANDBOX}/example-project" path installed count=0
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   mkdir -p "${repo}/.ribbon/tmp/plan-x"
   printf 'a plan note\n' > "${repo}/.ribbon/tmp/plan-x/note"
   cp "${repo}/.ribbon/tmp/plan-x/note" "${SANDBOX}/note-expected"
-  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
   assert_success
   git -C "${repo}" commit -qam "uninstall"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
 
   assert_success
   assert_files_equal "${SANDBOX}/note-expected" "${repo}/.ribbon/tmp/plan-x/note"
@@ -287,7 +287,7 @@ setup() {
     assert_success
     count=$((count + 1))
   done < <(seat_plan)
-  (( count > 0 ))
+  ((count > 0))
 }
 
 @test 'seed refuses a ribbon folder that holds more than tmp' {
@@ -298,7 +298,7 @@ setup() {
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
   head="$(git -C "${repo}" rev-parse HEAD)"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs"
@@ -318,7 +318,7 @@ setup() {
   mkdir "${outside}" "${repo}/.ribbon"
   ln -s "${outside}" "${repo}/.ribbon/tmp"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   assert_not_exists "${repo}/docs"
@@ -338,11 +338,11 @@ setup() {
 @test 'update creates a missing temporary directory' {
   new_repo
   local repo="${SANDBOX}/example-project"
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   rm -rf "${repo}/.ribbon/tmp"
 
-  run --separate-stderr seed --update "${repo}" </dev/null
+  run --separate-stderr seed --update "${repo}" < /dev/null
 
   assert_success
   assert_dir_exists "${repo}/.ribbon/tmp"
@@ -357,7 +357,7 @@ setup() {
 @test 'update keeps the temporary directory and its gitignore' {
   new_repo
   local repo="${SANDBOX}/example-project"
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   mkdir -p "${repo}/.ribbon/tmp/plan-x"
   printf 'keep\n' > "${repo}/.ribbon/tmp/.gitignore"
@@ -365,7 +365,7 @@ setup() {
   cp "${repo}/.ribbon/tmp/.gitignore" "${SANDBOX}/gitignore-expected"
   cp "${repo}/.ribbon/tmp/plan-x/note" "${SANDBOX}/note-expected"
 
-  run --separate-stderr seed --update "${repo}" </dev/null
+  run --separate-stderr seed --update "${repo}" < /dev/null
 
   assert_success
   assert_files_equal "${SANDBOX}/gitignore-expected" "${repo}/.ribbon/tmp/.gitignore"
@@ -375,7 +375,7 @@ setup() {
 @test 'update refuses a temporary directory that is a link' {
   new_repo
   local repo="${SANDBOX}/example-project" outside="${SANDBOX}/outside" template="${SANDBOX}/template" head
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-seeded"
   copy_template "${template}"
@@ -386,7 +386,7 @@ setup() {
   ln -s "${outside}" "${repo}/.ribbon/tmp"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --update --ribbon-home "${template}" "${repo}" </dev/null
+    seed --update --ribbon-home "${template}" "${repo}" < /dev/null
 
   assert_failure 1
   # The refusal is stderr's last line, read from the raw file, as the old test took it.
@@ -403,7 +403,7 @@ setup() {
 @test 'update refuses a temporary directory that is a file' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   copy_template "${template}"
   printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
@@ -412,7 +412,7 @@ setup() {
   printf 'not a directory\n' > "${repo}/.ribbon/tmp"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --update --ribbon-home "${template}" "${repo}" </dev/null
+    seed --update --ribbon-home "${template}" "${repo}" < /dev/null
 
   assert_failure 1
   # The refusal is stderr's last line, read from the raw file, as the old test took it.
@@ -425,7 +425,7 @@ setup() {
 @test 'update leaves a gitignore link in the temporary directory' {
   new_repo
   local repo="${SANDBOX}/example-project" outside="${SANDBOX}/outside-gitignore"
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   mkdir -p "${repo}/.ribbon/tmp"
   rm -f "${repo}/.ribbon/tmp/.gitignore"
@@ -433,7 +433,7 @@ setup() {
   cp "${outside}" "${SANDBOX}/outside-expected"
   ln -s "${outside}" "${repo}/.ribbon/tmp/.gitignore"
 
-  run --separate-stderr seed --update "${repo}" </dev/null
+  run --separate-stderr seed --update "${repo}" < /dev/null
 
   assert_success
   assert_link_exists "${repo}/.ribbon/tmp/.gitignore"
@@ -446,7 +446,7 @@ setup() {
 @test 'update refuses an unwritable temporary directory' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   copy_template "${template}"
   printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
@@ -456,14 +456,13 @@ setup() {
   chmod 0555 "${repo}/.ribbon/tmp"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --update --ribbon-home "${template}" "${repo}" </dev/null
+    seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   # The mode goes back at once, before any assertion can stop the test.
   chmod u+w "${repo}/.ribbon/tmp"
 
   assert_failure 1
   # stderr's last line from the raw file: a trailing space or an extra line feed fails here.
-  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
-    == "ribbon-seed-project: not writable: ${repo}/.ribbon/tmp" ]]
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: not writable: ${repo}/.ribbon/tmp" ]]
   run --separate-stderr git -C "${repo}" rev-parse HEAD
   assert_success
   assert_output "${head}"
@@ -474,10 +473,10 @@ setup() {
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
   copy_template "${template}"
   printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
 
-  run run_saving_report "${SANDBOX}/output" seed --update --ribbon-home "${template}" "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
 
   [[ "$(line_after '  .ribbon/        ' "${SANDBOX}/output")" == "${TEMPORARY_DIRECTORY_LINE}" ]]
@@ -486,18 +485,17 @@ setup() {
 @test 'nothing to update names the temporary directory' {
   new_repo
   local repo="${SANDBOX}/example-project"
-  run --separate-stderr seed --rule testing "${repo}" </dev/null
+  run --separate-stderr seed --rule testing "${repo}" < /dev/null
   assert_success
-  run --separate-stderr seed --update --rule testing "${repo}" </dev/null
+  run --separate-stderr seed --update --rule testing "${repo}" < /dev/null
   assert_success
 
-  run run_saving_report "${SANDBOX}/output" seed --update --rule testing "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --update --rule testing "${repo}" < /dev/null
   assert_success
 
   [[ "$(line_after "Nothing to update: ${repo} already holds the current rendering." \
-      "${SANDBOX}/output")" == "${TEMPORARY_DIRECTORY_LINE}" ]]
-  [[ "$(line_after "${TEMPORARY_DIRECTORY_LINE}" "${SANDBOX}/output")" \
-      == "  worktrees:      a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree" ]]
+    "${SANDBOX}/output")" == "${TEMPORARY_DIRECTORY_LINE}" ]]
+  [[ "$(line_after "${TEMPORARY_DIRECTORY_LINE}" "${SANDBOX}/output")" == "  worktrees:      a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree" ]]
   [[ "$(line_after '  worktrees:' "${SANDBOX}/output")" == '  rules/'* ]]
 }
 
@@ -512,7 +510,7 @@ setup() {
   git -C "${repo}" add app.js
   git -C "${repo}" commit -qam "before rules"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
 
   assert_success
   assert_file_exists "${repo}/rules/README.md"
@@ -523,18 +521,17 @@ setup() {
 @test 'seed over an uncommitted uninstall refuses before any write' {
   new_repo
   local repo="${SANDBOX}/example-project"
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
-  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
   assert_success
   cp -a "${repo}" "${SANDBOX}/project-before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   # stderr's last line, read from the raw file, as the old test took it.
-  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
-    == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"
 }
 
@@ -546,7 +543,7 @@ setup() {
   git -C "${repo}" config user.email test@example.com
   git -C "${repo}" config user.name test
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_success
   # Git's complaint is absent from both raw files: the old test's one grep read them merged.
@@ -567,7 +564,7 @@ setup() {
   local repo="${SANDBOX}/example-project" linked="${SANDBOX}/linked-checkout"
   git -C "${repo}" worktree add -q -b linked-branch "${linked}"
 
-  run run_saving_report "${SANDBOX}/output" seed "${linked}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed "${linked}" < /dev/null
 
   assert_success
   assert_not_exists "${linked}/.ribbon/tmp"
@@ -583,12 +580,12 @@ setup() {
   copy_template "${template}"
   printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
   git -C "${repo}" worktree add -q -b linked-branch "${linked}"
-  run --separate-stderr seed "${linked}" </dev/null
+  run --separate-stderr seed "${linked}" < /dev/null
   assert_success
   printf 'the linked checkout keeps its own tmp entry\n' > "${linked}/.ribbon/tmp"
   cp "${linked}/.ribbon/tmp" "${SANDBOX}/tmp-expected"
 
-  run run_saving_report "${SANDBOX}/output" seed --update --ribbon-home "${template}" "${linked}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --update --ribbon-home "${template}" "${linked}" < /dev/null
 
   assert_success
   assert_files_equal "${SANDBOX}/tmp-expected" "${linked}/.ribbon/tmp"
@@ -600,11 +597,11 @@ setup() {
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
   copy_template "${template}"
   printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   printf 'keep\n' > "${repo}/.ribbon/tmp/.gitignore"
 
-  run run_saving_report "${SANDBOX}/output" seed --update --ribbon-home "${template}" "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
 
   # The summary and the note both reached the one file, as the old test's merged capture had them.
@@ -619,7 +616,7 @@ setup() {
   mkdir -p "${repo}/.ribbon/tmp"
   mkfifo "${repo}/.ribbon/tmp/.gitignore"
 
-  run run_saving_report "${SANDBOX}/output" seed "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed "${repo}" < /dev/null
 
   assert_success
   assert_fifo_exists "${repo}/.ribbon/tmp/.gitignore"
@@ -635,7 +632,7 @@ setup() {
   head="$(git -C "${repo}" rev-parse HEAD)"
   ln -s '.ribbon/tmp/.gitignore' "${repo}/CLAUDE.md"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq 'ribbon-seed-project: .ribbon/tmp/.gitignore aliases CLAUDE.md; refusing to write it' \
@@ -654,7 +651,7 @@ setup() {
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
   copy_template "${template}"
   printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   head="$(git -C "${repo}" rev-parse HEAD)"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-expected"
@@ -662,7 +659,7 @@ setup() {
   ln -s '.ribbon/tmp' "${repo}/CLAUDE.md"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --update --ribbon-home "${template}" "${repo}" </dev/null
+    seed --update --ribbon-home "${template}" "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq 'ribbon-seed-project: .ribbon/tmp aliases CLAUDE.md; refusing to write it' \

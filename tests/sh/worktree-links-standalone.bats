@@ -208,7 +208,7 @@ setup() {
   printf '# claude\n' > "${PROJ}/CLAUDE.md"
   printf '# claude local\n' > "${PROJ}/CLAUDE.local.md"
   GIT_CONFIG_GLOBAL="${global}" "${INSTALLER}" --projects "${PROJECTS}" \
-    example-project "${PROJ}" </dev/null
+    example-project "${PROJ}" < /dev/null
   WT="${SANDBOX}/wt"
   run env GIT_CONFIG_GLOBAL="${global}" git -C "${PROJ}" worktree add -q -b managed "${WT}"
   mode="$(stat -c %a "${tool_hooks}/post-checkout")"
@@ -237,7 +237,7 @@ setup() {
   new_sandbox
   local hook="${PROJ}/.git/hooks/post-checkout"
   mkdir -p "${PROJ}/.git/hooks"
-  cat > "${hook}" <<'EOF'
+  cat > "${hook}" << 'EOF'
 #!/bin/sh
 # ribbon:standalone:post-checkout
 # Links this machine's untracked Ribbon Protocol files into each linked worktree.
@@ -254,8 +254,7 @@ for f in AGENTS.local.md herdr-config.md CLAUDE.md CLAUDE.local.md; do
 done
 exit 0
 EOF
-  [[ "$(sha256sum "${hook}" | cut -d' ' -f1)" \
-    = 40beefad9e13ccb8fe45b05609a22aa03d1271ebf72d84bc3e5004bbab20eb68 ]]
+  [[ "$(sha256sum "${hook}" | cut -d' ' -f1)" = 40beefad9e13ccb8fe45b05609a22aa03d1271ebf72d84bc3e5004bbab20eb68 ]]
   run install example-project "${PROJ}"
   assert_success
   [[ ! -e "${hook}" ]]
@@ -287,7 +286,7 @@ EOF
   assert_success
   assert_output post-checkout
   # An install would retire it (C2), so only the uninstall can meet it here.
-  cat > "${hook}" <<'EOF'
+  cat > "${hook}" << 'EOF'
 #!/bin/sh
 # ribbon:standalone:post-checkout
 # Links this machine's untracked Ribbon Protocol files into each linked worktree.
@@ -304,8 +303,7 @@ for f in AGENTS.local.md herdr-config.md CLAUDE.md CLAUDE.local.md; do
 done
 exit 0
 EOF
-  [[ "$(sha256sum "${hook}" | cut -d' ' -f1)" \
-    = 40beefad9e13ccb8fe45b05609a22aa03d1271ebf72d84bc3e5004bbab20eb68 ]]
+  [[ "$(sha256sum "${hook}" | cut -d' ' -f1)" = 40beefad9e13ccb8fe45b05609a22aa03d1271ebf72d84bc3e5004bbab20eb68 ]]
   run run_saving_streams "${BATS_TEST_TMPDIR}/report.out" "${BATS_TEST_TMPDIR}/report.err" \
     uninstall example-project --remove-ribbon --yes
   assert_success
@@ -494,8 +492,7 @@ EOF
     install bare "${PROJ}"
   assert_failure 1
   # The refusal is stderr's last line, read from the raw file.
-  [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stderr")" \
-    = "ribbon-new-project: ${PROJ} ${NO_WORK_TREE_REFUSAL}" ]]
+  [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stderr")" = "ribbon-new-project: ${PROJ} ${NO_WORK_TREE_REFUSAL}" ]]
   [[ ! -e "${PROJ}/ribbon" ]]
   run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
   assert_failure
@@ -701,11 +698,9 @@ EOF
     "${INSTALLER}" --projects "${PROJECTS}" --rule testing example-project "${PROJ}"
   assert_failure 1
   # The helper prints the command's stderr on its stdout.
-  [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stdout")" \
-    = "About to write Ribbon files into ${PROJ}. Proceed? [y/N] ribbon-new-project: ${PROJ} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
+  [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stdout")" = "About to write Ribbon files into ${PROJ}. Proceed? [y/N] ribbon-new-project: ${PROJ} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
   [[ "$(tail -n 1 "${PROJ}/AGENTS.md")" = "${edit}" ]]
   [[ "$(gitc diff --numstat -- AGENTS.md)" = $'1\t0\tAGENTS.md' ]]
   [[ ! -e "${PROJECTS}/example-project" ]]
-  [[ "$(diff -rq "${SANDBOX}/project.before" "${PROJ}")" \
-    = "Files ${SANDBOX}/project.before/AGENTS.md and ${PROJ}/AGENTS.md differ" ]]
+  [[ "$(diff -rq "${SANDBOX}/project.before" "${PROJ}")" = "Files ${SANDBOX}/project.before/AGENTS.md and ${PROJ}/AGENTS.md differ" ]]
 }

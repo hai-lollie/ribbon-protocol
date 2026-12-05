@@ -59,7 +59,7 @@ setup() {
   # The refusal is looked for as a substring, on the raw stderr file, as the old test did.
   # shellcheck disable=SC2016
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" --ribbon-home "${fake}" example-project "${repo}" --rule testing </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" --ribbon-home "${fake}" example-project "${repo}" --rule testing < /dev/null
   chmod 644 "${fake}/protocol/rules/testing_rule.md"
 
   assert_failure 1
@@ -82,7 +82,7 @@ setup() {
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --import-rules locked.md </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --import-rules locked.md < /dev/null
   chmod 644 "${HOME}/.claude/rules/locked.md"
 
   assert_failure 1
@@ -184,7 +184,7 @@ setup() {
 
   # HC2's message is compared as the last line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
@@ -240,7 +240,7 @@ setup() {
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq \
@@ -296,7 +296,7 @@ setup() {
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq \
@@ -337,7 +337,7 @@ setup() {
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq 'ribbon-new-project: cannot move rules/sub: not a regular file' \
@@ -369,7 +369,7 @@ setup() {
   # The system's Git config is left out; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run env GIT_CONFIG_NOSYSTEM=1 bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq \
@@ -417,7 +417,7 @@ setup() {
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --rule testing </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --rule testing < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq \
@@ -437,7 +437,7 @@ setup() {
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq 'ribbon-new-project: cannot move rules/claude.md: CLAUDE.md links to it' \
@@ -460,7 +460,7 @@ setup() {
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq 'ribbon-new-project: cannot move rules/claude.md: CLAUDE.md links to it' \
@@ -525,7 +525,7 @@ setup() {
 
   # HC2's message is compared as the last line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
@@ -656,7 +656,7 @@ setup() {
 
   # HC2's message is compared as the last line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr tail -n 1 "${SANDBOX}/stderr"
@@ -677,7 +677,7 @@ setup() {
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq 'ribbon-new-project: cannot move rules/house.md: not a regular file' \
@@ -704,7 +704,7 @@ setup() {
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes < /dev/null
   chmod 644 "${repo}/rules/house.md"
 
   assert_failure 1

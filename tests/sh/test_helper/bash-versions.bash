@@ -12,10 +12,10 @@ bash_image() {
     context="$(mktemp -d)"
     printf 'FROM docker.io/library/bash:%s\nRUN apk add --no-cache %s\n' "${version}" "${IMAGE_PACKAGES}" \
       > "${context}/Containerfile"
-    podman build -q -t "${image}" "${context}" >/dev/null
+    podman build -q -t "${image}" "${context}" > /dev/null
     local code=$?
     rm -rf "${context}"
-    (( code == 0 )) || return 1
+    ((code == 0)) || return 1
   fi
   printf '%s\n' "${image}"
 }

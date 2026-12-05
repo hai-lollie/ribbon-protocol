@@ -88,7 +88,7 @@ setup() {
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq \
@@ -114,7 +114,7 @@ setup() {
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
   chmod u+w "${instance}/rules"
 
   assert_failure 1
@@ -145,7 +145,7 @@ setup() {
   # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run env PATH="${standin}:${PATH}" bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq \
@@ -184,7 +184,7 @@ setup() {
   # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run env PATH="${standin}:${PATH}" bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --force </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --force < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq "ribbon-new-project: cannot list ${instance} for --force" \
@@ -207,7 +207,7 @@ setup() {
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq \
@@ -233,7 +233,7 @@ setup() {
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq \
@@ -254,7 +254,7 @@ setup() {
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq \
@@ -280,7 +280,7 @@ setup() {
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq \
@@ -338,7 +338,7 @@ setup() {
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq \
@@ -377,7 +377,7 @@ setup() {
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq \
@@ -400,7 +400,7 @@ setup() {
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq \
@@ -444,7 +444,7 @@ setup() {
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq \
@@ -484,7 +484,7 @@ setup() {
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq \
@@ -527,7 +527,7 @@ setup() {
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq \
@@ -559,7 +559,7 @@ setup() {
 
   # HC2's bare message is compared as the last line: the run's stderr goes to a file as it is.
   run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --yes < /dev/null
 
   assert_failure 1
   # The refusal is stderr's last line, its line feed included: a line feed missing or extra fails.
@@ -598,7 +598,7 @@ setup() {
   # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
   # shellcheck disable=SC2016
   run env PATH="${standin}:${PATH}" bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_failure 1
   run --separate-stderr grep -Fxq \
@@ -650,7 +650,7 @@ setup() {
   # The stand-in speaks as a real rm does: its own error line on stderr, then exit 1.
   {
     printf '#!/usr/bin/env bash\nreal_rm=%q\n' "$(command -v rm)"
-    cat <<'EOF'
+    cat << 'EOF'
 last=""
 for a in "$@"; do last="${a}"; done
 case "${last}" in
@@ -663,7 +663,7 @@ EOF
 
   # The summary is on stdout, rm's error on stderr, each kept in a file: bats' capture drops a NUL.
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" env PATH="${standin}:${PATH}" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_success
   # grep -q exits at its match and could cost the first grep a SIGPIPE under pipefail: a false red.
@@ -712,7 +712,7 @@ EOF
   # The stand-in speaks as a real rm does: its own error line on stderr, then exit 1.
   {
     printf '#!/usr/bin/env bash\nreal_rm=%q\n' "$(command -v rm)"
-    cat <<'EOF'
+    cat << 'EOF'
 last=""
 for a in "$@"; do last="${a}"; done
 case "${last}" in
@@ -725,7 +725,7 @@ EOF
 
   # The summary is on stdout, rm's errors on stderr, each kept in a file: bats' capture drops a NUL.
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" env PATH="${standin}:${PATH}" \
-    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes </dev/null
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_success
   # The note and the list of what stays, as 9d17f41's installer prints them (report).
@@ -774,7 +774,7 @@ EOF
 
   # The first run: B.md cannot be removed and the install finishes, as the test above pins.
   run env PATH="${standin}:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" \
-    example-project "${repo}" --update --yes </dev/null
+    example-project "${repo}" --update --yes < /dev/null
   assert_success
 
   run install example-project "${repo}" --update --yes
@@ -861,7 +861,7 @@ EOF
   chmod +x "${standin}/rm"
 
   run env PATH="${standin}:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" \
-    example-project "${repo}" --update --yes </dev/null
+    example-project "${repo}" --update --yes < /dev/null
 
   assert_success
   run --separate-stderr git -C "${repo}" show --format= --name-status HEAD

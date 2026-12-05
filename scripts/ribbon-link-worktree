@@ -16,7 +16,7 @@ if [ $# -ne 1 ]; then
   exit 1
 fi
 case $1 in
-  -h|--help)
+  -h | --help)
     printf 'Usage:\n  ribbon-link-worktree <worktree-path>\n'
     exit 0
     ;;
@@ -42,12 +42,12 @@ if [ ! -d "${path}" ]; then
   exit 1
 fi
 # The kernel enters links before .., so cd -P names the same worktree; a logical cd might not.
-if ! cd -P "${path}" 2>/dev/null; then
+if ! cd -P "${path}" 2> /dev/null; then
   printf 'ribbon-link-worktree: not a directory: %s\n' "${path}" >&2
   exit 1
 fi
 # The x keeps the root's own newlines; %?x drops the command's newline and the x, no root byte.
-if ! root=$(git rev-parse --show-toplevel 2>/dev/null && printf x); then
+if ! root=$(git rev-parse --show-toplevel 2> /dev/null && printf x); then
   printf 'ribbon-link-worktree: not a git worktree: %s\n' "${path}" >&2
   exit 1
 fi
@@ -73,7 +73,7 @@ if [ ! -r "${script}" ]; then
   exit 1
 fi
 # With -e a link it cannot make ends the script, so the status checked below reports no success.
-( cd "${root}" && sh -e "${script}" )
+(cd "${root}" && sh -e "${script}")
 status=$?
 if [ "${status}" -ne 0 ]; then
   exit "${status}"

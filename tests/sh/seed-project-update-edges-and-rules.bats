@@ -27,10 +27,10 @@ setup() {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   # The whole file becomes CRLF, as a converted working copy's does.
-  python3 - "${repo}/AGENTS.md" <<'PY'
+  python3 - "${repo}/AGENTS.md" << 'PY'
 import sys
 
 path = sys.argv[1]
@@ -42,12 +42,12 @@ PY
   copy_template "${template}"
   printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
 
-  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" </dev/null
+  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
 
   assert_file_contains "${repo}/AGENTS.md" 'An edited sentence of guidance\.'
   # The bytes on either side of the block, CRLF frame included, are those the file held before.
-  run --separate-stderr python3 - "${SANDBOX}/agents-before" "${repo}/AGENTS.md" <<'PY'
+  run --separate-stderr python3 - "${SANDBOX}/agents-before" "${repo}/AGENTS.md" << 'PY'
 import sys
 
 before = open(sys.argv[1], "rb").read()
@@ -71,7 +71,7 @@ PY
   assert_success
   assert_line 'bytes outside the block unchanged: True'
   # The template renders the new block from the old block's own bytes.
-  python3 - "${SANDBOX}/agents-before" > "${SANDBOX}/old-block" <<'PY'
+  python3 - "${SANDBOX}/agents-before" > "${SANDBOX}/old-block" << 'PY'
 import sys
 
 data = open(sys.argv[1], "rb").read()
@@ -112,7 +112,7 @@ PY
   create_older_full_install "${repo}"
   rm "${repo}/AGENTS.md"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq 'holds an older full install' "${SANDBOX}/stderr"
@@ -124,9 +124,9 @@ PY
   new_repo
   local repo="${SANDBOX}/example-project" head
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
-  python3 - "${repo}/docs/.ribbon-full-install-receipt" <<'PY'
+  python3 - "${repo}/docs/.ribbon-full-install-receipt" << 'PY'
 import sys
 
 path = sys.argv[1]
@@ -137,7 +137,7 @@ PY
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
   head="$(git -C "${repo}" rev-parse HEAD)"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq 'invalid full-install ownership receipt; nothing changed' "${SANDBOX}/stderr"
@@ -151,13 +151,13 @@ PY
   new_repo
   local repo="${SANDBOX}/example-project" weird
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
   weird="${repo}"$'\n'
   mkdir -p "${weird}"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${weird}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${weird}" < /dev/null
 
   assert_failure 1
   grep -Fq 'unsupported character in the project repo path:' "${SANDBOX}/stderr"
@@ -168,17 +168,16 @@ PY
   new_repo
   local repo="${SANDBOX}/example-project"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   printf '\nUser edit.\n' >> "${repo}/.ribbon/protocol/flows/adr.md"
   cp -a "${repo}" "${SANDBOX}/project-before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" < /dev/null
 
   assert_failure 1
   # The refusal is stderr's last line, raw in the file; as text, a final newline or NUL is lost.
-  [[ "$(tail -n 1 "${SANDBOX}/stderr")" \
-    == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
   run --separate-stderr tail -n 1 "${repo}/.ribbon/protocol/flows/adr.md"
   assert_success
   assert_output 'User edit.'
@@ -194,7 +193,7 @@ PY
   git -C "${repo}" commit -qm 'ignore a rule seed'
   head="$(git -C "${repo}" rev-parse HEAD)"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --rule testing "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --rule testing "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq 'rules/testing.md is ignored by Git; allow it before installing' "${SANDBOX}/stderr"
@@ -210,14 +209,14 @@ PY
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
   local seat='.ribbon/protocol/flows/adr.md'
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   printf 'witness\n' > "${SANDBOX}/witness.md"
   ln -s "${SANDBOX}/witness.md" "${repo}/${seat}.ribbon-new"
   copy_template "${template}"
   printf '\nAn edited sentence of the adr flow.\n' >> "${template}/protocol/flows/adr.md"
 
-  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" </dev/null
+  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
 
   run --separate-stderr grep -Fxq 'witness' "${SANDBOX}/witness.md"
@@ -237,7 +236,7 @@ PY
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
   local retired='.ribbon/protocol/handlers/herdr.md'
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   mv "${repo}/.ribbon/protocol/handlers" "${SANDBOX}/outside-handlers"
   ln -s "${SANDBOX}/outside-handlers" "${repo}/.ribbon/protocol/handlers"
@@ -249,7 +248,7 @@ PY
   sed -i '/handlers\/herdr.md/d' "${template}/protocol/seats.md"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --update --ribbon-home "${template}" "${repo}" </dev/null
+    seed --update --ribbon-home "${template}" "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq "unsafe destination: ${retired}" "${SANDBOX}/stderr"
@@ -264,13 +263,13 @@ PY
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   chmod 0600 "${repo}/.ribbon/protocol/flows/adr.md"
   copy_template "${template}"
   printf '\nAn edited sentence of the adr flow.\n' >> "${template}/protocol/flows/adr.md"
 
-  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" </dev/null
+  run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
 
   run --separate-stderr stat -c %a "${repo}/.ribbon/protocol/flows/adr.md"
@@ -284,7 +283,7 @@ PY
   mkdir "${SANDBOX}/proj" "${SANDBOX}/proj"$'\n'
   ln -s "proj"$'\n' "${SANDBOX}/link"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${SANDBOX}/link" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${SANDBOX}/link" < /dev/null
 
   assert_failure 1
   grep -Fq 'unsupported character in the project repo path:' "${SANDBOX}/stderr"
@@ -300,13 +299,13 @@ PY
   new_repo
 
   mkdir "${SANDBOX}/proj" "${SANDBOX}/proj"$'\n'
-  run --separate-stderr seed "${SANDBOX}/proj" </dev/null
+  run --separate-stderr seed "${SANDBOX}/proj" < /dev/null
   assert_success
   cp "${SANDBOX}/proj/AGENTS.md" "${SANDBOX}/agents-before"
   cp "${SANDBOX}/proj/docs/.ribbon-full-install" "${SANDBOX}/record-before"
   ln -s "proj"$'\n' "${SANDBOX}/link"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${SANDBOX}/link" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${SANDBOX}/link" < /dev/null
 
   assert_failure 1
   grep -Fq 'unsupported character in the project repo path:' "${SANDBOX}/stderr"
@@ -318,13 +317,13 @@ PY
   new_repo
 
   mkdir "${SANDBOX}/proj" "${SANDBOX}/proj"$'\n'
-  run --separate-stderr seed "${SANDBOX}/proj" </dev/null
+  run --separate-stderr seed "${SANDBOX}/proj" < /dev/null
   assert_success
   cp "${SANDBOX}/proj/AGENTS.md" "${SANDBOX}/agents-before"
   cp "${SANDBOX}/proj/docs/.ribbon-full-install" "${SANDBOX}/record-before"
   ln -s "proj"$'\n' "${SANDBOX}/link"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --uninstall "${SANDBOX}/link" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --uninstall "${SANDBOX}/link" < /dev/null
 
   assert_failure 1
   grep -Fq 'unsupported character in the project repo path:' "${SANDBOX}/stderr"
@@ -337,7 +336,7 @@ PY
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
   local retired='.ribbon/protocol/handlers/herdr.md'
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   ln -s "${retired}" "${repo}/CLAUDE.local.md"
   cp "${repo}/${retired}" "${SANDBOX}/herdr-before"
@@ -348,7 +347,7 @@ PY
   sed -i '/handlers\/herdr.md/d' "${template}/protocol/seats.md"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --update --ribbon-home "${template}" "${repo}" </dev/null
+    seed --update --ribbon-home "${template}" "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq "${retired} aliases CLAUDE.local.md; refusing to write it" "${SANDBOX}/stderr"
@@ -364,7 +363,7 @@ PY
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
   local record='docs/.ribbon-full-install'
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   ln -s "${record}" "${repo}/CLAUDE.local.md"
   cp "${repo}/${record}" "${SANDBOX}/record-before"
@@ -373,7 +372,7 @@ PY
   printf 'ribbon 2\n' > "${template}/VERSION"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --update --ribbon-home "${template}" "${repo}" </dev/null
+    seed --update --ribbon-home "${template}" "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq "${record} aliases CLAUDE.local.md; refusing to write it" "${SANDBOX}/stderr"
@@ -389,7 +388,7 @@ PY
   local seat='.ribbon/protocol/flows/adr.md'
 
   copy_template "${template}"
-  cat >> "${template}/protocol/flows/adr.md" <<'EOF'
+  cat >> "${template}/protocol/flows/adr.md" << 'EOF'
 
 <!-- ribbon:belt:start -->
 | Role | Agent | Model |
@@ -397,12 +396,12 @@ PY
 | Trusted verifier | the project's gate | tools |
 <!-- ribbon:belt:end -->
 EOF
-  run --separate-stderr seed --ribbon-home "${template}" "${repo}" </dev/null
+  run --separate-stderr seed --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
   run --separate-stderr grep -Fq '<!-- ribbon:belt:start -->' "${repo}/${seat}"
   assert_success
 
-  run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
   assert_success
 
   # The preview and the report are the run's own bytes, both streams in one file.
@@ -417,7 +416,7 @@ EOF
   new_repo
   local repo="${SANDBOX}/example-project"
 
-  run --separate-stderr seed --rule xunit-patterns "${repo}" </dev/null
+  run --separate-stderr seed --rule xunit-patterns "${repo}" < /dev/null
   assert_success
 
   assert_files_equal "${RIBBON_HOME}/protocol/rules/xunit-patterns_rule.md" \
@@ -434,7 +433,7 @@ EOF
   head="$(git -C "${repo}" rev-parse HEAD)"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --rule nope "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --rule nope "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq -- '--rule: no such template rule: nope (one of: testing, xunit-patterns)' \
@@ -450,7 +449,7 @@ EOF
   new_repo
   local repo="${SANDBOX}/example-project"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --rule ../x "${repo}" </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --rule ../x "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq -- '--rule takes rule names, not paths: ../x' "${SANDBOX}/stderr"
@@ -461,7 +460,7 @@ EOF
   new_repo
   local repo="${SANDBOX}/example-project"
 
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" --rule </dev/null
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed "${repo}" --rule < /dev/null
 
   assert_failure 1
   grep -Fq -- '--rule takes exactly one rule name (repeat the flag for more)' "${SANDBOX}/stderr"
@@ -535,10 +534,10 @@ EOF
   new_repo
   local repo="${SANDBOX}/example-project"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
 
-  run run_saving_report "${SANDBOX}/output" seed --update --rule xunit-patterns "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --update --rule xunit-patterns "${repo}" < /dev/null
   assert_success
 
   # The summary's line is the run's own bytes, both streams in one file.
@@ -557,13 +556,13 @@ EOF
   new_repo
   local repo="${SANDBOX}/example-project"
 
-  run --separate-stderr seed --rule testing "${repo}" </dev/null
+  run --separate-stderr seed --rule testing "${repo}" < /dev/null
   assert_success
   printf '\nUser edit.\n' >> "${repo}/rules/testing.md"
   git -C "${repo}" add rules/testing.md
   git -C "${repo}" commit -qm 'user edit'
 
-  run run_saving_report "${SANDBOX}/output" seed --update --rule testing "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --update --rule testing "${repo}" < /dev/null
   assert_success
 
   assert_file_contains "${repo}/rules/testing.md" 'User edit\.'
@@ -579,10 +578,10 @@ EOF
   mkdir -p "${HOME}/.claude/rules"
   printf '# one\n' > "${HOME}/.claude/rules/one.md"
 
-  run --separate-stderr seed "${repo}" </dev/null
+  run --separate-stderr seed "${repo}" < /dev/null
   assert_success
 
-  run run_saving_report "${SANDBOX}/output" seed --update --import-rules one.md "${repo}" </dev/null
+  run run_saving_report "${SANDBOX}/output" seed --update --import-rules one.md "${repo}" < /dev/null
   assert_success
 
   grep -Fq 'wrote rules/one.md' "${SANDBOX}/output"

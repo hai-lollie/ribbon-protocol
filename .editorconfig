@@ -1,0 +1,14 @@
+# The repository's own style; no .editorconfig above this folder applies.
+root = true
+
+[{**.sh,**.bash,**.bats,scripts/ribbon-{new-project,seed-project,worktree-links,link-worktree}}]
+indent_style = space
+indent_size = 2
+switch_case_indent = true
+binary_next_line = true
+space_redirects = true
+
+[tests/sh/test_helper/bats-{assert,file,support}/**]
+ignore = true
+indent_style = unset
+indent_size = unset

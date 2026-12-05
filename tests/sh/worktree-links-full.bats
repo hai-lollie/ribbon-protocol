@@ -535,7 +535,7 @@ setup() {
   printf '# example-project AGENTS\n' > "${SANDBOX}/repos/example-project/AGENTS.md"
   PROJ="${SANDBOX}/repos/example-project"
   seed_install "${PROJ}"
-  python3 - "${PROJ}/docs/.ribbon-full-install-receipt" > "${BATS_TEST_TMPDIR}/expected" <<'PY'
+  python3 - "${PROJ}/docs/.ribbon-full-install-receipt" > "${BATS_TEST_TMPDIR}/expected" << 'PY'
 import sys
 fields = open(sys.argv[1], "rb").read().split(b"\0")
 entries = []
@@ -731,8 +731,7 @@ PY
   run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     seed_install "${PROJ}"
   assert_failure 1
-  [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stderr")" \
-    = "ribbon-seed-project: ${PROJ} ${NO_WORK_TREE_REFUSAL}" ]]
+  [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stderr")" = "ribbon-seed-project: ${PROJ} ${NO_WORK_TREE_REFUSAL}" ]]
   run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
   assert_failure
   assert_project_unchanged_since "${SANDBOX}/bare.before" "${PROJ}"
@@ -752,8 +751,7 @@ PY
   run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     seed_update "${PROJ}"
   assert_failure 1
-  [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stderr")" \
-    = "ribbon-seed-project: ${PROJ} ${NO_WORK_TREE_REFUSAL}" ]]
+  [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stderr")" = "ribbon-seed-project: ${PROJ} ${NO_WORK_TREE_REFUSAL}" ]]
   [[ "$(tail -n 1 "${seat}")" = 'edited by hand' ]]
   assert_project_unchanged_since "${SANDBOX}/bare.before" "${PROJ}"
 }
@@ -771,8 +769,7 @@ PY
   run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     seed_install "${PROJ}"
   assert_failure 1
-  [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stderr")" \
-    = "ribbon-seed-project: ${PROJ} ${NO_WORK_TREE_REFUSAL}" ]]
+  [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stderr")" = "ribbon-seed-project: ${PROJ} ${NO_WORK_TREE_REFUSAL}" ]]
   run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
   assert_failure
   assert_project_unchanged_since "${SANDBOX}/bare.before" "${PROJ}"
@@ -827,16 +824,14 @@ PY
   local edit='changed while the prompt was open'
   cp -a "${PROJ}" "${SANDBOX}/project.before"
   GIT_AUTHOR_NAME='Ribbon Test' GIT_AUTHOR_EMAIL='ribbon@test.invalid' \
-  GIT_COMMITTER_NAME='Ribbon Test' GIT_COMMITTER_EMAIL='ribbon@test.invalid' \
+    GIT_COMMITTER_NAME='Ribbon Test' GIT_COMMITTER_EMAIL='ribbon@test.invalid' \
     run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     run_a_command_editing_a_file_at_the_prompt "${PROJ}/AGENTS.md" \
     "${FULL_INSTALLER}" --rule testing "${PROJ}"
   assert_failure 1
   # The question's last character is not a newline, so the refusal follows it on the same text line.
-  [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stdout")" \
-    = "About to write Ribbon files into ${PROJ}. Proceed? [y/N] ribbon-seed-project: ${PROJ} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
+  [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stdout")" = "About to write Ribbon files into ${PROJ}. Proceed? [y/N] ribbon-seed-project: ${PROJ} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
   [[ "$(tail -n 1 "${PROJ}/AGENTS.md")" = "${edit}" ]]
   [[ "$(gitc diff --numstat -- AGENTS.md)" = $'1\t0\tAGENTS.md' ]]
-  [[ "$(diff -rq "${SANDBOX}/project.before" "${PROJ}")" \
-    = "Files ${SANDBOX}/project.before/AGENTS.md and ${PROJ}/AGENTS.md differ" ]]
+  [[ "$(diff -rq "${SANDBOX}/project.before" "${PROJ}")" = "Files ${SANDBOX}/project.before/AGENTS.md and ${PROJ}/AGENTS.md differ" ]]
 }

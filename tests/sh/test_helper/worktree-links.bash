@@ -55,13 +55,13 @@ gitc() {
 
 # Non-interactive: the confirmation and the rule picker read a terminal only.
 install() {
-  "${SCRIPT_DIR}/ribbon-new-project" --projects "${PROJECTS}" "$@" </dev/null
+  "${SCRIPT_DIR}/ribbon-new-project" --projects "${PROJECTS}" "$@" < /dev/null
 }
 
 # --yes keeps both prompts from waiting; the commit identity is pinned, as gitc's.
 seed_install() {
   GIT_AUTHOR_NAME='Ribbon Test' GIT_AUTHOR_EMAIL='ribbon@test.invalid' \
-  GIT_COMMITTER_NAME='Ribbon Test' GIT_COMMITTER_EMAIL='ribbon@test.invalid' \
+    GIT_COMMITTER_NAME='Ribbon Test' GIT_COMMITTER_EMAIL='ribbon@test.invalid' \
     "${FULL_INSTALLER}" --yes "$@"
 }
 
@@ -75,7 +75,7 @@ seed_uninstall() {
 
 # Non-interactive, as install: a preview's confirmation cannot wait.
 uninstall() {
-  "${INSTALLER}" --projects "${PROJECTS}" --uninstall "$@" </dev/null
+  "${INSTALLER}" --projects "${PROJECTS}" --uninstall "$@" < /dev/null
 }
 
 assert_linked() {
@@ -125,7 +125,7 @@ newline_main_checkout_beside_another_repository() {
 
 # The digest is the installer's, so a drifted literal fails here, not later.
 write_ribbon_2s_hook() {
-  cat > "$1" <<'EOF'
+  cat > "$1" << 'EOF'
 #!/bin/sh
 # ribbon:standalone:post-checkout
 # Links this machine's untracked Ribbon Protocol files into each linked worktree.
@@ -142,8 +142,7 @@ for f in AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
 done
 exit 0
 EOF
-  if [[ "$(sha256sum "$1" | cut -d' ' -f1)" \
-    != 74821b0b6d525fa382265d29c6558075d38ed1924e83df1b2844d57c24c4fbf2 ]]; then
+  if [[ "$(sha256sum "$1" | cut -d' ' -f1)" != 74821b0b6d525fa382265d29c6558075d38ed1924e83df1b2844d57c24c4fbf2 ]]; then
     fail "$1 does not hold ribbon 2's worktree hook bytes"
   fi
 }
@@ -167,15 +166,15 @@ install_with_a_shared_hooks_folder() {
   case "$1" in
     install)
       GIT_CONFIG_GLOBAL="${SHARED_GLOBAL}" "${INSTALLER}" \
-        --projects "${PROJECTS}" example-project "${PROJ}" </dev/null
+        --projects "${PROJECTS}" example-project "${PROJ}" < /dev/null
       ;;
     force)
       GIT_CONFIG_GLOBAL="${SHARED_GLOBAL}" "${INSTALLER}" \
-        --projects "${PROJECTS}" --force example-project "${PROJ}" </dev/null
+        --projects "${PROJECTS}" --force example-project "${PROJ}" < /dev/null
       ;;
     update)
       GIT_CONFIG_GLOBAL="${SHARED_GLOBAL}" "${INSTALLER}" \
-        --projects "${PROJECTS}" --update example-project </dev/null
+        --projects "${PROJECTS}" --update example-project < /dev/null
       ;;
   esac
 }
@@ -196,7 +195,7 @@ assert_shared_hooks_folder_untouched() {
 
 # Tree against tree with diff -r: the index and HEAD included.
 assert_project_unchanged_since() {
-  if ! diff -r "$1" "$2" >/dev/null 2>&1; then
+  if ! diff -r "$1" "$2" > /dev/null 2>&1; then
     fail "$2 is not as it was since $1"
   fi
 }
@@ -204,7 +203,7 @@ assert_project_unchanged_since() {
 # RIBBON_TEST_ANSWER names what happens while the prompt is open; it then answers yes.
 prompt_fixture() {
   mkdir "${SANDBOX}/python"
-  cat > "${SANDBOX}/python/sitecustomize.py" <<'PY'
+  cat > "${SANDBOX}/python/sitecustomize.py" << 'PY'
 import builtins
 import os
 import sys
@@ -252,7 +251,7 @@ PY
 run_a_command_swapping_the_hooks_at_the_prompt() {
   local hooks="$1" shared="$2"
   shift 2 || return 1
-  python3 - "${hooks}" "${shared}" "$@" <<'PY'
+  python3 - "${hooks}" "${shared}" "$@" << 'PY'
 import os
 import pty
 import select
@@ -304,7 +303,7 @@ PY
 run_a_command_editing_a_file_at_the_prompt() {
   local file="$1"
   shift || return 1
-  python3 - "${file}" "$@" <<'PY'
+  python3 - "${file}" "$@" << 'PY'
 import os
 import pty
 import select
