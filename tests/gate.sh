@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+# The gate: every check of the belt, in one order, from one script, for a person and for CI.
+# Usage: tests/gate.sh [--label NAME] [--evidence DIR] [--exclude-suite NAME]
+# The label is gate unless --label names one.
+# --exclude-suite NAME: tests/sh/NAME.bats is not run; in its place, a line says excluded.
+# Each tool comes from its variable (BATS, SHELLCHECK, SHFMT, RUFF, PYTHON), or from PATH by name.
+# A check's output goes to DIR/<label>-<check>.txt, or to a folder the gate removes at its exit.
+# No range check here: the caller adds git diff --check BASE...HEAD with its base.
+# Needs bash 4.4: before it, `set -u` treats an empty array as unbound.
+if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
+  printf 'tests/gate.sh: needs bash 4.4 or newer, not %s; on macOS: brew install bash\n' \
+    "${BASH_VERSION}" >&2
+  exit 1
+fi
+
+# A set CDPATH could take cd to a relative DIR elsewhere: DIR is the folder the caller names.
+unset CDPATH
+
+set -u
+
+readonly USAGE="usage: tests/gate.sh [--label NAME] [--evidence DIR] [--exclude-suite NAME]; a label is letters, digits, '.', '_' or '-'"
+readonly MACOS_LINE='# ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils'
+readonly BATS="${BATS:-bats}" SHELLCHECK="${SHELLCHECK:-shellcheck}" SHFMT="${SHFMT:-shfmt}" \
+  RUFF="${RUFF:-ruff}" PYTHON="${PYTHON:-python3}"
+# A failed check sets this to 1: the gate's exit code.
+STATUS=0
+# The files of the gate's checks: its exit removes those in the temporary folder it made.
+WRITTEN=()
+# The folder of the gate's files: DIR, or the temporary folder it made and removes at its exit.
+OUTPUT_FOLDER=''
+
+# At exit, the gate removes the files it wrote into the temporary folder it made, then that folder.
+# shellcheck disable=SC2329
+remove_own_files() {
+  local written
+  # No folder of this run: a name it failed to make is another's, and no check has written.
+  [[ -n "${OUTPUT_FOLDER}" ]] || return 0
+  for written in "${WRITTEN[@]}"; do
+    rm -f -- "${written}"
+  done
+  if [[ -d "${OUTPUT_FOLDER}" ]]; then
+    rmdir -- "${OUTPUT_FOLDER}"
+  fi
+}
+
+# check <name> <command...>: the command's output goes to one file, then one line says how it went.
+check() {
+  local name="$1" output="${OUTPUT_FOLDER}/${LABEL}-$1.txt" code passed failed
+  shift
+  # The gate knows the file before the command opens it: an interrupt leaves none behind.
+  WRITTEN+=("${output}")
+  "$@" > "${output}" 2>&1
+  code=$?
+  # The counts of today's gate: lines that start with ok or PASSED, and with FAIL, ERROR or not ok.
+  passed="$(grep -cE '^(ok|PASSED)' "${output}")"
+  failed="$(grep -cE '^(FAIL|ERROR|not ok)' "${output}")"
+  printf '%s exit %d ok %s FAIL %s\n' "${name}" "${code}" "${passed}" "${failed}"
+  [[ "${code}" -eq 0 ]] || STATUS=1
+}
+
+# Any other argument, a missing value, or a NAME of another shape: the usage line on stderr, exit 2.
+refuse_arguments() {
+  printf '%s\n' "${USAGE}" >&2
+  exit 2
+}
+
+# require_value <option> [<value>...]: a value that is absent, empty, or starts with '-' is missing.
+require_value() {
+  [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || refuse_arguments
+}
+
+# is_name <word>: a label, a suite's name: letters, digits, '.', '_' or '-', from a letter or digit.
+is_name() {
+  # The C locale keeps the ranges to ASCII: a UTF-8 locale's order lets an accented letter match.
+  local LC_ALL=C
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]
+}
+
+LABEL=gate
+EVIDENCE=''
+EXCLUDED_SUITES=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --label)
+      require_value "$@"
+      LABEL="$2"
+      shift 2
+      ;;
+    --evidence)
+      require_value "$@"
+      EVIDENCE="$2"
+      shift 2
+      ;;
+    --exclude-suite)
+      require_value "$@"
+      EXCLUDED_SUITES+=("$2")
+      shift 2
+      ;;
+    *)
+      refuse_arguments
+      ;;
+  esac
+done
+
+# A label names the gate's files: a name of another shape is refused, as an unknown option is.
+is_name "${LABEL}" || refuse_arguments
+
+# An excluded suite is one of the gate's own: any other NAME is refused, as an unknown option is.
+for suite in "${EXCLUDED_SUITES[@]}"; do
+  is_name "${suite}" || refuse_arguments
+  [[ -f "$(dirname -- "${BASH_SOURCE[0]}")/sh/${suite}.bats" ]] || refuse_arguments
+done
+
+# DIR is made when missing; its absolute path keeps a relative DIR the caller's.
+if [[ -n "${EVIDENCE}" ]]; then
+  mkdir -p -- "${EVIDENCE}" || exit 2
+  OUTPUT_FOLDER="$(cd -- "${EVIDENCE}" && pwd)" || exit 2
+else
+  # A relative TMPDIR is the caller's: the gate makes it absolute before it changes folder.
+  root="${TMPDIR:-/tmp}"
+  [[ "${root}" == /* ]] || root="${PWD}/${root}"
+  # The name stands before the folder: an interrupt in between finds nothing to remove.
+  OUTPUT_FOLDER="$(mktemp -u "${root}/ribbon-gate.XXXXXXXXXX")" || exit 2
+  trap remove_own_files EXIT
+  # A folder the gate fails to make is not its own: emptied, the exit handler leaves it alone.
+  mkdir -m 0700 -- "${OUTPUT_FOLDER}" || {
+    OUTPUT_FOLDER=''
+    exit 2
+  }
+fi
+readonly OUTPUT_FOLDER
+
+# The gate runs from the repository that holds it, whatever the caller's folder.
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." || exit 2
+
+# Before any check runs: a suite name of another shape, or one ending in -macos, is refused.
+for suite_file in tests/sh/*.bats; do
+  [[ -f "${suite_file}" ]] || continue
+  suite="${suite_file##*/}"
+  suite="${suite%.bats}"
+  if ! is_name "${suite}" || [[ "${suite}" == *-macos ]]; then
+    printf "tests/gate.sh: a suite name must be letters, digits, '.', '_' or '-' and must not end in -macos: %s\n" \
+      "${suite_file}" >&2
+    exit 2
+  fi
+done
+
+# For shellcheck, a script goes by its first line; the suites and the helpers are bash.
+BASH_FILES=(tests/gate.sh)
+SH_FILES=()
+for file in scripts/* tests/sh/*.bats tests/sh/test_helper/*.bash; do
+  # A glob that matches nothing names no file: -f, never -e, keeps a folder out.
+  [[ -f "${file}" ]] || continue
+  if [[ "${file}" == scripts/* ]]; then
+    case "$(head -n 1 "${file}")" in
+      '#!/usr/bin/env bash') BASH_FILES+=("${file}") ;;
+      '#!/bin/sh') SH_FILES+=("${file}") ;;
+    esac
+  else
+    BASH_FILES+=("${file}")
+  fi
+done
+
+# is_excluded <suite>: the caller gave --exclude-suite this suite.
+is_excluded() {
+  local excluded
+  for excluded in "${EXCLUDED_SUITES[@]}"; do
+    [[ "${excluded}" == "$1" ]] && return 0
+  done
+  return 1
+}
+
+# holds_macos_line <suite_file>: the suite holds the line that runs it again, as a Mac.
+holds_macos_line() {
+  grep -qx "${MACOS_LINE}" "$1"
+}
+
+# refuse_shfmt_defaults: the shfmt check without .editorconfig: it fails and names the cause.
+# shellcheck disable=SC2329
+refuse_shfmt_defaults() {
+  printf "no .editorconfig at the repository root: shfmt would use its defaults\n"
+  return 1
+}
+
+# Each suite runs under bats --tap, and one with the exact line again as a Mac with Homebrew tools.
+# An excluded suite is not run: in its place its line says excluded, and no exit code changes.
+for suite_file in tests/sh/*.bats; do
+  [[ -f "${suite_file}" ]] || continue
+  suite="${suite_file##*/}"
+  suite="${suite%.bats}"
+  if is_excluded "${suite}"; then
+    printf 'bats-%s excluded\n' "${suite}"
+    if holds_macos_line "${suite_file}"; then
+      printf 'bats-%s-macos excluded\n' "${suite}"
+    fi
+    continue
+  fi
+  check "bats-${suite}" "${BATS}" --tap "${suite_file}"
+  if holds_macos_line "${suite_file}"; then
+    check "bats-${suite}-macos" env RIBBON_TEST_TOOLS=macos-coreutils "${BATS}" --tap "${suite_file}"
+  fi
+done
+
+check shellcheck "${SHELLCHECK}" "${BASH_FILES[@]}"
+check shellcheck-sh "${SHELLCHECK}" -s sh "${SH_FILES[@]}"
+# Without .editorconfig, shfmt would format by its defaults: the check fails instead of running it.
+if [[ -f .editorconfig ]]; then
+  check shfmt "${SHFMT}" -d scripts tests
+else
+  check shfmt refuse_shfmt_defaults
+fi
+check py-compile "${PYTHON}" -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' \
+  scripts/ribbon-render-protocol
+check pytest env PYTHONDONTWRITEBYTECODE=1 "${PYTHON}" -m pytest -p no:cacheprovider -rA tests/python
+check test-lint env PYTHONDONTWRITEBYTECODE=1 "${PYTHON}" -I tests/lint/bats_traps.py tests/sh
+check ruff-check "${RUFF}" check --no-cache
+check ruff-format "${RUFF}" format --no-cache --check
+check diff-check git diff --check HEAD
+
+printf 'gate %s: overall exit %d\n' "${LABEL}" "${STATUS}"
+exit "${STATUS}"
