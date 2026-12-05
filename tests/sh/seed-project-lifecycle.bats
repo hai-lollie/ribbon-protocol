@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# The full installer's suite, scripts/ribbon-seed-project: its second slice, thirty-eight tests.
+# The full installer's suite, scripts/ribbon-seed-project: its second slice, forty tests.
 # One test per old test function, named by its name without test_ and with underscores as spaces.
-# The last test is newer than the old suite: an installer without its program file refuses.
+# The last tests are newer than the old suite: a missing or unreadable program, a linked installer.
 # Every old assertion is kept, as strict or stricter; each command's status is asserted as measured.
 # The seeder runs with </dev/null on stdin: it asks its questions of a terminal, and waits.
 # A fact is read where it is written: a refusal on stderr, a plan on stdout, bytes through cmp.
@@ -763,6 +763,46 @@ PY
   printf '%s\n' "ribbon-seed-project: missing ${alone}/scripts/ribbon-uninstall-full.py" \
     > "${SANDBOX}/stderr-expected"
   assert_files_equal "${SANDBOX}/stderr-expected" "${SANDBOX}/stderr"
+  # Nothing on stdout, and the project tree, .git included, as it was.
+  [[ ! -s "${SANDBOX}/stdout" ]]
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
+# A link elsewhere still reaches the program beside the real installer.
+@test 'uninstall through a linked installer finds its program' {
+  new_repo
+  local repo="${SANDBOX}/example-project" bin="${SANDBOX}/bin"
+  run seed "${repo}" < /dev/null
+  assert_success
+  mkdir -p "${bin}"
+  ln -s "${SEEDER}" "${bin}/ribbon-seed-project"
+
+  run run_saving_report "${SANDBOX}/preview" \
+    "${bin}/ribbon-seed-project" --uninstall --yes "${repo}" < /dev/null
+
+  assert_success
+  # The preview line, raw: a stray NUL fails grep -Fq, while bats' capture would drop it and match.
+  grep -Fq 'Dry run only; use --uninstall --remove-ribbon to apply.' "${SANDBOX}/preview"
+}
+
+# The program exists but is unreadable: the installer refuses before Python starts.
+@test 'uninstall refuses an unreadable program' {
+  new_repo
+  local repo="${SANDBOX}/example-project" copied="${SANDBOX}/copied"
+  run seed "${repo}" < /dev/null
+  assert_success
+  cp -a "${repo}" "${SANDBOX}/project-before"
+  # The installer and its program in another folder's scripts/, the program unreadable.
+  mkdir -p "${copied}/scripts"
+  cp "${SEEDER}" "${RIBBON_HOME}/scripts/ribbon-uninstall-full.py" "${copied}/scripts/"
+  chmod 000 "${copied}/scripts/ribbon-uninstall-full.py"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    "${copied}/scripts/ribbon-seed-project" --uninstall --remove-ribbon --yes "${repo}" < /dev/null
+
+  assert_failure 1
+  # The refusal is stderr's last line, raw in the file; as text, a final newline or NUL is lost.
+  [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: cannot read ${copied}/scripts/ribbon-uninstall-full.py" ]]
   # Nothing on stdout, and the project tree, .git included, as it was.
   [[ ! -s "${SANDBOX}/stdout" ]]
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"

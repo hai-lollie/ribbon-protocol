@@ -31,7 +31,6 @@ readonly TEMPORARY_DIRECTORY_UNIGNORED_LINE="  .ribbon/tmp/    the architect's a
 readonly TEMPORARY_DIRECTORY_NOT_MADE_LINE="  .ribbon/tmp/    not made: this is a linked worktree, and the temporary directory is the main checkout's"
 
 # State set by parse_args and consumed by the pipeline below.
-SCRIPT_DIR=''
 RIBBON_HOME=''
 PROJECT_REPO=''
 COMMIT_NOTE=''
@@ -187,8 +186,9 @@ parse_args() {
         ;;
     esac
   done
-  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  RIBBON_HOME="${ribbon_home_override:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
+  local script_dir
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  RIBBON_HOME="${ribbon_home_override:-$(cd "${script_dir}/.." && pwd)}"
   PROJECT_REPO="${positional[0]:-}"
   [[ "${#positional[@]}" -le 1 ]] \
     || die "unexpected extra arguments: ${positional[*]:1}"
@@ -710,9 +710,15 @@ uninstall_full_install() {
   if locate_worktree_hook; then
     hook_copy="${WORKTREE_SCRIPT}"
   fi
-  [[ -f "${SCRIPT_DIR}/ribbon-uninstall-full.py" ]] \
-    || die "missing ${SCRIPT_DIR}/ribbon-uninstall-full.py"
-  python3 "${SCRIPT_DIR}/ribbon-uninstall-full.py" \
+  local program
+  program="$(canonical_path "${BASH_SOURCE[0]}")" \
+    || die "cannot find the installer's own folder"
+  program="$(dirname "${program}")/ribbon-uninstall-full.py"
+  [[ -f "${program}" ]] \
+    || die "missing ${program}"
+  [[ -r "${program}" ]] \
+    || die "cannot read ${program}"
+  python3 "${program}" \
     "${PROJECT_REPO}" "${INSTALL_RECEIPT}" "${SEED_RECORD}" "${START_MARK}" "${END_MARK}" \
     "${hook_copy}" "${REMOVE_RIBBON}" "${ASSUME_YES}"
 }
