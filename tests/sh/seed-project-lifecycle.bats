@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
-# The full installer's suite, scripts/ribbon-seed-project: its second slice, forty tests.
+# The full installer's suite, scripts/ribbon-seed-project: its second slice, forty-one tests.
 # One test per old test function, named by its name without test_ and with underscores as spaces.
-# The last tests are newer than the old suite: a missing or unreadable program, a linked installer.
+# The last tests are newer than the old suite: a missing or unreadable program, a linked
+# installer, and a folder whose name ends in a newline.
 # Every old assertion is kept, as strict or stricter; each command's status is asserted as measured.
 # The seeder runs with </dev/null on stdin: it asks its questions of a terminal, and waits.
 # A fact is read where it is written: a refusal on stderr, a plan on stdout, bytes through cmp.
@@ -806,4 +807,24 @@ PY
   # Nothing on stdout, and the project tree, .git included, as it was.
   [[ ! -s "${SANDBOX}/stdout" ]]
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
+# A folder's name may end in a newline: the program is found by its bytes, not a trimmed capture.
+@test 'uninstall through a folder whose name ends in a newline finds its program' {
+  new_repo
+  local repo="${SANDBOX}/example-project" physical="${SANDBOX}/"$'scripts\n'
+  run seed "${repo}" < /dev/null
+  assert_success
+  # The reviewer's counterexample: the real folder's name ends in LF; the link's does not.
+  mkdir -p "${physical}"
+  ln -s "${physical}" "${SANDBOX}/entry"
+  cp "${SEEDER}" "${RIBBON_HOME}/scripts/ribbon-uninstall-full.py" "${physical}/"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    "${SANDBOX}/entry/ribbon-seed-project" --uninstall --yes "${repo}" < /dev/null
+
+  assert_success
+  # The preview line, a whole line of stdout's own; a merged read could match another stream.
+  grep -Fxq 'Dry run only; use --uninstall --remove-ribbon to apply.' "${SANDBOX}/stdout"
+  [[ ! -s "${SANDBOX}/stderr" ]]
 }

@@ -713,7 +713,7 @@ uninstall_full_install() {
   local program
   program="$(canonical_path "${BASH_SOURCE[0]}")" \
     || die "cannot find the installer's own folder"
-  program="$(dirname "${program}")/ribbon-uninstall-full.py"
+  program="${program%/*}/ribbon-uninstall-full.py"
   [[ -f "${program}" ]] \
     || die "missing ${program}"
   [[ -r "${program}" ]] \
