@@ -324,9 +324,9 @@ things: `AGENTS.local.md` — a marked block with the rules that bind every seat
 each file lives, and which seat files each seat reads; and a one-line pointer in
 `AGENTS.md` so agents find that block. `AGENTS.local.md` is personal to your machine:
 add it to the project's `.gitignore`. In a Git work tree, the installer commits the pointer line
-as `Point AGENTS.md at the Ribbon block, ribbon N` when it is the file's only change and a Git
-identity is set; otherwise the summary says why it is left for you to commit. That commit keeps
-the tree clean for the next run (see "Requirements").
+as `Point AGENTS.md at the Ribbon block, ribbon N` when it is the file's only change, no Git
+filter applies to it, and a Git identity is set; otherwise the summary says why it is left for
+you to commit. That commit keeps the tree clean for the next run (see "Requirements").
 
 Each `git worktree` you add gets symlinks to this machine's untracked Ribbon files
 (`AGENTS.local.md`, `CLAUDE.md`, `CLAUDE.local.md`, each that the main checkout has and the
@@ -381,9 +381,9 @@ To take a standalone install out of a project, preview first:
 
 The second command removes the standalone block, the pointer line and Ribbon's own
 hook after a `[y/N]` (or with `--yes`). In a Git work tree it commits the pointer line's removal
-as `Remove the Ribbon pointer from AGENTS.md` when that is the file's only change and a Git
-identity is set, and the preview says so first; otherwise it says why the removal is left for you
-to commit. It leaves the instance, with its plans,
+as `Remove the Ribbon pointer from AGENTS.md` when that is the file's only change, no Git filter
+applies to it, and a Git identity is set, and the preview says so first; otherwise it says why
+the removal is left for you to commit. It leaves the instance, with its plans,
 reports and `tmp/`, and any `herdr-config.md`, and names them; a ribbon 1 `herdr-config.md` is no
 longer read, since the overlay is the architect's seat file now. It removes an older (ribbon 1)
 install too, which is the way to ribbon 2: uninstall, then run
