@@ -33,6 +33,8 @@ OUTPUT_FOLDER=''
 # shellcheck disable=SC2329
 remove_own_files() {
   local written
+  # No folder of this run: a name it failed to make is another's, and no check has written.
+  [[ -n "${OUTPUT_FOLDER}" ]] || return 0
   for written in "${WRITTEN[@]}"; do
     rm -f -- "${written}"
   done
@@ -114,10 +116,17 @@ if [[ -n "${EVIDENCE}" ]]; then
   mkdir -p -- "${EVIDENCE}" || exit 2
   OUTPUT_FOLDER="$(cd -- "${EVIDENCE}" && pwd)" || exit 2
 else
+  # A relative TMPDIR is the caller's: the gate makes it absolute before it changes folder.
+  root="${TMPDIR:-/tmp}"
+  [[ "${root}" == /* ]] || root="${PWD}/${root}"
   # The name stands before the folder: an interrupt in between finds nothing to remove.
-  OUTPUT_FOLDER="${TMPDIR:-/tmp}/ribbon-gate.$$.${RANDOM}"
+  OUTPUT_FOLDER="$(mktemp -u "${root}/ribbon-gate.XXXXXXXXXX")" || exit 2
   trap remove_own_files EXIT
-  mkdir -m 0700 -- "${OUTPUT_FOLDER}" || exit 2
+  # A folder the gate fails to make is not its own: emptied, the exit handler leaves it alone.
+  mkdir -m 0700 -- "${OUTPUT_FOLDER}" || {
+    OUTPUT_FOLDER=''
+    exit 2
+  }
 fi
 readonly OUTPUT_FOLDER
 

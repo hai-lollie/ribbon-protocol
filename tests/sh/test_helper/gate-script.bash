@@ -68,16 +68,25 @@ STAND_IN
   chmod +x "$1" || return 1
 }
 
+# write_gate_occupied_name_fixture <file> <folder>: a BASH_ENV whose mktemp names that folder.
+write_gate_occupied_name_fixture() {
+  local file="$1" folder="$2" quoted
+  quoted="$(printf '%q' "${folder}")" || return 1
+  cat > "${file}" << FIXTURE || return 1
+# The gate's BASH_ENV: its mktemp names the folder of the test, which stands already.
+NAMED=${quoted}
+mktemp() {
+  printf '%s\n' "\${NAMED}"
+}
+FIXTURE
+}
+
 # write_gate_interrupt_fixture <file>: a BASH_ENV that sends TERM once the gate's folder exists.
 write_gate_interrupt_fixture() {
   cat > "$1" << 'FIXTURE' || return 1
 # The gate's BASH_ENV: TERM right after the folder exists, before the gate's next line.
 mkdir() {
-  command mkdir "$@"
-  kill -TERM $$
-}
-mktemp() {
-  command mktemp "$@"
+  command mkdir "$@" || return
   kill -TERM $$
 }
 FIXTURE

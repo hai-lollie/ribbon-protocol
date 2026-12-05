@@ -183,6 +183,36 @@ OUTPUT
   assert_output ''
 }
 
+@test 'without --evidence, an occupied name: the gate exits 2, and the folder of that name is left as it was' {
+  make_gate_tools "${TOOLS}"
+  local occupied="${BATS_TEST_TMPDIR}/occupied" fixture="${BATS_TEST_TMPDIR}/bash-env"
+  mkdir "${occupied}"
+  # The gate's mktemp names a folder that stands already: its mkdir finds the name taken.
+  write_gate_occupied_name_fixture "${fixture}" "${occupied}"
+  BASH_ENV="${fixture}" gate_with_stand_ins
+  assert_equal "${status}" 2
+  assert_output ''
+  assert_stderr --partial 'File exists'
+  # The folder is as the test made it: there, and empty.
+  assert_dir_exist "${occupied}"
+  run --separate-stderr find "${occupied}" -mindepth 1 -print -quit
+  assert_success
+  assert_output ''
+}
+
+@test 'without --evidence and a relative TMPDIR: the gate exits 0, and nothing is left in that folder' {
+  make_gate_tools "${TOOLS}"
+  local temporary='relative-tmp'
+  mkdir "${temporary}"
+  # TMPDIR is relative to the caller's folder, no repository: the gate leaves it for its own.
+  TMPDIR="${temporary}" gate_with_stand_ins
+  assert_success
+  # The folder of the test still stands, and find lists nothing in it.
+  run --separate-stderr find "${temporary}" -mindepth 1 -print -quit
+  assert_success
+  assert_output ''
+}
+
 @test 'an interrupt during a check: no file and no folder are left in TMPDIR, a folder of the test' {
   local temporary="${BATS_TEST_TMPDIR}/temporary" gate attempt code
   mkdir "${temporary}"
