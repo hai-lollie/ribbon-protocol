@@ -1,12 +1,11 @@
 # llm-context
 
 The architect's execution records, the security engineer's design reports, the coders' reports
-and the reviewer's findings live here. The architect and the senior architect read them.
-A file here is evidence, committed with the work it
-describes. A report may be long:
-this is where the detail that a card cannot hold goes, and the reviewer reads it whole.
-A coder writes here and reads one file, the five-line handoff; never a report, a note, a
-review or a journal. What a card needs from one, the architect copies into the card.
+and the reviewer's findings live here. The architect and the senior architect read them. A file
+here is evidence, committed with the work it describes. A report may be long: this is where
+the detail that a card cannot hold goes, and the reviewer reads it whole. A coder writes here
+and reads one file, the five-line handoff; never a report, a note, a review, a journal or the
+lessons index. What a card needs from one, the architect copies into the card.
 
 | File | Who writes | When | Template |
 |---|---|---|---|
@@ -17,6 +16,7 @@ review or a journal. What a card needs from one, the architect copies into the c
 | `<plan-id>-done.md` | the coder | at the plan's last card: the five of "Done, and when the loop stops", each with its evidence, the boot run by the coder itself | `_done.md` |
 | `<plan-id>-review.md` | the reviewer | after the plan's last card, over the branch's commit range; it verifies the coder's five and runs the boot again | `_review.md` |
 | `<plan-id>-orchestration.md` | the Herdr architect | from the first assignment until the plan closes: model verification, exclusive ownership, monitoring, interventions, question deadlines and AFK ranges | `_orchestration.md` |
+| `lessons.md` | the architect | at a plan's clean-up: each checked lesson of the plan's records, one line; at most 200 lines | `_lessons.md` |
 
 ## Entries
 

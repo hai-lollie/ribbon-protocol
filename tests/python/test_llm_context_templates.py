@@ -25,6 +25,7 @@ JUDGMENT_SENTENCE = (
 CAP_PHRASES = ("300 lines or 24 KB", "newest 100 lines")
 CAP_LINE_START = "Cap: 300 lines or 24 KB, whichever comes first"
 COMPACTED_HEADING = "## Compacted"
+LESSONS_PHRASES = ("At most 200 lines", "`status: checked`")
 HOMES = REPO / "protocol" / "homes.md"
 
 
@@ -173,4 +174,32 @@ def test_the_homes_row_of_the_orchestration_report_names_the_compaction_cap():
     assert "compacted at 300 lines or 24 KB" in row, (
         "the llm-context row of protocol/homes.md lacks "
         "'compacted at 300 lines or 24 KB'"
+    )
+
+
+def test_the_lessons_template_states_its_cap_and_its_entry_rule():
+    intro = flattened(intro_of(text_of("_lessons.md")))
+
+    missing = [phrase for phrase in LESSONS_PHRASES if phrase not in intro]
+    assert not missing, f"_lessons.md before its first '## ' lacks {missing}"
+
+
+def test_the_readme_table_names_the_lessons_index_and_its_template():
+    rows = [
+        line
+        for line in intro_of(text_of("README.md"))
+        if line.startswith("| `lessons.md` |")
+    ]
+
+    assert rows, "the table of README.md holds no row that starts '| `lessons.md` |'"
+    assert "`_lessons.md`" in rows[0], (
+        "the `lessons.md` row of README.md does not name its template `_lessons.md`"
+    )
+
+
+def test_the_homes_row_of_llm_context_names_the_lessons_index():
+    row = homes_row(HOMES.read_text(encoding="utf-8"), "docs/llm-context/")
+
+    assert "`lessons.md`" in row, (
+        "the llm-context row of protocol/homes.md lacks '`lessons.md`'"
     )
