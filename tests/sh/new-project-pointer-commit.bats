@@ -3,6 +3,7 @@
 # the pointer line's commit in AGENTS.md: by an install when the line is the file's
 # only change, by --uninstall --remove-ribbon for its removal, and each case that
 # leaves the line, or its removal, to the user.
+# A commit is read back after Git makes it, and said as it is (h-32).
 # One test per behavior, named after it, each on its own sandbox; a failing plain
 # command fails the test, as bats runs a test under errexit.
 # The gate reads the next line and runs the suite again with RIBBON_TEST_TOOLS=macos-coreutils.
@@ -47,6 +48,29 @@ echo 'refused by the pre-commit hook' >&2
 exit 1
 EOF
   chmod +x "$1/.git/hooks/pre-commit"
+}
+
+# A pre-commit hook that succeeds and stages an edit to AGENTS.md and to other.txt (h-32, R4).
+make_a_staging_pre_commit_hook() {
+  mkdir -p "$1/.git/hooks" || return 1
+  cat > "$1/.git/hooks/pre-commit" << 'EOF'
+#!/bin/sh
+printf 'hook edit\n' >> AGENTS.md
+printf 'other hook edit\n' >> other.txt
+git add AGENTS.md other.txt
+exit 0
+EOF
+  chmod +x "$1/.git/hooks/pre-commit" || return 1
+}
+
+# A clean filter on AGENTS.md that rewrites the pointer's words at each add (h-32, R4).
+make_a_clean_filter_on_agents_md() {
+  printf 'AGENTS.md filter=pointer\n' > "$1/.gitattributes" || return 1
+  git -C "$1" config filter.pointer.clean \
+    'sed "s/Ribbon Protocol (standalone)/FILTERED POINTER/"' || return 1
+  git -C "$1" config filter.pointer.smudge cat || return 1
+  git -C "$1" add .gitattributes || return 1
+  git -C "$1" commit -qm 'filter AGENTS.md'
 }
 
 # The command's question is read from stderr: the line is appended while it is open, then comes yes.
@@ -240,6 +264,48 @@ PY
   assert_files_equal "${SANDBOX}/hook-ran.expected" "${SANDBOX}/hook-ran"
 }
 
+@test 'install says the commit holds more when a hook stages another file' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  run make_git_project "${repo}"
+  assert_success
+  printf 'other initial\n' > "${repo}/other.txt"
+  run git -C "${repo}" add other.txt
+  assert_success
+  run git -C "${repo}" commit -qm other
+  assert_success
+  make_a_staging_pre_commit_hook "${repo}"
+
+  run --separate-stderr install example-project "${repo}" --yes
+
+  assert_success
+  assert_line "  AGENTS.md:       one-line pointer appended (see AGENTS.local.md); committed as 'Point AGENTS.md at the Ribbon block, ribbon 2', but that commit holds more than the pointer line (a Git hook or filter changed it): review it"
+  # The hook's two edits are in the commit the note is about.
+  run --separate-stderr git -C "${repo}" diff-tree -r --name-only --no-commit-id HEAD
+  assert_success
+  assert_output 'AGENTS.md
+other.txt'
+}
+
+@test 'install under a Git filter on AGENTS.md leaves the pointer uncommitted' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" head_before
+  run make_git_project "${repo}"
+  assert_success
+  make_a_clean_filter_on_agents_md "${repo}"
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  head_before="${output}"
+
+  run --separate-stderr install example-project "${repo}" --yes
+
+  assert_success
+  assert_line "  AGENTS.md:       one-line pointer appended (see AGENTS.local.md); left uncommitted: a Git filter applies to AGENTS.md; commit the line yourself"
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  assert_output "${head_before}"
+}
+
 @test 'install with an existing reference commits nothing' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" head_before
@@ -400,4 +466,93 @@ PY
   run --separate-stderr tail -n 1 "${SANDBOX}/stdout"
   assert_success
   assert_output "The pointer line's removal is left uncommitted: git failed (its message is above); commit it yourself."
+}
+
+@test 'uninstall says the commit holds more when a hook stages another file' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  make_a_committed_pointer
+  printf 'other initial\n' > "${repo}/other.txt"
+  run git -C "${repo}" add other.txt
+  assert_success
+  run git -C "${repo}" commit -qm other
+  assert_success
+  make_a_staging_pre_commit_hook "${repo}"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    uninstall example-project --remove-ribbon --yes
+
+  assert_success
+  # The hook's two edits are in the commit the last line is about.
+  run --separate-stderr git -C "${repo}" diff-tree -r --name-only --no-commit-id HEAD
+  assert_success
+  assert_output 'AGENTS.md
+other.txt'
+  run --separate-stderr tail -n 1 "${SANDBOX}/stdout"
+  assert_success
+  assert_output "Committed as 'Remove the Ribbon pointer from AGENTS.md', but that commit holds more than the pointer line's removal (a Git hook or filter changed it): review it."
+}
+
+@test 'uninstall under a Git filter on AGENTS.md leaves the removal uncommitted' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" head_before
+  make_a_committed_pointer
+  # The filter came after the pointer's commit: HEAD holds the line as the work tree does.
+  make_a_clean_filter_on_agents_md "${repo}"
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  head_before="${output}"
+  printf '# example-project AGENTS\n' > "${SANDBOX}/agents.expected"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    uninstall example-project --remove-ribbon --yes
+
+  assert_success
+  # The pointer line is gone; its removal stays uncommitted.
+  assert_files_equal "${SANDBOX}/agents.expected" "${repo}/AGENTS.md"
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  assert_output "${head_before}"
+  run --separate-stderr tail -n 1 "${SANDBOX}/stdout"
+  assert_success
+  assert_output "The pointer line's removal is left uncommitted: a Git filter applies to AGENTS.md; commit it yourself."
+}
+
+@test 'uninstall says nothing to commit for a pointer that was never committed' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" head_before
+  run make_git_project "${repo}"
+  assert_success
+  run git -C "${repo}" config --unset user.email
+  assert_success
+  run git -C "${repo}" config --unset user.name
+  assert_success
+
+  # An install without an identity leaves the pointer line uncommitted on the committed file.
+  run --separate-stderr env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null "${INSTALLER}" --projects "${PROJECTS}" \
+    example-project "${repo}" --yes < /dev/null
+
+  assert_success
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  head_before="${output}"
+  # With an identity again, only the missing pointer line in HEAD can be the reason.
+  run git -C "${repo}" config user.email test@example.com
+  assert_success
+  run git -C "${repo}" config user.name test
+  assert_success
+  printf '# example-project AGENTS\n' > "${SANDBOX}/agents.expected"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    uninstall example-project --remove-ribbon --yes
+
+  assert_success
+  # The pointer line is gone and nothing was committed: the file is HEAD's again.
+  assert_files_equal "${SANDBOX}/agents.expected" "${repo}/AGENTS.md"
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  assert_output "${head_before}"
+  run --separate-stderr tail -n 1 "${SANDBOX}/stdout"
+  assert_success
+  assert_output 'The pointer line was never committed: nothing to commit.'
 }

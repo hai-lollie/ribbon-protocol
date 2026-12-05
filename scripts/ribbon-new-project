@@ -29,6 +29,9 @@ readonly POINTER_LINE='Ribbon Protocol (standalone): this machine'"'"'s working 
 readonly POINTER_LEFT_OTHER_CHANGES='AGENTS.md has other changes, or HEAD does not hold it'
 readonly POINTER_LEFT_NO_IDENTITY='no Git identity is set'
 readonly POINTER_LEFT_GIT_FAILED='git failed (its message is above)'
+readonly POINTER_LEFT_FILTERED='a Git filter applies to AGENTS.md'
+# Said after Git made the commit and it holds more than the pointer line, or other bytes (h-32, R2).
+readonly POINTER_COMMIT_HOLDS_MORE='but that commit holds more than the pointer line (a Git hook or filter changed it): review it'
 # Old worktree hooks by SHA-256 of their bytes; only a hooks file of these bytes is removed.
 readonly OLD_WORKTREE_HOOK_DIGEST_RIBBON1='40beefad9e13ccb8fe45b05609a22aa03d1271ebf72d84bc3e5004bbab20eb68'
 readonly OLD_WORKTREE_HOOK_DIGEST_RIBBON2='74821b0b6d525fa382265d29c6558075d38ed1924e83df1b2844d57c24c4fbf2'
@@ -640,6 +643,16 @@ plan_the_pointer_commit() {
   POINTER_COMMIT_NOTE=''
   ((AGENTS_POINTER_NEEDED == 1)) || return 0
   in_a_git_work_tree || return 0
+  local filter
+  # A filter changes the bytes Git would commit; no answer is unsure: neither plans one (h-32, R1).
+  if ! filter="$(git -C "${PROJECT_REPO}" check-attr filter -- AGENTS.md)"; then
+    POINTER_COMMIT_NOTE="left uncommitted: ${POINTER_LEFT_GIT_FAILED}; commit the line yourself"
+    return 0
+  fi
+  if [[ "${filter##*: }" != unspecified && "${filter##*: }" != unset ]]; then
+    POINTER_COMMIT_NOTE="left uncommitted: ${POINTER_LEFT_FILTERED}; commit the line yourself"
+    return 0
+  fi
   if ! agents_md_is_committed_and_unmarked; then
     POINTER_COMMIT_NOTE="left uncommitted: ${POINTER_LEFT_OTHER_CHANGES}; commit the line yourself"
     return 0
@@ -1976,12 +1989,15 @@ root, instance, hook_path, ribbon_dir, copy = sys.argv[1:6]
 digest1, digest2 = sys.argv[6:8]
 start, end, pointer = sys.argv[8:11]
 apply, yes = sys.argv[11] == "1", sys.argv[12] == "1"
-reason_other_changes, reason_no_identity, reason_git_failed = sys.argv[13:16]
+reason_other_changes, reason_no_identity, reason_git_failed, reason_filtered = (
+    sys.argv[13:17])
 start = start.encode()
 end = end.encode()
 pointer = pointer.encode()
 SECTION = "hook.ribbon-worktree-links"
 POINTER_COMMIT_SUBJECT = "Remove the Ribbon pointer from AGENTS.md"
+# The reason of a pointer line HEAD never holds: nothing to commit for it (h-32, R3).
+NEVER_COMMITTED = "never committed"
 
 def refuse(message):
     raise SystemExit(f"ribbon-new-project: {message}")
@@ -2080,11 +2096,29 @@ def both_identities_are_set():
              for each in ("GIT_COMMITTER_IDENT", "GIT_AUTHOR_IDENT")]
     return all(each.returncode == 0 for each in asked)
 
+def agents_md_filter():
+    """Git's filter for AGENTS.md as check-attr names it, or None when Git failed."""
+    asked = subprocess.run(
+        ["git", "-C", root, "check-attr", "filter", "--", "AGENTS.md"],
+        stdout=subprocess.PIPE)
+    if asked.returncode != 0:
+        return None
+    return asked.stdout.rstrip(b"\n").rsplit(b": ", 1)[-1]
+
 def pointer_commit_reason(entry):
     """Why the removal stays uncommitted: '' when its commit is planned, None unsaid."""
     if entry is None or not in_a_git_work_tree():
         return None
-    if not (heads_agents_md() == entry["content"]
+    # No filter answer is unsure; a named one changes the bytes to commit (h-32, R1).
+    answer = agents_md_filter()
+    if answer is None:
+        return reason_git_failed
+    if answer not in (b"unspecified", b"unset"):
+        return reason_filtered
+    head_file = heads_agents_md()
+    if head_file is not None and pointer_removal(head_file) is None:
+        return NEVER_COMMITTED
+    if not (head_file == entry["content"]
             and index_holds_heads_agents_md()
             and agents_md_is_unmarked()):
         return reason_other_changes
@@ -2092,8 +2126,20 @@ def pointer_commit_reason(entry):
         return reason_no_identity
     return ""
 
+def commit_holds_the_removal_alone(removed):
+    """Whether HEAD's new commit changed the project's AGENTS.md alone, as meant."""
+    prefix = git_in_project("rev-parse", "--show-prefix")
+    names = git_in_project("diff-tree", "--no-commit-id", "--name-only", "-r", "-z",
+                           "HEAD")
+    # Git names a path from the repository's root, the project's folder included.
+    return (prefix.returncode == 0 and names.returncode == 0
+            and names.stdout == prefix.stdout.rstrip(b"\n") + b"AGENTS.md\x00"
+            and heads_agents_md() == removed)
+
 def pointer_removal_report(reason):
-    """The last line on the pointer line: committed, or left with its reason."""
+    """The last line on the pointer line: committed, or not committed, and why."""
+    if reason == NEVER_COMMITTED:
+        return "The pointer line was never committed: nothing to commit."
     if reason == "":
         # Git's message comes after the lines above and before the one returned here.
         sys.stdout.flush()
@@ -2106,7 +2152,12 @@ def pointer_removal_report(reason):
                 ["git", "-C", root, "commit", "-m", POINTER_COMMIT_SUBJECT,
                  "--", ":(literal)AGENTS.md"])
             if committed.returncode == 0:
-                return f"Committed as '{POINTER_COMMIT_SUBJECT}'."
+                # The commit is read back: a hook or a filter ran in Git (h-32, R2).
+                if commit_holds_the_removal_alone(removed):
+                    return f"Committed as '{POINTER_COMMIT_SUBJECT}'."
+                return (f"Committed as '{POINTER_COMMIT_SUBJECT}', but that commit holds "
+                        "more than the pointer line's removal (a Git hook or filter changed "
+                        "it): review it.")
             reason = reason_git_failed
         else:
             reason = reason_other_changes
@@ -2476,7 +2527,8 @@ PY
     "${OLD_WORKTREE_HOOK_DIGEST_RIBBON1}" "${OLD_WORKTREE_HOOK_DIGEST_RIBBON2}" \
     "${START_MARK}" "${END_MARK}" "${POINTER_LINE}" \
     "${REMOVE_RIBBON}" "${ASSUME_YES}" \
-    "${POINTER_LEFT_OTHER_CHANGES}" "${POINTER_LEFT_NO_IDENTITY}" "${POINTER_LEFT_GIT_FAILED}"
+    "${POINTER_LEFT_OTHER_CHANGES}" "${POINTER_LEFT_NO_IDENTITY}" "${POINTER_LEFT_GIT_FAILED}" \
+    "${POINTER_LEFT_FILTERED}"
 }
 
 # AGENTS.md in the work tree is HEAD's file and the pointer line; the index holds HEAD's (h-05, R2).
@@ -2489,6 +2541,18 @@ agents_md_changed_by_the_pointer_line_only() {
   } > "${at_head}.with-pointer"
   cmp -s "${PROJECT_REPO}/AGENTS.md" "${at_head}.with-pointer" || return 1
   git -C "${PROJECT_REPO}" diff --cached --quiet -- ':(literal)AGENTS.md' 2> /dev/null
+}
+
+# HEAD's commit changed the project's AGENTS.md alone, to the bytes meant for it (h-32, R2).
+pointer_commit_holds_the_pointer_line_alone() {
+  local at_head="${RENDER_WORK_DIR}/agents-at-head" prefix
+  local -a names=()
+  git -C "${PROJECT_REPO}" cat-file blob 'HEAD:./AGENTS.md' > "${at_head}.committed" 2> /dev/null || return 1
+  cmp -s "${at_head}.with-pointer" "${at_head}.committed" || return 1
+  # Git names paths from the repository's root: a project in a subfolder carries its folder.
+  prefix="$(git -C "${PROJECT_REPO}" rev-parse --show-prefix 2> /dev/null)" || return 1
+  mapfile -d '' -t names < <(git -C "${PROJECT_REPO}" diff-tree --no-commit-id --name-only -r -z HEAD 2> /dev/null)
+  ((${#names[@]} == 1)) && [[ "${names[0]}" == "${prefix}AGENTS.md" ]]
 }
 
 # Commits the pointer line last while it is AGENTS.md's only change; Git's refusal notes (h-05, R2).
@@ -2506,6 +2570,8 @@ commit_the_pointer_line() {
     return 0
   fi
   POINTER_COMMIT_NOTE="committed as 'Point AGENTS.md at the Ribbon block, ${version}'"
+  # Hooks and filters ran inside Git: the commit is read back, and said as it is (h-32, R2).
+  pointer_commit_holds_the_pointer_line_alone || POINTER_COMMIT_NOTE+=", ${POINTER_COMMIT_HOLDS_MORE}"
 }
 
 print_summary() {
