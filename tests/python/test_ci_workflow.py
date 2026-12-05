@@ -51,6 +51,28 @@ CASE_PROBE_STEP = "      - name: Probe the volume's case"
 CASE_INSENSITIVE = "            echo 'case-insensitive volume'"
 CASE_SENSITIVE = "            echo 'case-sensitive volume'"
 BASH_VERSIONS_SKIPPED = "              */bash-versions.bats) continue ;;"
+# The gate job's checkout: the whole history follows the lines every job has.
+GATE_CHECKOUT_STEP = CHECKOUT_STEP + ["          fetch-depth: 0"]
+# The line that runs the gate: the checks of the committed range follow it.
+GATE_RUN = "        run: tests/gate.sh --label ci --exclude-suite bash-versions"
+# The committed range's two checks, one per event: its if, its env line, its command.
+RANGE_STEP_NAME = "      - name: Check the committed range for whitespace"
+RANGE_CHECK_STEPS = [
+    [
+        RANGE_STEP_NAME,
+        "        if: github.event_name == 'pull_request'",
+        "        env:",
+        "          BASE_SHA: ${{ github.event.pull_request.base.sha }}",
+        '        run: git diff --check "${BASE_SHA}...HEAD"',
+    ],
+    [
+        RANGE_STEP_NAME,
+        "        if: github.event_name == 'push'",
+        "        env:",
+        "          BEFORE_SHA: ${{ github.event.before }}",
+        '        run: git diff --check "${BEFORE_SHA}..HEAD"',
+    ],
+]
 
 
 def workflow_lines():
@@ -92,6 +114,29 @@ def requirement_numbers(lines):
         for number, line in enumerate(lines)
         if line and not line.startswith(("#", " "))
     ]
+
+
+def steps_after_the_gate():
+    """The lines of the gate job's steps after the line that runs the gate."""
+    steps = block(block(workflow_lines(), "  gate:"), "    steps:")
+    return steps[steps.index(GATE_RUN) + 1 :]
+
+
+def holds_one_after_the_other(lines, wanted):
+    """Whether the lines hold the wanted lines one after the other."""
+    return any(
+        lines[number : number + len(wanted)] == wanted for number in range(len(lines))
+    )
+
+
+def run_lines(lines):
+    """The lines under a run key: its own line, and under a block, the block's lines."""
+    collected = []
+    for number, line in enumerate(lines):
+        if line.lstrip().startswith("run:"):
+            collected.append(line)
+            collected.extend(block(lines[number:], line))
+    return collected
 
 
 def test_the_workflow_runs_on_every_pull_request_and_on_every_push_to_main():
@@ -141,6 +186,22 @@ def test_the_gate_job_checks_a_download_against_its_verified_pin(pin, check):
 def test_the_gate_job_runs_the_gate_without_the_bash_versions_suite():
     gate = block(workflow_lines(), "  gate:")
     assert "        run: tests/gate.sh --label ci --exclude-suite bash-versions" in gate
+
+
+def test_the_gate_job_checks_out_the_whole_history_for_the_range_check():
+    steps = block(block(workflow_lines(), "  gate:"), "    steps:")
+    assert steps[: len(GATE_CHECKOUT_STEP)] == GATE_CHECKOUT_STEP
+
+
+@pytest.mark.parametrize(
+    "range_check_step", RANGE_CHECK_STEPS, ids=["pull_request", "push"]
+)
+def test_the_gate_job_checks_the_committed_range_after_the_gate(range_check_step):
+    assert holds_one_after_the_other(steps_after_the_gate(), range_check_step)
+
+
+def test_no_run_line_holds_a_value_of_the_event():
+    assert not any("github.event" in line for line in run_lines(workflow_lines()))
 
 
 @pytest.mark.parametrize("requirements", REQUIREMENT_FILES)

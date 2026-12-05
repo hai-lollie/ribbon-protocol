@@ -4,6 +4,9 @@
 
 bats_require_minimum_version 1.5.0
 
+# The usage line of the gate: a label is one word of the characters the line names.
+GATE_USAGE="usage: tests/gate.sh [--label NAME] [--evidence DIR] [--exclude-suite NAME]; a label is letters, digits, '.', '_' or '-'"
+
 setup() {
   load 'test_helper/common'
   load 'test_helper/gate-script'
@@ -70,6 +73,17 @@ OUTPUT
   assert_line 'shfmt exit 1 ok 0 FAIL 1'
 }
 
+@test 'a root without .editorconfig: the shfmt check fails, and its output names the missing file' {
+  local evidence="${BATS_TEST_TMPDIR}/evidence"
+  make_gate_tools "${TOOLS}"
+  rm "${REPOSITORY}/.editorconfig"
+  gate_with_stand_ins --evidence "${evidence}"
+  assert_equal "${status}" 1
+  assert_line 'shfmt exit 1 ok 0 FAIL 0'
+  assert_file_contains "${evidence}/gate-shfmt.txt" \
+    'no .editorconfig at the repository root: shfmt would use its defaults'
+}
+
 @test 'a missing tool: its check shows exit 127 and the shell message, and the gate exits 1' {
   make_gate_tools "${TOOLS}"
   local evidence="${BATS_TEST_TMPDIR}/evidence"
@@ -85,7 +99,43 @@ OUTPUT
 @test 'an unknown option: the gate exits 2, with the usage line on stderr' {
   gate_with_stand_ins --verbose
   assert_equal "${status}" 2
-  assert_stderr 'usage: tests/gate.sh [--label NAME] [--evidence DIR] [--exclude-suite NAME]'
+  assert_stderr "${GATE_USAGE}"
+}
+
+@test '--evidence --label: the gate exits 2 with the usage line on stderr, and makes no folder' {
+  make_gate_tools "${TOOLS}"
+  gate_with_stand_ins --evidence --label
+  assert_equal "${status}" 2
+  assert_stderr "${GATE_USAGE}"
+  assert_not_exist "${BATS_TEST_TMPDIR}/--label"
+}
+
+@test 'an option with an empty value: the gate exits 2, with the usage line on stderr' {
+  local option
+  make_gate_tools "${TOOLS}"
+  for option in --label --evidence --exclude-suite; do
+    gate_with_stand_ins "${option}" ''
+    assert_equal "${status}" 2 "${option} ''"
+    assert_stderr "${GATE_USAGE}"
+  done
+}
+
+@test 'a label that is no word, as release/one: the gate exits 2, with the usage line on stderr' {
+  local label
+  make_gate_tools "${TOOLS}"
+  # An accented label matches the ranges under a UTF-8 locale's order: the gate reads them as ASCII.
+  for label in 'release/one' 'café' 'a b' './a' '.a' '_a'; do
+    gate_with_stand_ins --label "${label}"
+    assert_equal "${status}" 2 "label '${label}'"
+    assert_stderr "${GATE_USAGE}"
+  done
+}
+
+@test '--exclude-suite ./a, a name that is no word: the gate exits 2, with the usage line on stderr' {
+  make_gate_tools "${TOOLS}"
+  gate_with_stand_ins --exclude-suite ./a
+  assert_equal "${status}" 2
+  assert_stderr "${GATE_USAGE}"
 }
 
 @test '--evidence DIR: each check writes its output to DIR/<label>-<check>.txt' {
@@ -112,12 +162,48 @@ OUTPUT
   assert_file_empty "${evidence}/own-diff-check.txt"
 }
 
+@test 'CDPATH=. in the caller and a relative --evidence DIR: the gate exits 0, and DIR holds its files' {
+  local evidence="${BATS_TEST_TMPDIR}/evidence"
+  make_gate_tools "${TOOLS}"
+  # DIR is relative to the folder of the test, as a caller gives it.
+  CDPATH=. gate_with_stand_ins --evidence evidence
+  assert_success
+  assert_file_exist "${evidence}/gate-bats-a.txt"
+}
+
 @test 'without --evidence: no file is left in TMPDIR, a folder of the test' {
   make_gate_tools "${TOOLS}"
   local temporary="${BATS_TEST_TMPDIR}/temporary"
   mkdir "${temporary}"
   TMPDIR="${temporary}" gate_with_stand_ins
   assert_output --partial 'gate gate: overall exit 0'
+  # The folder of the test still stands, and find lists nothing in it.
+  run --separate-stderr find "${temporary}" -mindepth 1 -print -quit
+  assert_success
+  assert_output ''
+}
+
+@test 'an interrupt during a check: no file and no folder are left in TMPDIR, a folder of the test' {
+  local temporary="${BATS_TEST_TMPDIR}/temporary" gate attempt code
+  mkdir "${temporary}"
+  # The stand-in of bats keeps the first check busy, bounded: the interrupt lands inside a check.
+  make_gate_tools "${TOOLS}"
+  write_gate_busy_stand_in "${TOOLS}/bats"
+  TMPDIR="${temporary}" env BATS="${TOOLS}/bats" SHELLCHECK="${TOOLS}/shellcheck" \
+    SHFMT="${TOOLS}/shfmt" RUFF="${TOOLS}/ruff" PYTHON="${TOOLS}/python3" \
+    "${REPOSITORY}/tests/gate.sh" > "${BATS_TEST_TMPDIR}/gate.out" 2>&1 &
+  gate=$!
+  # Bounded: the first check has started once its output file stands in TMPDIR.
+  for ((attempt = 0; attempt < 100; attempt++)); do
+    compgen -G "${temporary}/*/gate-bats-a.txt" > /dev/null && break
+    sleep 0.1
+  done
+  compgen -G "${temporary}/*/gate-bats-a.txt" > /dev/null
+  kill -TERM "${gate}"
+  # Bounded: the stand-in gives up by itself, so the gate ends with or without the signal.
+  code=0
+  wait "${gate}" || code=$?
+  assert_equal "${code}" 143
   # The folder of the test still stands, and find lists nothing in it.
   run --separate-stderr find "${temporary}" -mindepth 1 -print -quit
   assert_success
@@ -175,5 +261,16 @@ OUTPUT
 @test '--exclude-suite NAME with no tests/sh/NAME.bats: the gate exits 2, with the usage line on stderr' {
   gate_with_stand_ins --exclude-suite no-such-suite
   assert_equal "${status}" 2
-  assert_stderr 'usage: tests/gate.sh [--label NAME] [--evidence DIR] [--exclude-suite NAME]'
+  assert_stderr "${GATE_USAGE}"
+}
+
+@test 'a suite named b-macos.bats beside the marked b.bats: the gate exits 2, names it, and runs no check' {
+  # Suite b runs again as a Mac, as bats-b-macos: a file of that name takes its check and its file.
+  local message="tests/gate.sh: a suite name must be letters, digits, '.', '_' or '-' and must not end in -macos"
+  make_gate_tools "${TOOLS}"
+  printf '#!/usr/bin/env bats\n' > "${REPOSITORY}/tests/sh/b-macos.bats"
+  gate_with_stand_ins
+  assert_equal "${status}" 2
+  assert_stderr "${message}: tests/sh/b-macos.bats"
+  assert_output ''
 }

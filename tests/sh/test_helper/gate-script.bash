@@ -7,6 +7,8 @@ make_gate_repository() {
   mkdir -p "${repository}/scripts" "${repository}/tests/sh" "${repository}/tests/python" \
     "${repository}/tests/lint" || return 1
   cp "${gate}" "${repository}/tests/gate.sh" || return 1
+  # The gate's shfmt check reads the style file of the root: the repository holds a copy of it too.
+  cp "${RIBBON_HOME}/.editorconfig" "${repository}/.editorconfig" || return 1
   printf '#!/usr/bin/env bats\n@test "suite a" {\n  true\n}\n' > "${repository}/tests/sh/a.bats" \
     || return 1
   # The second suite holds the exact line that makes the gate run it again, as a Mac.
@@ -18,7 +20,7 @@ make_gate_repository() {
   : > "${repository}/tests/lint/bats_traps.py" || return 1
   git -C "${repository}" init -q || return 1
   # One commit: the gate's last check is git diff --check HEAD, which needs a HEAD.
-  git -C "${repository}" add scripts tests || return 1
+  git -C "${repository}" add .editorconfig scripts tests || return 1
   git -C "${repository}" -c user.name='Gate Test' -c user.email='gate@test.invalid' \
     commit -q -m init || return 1
 }
@@ -51,4 +53,17 @@ fi
 printf 'ok 1\n'
 STAND_IN
   chmod +x "${file}" || return 1
+}
+
+# write_gate_busy_stand_in <file>: a stand-in that keeps its check busy until the gate is gone.
+write_gate_busy_stand_in() {
+  cat > "$1" << 'STAND_IN' || return 1
+#!/usr/bin/env bash
+# Keeps its check busy: it ends when the gate that runs it is gone, or after ten seconds.
+for attempt in {1..100}; do
+  kill -0 "${PPID}" 2>/dev/null || exit 0
+  sleep 0.1
+done
+STAND_IN
+  chmod +x "$1" || return 1
 }
