@@ -174,5 +174,5 @@ range. Returning to chat does not itself authorize a merge, a deployment or anot
 
 ## Compacted
 
-One line per compacted entry: `- <checked | unconfirmed> — <lesson> — <where its evidence lies>`.
+One line per compacted entry: `- <checked | unconfirmed> — <lesson> — <the path of its full entry in history/>`.
 Write `None` before the first compaction.

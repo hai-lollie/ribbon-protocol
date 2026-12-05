@@ -31,8 +31,18 @@ COMPACTED_LINE_START = "`- <checked | unconfirmed>"
 COMPACTION_ITEM = "- **A growing record is compacted at its cap**"
 COMPACTION_KEEPS_STATUS = "its status, its lesson"
 COMPACTION_BOUNDS_SECTION = "When `## Compacted` passes 100 lines"
+COMPACTION_WHOLE_ENTRY = "appends each older entry, whole, to"
+COMPACTION_ATTIC_FILE = "-compacted.md"
+COMPACTION_CAP_HANDOFF = "it stays above until clean-up, and the handoff says so"
 CLEAN_UP_ITEM = "- **Unconfirmed entries are checked at clean-up.**"
-CLEAN_UP_LESSON_PHRASE = "a lesson the check confirms may enter the lessons index"
+CLEAN_UP_LESSON_PHRASE = (
+    "Only a checked lesson, or one this check confirms, may enter a later record "
+    "or the lessons index"
+)
+ATTIC_ITEM = "- **`history/` is the architect's attic:**"
+ATTIC_FULL_ENTRIES = "the full entries that compaction moved out of a live record"
+ROOT_PATH_SENTENCE = "starts at the project's root"
+COMPACTED_FULL_ENTRY_PATH = "<the path of its full entry in history/>"
 LESSONS_CAP = "At most 200 lines"
 LESSONS_CLEAN_UP_CHECK = "one the architect checked then against its evidence"
 LESSONS_HISTORY = "history/lessons.md"
@@ -209,6 +219,14 @@ def test_the_readme_entries_section_holds_the_judgment_sentence():
     )
 
 
+def test_the_readme_entries_section_starts_evidence_paths_at_the_project_root():
+    section = flattened(section_of(text_of("README.md"), "## Entries"))
+
+    assert ROOT_PATH_SENTENCE in section, (
+        f"the '## Entries' section of README.md lacks {ROOT_PATH_SENTENCE!r}"
+    )
+
+
 def test_the_readme_rules_state_the_record_cap():
     rules = flattened(section_of(text_of("README.md"), "## Rules"))
 
@@ -232,11 +250,43 @@ def test_the_readme_compaction_item_bounds_the_compacted_section():
     )
 
 
-def test_the_readme_clean_up_item_lets_a_checked_lesson_enter_the_lessons_index():
+def test_the_readme_compaction_item_appends_each_older_entry_whole():
+    item = flattened(rule_item_of(text_of("README.md"), COMPACTION_ITEM))
+
+    assert COMPACTION_WHOLE_ENTRY in item, (
+        f"the compaction item of the README lacks {COMPACTION_WHOLE_ENTRY!r}"
+    )
+
+
+def test_the_readme_compaction_item_names_the_attic_file_of_the_older_entries():
+    item = flattened(rule_item_of(text_of("README.md"), COMPACTION_ITEM))
+
+    assert COMPACTION_ATTIC_FILE in item, (
+        f"the compaction item of the README lacks {COMPACTION_ATTIC_FILE!r}"
+    )
+
+
+def test_the_readme_compaction_item_keeps_an_over_cap_record_until_clean_up():
+    item = flattened(rule_item_of(text_of("README.md"), COMPACTION_ITEM))
+
+    assert COMPACTION_CAP_HANDOFF in item, (
+        f"the compaction item of the README lacks {COMPACTION_CAP_HANDOFF!r}"
+    )
+
+
+def test_the_readme_clean_up_item_lets_only_a_checked_lesson_enter_a_record():
     item = flattened(rule_item_of(text_of("README.md"), CLEAN_UP_ITEM))
 
     assert CLEAN_UP_LESSON_PHRASE in item, (
         f"the clean-up item of the README lacks {CLEAN_UP_LESSON_PHRASE!r}"
+    )
+
+
+def test_the_readme_attic_item_holds_the_full_entries_of_a_live_record():
+    item = flattened(rule_item_of(text_of("README.md"), ATTIC_ITEM))
+
+    assert ATTIC_FULL_ENTRIES in item, (
+        f"the attic item of the README lacks {ATTIC_FULL_ENTRIES!r}"
     )
 
 
@@ -266,6 +316,15 @@ def test_the_compacted_section_starts_a_compacted_line_with_its_status():
 
     assert COMPACTED_LINE_START in section, (
         f"_orchestration.md's '## Compacted' section lacks {COMPACTED_LINE_START!r}"
+    )
+
+
+def test_the_compacted_section_names_the_path_of_its_full_entry():
+    section = flattened(section_of(text_of("_orchestration.md"), COMPACTED_HEADING))
+
+    assert COMPACTED_FULL_ENTRY_PATH in section, (
+        f"_orchestration.md's '## Compacted' section lacks "
+        f"{COMPACTED_FULL_ENTRY_PATH!r}"
     )
 
 
@@ -299,6 +358,14 @@ def test_the_lessons_template_names_the_history_file_of_its_oldest_lines():
 
     assert LESSONS_HISTORY in intro, (
         f"_lessons.md before its first '## ' lacks {LESSONS_HISTORY!r}"
+    )
+
+
+def test_the_lessons_template_starts_evidence_paths_at_the_project_root():
+    intro = flattened(intro_of(text_of("_lessons.md")))
+
+    assert ROOT_PATH_SENTENCE in intro, (
+        f"_lessons.md before its first '## ' lacks {ROOT_PATH_SENTENCE!r}"
     )
 
 

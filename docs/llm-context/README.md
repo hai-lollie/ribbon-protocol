@@ -35,7 +35,9 @@ A finding, a learning or an intervention is one entry:
 What to record is the writer's judgment, with one test: record what a later session cannot see in
 the files or in git (a tested rule, a surprise, an approach that failed and why); never restate
 what the files show. An entry checked by a command says so in `known_by` and takes
-`status: checked`; any other is `unconfirmed`.
+`status: checked`; any other is `unconfirmed`. Every evidence path or pointer in a record or
+in the lessons index starts at the project's root (the instance's root in a standalone
+install), never relative to its file, so a line keeps its meaning when it moves.
 
 ## Rules
 
@@ -66,22 +68,24 @@ what the files show. An entry checked by a command says so in `known_by` and tak
   the consequences through a revised card, not by reading another agent's records.
 - **A growing record is compacted at its cap**: the Herdr orchestration report and an
   architect's journal, at 300 lines or 24 KB, whichever comes first. The architect keeps the
-  newest 100 lines in full and turns each older entry into one line under `## Compacted`: its
-  status, its lesson, and where its evidence lies. When `## Compacted` passes 100 lines, its
-  oldest `checked` lines move, as they are, to the file of the same name under `history/`; an
-  `unconfirmed` line stays until it is checked. A `SENIOR ARCHITECT: TIMED-OUT DECISION` entry
-  and an unanswered question are never compacted. A card report, a note, a review and a security
-  report are never compacted.
-- **Unconfirmed entries are checked at clean-up.** Before a plan's files move into
-  `history/`, the architect checks each `unconfirmed` entry and compacted line of the plan's
-  records against its evidence. The records stay as they are; a lesson the check confirms may
-  enter the lessons index, which names the evidence checked.
+  newest 100 lines in full, appends each older entry, whole, to
+  `history/<the record's name without .md>-compacted.md`, and leaves one line for it under
+  `## Compacted`: its status, its lesson and where its full entry lies. When `## Compacted`
+  passes 100 lines, its oldest `checked` lines are dropped, their full entries staying in
+  `history/`; an `unconfirmed` line stays until it is checked. A
+  `SENIOR ARCHITECT: TIMED-OUT DECISION` entry and an unanswered question are never compacted.
+  When what may not leave keeps a record above its cap, it stays above until clean-up, and the
+  handoff says so. A card report, a note, a review and a security report are never compacted.
+- **Unconfirmed entries are checked at clean-up.** Before a plan's files move into `history/`,
+  the architect checks each `unconfirmed` entry and compacted line of the plan's records against
+  its evidence. The records stay as they are. Only a checked lesson, or one this check confirms,
+  may enter a later record or the lessons index, which names the evidence checked.
 - **`history/` is the architect's attic:** the files of a plan once it merges or is
-  abandoned, outside reviews, comparisons, the journals of closed work. The architect
-  moves them there with `git mv` at every clean-up, in one commit with the references
-  that name them. A coder never opens it. A Herdr orchestration report with an unacknowledged
-  timed-out decision remains live instead; its decision-log entry and handoff link to it until
-  the senior architect's disposition.
+  abandoned, outside reviews, comparisons, the journals of closed work, and the full entries
+  that compaction moved out of a live record. The architect moves them there with `git mv` at
+  every clean-up, in one commit with the references that name them. A coder never opens it. A
+  Herdr orchestration report with an unacknowledged timed-out decision remains live instead;
+  its decision-log entry and handoff link to it until the senior architect's disposition.
 - **Questions never block the plan.** Write the note and stop: the session ends with its card.
   The architect answers, a new coder session takes the card, and the cards that do not depend on
   the answer go on in their own sessions.
