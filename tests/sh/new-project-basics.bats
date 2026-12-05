@@ -77,7 +77,7 @@ setup() {
   assert_success
   assert_output '1'
   assert_file_contains "${repo}/AGENTS.local.md" "${PROJECTS}/example-project"
-  assert_file_contains "${repo}/AGENTS.local.md" "${repo}"
+  assert_file_contains "${repo}/AGENTS.local.md" 'of the checkout you work in'
   assert_file_not_contains "${repo}/AGENTS.local.md" '{{'
 }
 
