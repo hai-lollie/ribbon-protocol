@@ -77,9 +77,20 @@ With no findings, write `None in the reviewed snapshot` and retain the coverage 
 
 ## Learnings
 
-Record additional learnings from the reviewed snapshot for the architect, with sources and
-limits. Keep design gaps under Findings. Write `None` if there are no additional learnings.
+Record additional learnings from the reviewed snapshot for the architect, one entry each,
+as the README's "Entries" shows, their sources and limits in `known_by`.
+Keep design gaps under Findings. Write `None` if there are no additional learnings.
 Leave persistent memory unchanged.
+
+```yaml
+- attempt: <n, and what was tried>
+  prompt: <the instruction or the command given>
+  desired: <the output wanted>
+  real: <the output that came, quoted short, or the artifact path>
+  known_by: <command, exit code and artifact; or the reason it is not checked>
+  status: checked              # checked | unconfirmed
+  lesson: <one line a later session can act on>
+```
 
 ## Handback
 

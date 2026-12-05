@@ -1,12 +1,11 @@
 # llm-context
 
 The architect's execution records, the security engineer's design reports, the coders' reports
-and the reviewer's findings live here. The architect and the senior architect read them.
-A file here is evidence, committed with the work it
-describes. A report may be long:
-this is where the detail that a card cannot hold goes, and the reviewer reads it whole.
-A coder writes here and reads one file, the five-line handoff; never a report, a note, a
-review or a journal. What a card needs from one, the architect copies into the card.
+and the reviewer's findings live here. The architect and the senior architect read them. A file
+here is evidence, committed with the work it describes. A report may be long: this is where
+the detail that a card cannot hold goes, and the reviewer reads it whole. A coder writes here
+and reads one file, the five-line handoff; never a report, a note, a review, a journal or the
+lessons index. What a card needs from one, the architect copies into the card.
 
 | File | Who writes | When | Template |
 |---|---|---|---|
@@ -17,6 +16,29 @@ review or a journal. What a card needs from one, the architect copies into the c
 | `<plan-id>-done.md` | the coder | at the plan's last card: the five of "Done, and when the loop stops", each with its evidence, the boot run by the coder itself | `_done.md` |
 | `<plan-id>-review.md` | the reviewer | after the plan's last card, over the branch's commit range; it verifies the coder's five and runs the boot again | `_review.md` |
 | `<plan-id>-orchestration.md` | the Herdr architect | from the first assignment until the plan closes: model verification, exclusive ownership, monitoring, interventions, question deadlines and AFK ranges | `_orchestration.md` |
+| `<record>-compacted.md` | the architect | when its record passes its cap: the record's older entries, whole, beside it until the record moves to `history/` | none |
+| `lessons.md` | the architect | at a plan's clean-up: each checked lesson of the plan's records, one line; at most 200 lines, the oldest moved to `history/lessons.md` to make room | `_lessons.md` |
+
+## Entries
+
+A finding, a learning or an intervention is one entry:
+
+```yaml
+- attempt: <n, and what was tried>
+  prompt: <the instruction or the command given>
+  desired: <the output wanted>
+  real: <the output that came, quoted short, or the artifact path>
+  known_by: <command, exit code and artifact; or the reason it is not checked>
+  status: checked              # checked | unconfirmed
+  lesson: <one line a later session can act on>
+```
+
+What to record is the writer's judgment, with one test: record what a later session cannot see in
+the files or in git (a tested rule, a surprise, an approach that failed and why); never restate
+what the files show. An entry checked by a command says so in `known_by` and takes
+`status: checked`; any other is `unconfirmed`. Every evidence path or pointer in a record or
+in the lessons index starts at the project's root (the instance's root in a standalone
+install), never relative to its file, so a line keeps its meaning when it moves.
 
 ## Rules
 
@@ -45,12 +67,28 @@ review or a journal. What a card needs from one, the architect copies into the c
   monitoring, timeouts, interventions and AFK evidence. Timed-out decisions stay under its exact
   `SENIOR ARCHITECT: TIMED-OUT DECISION` heading until acknowledged or reversed. A coder receives
   the consequences through a revised card, not by reading another agent's records.
+- **A growing record is compacted at its cap**: the Herdr orchestration report and an
+  architect's journal, at 300 lines or 24 KB, whichever comes first. The architect keeps the
+  newest 100 lines in full, appends each older entry, whole, to
+  `<the record's name without .md>-compacted.md` beside the record, and leaves one line for it
+  under `## Compacted`: its status, its lesson and where its full entry lies. When
+  `## Compacted` passes 100 lines, its oldest `checked` lines are dropped, their full entries
+  staying in that file; an `unconfirmed` line stays until it is checked. A
+  `SENIOR ARCHITECT: TIMED-OUT DECISION` entry and an unanswered question are never compacted.
+  When what may not leave keeps a record above its cap, it stays above until clean-up, and the
+  handoff says so. A card report, a note, a review and a security report are never compacted.
+- **Unconfirmed entries are checked at clean-up.** Before a plan's files move into `history/`,
+  the architect checks each `unconfirmed` entry and compacted line of the plan's records against
+  its evidence. The full entries stay as they are; on each compacted line the check confirms,
+  the architect changes `unconfirmed` to `checked` and adds the evidence it checked. Only a
+  checked lesson, or one this check confirms, may enter a later record or the lessons index,
+  which names the evidence checked.
 - **`history/` is the architect's attic:** the files of a plan once it merges or is
-  abandoned, outside reviews, comparisons, the journals of closed work. The architect
-  moves them there with `git mv` at every clean-up, in one commit with the references
-  that name them. A coder never opens it. A Herdr orchestration report with an unacknowledged
-  timed-out decision remains live instead; its decision-log entry and handoff link to it until
-  the senior architect's disposition.
+  abandoned, outside reviews, comparisons, the journals of closed work. A record's
+  `-compacted.md` file moves with it. The architect moves them there with `git mv` at
+  every clean-up, in one commit with the references that name them. A coder never opens it. A
+  Herdr orchestration report with an unacknowledged timed-out decision remains live instead;
+  its decision-log entry and handoff link to it until the senior architect's disposition.
 - **Questions never block the plan.** Write the note and stop: the session ends with its card.
   The architect answers, a new coder session takes the card, and the cards that do not depend on
   the answer go on in their own sessions.

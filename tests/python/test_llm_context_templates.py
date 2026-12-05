@@ -1,0 +1,458 @@
+"""The entry shape of the llm-context records: where it is defined, and who holds it."""
+
+import re
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+LLM_CONTEXT = REPO / "docs" / "llm-context"
+ENTRY_KEYS = ("attempt", "prompt", "desired", "real", "known_by", "status", "lesson")
+INTERVENTION_KEYS = ("card", "repairs", "budget_left", "solution")
+ORCHESTRATION_ATTEMPTS = ("_orchestration.md", "## Attempts and repair interventions")
+ENTRY_SECTIONS = [
+    ("_report.md", "## Findings and learnings"),
+    ("_note.md", "## What I found"),
+    ("_review.md", "## Learnings"),
+    ("_security.md", "## Learnings"),
+    ORCHESTRATION_ATTEMPTS,
+]
+README_ENTRIES = ("README.md", "## Entries")
+ENTRY_FENCES = [README_ENTRIES] + ENTRY_SECTIONS
+JUDGMENT_SENTENCE = (
+    "What to record is the writer's judgment, with one test: record what a later "
+    "session cannot see in the files or in git (a tested rule, a surprise, an approach "
+    "that failed and why); never restate what the files show."
+)
+CAP_PHRASES = ("300 lines or 24 KB", "newest 100 lines")
+CAP_LINE_START = "Cap: 300 lines or 24 KB, whichever comes first"
+COMPACTED_HEADING = "## Compacted"
+COMPACTED_LINE_START = "`- <checked | unconfirmed>"
+COMPACTION_ITEM = "- **A growing record is compacted at its cap**"
+COMPACTION_KEEPS_STATUS = "its status, its lesson"
+COMPACTION_BOUNDS_SECTION = "When `## Compacted` passes 100 lines"
+COMPACTION_WHOLE_ENTRY = "appends each older entry, whole, to"
+COMPACTION_ATTIC_FILE = "-compacted.md"
+COMPACTION_BESIDE_RECORD = "-compacted.md` beside the record"
+COMPACTION_HISTORY_PATH = "history/<"
+COMPACTION_CAP_HANDOFF = "it stays above until clean-up, and the handoff says so"
+CLEAN_UP_ITEM = "- **Unconfirmed entries are checked at clean-up.**"
+CLEAN_UP_CONFIRMS_COMPACTED_LINE = "the architect changes `unconfirmed` to `checked`"
+CLEAN_UP_LESSON_PHRASE = (
+    "Only a checked lesson, or one this check confirms, may enter a later record "
+    "or the lessons index"
+)
+ATTIC_ITEM = "- **`history/` is the architect's attic:**"
+ATTIC_MOVES_COMPACTED_FILE = "A record's `-compacted.md` file moves with it"
+ATTIC_LIVE_RECORD_PHRASE = "moved out of a live record"
+ROOT_PATH_SENTENCE = "starts at the project's root"
+COMPACTED_FULL_ENTRY_PATH = "<the path of its full entry in the -compacted.md file>"
+COMPACTED_FILE_ROW = "| `<record>-compacted.md` |"
+LESSONS_CAP = "At most 200 lines"
+LESSONS_CLEAN_UP_CHECK = "one the architect checked then against its evidence"
+LESSONS_HISTORY = "history/lessons.md"
+HOMES = REPO / "protocol" / "homes.md"
+HOMES_COMPACTED_FILE = "`<plan-id>-orchestration-compacted.md`"
+KEY_LINE = re.compile(r"\s*(?:- )?([A-Za-z_]+):(.*)")
+
+
+def text_of(name):
+    """The text of one file of docs/llm-context."""
+    return (LLM_CONTEXT / name).read_text(encoding="utf-8")
+
+
+def section_of(text, heading):
+    """The heading line and the lines up to the next that starts "## ", or the end."""
+    lines = text.splitlines()
+    assert heading in lines, f"no line reads exactly {heading!r}"
+    start = lines.index(heading)
+    end = len(lines)
+    for offset in range(start + 1, len(lines)):
+        if lines[offset].startswith("## "):
+            end = offset
+            break
+    return lines[start:end]
+
+
+def rule_item_of(text, lead):
+    """The item of the README's rules that starts with lead, up to the next item."""
+    rules = section_of(text, "## Rules")
+    starts = [n for n, line in enumerate(rules) if line.startswith(lead)]
+    assert starts, f"the '## Rules' of README.md hold no item that starts with {lead!r}"
+    item = [rules[starts[0]]]
+    for line in rules[starts[0] + 1 :]:
+        if line.startswith("- "):
+            break
+        item.append(line)
+    return item
+
+
+def flattened(lines):
+    """The lines joined, every run of whitespace a single space."""
+    return " ".join(" ".join(lines).split())
+
+
+def intro_of(text):
+    """The lines before the first that starts "## "."""
+    intro = []
+    for line in text.splitlines():
+        if line.startswith("## "):
+            break
+        intro.append(line)
+    return intro
+
+
+def homes_row(text, path):
+    """The row of protocol/homes.md whose first cell reads path."""
+    for line in text.splitlines():
+        if line.startswith(f"| `{path}`"):
+            return line
+    raise AssertionError(f"protocol/homes.md holds no row for {path}")
+
+
+def lessons_row_of(text):
+    """The row of README.md's table that starts with the lessons index."""
+    for line in intro_of(text):
+        if line.startswith("| `lessons.md` |"):
+            return line
+    raise AssertionError(
+        "the table of README.md holds no row that starts '| `lessons.md` |'"
+    )
+
+
+def yaml_fences(lines):
+    """The lines inside each fence that opens with "```yaml" and closes with "```"."""
+    fences = []
+    body = None
+    for line in lines:
+        stripped = line.strip()
+        if body is None:
+            if stripped == "```yaml":
+                body = []
+        elif stripped == "```":
+            fences.append(body)
+            body = None
+        else:
+            body.append(line)
+    return fences
+
+
+def keys_missing_from(fence, keys):
+    """The keys no line of the fence starts with, its indentation and "- " aside."""
+    starts = [re.match(r"\s*(?:- )?([A-Za-z_]+):", line) for line in fence]
+    held = {start.group(1) for start in starts if start}
+    return [key for key in keys if key not in held]
+
+
+def plain_values_of(fence):
+    """The plain values of a fence, by key: no quote, brace or bracket opens them."""
+    pairs = []
+    for line in fence:
+        matched = KEY_LINE.match(line)
+        if not matched:
+            continue
+        key, after_colon = matched.groups()
+        value = re.sub(r"\s+#.*$", "", after_colon).strip()
+        if value and value[0] not in "'\"{[":
+            pairs.append((key, value))
+    return pairs
+
+
+def assert_a_yaml_fence_holds(place, section, keys):
+    """Fail, naming the keys, when no yaml fence of the section holds every key."""
+    fences = yaml_fences(section)
+    lacking = [keys_missing_from(fence, keys) for fence in fences]
+    assert [] in lacking, (
+        f"{place} holds no yaml fence with the keys {', '.join(keys)}; "
+        f"the keys each yaml fence lacks: {lacking}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "heading"),
+    ENTRY_SECTIONS,
+    ids=[name for name, _ in ENTRY_SECTIONS],
+)
+def test_the_section_holds_a_yaml_fence_with_the_seven_entry_keys(name, heading):
+    section = section_of(text_of(name), heading)
+
+    assert_a_yaml_fence_holds(f"{name}, section {heading!r}", section, ENTRY_KEYS)
+
+
+def test_the_orchestration_attempts_section_holds_the_intervention_keys_too():
+    name, heading = ORCHESTRATION_ATTEMPTS
+    section = section_of(text_of(name), heading)
+
+    assert_a_yaml_fence_holds(
+        f"{name}, section {heading!r}", section, ENTRY_KEYS + INTERVENTION_KEYS
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "heading"),
+    ENTRY_FENCES,
+    ids=[name for name, _ in ENTRY_FENCES],
+)
+def test_no_plain_value_of_an_entry_fence_holds_a_colon_space(name, heading):
+    fences = [
+        fence
+        for fence in yaml_fences(section_of(text_of(name), heading))
+        if not keys_missing_from(fence, ENTRY_KEYS)
+    ]
+
+    holders = [
+        f"{name}, section {heading!r}, key {key!r}: plain value {value!r} holds ': '"
+        for fence in fences
+        for key, value in plain_values_of(fence)
+        if ": " in value
+    ]
+    assert not holders, "\n".join(holders)
+
+
+def test_the_readme_entries_section_comes_before_its_rules():
+    lines = text_of("README.md").splitlines()
+
+    assert "## Entries" in lines, "README.md holds no '## Entries' heading"
+    assert lines.index("## Entries") < lines.index("## Rules")
+
+
+def test_the_readme_entries_section_holds_the_judgment_sentence():
+    section = section_of(text_of("README.md"), "## Entries")
+
+    flattened = " ".join(" ".join(section).split())
+    assert JUDGMENT_SENTENCE in flattened, (
+        "the '## Entries' section of README.md does not hold the judgment sentence"
+    )
+
+
+def test_the_readme_entries_section_starts_evidence_paths_at_the_project_root():
+    section = flattened(section_of(text_of("README.md"), "## Entries"))
+
+    assert ROOT_PATH_SENTENCE in section, (
+        f"the '## Entries' section of README.md lacks {ROOT_PATH_SENTENCE!r}"
+    )
+
+
+def test_the_readme_rules_state_the_record_cap():
+    rules = flattened(section_of(text_of("README.md"), "## Rules"))
+
+    missing = [phrase for phrase in CAP_PHRASES if phrase not in rules]
+    assert not missing, f"the README's '## Rules' lacks {missing}"
+
+
+def test_the_readme_compaction_item_gives_a_compacted_line_its_status():
+    item = flattened(rule_item_of(text_of("README.md"), COMPACTION_ITEM))
+
+    assert COMPACTION_KEEPS_STATUS in item, (
+        f"the compaction item of the README lacks {COMPACTION_KEEPS_STATUS!r}"
+    )
+
+
+def test_the_readme_compaction_item_bounds_the_compacted_section():
+    item = flattened(rule_item_of(text_of("README.md"), COMPACTION_ITEM))
+
+    assert COMPACTION_BOUNDS_SECTION in item, (
+        f"the compaction item of the README lacks {COMPACTION_BOUNDS_SECTION!r}"
+    )
+
+
+def test_the_readme_compaction_item_appends_each_older_entry_whole():
+    item = flattened(rule_item_of(text_of("README.md"), COMPACTION_ITEM))
+
+    assert COMPACTION_WHOLE_ENTRY in item, (
+        f"the compaction item of the README lacks {COMPACTION_WHOLE_ENTRY!r}"
+    )
+
+
+def test_the_readme_compaction_item_names_the_attic_file_of_the_older_entries():
+    item = flattened(rule_item_of(text_of("README.md"), COMPACTION_ITEM))
+
+    assert COMPACTION_ATTIC_FILE in item, (
+        f"the compaction item of the README lacks {COMPACTION_ATTIC_FILE!r}"
+    )
+
+
+def test_the_readme_compaction_item_names_the_compacted_file_beside_the_record():
+    item = flattened(rule_item_of(text_of("README.md"), COMPACTION_ITEM))
+
+    assert COMPACTION_BESIDE_RECORD in item, (
+        f"the compaction item of the README lacks {COMPACTION_BESIDE_RECORD!r}"
+    )
+
+
+def test_the_readme_compaction_item_names_no_history_path():
+    item = flattened(rule_item_of(text_of("README.md"), COMPACTION_ITEM))
+
+    assert COMPACTION_HISTORY_PATH not in item, (
+        f"the compaction item of the README still names {COMPACTION_HISTORY_PATH!r}: "
+        "the full entries lie in the file beside the record"
+    )
+
+
+def test_the_readme_compaction_item_keeps_an_over_cap_record_until_clean_up():
+    item = flattened(rule_item_of(text_of("README.md"), COMPACTION_ITEM))
+
+    assert COMPACTION_CAP_HANDOFF in item, (
+        f"the compaction item of the README lacks {COMPACTION_CAP_HANDOFF!r}"
+    )
+
+
+def test_the_readme_clean_up_item_lets_only_a_checked_lesson_enter_a_record():
+    item = flattened(rule_item_of(text_of("README.md"), CLEAN_UP_ITEM))
+
+    assert CLEAN_UP_LESSON_PHRASE in item, (
+        f"the clean-up item of the README lacks {CLEAN_UP_LESSON_PHRASE!r}"
+    )
+
+
+def test_the_readme_clean_up_item_marks_a_confirmed_compacted_line_checked():
+    item = flattened(rule_item_of(text_of("README.md"), CLEAN_UP_ITEM))
+
+    assert CLEAN_UP_CONFIRMS_COMPACTED_LINE in item, (
+        f"the clean-up item of the README lacks {CLEAN_UP_CONFIRMS_COMPACTED_LINE!r}"
+    )
+
+
+def test_the_readme_attic_item_moves_a_compacted_file_with_its_record():
+    item = flattened(rule_item_of(text_of("README.md"), ATTIC_ITEM))
+
+    assert ATTIC_MOVES_COMPACTED_FILE in item, (
+        f"the attic item of the README lacks {ATTIC_MOVES_COMPACTED_FILE!r}"
+    )
+
+
+def test_the_readme_attic_item_names_no_full_entry_moved_out_of_a_live_record():
+    item = flattened(rule_item_of(text_of("README.md"), ATTIC_ITEM))
+
+    assert ATTIC_LIVE_RECORD_PHRASE not in item, (
+        f"the attic item of the README still holds {ATTIC_LIVE_RECORD_PHRASE!r}: "
+        "the full entries stay beside their live record until it moves"
+    )
+
+
+def test_the_orchestration_template_states_the_cap_before_its_first_section():
+    intro = flattened(intro_of(text_of("_orchestration.md")))
+
+    assert CAP_LINE_START in intro, (
+        f"_orchestration.md before its first '## ' lacks {CAP_LINE_START!r}"
+    )
+
+
+def test_the_orchestration_template_ends_with_the_compacted_section():
+    headings = [
+        line
+        for line in text_of("_orchestration.md").splitlines()
+        if line.startswith("## ")
+    ]
+
+    assert headings[-1] == COMPACTED_HEADING, (
+        f"_orchestration.md's last section heading is {headings[-1]!r}, "
+        f"not {COMPACTED_HEADING!r}"
+    )
+
+
+def test_the_compacted_section_starts_a_compacted_line_with_its_status():
+    section = flattened(section_of(text_of("_orchestration.md"), COMPACTED_HEADING))
+
+    assert COMPACTED_LINE_START in section, (
+        f"_orchestration.md's '## Compacted' section lacks {COMPACTED_LINE_START!r}"
+    )
+
+
+def test_the_compacted_section_names_the_path_of_its_full_entry():
+    section = flattened(section_of(text_of("_orchestration.md"), COMPACTED_HEADING))
+
+    assert COMPACTED_FULL_ENTRY_PATH in section, (
+        f"_orchestration.md's '## Compacted' section lacks "
+        f"{COMPACTED_FULL_ENTRY_PATH!r}"
+    )
+
+
+def test_the_homes_row_of_the_orchestration_report_names_the_compaction_cap():
+    row = homes_row(HOMES.read_text(encoding="utf-8"), "docs/llm-context/")
+
+    assert "compacted at 300 lines or 24 KB" in row, (
+        "the llm-context row of protocol/homes.md lacks "
+        "'compacted at 300 lines or 24 KB'"
+    )
+
+
+def test_the_homes_row_of_the_orchestration_report_names_its_compacted_file():
+    row = homes_row(HOMES.read_text(encoding="utf-8"), "docs/llm-context/")
+
+    assert HOMES_COMPACTED_FILE in row, (
+        f"the llm-context row of protocol/homes.md lacks {HOMES_COMPACTED_FILE!r}"
+    )
+
+
+def test_the_lessons_template_states_its_cap():
+    intro = flattened(intro_of(text_of("_lessons.md")))
+
+    assert LESSONS_CAP in intro, (
+        f"_lessons.md before its first '## ' lacks {LESSONS_CAP!r}"
+    )
+
+
+def test_the_lessons_template_admits_a_lesson_checked_at_clean_up():
+    intro = flattened(intro_of(text_of("_lessons.md")))
+
+    assert LESSONS_CLEAN_UP_CHECK in intro, (
+        f"_lessons.md before its first '## ' lacks {LESSONS_CLEAN_UP_CHECK!r}"
+    )
+
+
+def test_the_lessons_template_names_the_history_file_of_its_oldest_lines():
+    intro = flattened(intro_of(text_of("_lessons.md")))
+
+    assert LESSONS_HISTORY in intro, (
+        f"_lessons.md before its first '## ' lacks {LESSONS_HISTORY!r}"
+    )
+
+
+def test_the_lessons_template_starts_evidence_paths_at_the_project_root():
+    intro = flattened(intro_of(text_of("_lessons.md")))
+
+    assert ROOT_PATH_SENTENCE in intro, (
+        f"_lessons.md before its first '## ' lacks {ROOT_PATH_SENTENCE!r}"
+    )
+
+
+def test_the_readme_table_names_the_lessons_index_and_its_template():
+    rows = [
+        line
+        for line in intro_of(text_of("README.md"))
+        if line.startswith("| `lessons.md` |")
+    ]
+
+    assert rows, "the table of README.md holds no row that starts '| `lessons.md` |'"
+    assert "`_lessons.md`" in rows[0], (
+        "the `lessons.md` row of README.md does not name its template `_lessons.md`"
+    )
+
+
+def test_the_readme_table_names_the_compacted_file_of_a_record():
+    rows = [
+        line
+        for line in intro_of(text_of("README.md"))
+        if line.startswith(COMPACTED_FILE_ROW)
+    ]
+
+    assert rows, (
+        f"the table of README.md holds no row that starts {COMPACTED_FILE_ROW!r}"
+    )
+
+
+def test_the_readme_lessons_row_names_the_history_file_of_the_oldest_lines():
+    row = lessons_row_of(text_of("README.md"))
+
+    assert LESSONS_HISTORY in row, (
+        f"the `lessons.md` row of README.md lacks {LESSONS_HISTORY!r}"
+    )
+
+
+def test_the_homes_row_of_llm_context_names_the_lessons_index():
+    row = homes_row(HOMES.read_text(encoding="utf-8"), "docs/llm-context/")
+
+    assert "`lessons.md`" in row, (
+        "the llm-context row of protocol/homes.md lacks '`lessons.md`'"
+    )

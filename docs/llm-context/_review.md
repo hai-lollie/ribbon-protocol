@@ -58,6 +58,17 @@ evidence and whose run or judgment it is; the reviewer runs the boot itself.
 
 ## Learnings
 
-Record additional observations from the review for the architect, with evidence and limits.
+Record additional observations from the review for the architect, one entry each, as the
+README's "Entries" shows, their limits in `known_by`.
 Keep defects under Findings; learnings do not change verdicts. Write `None` if there are no
 additional learnings. Leave persistent memory unchanged.
+
+```yaml
+- attempt: <n, and what was tried>
+  prompt: <the instruction or the command given>
+  desired: <the output wanted>
+  real: <the output that came, quoted short, or the artifact path>
+  known_by: <command, exit code and artifact; or the reason it is not checked>
+  status: checked              # checked | unconfirmed
+  lesson: <one line a later session can act on>
+```

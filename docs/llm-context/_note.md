@@ -8,7 +8,17 @@ Status: open
 
 ## What I found
 
-Facts, with paths, commands and outputs. A guess is labelled as a guess.
+One entry per fact, as the README's "Entries" shows; a guess is an entry with `status: unconfirmed`.
+
+```yaml
+- attempt: <n, and what was tried>
+  prompt: <the instruction or the command given>
+  desired: <the output wanted>
+  real: <the output that came, quoted short, or the artifact path>
+  known_by: <command, exit code and artifact; or the reason it is not checked>
+  status: checked              # checked | unconfirmed
+  lesson: <one line a later session can act on>
+```
 
 ## What the card says
 
