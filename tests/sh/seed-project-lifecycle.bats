@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
-# The full installer's suite, scripts/ribbon-seed-project: its second slice, thirty-seven tests.
+# The full installer's suite, scripts/ribbon-seed-project: its second slice, thirty-eight tests.
 # One test per old test function, named by its name without test_ and with underscores as spaces.
+# The last test is newer than the old suite: an installer without its program file refuses.
 # Every old assertion is kept, as strict or stricter; each command's status is asserted as measured.
 # The seeder runs with </dev/null on stdin: it asks its questions of a terminal, and waits.
 # A fact is read where it is written: a refusal on stderr, a plan on stdout, bytes through cmp.
@@ -741,4 +742,28 @@ PY
 
   assert_success
   assert_files_equal "${SANDBOX}/agents-original" "${repo}/AGENTS.md"
+}
+
+# An installer copied alone has no program file beside it: it refuses before any change.
+@test 'uninstall refuses when its program is missing' {
+  new_repo
+  local repo="${SANDBOX}/example-project" alone="${SANDBOX}/alone"
+  run seed "${repo}" < /dev/null
+  assert_success
+  cp -a "${repo}" "${SANDBOX}/project-before"
+  # The installer alone in a folder's scripts/, with no program beside it.
+  mkdir -p "${alone}/scripts"
+  cp "${SEEDER}" "${alone}/scripts/"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    "${alone}/scripts/ribbon-seed-project" --uninstall --remove-ribbon --yes "${repo}" < /dev/null
+
+  assert_failure 1
+  # The refusal is the whole of stderr, byte for byte, from the raw file.
+  printf '%s\n' "ribbon-seed-project: missing ${alone}/scripts/ribbon-uninstall-full.py" \
+    > "${SANDBOX}/stderr-expected"
+  assert_files_equal "${SANDBOX}/stderr-expected" "${SANDBOX}/stderr"
+  # Nothing on stdout, and the project tree, .git included, as it was.
+  [[ ! -s "${SANDBOX}/stdout" ]]
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
 }
