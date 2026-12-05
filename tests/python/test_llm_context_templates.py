@@ -17,6 +17,8 @@ ENTRY_SECTIONS = [
     ("_security.md", "## Learnings"),
     ORCHESTRATION_ATTEMPTS,
 ]
+README_ENTRIES = ("README.md", "## Entries")
+ENTRY_FENCES = [README_ENTRIES] + ENTRY_SECTIONS
 JUDGMENT_SENTENCE = (
     "What to record is the writer's judgment, with one test: record what a later "
     "session cannot see in the files or in git (a tested rule, a surprise, an approach "
@@ -25,8 +27,17 @@ JUDGMENT_SENTENCE = (
 CAP_PHRASES = ("300 lines or 24 KB", "newest 100 lines")
 CAP_LINE_START = "Cap: 300 lines or 24 KB, whichever comes first"
 COMPACTED_HEADING = "## Compacted"
-LESSONS_PHRASES = ("At most 200 lines", "`status: checked`")
+COMPACTED_LINE_START = "`- <checked | unconfirmed>"
+COMPACTION_ITEM = "- **A growing record is compacted at its cap**"
+COMPACTION_KEEPS_STATUS = "its status, its lesson"
+COMPACTION_BOUNDS_SECTION = "When `## Compacted` passes 100 lines"
+CLEAN_UP_ITEM = "- **Unconfirmed entries are checked at clean-up.**"
+CLEAN_UP_LESSON_PHRASE = "a lesson the check confirms may enter the lessons index"
+LESSONS_CAP = "At most 200 lines"
+LESSONS_CLEAN_UP_CHECK = "one the architect checked then against its evidence"
+LESSONS_HISTORY = "history/lessons.md"
 HOMES = REPO / "protocol" / "homes.md"
+KEY_LINE = re.compile(r"\s*(?:- )?([A-Za-z_]+):(.*)")
 
 
 def text_of(name):
@@ -45,6 +56,19 @@ def section_of(text, heading):
             end = offset
             break
     return lines[start:end]
+
+
+def rule_item_of(text, lead):
+    """The item of the README's rules that starts with lead, up to the next item."""
+    rules = section_of(text, "## Rules")
+    starts = [n for n, line in enumerate(rules) if line.startswith(lead)]
+    assert starts, f"the '## Rules' of README.md hold no item that starts with {lead!r}"
+    item = [rules[starts[0]]]
+    for line in rules[starts[0] + 1 :]:
+        if line.startswith("- "):
+            break
+        item.append(line)
+    return item
 
 
 def flattened(lines):
@@ -70,6 +94,16 @@ def homes_row(text, path):
     raise AssertionError(f"protocol/homes.md holds no row for {path}")
 
 
+def lessons_row_of(text):
+    """The row of README.md's table that starts with the lessons index."""
+    for line in intro_of(text):
+        if line.startswith("| `lessons.md` |"):
+            return line
+    raise AssertionError(
+        "the table of README.md holds no row that starts '| `lessons.md` |'"
+    )
+
+
 def yaml_fences(lines):
     """The lines inside each fence that opens with "```yaml" and closes with "```"."""
     fences = []
@@ -92,6 +126,20 @@ def keys_missing_from(fence, keys):
     starts = [re.match(r"\s*(?:- )?([A-Za-z_]+):", line) for line in fence]
     held = {start.group(1) for start in starts if start}
     return [key for key in keys if key not in held]
+
+
+def plain_values_of(fence):
+    """The plain values of a fence, by key: no quote, brace or bracket opens them."""
+    pairs = []
+    for line in fence:
+        matched = KEY_LINE.match(line)
+        if not matched:
+            continue
+        key, after_colon = matched.groups()
+        value = re.sub(r"\s+#.*$", "", after_colon).strip()
+        if value and value[0] not in "'\"{[":
+            pairs.append((key, value))
+    return pairs
 
 
 def assert_a_yaml_fence_holds(place, section, keys):
@@ -124,6 +172,27 @@ def test_the_orchestration_attempts_section_holds_the_intervention_keys_too():
     )
 
 
+@pytest.mark.parametrize(
+    ("name", "heading"),
+    ENTRY_FENCES,
+    ids=[name for name, _ in ENTRY_FENCES],
+)
+def test_no_plain_value_of_an_entry_fence_holds_a_colon_space(name, heading):
+    fences = [
+        fence
+        for fence in yaml_fences(section_of(text_of(name), heading))
+        if not keys_missing_from(fence, ENTRY_KEYS)
+    ]
+
+    holders = [
+        f"{name}, section {heading!r}, key {key!r}: plain value {value!r} holds ': '"
+        for fence in fences
+        for key, value in plain_values_of(fence)
+        if ": " in value
+    ]
+    assert not holders, "\n".join(holders)
+
+
 def test_the_readme_entries_section_comes_before_its_rules():
     lines = text_of("README.md").splitlines()
 
@@ -147,6 +216,30 @@ def test_the_readme_rules_state_the_record_cap():
     assert not missing, f"the README's '## Rules' lacks {missing}"
 
 
+def test_the_readme_compaction_item_gives_a_compacted_line_its_status():
+    item = flattened(rule_item_of(text_of("README.md"), COMPACTION_ITEM))
+
+    assert COMPACTION_KEEPS_STATUS in item, (
+        f"the compaction item of the README lacks {COMPACTION_KEEPS_STATUS!r}"
+    )
+
+
+def test_the_readme_compaction_item_bounds_the_compacted_section():
+    item = flattened(rule_item_of(text_of("README.md"), COMPACTION_ITEM))
+
+    assert COMPACTION_BOUNDS_SECTION in item, (
+        f"the compaction item of the README lacks {COMPACTION_BOUNDS_SECTION!r}"
+    )
+
+
+def test_the_readme_clean_up_item_lets_a_checked_lesson_enter_the_lessons_index():
+    item = flattened(rule_item_of(text_of("README.md"), CLEAN_UP_ITEM))
+
+    assert CLEAN_UP_LESSON_PHRASE in item, (
+        f"the clean-up item of the README lacks {CLEAN_UP_LESSON_PHRASE!r}"
+    )
+
+
 def test_the_orchestration_template_states_the_cap_before_its_first_section():
     intro = flattened(intro_of(text_of("_orchestration.md")))
 
@@ -168,6 +261,14 @@ def test_the_orchestration_template_ends_with_the_compacted_section():
     )
 
 
+def test_the_compacted_section_starts_a_compacted_line_with_its_status():
+    section = flattened(section_of(text_of("_orchestration.md"), COMPACTED_HEADING))
+
+    assert COMPACTED_LINE_START in section, (
+        f"_orchestration.md's '## Compacted' section lacks {COMPACTED_LINE_START!r}"
+    )
+
+
 def test_the_homes_row_of_the_orchestration_report_names_the_compaction_cap():
     row = homes_row(HOMES.read_text(encoding="utf-8"), "docs/llm-context/")
 
@@ -177,11 +278,28 @@ def test_the_homes_row_of_the_orchestration_report_names_the_compaction_cap():
     )
 
 
-def test_the_lessons_template_states_its_cap_and_its_entry_rule():
+def test_the_lessons_template_states_its_cap():
     intro = flattened(intro_of(text_of("_lessons.md")))
 
-    missing = [phrase for phrase in LESSONS_PHRASES if phrase not in intro]
-    assert not missing, f"_lessons.md before its first '## ' lacks {missing}"
+    assert LESSONS_CAP in intro, (
+        f"_lessons.md before its first '## ' lacks {LESSONS_CAP!r}"
+    )
+
+
+def test_the_lessons_template_admits_a_lesson_checked_at_clean_up():
+    intro = flattened(intro_of(text_of("_lessons.md")))
+
+    assert LESSONS_CLEAN_UP_CHECK in intro, (
+        f"_lessons.md before its first '## ' lacks {LESSONS_CLEAN_UP_CHECK!r}"
+    )
+
+
+def test_the_lessons_template_names_the_history_file_of_its_oldest_lines():
+    intro = flattened(intro_of(text_of("_lessons.md")))
+
+    assert LESSONS_HISTORY in intro, (
+        f"_lessons.md before its first '## ' lacks {LESSONS_HISTORY!r}"
+    )
 
 
 def test_the_readme_table_names_the_lessons_index_and_its_template():
@@ -194,6 +312,14 @@ def test_the_readme_table_names_the_lessons_index_and_its_template():
     assert rows, "the table of README.md holds no row that starts '| `lessons.md` |'"
     assert "`_lessons.md`" in rows[0], (
         "the `lessons.md` row of README.md does not name its template `_lessons.md`"
+    )
+
+
+def test_the_readme_lessons_row_names_the_history_file_of_the_oldest_lines():
+    row = lessons_row_of(text_of("README.md"))
+
+    assert LESSONS_HISTORY in row, (
+        f"the `lessons.md` row of README.md lacks {LESSONS_HISTORY!r}"
     )
 
 

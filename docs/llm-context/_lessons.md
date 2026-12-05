@@ -1,7 +1,9 @@
 # Lessons
 
 The architect's index of checked lessons, for the architect and the senior architect. At most 200 lines.
-One line per lesson: the lesson, then where its evidence lies. A lesson enters at a plan's clean-up, and only
-from an entry with `status: checked`. A coder never reads this file.
+One line per lesson: the lesson, then the evidence that confirms it. A lesson enters at a plan's clean-up,
+from an entry with `status: checked` or one the architect checked then against its evidence. When a new lesson
+would pass 200 lines, the architect first merges lessons that say the same, then moves the oldest lines,
+as they are, to `history/lessons.md`. A coder never reads this file.
 
 - <the lesson, one line> — <the record and its entry, or the evidence path>

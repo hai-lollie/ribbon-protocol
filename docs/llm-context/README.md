@@ -16,7 +16,7 @@ lessons index. What a card needs from one, the architect copies into the card.
 | `<plan-id>-done.md` | the coder | at the plan's last card: the five of "Done, and when the loop stops", each with its evidence, the boot run by the coder itself | `_done.md` |
 | `<plan-id>-review.md` | the reviewer | after the plan's last card, over the branch's commit range; it verifies the coder's five and runs the boot again | `_review.md` |
 | `<plan-id>-orchestration.md` | the Herdr architect | from the first assignment until the plan closes: model verification, exclusive ownership, monitoring, interventions, question deadlines and AFK ranges | `_orchestration.md` |
-| `lessons.md` | the architect | at a plan's clean-up: each checked lesson of the plan's records, one line; at most 200 lines | `_lessons.md` |
+| `lessons.md` | the architect | at a plan's clean-up: each checked lesson of the plan's records, one line; at most 200 lines, the oldest moved to `history/lessons.md` to make room | `_lessons.md` |
 
 ## Entries
 
@@ -67,13 +67,15 @@ what the files show. An entry checked by a command says so in `known_by` and tak
 - **A growing record is compacted at its cap**: the Herdr orchestration report and an
   architect's journal, at 300 lines or 24 KB, whichever comes first. The architect keeps the
   newest 100 lines in full and turns each older entry into one line under `## Compacted`: its
-  lesson, and where its evidence lies. A `SENIOR ARCHITECT: TIMED-OUT DECISION` entry and an
-  unanswered question are never compacted. A card report, a note, a review and a security
+  status, its lesson, and where its evidence lies. When `## Compacted` passes 100 lines, its
+  oldest `checked` lines move, as they are, to the file of the same name under `history/`; an
+  `unconfirmed` line stays until it is checked. A `SENIOR ARCHITECT: TIMED-OUT DECISION` entry
+  and an unanswered question are never compacted. A card report, a note, a review and a security
   report are never compacted.
 - **Unconfirmed entries are checked at clean-up.** Before a plan's files move into
-  `history/`, the architect checks each `status: unconfirmed` entry of the plan's records
-  against its evidence. Only a checked lesson may enter a later record or the lessons index;
-  the records themselves stay as they are.
+  `history/`, the architect checks each `unconfirmed` entry and compacted line of the plan's
+  records against its evidence. The records stay as they are; a lesson the check confirms may
+  enter the lessons index, which names the evidence checked.
 - **`history/` is the architect's attic:** the files of a plan once it merges or is
   abandoned, outside reviews, comparisons, the journals of closed work. The architect
   moves them there with `git mv` at every clean-up, in one commit with the references

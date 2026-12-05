@@ -114,7 +114,7 @@ not execute an untracked autonomous default.
   attempt: <n, and what was tried; every implementation and repair attempt, across coders and respawns>
   prompt: <the instruction or the command given>
   desired: <the output wanted>
-  real: <the result: report, checks and commit, or blocked without another edit>
+  real: <the result (report, checks and commit), or blocked without another edit>
   known_by: <command, exit code and artifact; or the reason it is not checked>
   status: checked              # checked | unconfirmed
   lesson: <one line a later session can act on>
@@ -174,5 +174,5 @@ range. Returning to chat does not itself authorize a merge, a deployment or anot
 
 ## Compacted
 
-One line per compacted entry: its lesson, and where its evidence lies. Write `None` before the first
-compaction.
+One line per compacted entry: `- <checked | unconfirmed> — <lesson> — <where its evidence lies>`.
+Write `None` before the first compaction.
