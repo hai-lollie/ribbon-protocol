@@ -31,7 +31,7 @@ constraints:
   - "<what holds across every card>"
 stop_line:
   - "a card needs an edit outside its scope"
-  - "two focused repairs failed on one card; only the Herdr overlay's single mechanical application may follow"
+  - "a seat's repair budget spent with the card still failing: the belt's routing rules say what follows"
 tasks:                                   # execution order; each card's row loaded verbatim into its coder's todo tool
   - {id: <story-id>-01, title: "<the smallest change that ends in a green commit>", size: <lines>, status: todo}
   - {id: <story-id>-02, title: "<...>", size: <lines>, status: todo}

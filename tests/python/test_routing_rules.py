@@ -61,6 +61,14 @@ def yaml_line(text, key):
     return None
 
 
+def line_holding(text, words):
+    """The one line that holds the words."""
+    for line in text.splitlines():
+        if words in line:
+            return line
+    return None
+
+
 def test_belt_routing_bullet_routes_a_card_by_its_size():
     bullet = bullet_opening(text_of(BELT), "- Route by")
     assert bullet is not None, "belt.md holds no routing bullet"
@@ -154,3 +162,93 @@ def test_entry_level_seat_names_its_budget_and_the_hand_over():
     seat = " ".join(text_of(ENTRY_SEAT).split())
     assert "its repair budget of one" in seat, "the seat misses its repair budget"
     assert "the hand-over to a general coder" in seat, "the seat misses the hand-over"
+
+
+def test_routing_bullet_routes_a_card_once_before_its_first_dispatch():
+    bullet = bullet_opening(text_of(BELT), "- Route by")
+    assert bullet is not None, "belt.md holds no routing bullet"
+    assert "chooses its seat once, before its first dispatch" in bullet, (
+        "the routing bullet misses 'chooses its seat once, before its first dispatch'"
+    )
+
+
+def test_routing_bullet_holds_an_unsized_card_until_a_revision_sizes_it():
+    bullet = bullet_opening(text_of(BELT), "- Route by")
+    assert bullet is not None, "belt.md holds no routing bullet"
+    assert "does not dispatch until a revision gives it one" in bullet, (
+        "the routing bullet misses 'does not dispatch until a revision gives it one'"
+    )
+
+
+def test_routing_bullet_keeps_a_running_cards_seat_and_count():
+    bullet = bullet_opening(text_of(BELT), "- Route by")
+    assert bullet is not None, "belt.md holds no routing bullet"
+    assert "any later revision keeps the card's seat and its count" in bullet
+
+
+def test_budget_bullet_lets_a_green_repair_run_to_the_gate_and_commit():
+    bullet = bullet_opening(text_of(BELT), "- Each coder seat")
+    assert bullet is not None, "belt.md holds no repair-budget bullet"
+    assert "A repair that turns the checks green ends nothing" in bullet, (
+        "the budget bullet misses 'A repair that turns the checks green ends nothing'"
+    )
+
+
+def test_budget_bullet_hands_over_only_a_card_still_failing_after_its_repair():
+    bullet = bullet_opening(text_of(BELT), "- Each coder seat")
+    assert bullet is not None, "belt.md holds no repair-budget bullet"
+    assert "When the entry-level coder's card still fails after its repair" in bullet
+    assert "repair is spent" not in bullet, "the budget bullet keeps 'repair is spent'"
+
+
+def test_budget_bullet_names_the_snapshot_the_general_coder_starts_from():
+    bullet = bullet_opening(text_of(BELT), "- Each coder seat")
+    assert bullet is not None, "belt.md holds no repair-budget bullet"
+    assert "names the snapshot the general coder starts from" in bullet, (
+        "the budget bullet misses 'names the snapshot the general coder starts from'"
+    )
+
+
+def test_budget_bullet_counts_the_new_general_coders_repairs_from_zero():
+    bullet = bullet_opening(text_of(BELT), "- Each coder seat")
+    assert bullet is not None, "belt.md holds no repair-budget bullet"
+    assert "its count at zero" in bullet, "the budget bullet misses 'its count at zero'"
+
+
+def test_budget_bullet_stops_a_card_still_failing_after_its_second_repair():
+    bullet = bullet_opening(text_of(BELT), "- Each coder seat")
+    assert bullet is not None, "belt.md holds no repair-budget bullet"
+    assert "still fails after its second repair" in bullet, (
+        "the budget bullet misses 'still fails after its second repair'"
+    )
+
+
+def test_plan_template_stop_line_points_to_the_belts_routing_rules():
+    text = text_of(PLAN_TEMPLATE)
+    line = line_holding(text, "repair budget spent")
+    assert line is not None, "the plan template holds no stop line for a spent budget"
+    assert "the belt's routing rules say what follows" in line, (
+        'the stop line misses "the belt\'s routing rules say what follows"'
+    )
+    assert "two focused repairs failed on one card" not in text, (
+        "the plan template keeps 'two focused repairs failed on one card'"
+    )
+
+
+def test_readme_revision_item_names_the_hand_over():
+    item = bullet_opening(text_of(README), "- **Revision:**")
+    assert item is not None, "README.md holds no Revision item"
+    assert "A hand-over (the belt's routing rules) is such a revision" in item
+
+
+def test_readme_schema_version_row_dispatches_an_unsized_card_only_after_a_revision():
+    row = table_row(text_of(README), "`schema_version`")
+    assert row is not None, "README.md holds no `schema_version` row"
+    assert "dispatches only after a revision gives it a size" in row
+
+
+def test_entry_level_seat_hands_over_only_a_card_still_failing():
+    seat = " ".join(text_of(ENTRY_SEAT).split())
+    assert "when its card still fails after that repair" in seat, (
+        "the seat misses 'when its card still fails after that repair'"
+    )

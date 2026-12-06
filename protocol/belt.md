@@ -56,12 +56,20 @@ The gate: TODO(belt): the exact commands, in order.
 - The architect and the reviewer of one plan are different models, from different
   vendors when possible, and the reviewer is none of the plan's coders' models either;
   they may swap roles between plans, and every plan names both.
-- Route by size, task class and risk, never by price: a card of at most 459 lines, 51
-  percent of a card's 900-line cap (docs/tasks/README.md), goes to the entry-level
-  coder, and one of 460 to 900 lines to the general coder; ambiguous correctness or
-  risky architecture stays with the architect, before any code.
+- Route by size, task class and risk, never by price: a card's `size` chooses its seat
+  once, before its first dispatch: a card of at most 459 lines, 51 percent of a card's
+  900-line cap (docs/tasks/README.md), goes to the entry-level coder, and one of 460 to
+  900 lines to the general coder. A card with no `size`, a legacy card included, does not
+  dispatch until a revision gives it one; any later revision keeps the card's seat and its
+  count, and only the hand-over below changes a seat. Ambiguous correctness or risky
+  architecture stays with the architect, before any code.
 - Each coder seat has its own repair budget, never shared: 1 for the entry-level coder,
-  2 for the general coder. When the entry-level coder's repair is spent, the architect
-  revises the card's role to `general-coder`, and a new general-coder session takes it
-  with a budget of its own; when the general coder's are spent, the card stops `BLOCKED`
-  to the architect.
+  2 for the general coder. A repair that turns the checks green ends nothing: the card
+  goes on to its gate and its commit. When the entry-level coder's card still fails after
+  its repair, the architect hands it over by a revision: `role` becomes `general-coder`
+  and `repair_budget` 2; the report records the entry-level coder's count; and
+  `context.verified` names the snapshot the general coder starts from (the entry-level
+  coder's work with its `git diff HEAD | sha256sum`, or a clean start from the plan's
+  branch), the failed check and its evidence. Then a new general-coder session takes it
+  with a budget of its own, its count at zero. When the general coder's card still fails
+  after its second repair, the card stops `BLOCKED` to the architect.

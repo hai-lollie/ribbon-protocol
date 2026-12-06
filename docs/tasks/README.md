@@ -31,7 +31,7 @@ tests it names, and the reviewer and the senior architect check the result again
 
 | Field | Required | Meaning |
 |---|---|---|
-| `schema_version` | yes | `2`; `1` on a plan written before the phases rule, whose cards have no `size` |
+| `schema_version` | yes | `2`; `1` on a plan written before the phases rule, whose cards have no `size`; such a card dispatches only after a revision gives it a size |
 | `plan_id`, `title` | yes | the id above; the pull request's title, which a person reads and which stands without the next phase |
 | `story_id`, `after` | no | on a phase only: the story this plan is one phase of, and the plan that must be `done` before this one is validated |
 | `revision` | yes | `1`, bumped by the architect on every change after validation |
@@ -156,7 +156,9 @@ not when its title needs the next step (move one of two).
 - **Revision:** the architect bumps `revision` when a card changes after a note, on the
   story's contract branch, and merges it into the main branch before the coder is told. The
   coder runs preflight again on a revised card, reading it from the main branch when its
-  own branch has diverged (`git show main:docs/tasks/<task-id>.yaml`).
+  own branch has diverged (`git show main:docs/tasks/<task-id>.yaml`). A hand-over (the
+  belt's routing rules) is such a revision: it sets the card's `role` and `repair_budget`,
+  and the new session's report section names its seat.
 
 ## The todo list
 
