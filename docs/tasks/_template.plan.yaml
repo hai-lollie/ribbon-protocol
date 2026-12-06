@@ -13,7 +13,7 @@ compare_with: none                       # another branch that did the same work
 architect: <agent>                       # different from reviewer, different vendors when possible
 reviewer: <agent>
 coder: <agent>                           # default coder; Herdr assignments live in the orchestration report
-role: general-coder                      # general-coder | entry-coder; a card may lower it, never raise it
+role: general-coder                      # the plan's default; each card's role follows its size (the belt's routing rules)
 adrs: [docs/adrs/NNNN-<slug>.md]         # accepted ADRs only, none with a pending open question
 decisions: []                            # entries of the project's decision log that bind this plan, by id; the coder reads those only
 acceptance_tests: docs/tasks/<plan-id>.acceptance.yaml   # every acceptance test named before any code

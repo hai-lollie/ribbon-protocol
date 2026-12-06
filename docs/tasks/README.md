@@ -38,7 +38,7 @@ tests it names, and the reviewer and the senior architect check the result again
 | `branch`, `from` | yes | the plan's branch, `<prefix>/<plan slug>` under the story's prefix ("The branches", the architect's seat file), which only the architect changes: each coder and the reviewer work on their own branch from it, in a worktree, and the architect merges them; and what it starts from: `main` after the contract branch's merge, or the approved head of the plan under `after` |
 | `compare_with` | no | branches that did the same work another way, one or a list; the coder never reads them |
 | `architect`, `reviewer` | yes | two different agents, different vendors when possible |
-| `coder`, `role` | yes | the default coder, and the hat the plan needs: `general-coder` or `entry-coder`. A card may lower the role, never raise it; Herdr assignments name each visible coder in the orchestration report |
+| `coder`, `role` | yes | the default coder, and the hat the plan needs: `general-coder` or `entry-coder`. Each card's role follows its `size`, as the belt's routing rules say; the hand-over raises an `entry-coder` card to `general-coder` by a revision; Herdr assignments name each visible coder in the orchestration report |
 | `adrs` | yes | the accepted ADRs this plan implements, none with a pending open question |
 | `decisions` | yes | the entries of the project's decision log that bind this plan, by id, for example `[D-067, D-073]`; `[]` when none. The coder reads those entries and no other |
 | `story` | yes | one sentence: who asks for what, and what they get; with `success`, the pull request's body |
@@ -59,7 +59,7 @@ sections are omitted, not left blank.
 | Field | Required | Meaning |
 |---|---|---|
 | `schema_version`, `task_id`, `plan`, `title`, `revision` | yes | as for a plan |
-| `role` | yes | `general-coder` or `entry-coder` |
+| `role` | yes | `general-coder` or `entry-coder`, by the card's `size` (the belt's routing rules) |
 | `size` | yes | the architect's estimate of the card's inserted lines under the unit of "The phases of a story"; a card over 900 splits |
 | `depends_on` | yes | the cards that must be `pass` first; `[]` when none |
 | `adr` | no | the ADR this card implements, when one applies |
@@ -83,7 +83,7 @@ sections are omitted, not left blank.
 | `verification.gate` | yes | the project's gate, in order |
 | `verification.diff_policy` | yes | usually "changed paths are in scope.writable" |
 | `stop_line` | yes | this card's stop lines, in addition to the protocol's |
-| `repair_budget` | yes | focused repairs allowed before escalating; `2` by default |
+| `repair_budget` | yes | the seat's budget, never more: `1` for `entry-coder`, `2` for `general-coder` (the belt's routing rules) |
 | `completion` | yes | what done means: the report, the commit, the status |
 
 ## The phases of a story

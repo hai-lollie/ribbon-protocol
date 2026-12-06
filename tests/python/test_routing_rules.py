@@ -1,4 +1,4 @@
-"""Plan K's routing rules: the belt's bullets, step 5, and the Herdr overlay."""
+"""Plan K's routing rules: the belt, step 5, the overlay, the schema, the seat."""
 
 import re
 from pathlib import Path
@@ -7,6 +7,10 @@ REPO = Path(__file__).resolve().parents[2]
 BELT = REPO / "protocol" / "belt.md"
 IMPLEMENTATION = REPO / "protocol" / "flows" / "implementation.md"
 OVERLAY = REPO / "protocol" / "handlers" / "herdr_template.md"
+README = REPO / "docs" / "tasks" / "README.md"
+PLAN_TEMPLATE = REPO / "docs" / "tasks" / "_template.plan.yaml"
+TASK_TEMPLATE = REPO / "docs" / "tasks" / "_template.task.yaml"
+ENTRY_SEAT = REPO / "protocol" / "actors" / "entry-level-coder_template.md"
 
 
 def text_of(path):
@@ -39,6 +43,22 @@ def step_five(text):
     start = text.index("5. **Repair, or stop the line.**")
     end = text.index("6. **Report.**")
     return " ".join(line.strip() for line in text[start:end].splitlines())
+
+
+def table_row(text, first_cell):
+    """The one table row whose first cell is the given cell, newlines made spaces."""
+    for line in text.splitlines():
+        if line.startswith(f"| {first_cell} |"):
+            return " ".join(line.strip().split())
+    return None
+
+
+def yaml_line(text, key):
+    """The one line of a YAML template that starts with the key."""
+    for line in text.splitlines():
+        if line.startswith(key):
+            return line
+    return None
 
 
 def test_belt_routing_bullet_routes_a_card_by_its_size():
@@ -91,3 +111,46 @@ def test_overlay_budget_counts_each_seats_own_repairs():
     assert "`repair_budget: 2`" not in paragraph, (
         "the budget paragraph still fixes '`repair_budget: 2`'"
     )
+
+
+def test_readme_card_role_row_routes_by_size():
+    row = table_row(text_of(README), "`role`")
+    assert row is not None, "README.md holds no card `role` row"
+    assert "by the card's `size`" in row, "the card role row names no size routing"
+
+
+def test_readme_repair_budget_row_names_each_seats_budget():
+    row = table_row(text_of(README), "`repair_budget`")
+    assert row is not None, "README.md holds no `repair_budget` row"
+    assert "`1` for `entry-coder`, `2` for `general-coder`" in row
+
+
+def test_readme_plan_role_row_names_the_hand_over():
+    row = table_row(text_of(README), "`coder`, `role`")
+    assert row is not None, "README.md holds no plan `coder`, `role` row"
+    assert "the hand-over raises" in row, "the plan role row names no hand-over"
+    assert "never raise it" not in row, "the plan role row keeps the raise ban"
+
+
+def test_task_template_role_line_names_459():
+    line = yaml_line(text_of(TASK_TEMPLATE), "role:")
+    assert line is not None, "the task template holds no role line"
+    assert "459" in line, "the task template's role line names no 459"
+
+
+def test_task_template_repair_budget_line_names_each_seats_budget():
+    line = yaml_line(text_of(TASK_TEMPLATE), "repair_budget:")
+    assert line is not None, "the task template holds no repair_budget line"
+    assert "1 for entry-coder, 2 for general-coder" in line
+
+
+def test_plan_template_role_line_drops_the_raise_ban():
+    line = yaml_line(text_of(PLAN_TEMPLATE), "role:")
+    assert line is not None, "the plan template holds no role line"
+    assert "never raise it" not in line, "the plan template keeps the raise ban"
+
+
+def test_entry_level_seat_names_its_budget_and_the_hand_over():
+    seat = " ".join(text_of(ENTRY_SEAT).split())
+    assert "its repair budget of one" in seat, "the seat misses its repair budget"
+    assert "the hand-over to a general coder" in seat, "the seat misses the hand-over"
