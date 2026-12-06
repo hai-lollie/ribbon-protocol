@@ -102,13 +102,28 @@ README_BRIEF_STANDALONE = (
 README_BRIEF_NOTE_SLUG = "A note's slug never ends in `brief`"
 REPORT_COST_BRIEF_LINE = '  brief: "<the brief id of the run measured>"'
 BRIEF_HOMES_PHRASE = "`<task-id>-brief.md`, the architect's brief to each assignment"
-FIRST_BRIEFING_PARAGRAPH = "The first briefing"
-FIRST_BRIEFING_TEMPLATE = "The first briefing follows `docs/llm-context/_brief.md`"
+FIRST_BRIEFING_PARAGRAPH = "first briefing"
+FIRST_BRIEFING_TEMPLATE = (
+    "A coder's first briefing follows `docs/llm-context/_brief.md`"
+)
 FIRST_BRIEFING_LIST_INTRO = "The first briefing contains:"
+OVERLAY_MEMORY_PARAGRAPH = "Every briefing, including entry-level coder"
+OVERLAY_MEMORY_REPORTS = 'follows the core protocol\'s "Memory and reports"'
+OVERLAY_ADDS = "This overlay adds to it"
+OVERLAY_COMPLETE_CARD = "the complete card contract"
 REVIEWER_BRIEF_PARAGRAPH = "The architect records the briefing's delivery identifier"
-REVIEWER_BRIEF_TEMPLATE = "A reviewer's brief follows the same template"
-SECURITY_BRIEF_PARAGRAPH = "the core security checklist"
-SECURITY_BRIEF_TEMPLATE = "A security brief follows the same template"
+REVIEWER_BRIEF_TEMPLATE = (
+    "A reviewer's brief instead follows the template with a reviewer's Steps "
+    "and no commit"
+)
+SECURITY_BRIEF_PARAGRAPH = "A security brief"
+SECURITY_BRIEF_TEMPLATE = (
+    "A security brief instead follows the template with a security engineer's "
+    "Steps and no commit"
+)
+BRANCHES_ARCHITECT_RECORDS = (
+    "the architect never commits its records on a plan's branch"
+)
 HOMES = REPO / "protocol" / "homes.md"
 OVERLAY = REPO / "protocol" / "handlers" / "herdr_template.md"
 HOMES_COMPACTED_FILE = "`<plan-id>-orchestration-compacted.md`"
@@ -779,35 +794,76 @@ def test_the_homes_row_of_llm_context_names_the_architects_brief():
     )
 
 
-def test_the_herdr_overlay_first_briefing_follows_the_brief_template():
+def test_the_herdr_overlay_coder_brief_starts_with_the_brief_template():
     paragraph = paragraph_holding(overlay_text(), FIRST_BRIEFING_PARAGRAPH)
 
-    assert FIRST_BRIEFING_TEMPLATE in paragraph, (
-        "the first-briefing paragraph of the Herdr overlay lacks "
+    assert paragraph.startswith(FIRST_BRIEFING_TEMPLATE), (
+        "the coder paragraph of the Herdr overlay does not start with "
         f"{FIRST_BRIEFING_TEMPLATE!r}"
     )
 
 
-def test_the_herdr_overlay_first_briefing_no_longer_opens_a_list():
+def test_the_herdr_overlay_coder_brief_says_what_the_overlay_adds():
     paragraph = paragraph_holding(overlay_text(), FIRST_BRIEFING_PARAGRAPH)
 
-    assert FIRST_BRIEFING_LIST_INTRO not in paragraph, (
-        "the first-briefing paragraph of the Herdr overlay still opens "
+    assert OVERLAY_ADDS in paragraph, (
+        f"the coder paragraph of the Herdr overlay lacks {OVERLAY_ADDS!r}"
+    )
+
+
+def test_the_herdr_overlay_coder_brief_leaves_the_card_contract_to_the_template():
+    paragraph = paragraph_holding(overlay_text(), FIRST_BRIEFING_PARAGRAPH)
+
+    assert OVERLAY_COMPLETE_CARD not in paragraph, (
+        "the coder paragraph of the Herdr overlay still restates "
+        f"{OVERLAY_COMPLETE_CARD!r}, which the template already holds"
+    )
+
+
+def test_the_herdr_overlay_memory_paragraph_follows_the_core_memory_rule():
+    paragraph = paragraph_holding(overlay_text(), OVERLAY_MEMORY_PARAGRAPH)
+    text = flattened(paragraph.splitlines())
+
+    assert OVERLAY_MEMORY_REPORTS in text, (
+        f"the memory paragraph of the Herdr overlay lacks {OVERLAY_MEMORY_REPORTS!r}"
+    )
+
+
+def test_no_paragraph_of_the_spawn_and_briefing_section_opens_the_old_list():
+    section = "\n".join(section_of(overlay_text(), "## Spawn and briefing"))
+    holders = [
+        block for block in section.split("\n\n") if FIRST_BRIEFING_LIST_INTRO in block
+    ]
+
+    assert not holders, (
+        "a paragraph of the Herdr overlay's 'Spawn and briefing' section still opens "
         f"{FIRST_BRIEFING_LIST_INTRO!r}"
     )
 
 
 def test_the_herdr_overlay_reviewer_brief_follows_the_brief_template():
     paragraph = paragraph_holding(overlay_text(), REVIEWER_BRIEF_PARAGRAPH)
+    text = flattened(paragraph.splitlines())
 
-    assert REVIEWER_BRIEF_TEMPLATE in paragraph, (
+    assert REVIEWER_BRIEF_TEMPLATE in text, (
         f"the reviewer paragraph of the Herdr overlay lacks {REVIEWER_BRIEF_TEMPLATE!r}"
     )
 
 
 def test_the_herdr_overlay_security_brief_follows_the_brief_template():
     paragraph = paragraph_holding(overlay_text(), SECURITY_BRIEF_PARAGRAPH)
+    text = flattened(paragraph.splitlines())
 
-    assert SECURITY_BRIEF_TEMPLATE in paragraph, (
+    assert SECURITY_BRIEF_TEMPLATE in text, (
         f"the security paragraph of the Herdr overlay lacks {SECURITY_BRIEF_TEMPLATE!r}"
+    )
+
+
+def test_the_branches_rule_keeps_the_architects_records_off_a_plan_branch():
+    branches = (REPO / "protocol" / "guidance" / "branches.md").read_text(
+        encoding="utf-8"
+    )
+
+    assert BRANCHES_ARCHITECT_RECORDS in flattened(branches.splitlines()), (
+        f"protocol/guidance/branches.md lacks {BRANCHES_ARCHITECT_RECORDS!r}"
     )

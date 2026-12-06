@@ -288,9 +288,9 @@ in the assignment's worktree, sequential work included, or in the project workin
 the architect's own work. The architect closes a tab it created when its work is complete and the
 tab is no longer needed; it never closes another agent's tab.
 
-Every briefing, including entry-level coder, security and reviewer briefings, names the exact
-report path for that assignment. It tells the agent to record findings and learnings in that
-report and not to write project, user-level or harness memory, directly or indirectly.
+Every briefing, including entry-level coder, security and reviewer briefings, follows the core
+protocol's "Memory and reports": its Output names the exact report path, and its Boundaries send
+findings and learnings there and forbid memory writes, direct or indirect.
 
 Every non-architect briefing, including for a research helper or spike, says to leave files in
 place, not to request permission to remove them, and to report the path, reason and whether it
@@ -299,29 +299,26 @@ the orchestration report or in the same pre-plan record used for permission enfo
 removal prompt still appears, do not approve it for the agent; have the agent continue without
 removal or stop at the blocker.
 
-The first briefing follows `docs/llm-context/_brief.md`, as its README's rule "A brief follows
-`_brief.md`" says. Under this overlay, its Goal holds the plan's story, success, constraints and
-decisions; its Inputs hold the card's path and revision with the complete card contract, not only a
-summary, and the acceptance file's path with the names, inputs and expected outputs of its assigned
-tests; its Boundaries hold the exclusive ownership set, the worktree and card branch when parallel,
-the protected paths and forbidden changes and the project's temporary directory by its absolute
-path; its Steps hold the baseline, targeted checks, gate, whole-suite requirement and evidence
-destinations, the stop lines, the cumulative repair count and remaining budget, the monitoring
-route and question procedure, and the instruction to maintain the assigned harness task list; its
-Output holds the preflight, report and commit requirements, and the handoff and plan completion
-only for the named integration owner.
+A coder's first briefing follows `docs/llm-context/_brief.md`, as its README's rule "A brief
+follows `_brief.md`" says. This overlay adds to it: in its Inputs, the acceptance file's path with
+the names, inputs and expected outputs of the coder's assigned tests; in its Boundaries, the
+exclusive ownership set and, when parallel, the worktree and card branch; in its Steps, the
+cumulative repair count and remaining budget, the monitoring route, and the instruction to
+maintain the assigned harness task list; in its Output, the handoff and plan completion, only for
+the named integration owner.
 
 The architect records the briefing's delivery identifier and the assigned acceptance-test names in
-the orchestration report. A reviewer's brief follows the same template: its Inputs name the plan,
-cards, commit range, review cycle and review destination, and its Boundaries forbid production
-edits.
+the orchestration report. A reviewer's brief instead follows the template with a reviewer's Steps
+and no commit: its Inputs name the plan, cards, commit range, review cycle and review destination,
+and its Boundaries forbid production edits.
 
-A security brief follows the same template: its Inputs hold what the core protocol's "Review and
-report" names for the briefing, the core security checklist and the selection record. It includes
-permission and model-verification requirements, the monitoring and question procedure, and an
-explicit ban on design/code edits, commits, live attacks and remote mutations. Completion means an
-on-disk report, a return message to the architect and no further work; it does not mean approval of
-the ADR. The architect verifies the first message before substantive work.
+A security brief instead follows the template with a security engineer's Steps and no commit: its
+Inputs hold what the core protocol's "Review and report" names for the briefing, the core security
+checklist and the selection record. It includes permission and model-verification requirements, the
+monitoring and question procedure, and an explicit ban on design/code edits, commits, live attacks
+and remote mutations. Completion means an on-disk report, a return message to the architect and no
+further work; it does not mean approval of the ADR. The architect verifies the first message before
+substantive work.
 
 The coder performs the core protocol's read-only preflight and commits `READY` before its first
 edit. `BLOCKED` stops that card without an invented answer.
