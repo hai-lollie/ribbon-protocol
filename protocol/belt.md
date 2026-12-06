@@ -56,6 +56,12 @@ The gate: TODO(belt): the exact commands, in order.
 - The architect and the reviewer of one plan are different models, from different
   vendors when possible, and the reviewer is none of the plan's coders' models either;
   they may swap roles between plans, and every plan names both.
-- Route by task class and risk, never by price: the entry-level coder for low ambiguity
-  and a small blast radius, the general coder for multi-file work on known interfaces,
-  the architect, before any code, for ambiguous correctness or risky architecture.
+- Route by size, task class and risk, never by price: a card of at most 459 lines, 51
+  percent of a card's 900-line cap (docs/tasks/README.md), goes to the entry-level
+  coder, and one of 460 to 900 lines to the general coder; ambiguous correctness or
+  risky architecture stays with the architect, before any code.
+- Each coder seat has its own repair budget, never shared: 1 for the entry-level coder,
+  2 for the general coder. When the entry-level coder's repair is spent, the architect
+  revises the card's role to `general-coder`, and a new general-coder session takes it
+  with a budget of its own; when the general coder's are spent, the card stops `BLOCKED`
+  to the architect.
