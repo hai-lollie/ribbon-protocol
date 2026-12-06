@@ -575,7 +575,7 @@ setup() {
 
   assert_failure 1
   # The mode as the run left it, read before the restore; a failed read reads as empty.
-  scratch_mode="$(stat -c %a "${repo}/scratch" 2> /dev/null || true)"
+  scratch_mode="$(file_mode "${repo}/scratch" 2> /dev/null || true)"
   # The mode goes back before any other assertion can stop the test.
   run chmod 0755 "${repo}/scratch"
   assert_success
@@ -621,7 +621,7 @@ setup() {
 
   assert_failure 1
   # The mode as the run left it, read before the restore; a failed read reads as empty.
-  scratch_mode="$(stat -c %a "${repo}/.git/scratch" 2> /dev/null || true)"
+  scratch_mode="$(file_mode "${repo}/.git/scratch" 2> /dev/null || true)"
   # The mode goes back before any other assertion can stop the test.
   run chmod 0755 "${repo}/.git/scratch"
   assert_success
@@ -675,7 +675,7 @@ setup() {
 
   assert_failure 1
   # The mode as the run left it, read before the restore; a failed read reads as empty.
-  scratch_mode="$(stat -c %a "${instance}/scratch" 2> /dev/null || true)"
+  scratch_mode="$(file_mode "${instance}/scratch" 2> /dev/null || true)"
   # The mode goes back before any other assertion can stop the test.
   run chmod 0755 "${instance}/scratch"
   assert_success

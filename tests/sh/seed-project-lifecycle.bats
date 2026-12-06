@@ -311,7 +311,8 @@ setup() {
   local repo="${SANDBOX}/example-project"
   run seed "${repo}" < /dev/null
   assert_success
-  sed -i '/ribbon:full-install:start/a project edit inside the installed block' "${repo}/AGENTS.md"
+  edit_in_place "${repo}/AGENTS.md" '/ribbon:full-install:start/a\
+project edit inside the installed block'
   cp "${repo}/AGENTS.md" "${SANDBOX}/before"
 
   run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
@@ -625,9 +626,9 @@ PY
   assert_success
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-seeded"
   # The roster's name and the gate's line filled, as a project does after a seed.
-  sed -i "s/TODO(belt): a person's name/Lollie/" "${repo}/AGENTS.md"
-  sed -i 's/^The gate: TODO(belt): the exact commands, in order\.$/The gate: make test/' \
-    "${repo}/AGENTS.md"
+  edit_in_place "${repo}/AGENTS.md" "s/TODO(belt): a person's name/Lollie/"
+  edit_in_place "${repo}/AGENTS.md" \
+    's/^The gate: TODO(belt): the exact commands, in order\.$/The gate: make test/'
   assert_files_not_equal "${SANDBOX}/agents-seeded" "${repo}/AGENTS.md"
   assert_file_contains "${repo}/AGENTS.md" 'Lollie'
 
@@ -705,9 +706,9 @@ PY
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
   run seed "${repo}" < /dev/null
   assert_success
-  sed -i "s/TODO(belt): a person's name/Lollie/" "${repo}/AGENTS.md"
-  sed -i 's/^The gate: TODO(belt): the exact commands, in order\.$/The gate: make test/' \
-    "${repo}/AGENTS.md"
+  edit_in_place "${repo}/AGENTS.md" "s/TODO(belt): a person's name/Lollie/"
+  edit_in_place "${repo}/AGENTS.md" \
+    's/^The gate: TODO(belt): the exact commands, in order\.$/The gate: make test/'
   git -C "${repo}" commit -qm "roster and gate" -- AGENTS.md
   extract_block "${repo}/AGENTS.md" > "${SANDBOX}/old-block"
   # A template with one sentence more in a piece of the block.
@@ -736,7 +737,8 @@ PY
   run seed "${repo}" < /dev/null
   assert_success
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-original"
-  sed -i '/ribbon:full-install:start/a a project line inside the block' "${repo}/AGENTS.md"
+  edit_in_place "${repo}/AGENTS.md" '/ribbon:full-install:start/a\
+a project line inside the block'
   git -C "${repo}" commit -qm "a line inside the block" -- AGENTS.md
 
   run --separate-stderr seed --update "${repo}" < /dev/null

@@ -27,6 +27,9 @@ UNCOMMITTED_CHANGES_REFUSAL='has uncommitted changes to tracked files; commit or
 new_repo() {
   local repo
   SANDBOX="${BATS_TEST_TMPDIR}/${1:-sandbox}"
+  mkdir -p "${SANDBOX}"
+  # The physical path, so a `pwd -P` from a script compares equal.
+  SANDBOX="$(cd -P "${SANDBOX}" && pwd -P)"
   repo="${SANDBOX}/example-project"
   mkdir -p "${SANDBOX}/home" "${repo}"
   export HOME="${SANDBOX}/home"
