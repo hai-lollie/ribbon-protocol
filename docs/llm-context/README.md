@@ -16,12 +16,12 @@ lessons index. What a card needs from one, the architect copies into the card.
 | `<plan-id>-done.md` | the coder | at the plan's last card: the five of "Done, and when the loop stops", each with its evidence, the boot run by the coder itself | `_done.md` |
 | `<plan-id>-review.md` | the reviewer | after the plan's last card, over the branch's commit range; it verifies the coder's five and runs the boot again | `_review.md` |
 | `<plan-id>-orchestration.md` | the Herdr architect | from the first assignment until the plan closes: model verification, exclusive ownership, monitoring, interventions, question deadlines and AFK ranges | `_orchestration.md` |
-| `<record>-compacted.md` | the architect | when its record passes its cap: the record's older entries, whole, beside it until the record moves to `history/` | none |
+| `<record>-compacted.md` | the architect | when its record passes its cap: the entries its summary replaced, and each earlier summary, whole, beside it until the record moves to `history/` | none |
 | `lessons.md` | the architect | at a plan's clean-up: each checked lesson of the plan's records, one line; at most 200 lines, the oldest moved to `history/lessons.md` to make room | `_lessons.md` |
 
 ## Entries
 
-A finding, a learning or an intervention is one entry:
+In every record but a security report, a finding, a learning or an intervention is one entry:
 
 ```yaml
 - attempt: <n, and what was tried>
@@ -48,14 +48,16 @@ install), never relative to its file, so a line keeps its meaning when it moves.
   dated, under the first.
 - **A security report belongs to a reviewed draft snapshot.** The engineer records the input paths
   and content hashes, exact verified model and effort, labelled findings, each a question with where
-  to look and the fields that "Review and report" (the ADR flow) asks for its label, and limits. It returns to the architect
-  and stops. Only the architect appends `## Architect response`, with a disposition for every
-  finding, its experiment cards and the count; the engineer's sections remain intact. Up to the
-  third run, a security-relevant design change gets the next run and a new report revision, not a
-  rewritten finding; after it, the change goes to the senior architect with the architect's
-  analysis. The architect incorporates accepted rules in the ADR and future card contracts; coders
-  never read the security report. Herdr authors are visible in a new tab for each run; the
-  report-writing subagent exception applies only when Herdr is absent from the system.
+  to look and the fields that "Review and report" (the ADR flow) asks for its label, and limits. It
+  returns to the architect and stops. Only the architect appends `## Architect response`, with a
+  disposition for every finding, its experiment cards and the count; the engineer's sections remain
+  intact. Up to the third run, a security-relevant design change gets the next run and a new report
+  revision, not a rewritten finding; after it, the change goes to the senior architect with the
+  architect's analysis. The architect incorporates accepted rules in the ADR and future card
+  contracts; coders never read the security report. Herdr authors are visible in a new tab for each
+  run; the report-writing subagent exception applies only when Herdr is absent from the system. A
+  security report is kept whole: never compacted, summarized or shortened, and its learnings stay
+  free text, with their sources and limits.
 - **A note is answered by a revised card**, committed on the story's contract branch and merged
   into the main branch, and by one line under
   `## Answer` naming the revision and the decision-log entry, or "no change" and why.
@@ -67,22 +69,24 @@ install), never relative to its file, so a line keeps its meaning when it moves.
   monitoring, timeouts, interventions and AFK evidence. Timed-out decisions stay under its exact
   `SENIOR ARCHITECT: TIMED-OUT DECISION` heading until acknowledged or reversed. A coder receives
   the consequences through a revised card, not by reading another agent's records.
-- **A growing record is compacted at its cap**: the Herdr orchestration report and an
-  architect's journal, at 300 lines or 24 KB, whichever comes first. The architect keeps the
-  newest 100 lines in full, appends each older entry, whole, to
-  `<the record's name without .md>-compacted.md` beside the record, and leaves one line for it
-  under `## Compacted`: its status, its lesson and where its full entry lies. When
-  `## Compacted` passes 100 lines, its oldest `checked` lines are dropped, their full entries
-  staying in that file; an `unconfirmed` line stays until it is checked. A
-  `SENIOR ARCHITECT: TIMED-OUT DECISION` entry and an unanswered question are never compacted.
-  When what may not leave keeps a record above its cap, it stays above until clean-up, and the
-  handoff says so. A card report, a note, a review and a security report are never compacted.
-- **Unconfirmed entries are checked at clean-up.** Before a plan's files move into `history/`,
-  the architect checks each `unconfirmed` entry and compacted line of the plan's records against
-  its evidence. The full entries stay as they are; on each compacted line the check confirms,
-  the architect changes `unconfirmed` to `checked` and adds the evidence it checked. Only a
-  checked lesson, or one this check confirms, may enter a later record or the lessons index,
-  which names the evidence checked.
+- **A growing record is summarized at its cap**: the Herdr orchestration report and an
+  architect's journal, at 300 lines or 24 KB, whichever comes first. The architect appends each
+  entry, a table row or a YAML entry, whole, to `<the record's name without .md>-compacted.md`
+  beside the record, and writes in their place, under `## Summary`, at most 25 lines: what a later
+  session needs from them (the live assignments and their state, the decisions taken and why, the
+  lessons), each line ending with the path of its full entries in that file. A line that carries a
+  lesson starts with its status, `checked` or `unconfirmed`. The record's headings and its
+  template's own text stay. At the next cap, the summary and the newer entries are summarized
+  again, and the old summary goes, whole, into the same file. A `SENIOR ARCHITECT: TIMED-OUT
+  DECISION` entry and an unanswered question are never summarized. When what may not leave keeps a
+  record above its cap, it stays above until clean-up, and the handoff says so. A card report, a
+  note and a review are never compacted, and a security report is kept whole.
+- **Unconfirmed entries are checked at clean-up.** Before a plan's files move into `history/`, the
+  architect checks each `unconfirmed` entry of the plan's records and their `-compacted.md` files,
+  and each `unconfirmed` summary line, against its evidence. The full entries stay as they are; on
+  each summary line the check confirms, the architect changes `unconfirmed` to `checked` and adds
+  the evidence it checked. Only a checked lesson, or one this check confirms, may enter a later
+  record or the lessons index, which names the evidence checked.
 - **`history/` is the architect's attic:** the files of a plan once it merges or is
   abandoned, outside reviews, comparisons, the journals of closed work. A record's
   `-compacted.md` file moves with it. The architect moves them there with `git mv` at

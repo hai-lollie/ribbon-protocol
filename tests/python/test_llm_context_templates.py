@@ -14,7 +14,6 @@ ENTRY_SECTIONS = [
     ("_report.md", "## Findings and learnings"),
     ("_note.md", "## What I found"),
     ("_review.md", "## Learnings"),
-    ("_security.md", "## Learnings"),
     ORCHESTRATION_ATTEMPTS,
 ]
 README_ENTRIES = ("README.md", "## Entries")
@@ -24,35 +23,46 @@ JUDGMENT_SENTENCE = (
     "session cannot see in the files or in git (a tested rule, a surprise, an approach "
     "that failed and why); never restate what the files show."
 )
-CAP_PHRASES = ("300 lines or 24 KB", "newest 100 lines")
+CAP_PHRASES = ("300 lines or 24 KB", "at most 25 lines")
 CAP_LINE_START = "Cap: 300 lines or 24 KB, whichever comes first"
-COMPACTED_HEADING = "## Compacted"
-COMPACTED_LINE_START = "`- <checked | unconfirmed>"
-COMPACTION_ITEM = "- **A growing record is compacted at its cap**"
-COMPACTION_KEEPS_STATUS = "its status, its lesson"
-COMPACTION_BOUNDS_SECTION = "When `## Compacted` passes 100 lines"
-COMPACTION_WHOLE_ENTRY = "appends each older entry, whole, to"
+CAP_LINE_SUMMARY = "summarizes it in at most 25 lines"
+SUMMARY_HEADING = "## Summary"
+SUMMARY_LINE_START = "`- <checked | unconfirmed>"
+SUMMARY_MAX_LINES = "At most 25 lines"
+SUMMARY_ITEM_BOUND = "at most 25 lines"
+COMPACTION_ITEM = "- **A growing record is summarized at its cap**"
+COMPACTION_LESSON_STATUS = "A line that carries a lesson starts with its status"
+COMPACTION_OLD_SUMMARY_WHOLE = "the old summary goes, whole, into the same file"
+COMPACTION_NEVER_SUMMARIZED = "are never summarized"
+COMPACTION_WHOLE_ENTRY = "whole, to `<the record"
 COMPACTION_ATTIC_FILE = "-compacted.md"
 COMPACTION_BESIDE_RECORD = "-compacted.md` beside the record"
 COMPACTION_HISTORY_PATH = "history/<"
 COMPACTION_CAP_HANDOFF = "it stays above until clean-up, and the handoff says so"
 CLEAN_UP_ITEM = "- **Unconfirmed entries are checked at clean-up.**"
 CLEAN_UP_CONFIRMS_COMPACTED_LINE = "the architect changes `unconfirmed` to `checked`"
+CLEAN_UP_SUMMARY_LINE = "each `unconfirmed` summary line"
 CLEAN_UP_LESSON_PHRASE = (
     "Only a checked lesson, or one this check confirms, may enter a later record "
     "or the lessons index"
 )
+SECURITY_REPORT_ITEM = "- **A security report belongs to a reviewed draft snapshot.**"
+SECURITY_KEPT_WHOLE = (
+    "A security report is kept whole: never compacted, summarized or shortened"
+)
+ENTRIES_SECURITY_EXCEPTION = "In every record but a security report"
 ATTIC_ITEM = "- **`history/` is the architect's attic:**"
 ATTIC_MOVES_COMPACTED_FILE = "A record's `-compacted.md` file moves with it"
 ATTIC_LIVE_RECORD_PHRASE = "moved out of a live record"
 ROOT_PATH_SENTENCE = "starts at the project's root"
-COMPACTED_FULL_ENTRY_PATH = "<the path of its full entry in the -compacted.md file>"
+SUMMARY_FULL_ENTRY_PATH = "the path of its full entries in the -compacted.md file"
 COMPACTED_FILE_ROW = "| `<record>-compacted.md` |"
 LESSONS_CAP = "At most 200 lines"
 LESSONS_CLEAN_UP_CHECK = "one the architect checked then against its evidence"
 LESSONS_HISTORY = "history/lessons.md"
 HOMES = REPO / "protocol" / "homes.md"
 HOMES_COMPACTED_FILE = "`<plan-id>-orchestration-compacted.md`"
+HOMES_SUMMARY_CAP = "summarized in at most 25 lines at 300 lines or 24 KB"
 KEY_LINE = re.compile(r"\s*(?:- )?([A-Za-z_]+):(.*)")
 
 
@@ -233,6 +243,30 @@ def test_the_readme_entries_section_starts_evidence_paths_at_the_project_root():
     )
 
 
+def test_the_readme_entries_section_excepts_the_security_report():
+    section = flattened(section_of(text_of("README.md"), "## Entries"))
+
+    assert ENTRIES_SECURITY_EXCEPTION in section, (
+        f"the '## Entries' section of README.md lacks {ENTRIES_SECURITY_EXCEPTION!r}"
+    )
+
+
+def test_the_readme_security_report_item_keeps_the_report_whole():
+    item = flattened(rule_item_of(text_of("README.md"), SECURITY_REPORT_ITEM))
+
+    assert SECURITY_KEPT_WHOLE in item, (
+        f"the security report item of the README lacks {SECURITY_KEPT_WHOLE!r}"
+    )
+
+
+def test_the_security_report_learnings_section_holds_no_yaml_fence():
+    section = section_of(text_of("_security.md"), "## Learnings")
+
+    assert yaml_fences(section) == [], (
+        "_security.md's '## Learnings' section holds a yaml fence; it stays free text"
+    )
+
+
 def test_the_readme_rules_state_the_record_cap():
     rules = flattened(section_of(text_of("README.md"), "## Rules"))
 
@@ -240,19 +274,43 @@ def test_the_readme_rules_state_the_record_cap():
     assert not missing, f"the README's '## Rules' lacks {missing}"
 
 
-def test_the_readme_compaction_item_gives_a_compacted_line_its_status():
+def test_the_readme_summary_item_gives_a_lesson_line_its_status():
     item = flattened(rule_item_of(text_of("README.md"), COMPACTION_ITEM))
 
-    assert COMPACTION_KEEPS_STATUS in item, (
-        f"the compaction item of the README lacks {COMPACTION_KEEPS_STATUS!r}"
+    assert COMPACTION_LESSON_STATUS in item, (
+        f"the summary item of the README lacks {COMPACTION_LESSON_STATUS!r}"
     )
 
 
-def test_the_readme_compaction_item_bounds_the_compacted_section():
+def test_the_readme_summary_item_bounds_the_summary():
     item = flattened(rule_item_of(text_of("README.md"), COMPACTION_ITEM))
 
-    assert COMPACTION_BOUNDS_SECTION in item, (
-        f"the compaction item of the README lacks {COMPACTION_BOUNDS_SECTION!r}"
+    assert SUMMARY_ITEM_BOUND in item, (
+        f"the summary item of the README lacks {SUMMARY_ITEM_BOUND!r}"
+    )
+
+
+def test_the_readme_summary_item_names_no_newest_lines():
+    item = flattened(rule_item_of(text_of("README.md"), COMPACTION_ITEM))
+
+    assert "newest" not in item, (
+        "the summary item of the README still names 'newest' lines"
+    )
+
+
+def test_the_readme_summary_item_moves_the_old_summary_whole_into_the_file():
+    item = flattened(rule_item_of(text_of("README.md"), COMPACTION_ITEM))
+
+    assert COMPACTION_OLD_SUMMARY_WHOLE in item, (
+        f"the summary item of the README lacks {COMPACTION_OLD_SUMMARY_WHOLE!r}"
+    )
+
+
+def test_the_readme_summary_item_never_summarizes_the_protected_entries():
+    item = flattened(rule_item_of(text_of("README.md"), COMPACTION_ITEM))
+
+    assert COMPACTION_NEVER_SUMMARIZED in item, (
+        f"the summary item of the README lacks {COMPACTION_NEVER_SUMMARIZED!r}"
     )
 
 
@@ -313,6 +371,14 @@ def test_the_readme_clean_up_item_marks_a_confirmed_compacted_line_checked():
     )
 
 
+def test_the_readme_clean_up_item_checks_each_unconfirmed_summary_line():
+    item = flattened(rule_item_of(text_of("README.md"), CLEAN_UP_ITEM))
+
+    assert CLEAN_UP_SUMMARY_LINE in item, (
+        f"the clean-up item of the README lacks {CLEAN_UP_SUMMARY_LINE!r}"
+    )
+
+
 def test_the_readme_attic_item_moves_a_compacted_file_with_its_record():
     item = flattened(rule_item_of(text_of("README.md"), ATTIC_ITEM))
 
@@ -338,42 +404,56 @@ def test_the_orchestration_template_states_the_cap_before_its_first_section():
     )
 
 
-def test_the_orchestration_template_ends_with_the_compacted_section():
+def test_the_orchestration_template_before_its_first_section_names_the_summary():
+    intro = flattened(intro_of(text_of("_orchestration.md")))
+
+    assert CAP_LINE_SUMMARY in intro, (
+        f"_orchestration.md before its first '## ' lacks {CAP_LINE_SUMMARY!r}"
+    )
+
+
+def test_the_orchestration_template_ends_with_the_summary_section():
     headings = [
         line
         for line in text_of("_orchestration.md").splitlines()
         if line.startswith("## ")
     ]
 
-    assert headings[-1] == COMPACTED_HEADING, (
+    assert headings[-1] == SUMMARY_HEADING, (
         f"_orchestration.md's last section heading is {headings[-1]!r}, "
-        f"not {COMPACTED_HEADING!r}"
+        f"not {SUMMARY_HEADING!r}"
     )
 
 
-def test_the_compacted_section_starts_a_compacted_line_with_its_status():
-    section = flattened(section_of(text_of("_orchestration.md"), COMPACTED_HEADING))
+def test_the_summary_section_states_its_line_bound():
+    section = flattened(section_of(text_of("_orchestration.md"), SUMMARY_HEADING))
 
-    assert COMPACTED_LINE_START in section, (
-        f"_orchestration.md's '## Compacted' section lacks {COMPACTED_LINE_START!r}"
+    assert SUMMARY_MAX_LINES in section, (
+        f"_orchestration.md's '## Summary' section lacks {SUMMARY_MAX_LINES!r}"
     )
 
 
-def test_the_compacted_section_names_the_path_of_its_full_entry():
-    section = flattened(section_of(text_of("_orchestration.md"), COMPACTED_HEADING))
+def test_the_summary_section_starts_a_lesson_line_with_its_status():
+    section = flattened(section_of(text_of("_orchestration.md"), SUMMARY_HEADING))
 
-    assert COMPACTED_FULL_ENTRY_PATH in section, (
-        f"_orchestration.md's '## Compacted' section lacks "
-        f"{COMPACTED_FULL_ENTRY_PATH!r}"
+    assert SUMMARY_LINE_START in section, (
+        f"_orchestration.md's '## Summary' section lacks {SUMMARY_LINE_START!r}"
     )
 
 
-def test_the_homes_row_of_the_orchestration_report_names_the_compaction_cap():
+def test_the_summary_section_names_the_path_of_its_full_entries():
+    section = flattened(section_of(text_of("_orchestration.md"), SUMMARY_HEADING))
+
+    assert SUMMARY_FULL_ENTRY_PATH in section, (
+        f"_orchestration.md's '## Summary' section lacks {SUMMARY_FULL_ENTRY_PATH!r}"
+    )
+
+
+def test_the_homes_row_of_the_orchestration_report_names_the_summary_cap():
     row = homes_row(HOMES.read_text(encoding="utf-8"), "docs/llm-context/")
 
-    assert "compacted at 300 lines or 24 KB" in row, (
-        "the llm-context row of protocol/homes.md lacks "
-        "'compacted at 300 lines or 24 KB'"
+    assert HOMES_SUMMARY_CAP in row, (
+        f"the llm-context row of protocol/homes.md lacks {HOMES_SUMMARY_CAP!r}"
     )
 
 
@@ -439,6 +519,22 @@ def test_the_readme_table_names_the_compacted_file_of_a_record():
 
     assert rows, (
         f"the table of README.md holds no row that starts {COMPACTED_FILE_ROW!r}"
+    )
+
+
+def test_the_readme_compacted_file_row_names_the_entries_its_summary_replaced():
+    rows = [
+        line
+        for line in intro_of(text_of("README.md"))
+        if line.startswith(COMPACTED_FILE_ROW)
+    ]
+    assert rows, (
+        f"the table of README.md holds no row that starts {COMPACTED_FILE_ROW!r}"
+    )
+
+    assert "the entries its summary replaced" in rows[0], (
+        f"the row {COMPACTED_FILE_ROW} of README.md lacks "
+        "'the entries its summary replaced'"
     )
 
 

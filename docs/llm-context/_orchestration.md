@@ -12,8 +12,8 @@ The architect owns and updates this file. It records execution evidence; it does
 card report, an acceptance result, a decision-log entry or the independent review. Do not mark it
 `done` or archive it while a timed-out decision awaits senior-architect disposition.
 
-Cap: 300 lines or 24 KB, whichever comes first; then the architect compacts it as the README's
-"Rules" say, and the newest 100 lines stay in full.
+Cap: 300 lines or 24 KB, whichever comes first; then the architect summarizes it in at most 25
+lines under `## Summary`, as the README's "Rules" say.
 
 ## Senior architect attention
 
@@ -172,7 +172,10 @@ integration branch. The return summary links every timed-out decision, pending r
 worktree status. Uncommitted or untracked work is shown separately, never omitted from a diff
 range. Returning to chat does not itself authorize a merge, a deployment or another remote mutation.
 
-## Compacted
+## Summary
 
-One line per compacted entry: `- <checked | unconfirmed> — <lesson> — <the path of its full entry in the -compacted.md file>`.
-Write `None` before the first compaction.
+At most 25 lines, rewritten at each cap:
+`- <what a later session needs> — <the path of its full entries in the -compacted.md file>`;
+a line that carries a lesson starts with its status:
+`- <checked | unconfirmed> — <lesson> — <the path of its full entry>`.
+Write `None` before the first cap.
