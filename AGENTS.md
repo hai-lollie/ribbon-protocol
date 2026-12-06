@@ -86,10 +86,11 @@ when a finding is worth keeping. A generic instruction to remember something doe
 write permission. If an instruction or harness behavior would require a memory write by one
 of these roles, stop and ask the senior architect rather than writing.
 
-Before each of these assignments starts, the architect's briefing names the exact report path
-and says to put findings and learnings there and leave memory unchanged. The architect reviews
-what comes back and decides what, if anything, belongs in memory. Normal stop lines and notes
-still apply; the report does not replace them or authorize changes beyond the assignment.
+Before each of these assignments starts, the architect's brief names the exact report path in
+its Output and, in its Boundaries, says to put findings and learnings there and leave memory
+unchanged (`docs/llm-context/_brief.md`). The architect reviews what comes back and decides
+what, if anything, belongs in memory. Normal stop lines and notes still apply; the report does
+not replace them or authorize changes beyond the assignment.
 
 ## File removal
 
@@ -204,15 +205,15 @@ credential access, configuration change or remote mutation is authorized by a de
 The briefing names the draft ADRs, diagrams and relevant constraints; the full list of files under
 the project's `docs/adrs/` and `docs/diagrams/`; the project's language, framework and `rules/`;
 the reviewed snapshot; the run number and, from the second run, every earlier report with its
-response; the exact provider, model and effort; and the permitted report and evidence paths. It
-states facts and no opinion: no verdict on the design, no expected finding, and no area to skip or
-to favour beyond the senior architect's constraints; an area that those constraints leave out is a
-review limit in the report. The snapshot records each input's path and content hash, since the
-draft is not yet committed. The engineer reads the supplied design and references, the other ADRs
-and diagrams of the project under `docs/adrs/` and `docs/diagrams/` that bear on the design, the
-project's conventions under `rules/` and the code that the design changes or builds on, never
-unrelated repository trees or secrets. It names in its report each relevant input that the
-briefing left out.
+response; the exact provider, model and effort, in its metadata; and the permitted report and
+evidence paths, in its Output. It states facts and no opinion: no verdict on the design, no
+expected finding, and no area to skip or to favour beyond the senior architect's constraints; an
+area that those constraints leave out is a review limit in the report. The snapshot records each
+input's path and content hash, since the draft is not yet committed. The engineer reads the
+supplied design and references, the other ADRs and diagrams of the project under `docs/adrs/` and
+`docs/diagrams/` that bear on the design, the project's conventions under `rules/` and the code
+that the design changes or builds on, never unrelated repository trees or secrets. It names in its
+report each relevant input that the briefing left out.
 
 It checks, where applicable:
 
@@ -551,7 +552,8 @@ project's instance. The installers create it at install and at update, in the ma
 only: a full install aimed at a linked worktree leaves it to the main checkout. A standalone
 `--force` and every uninstall keep it with what it holds. All the agents of the project share
 the one directory, from every worktree: a linked worktree's own `.ribbon/tmp/` is not it, and
-the architect names its absolute path in every coder's briefing.
+the architect names its absolute path in every coder's brief, under its Boundaries
+(`docs/llm-context/_brief.md`).
 
 The architect and the coders use it as they would use `/tmp`, for what they need only while the
 work goes on: spikes, proofs of concept, probes, experiment runs, scratch copies, temporary lists

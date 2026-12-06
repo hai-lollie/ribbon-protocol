@@ -128,8 +128,8 @@ When the available harness cannot enforce the boundary, the architect still spaw
 under the senior architect's standing approval for every project (2026-11-07), with these
 compensating controls:
 
-1. the briefing names the writable paths, the project's temporary directory by its absolute
-   path, and the forbidden changes below;
+1. the brief's Boundaries name the writable paths, the project's temporary directory and the
+   forbidden changes below;
 2. before accepting a card, the architect compares every path the card's commits changed
    (`git diff --name-only <previous card's commit>..<this card's commit>`) and the coder's
    uncommitted and untracked paths with the card's `scope.writable`, its report and its evidence
@@ -288,9 +288,8 @@ in the assignment's worktree, sequential work included, or in the project workin
 the architect's own work. The architect closes a tab it created when its work is complete and the
 tab is no longer needed; it never closes another agent's tab.
 
-Every briefing, including entry-level coder, security and reviewer briefings, follows the core
-protocol's "Memory and reports": its Output names the exact report path, and its Boundaries send
-findings and learnings there and forbid memory writes, direct or indirect.
+Every briefing, including entry-level coder, security and reviewer briefings, carries the core
+protocol's "Memory and reports" in its Output and Boundaries, where the template places it.
 
 Every non-architect briefing, including for a research helper or spike, says to leave files in
 place, not to request permission to remove them, and to report the path, reason and whether it
@@ -308,9 +307,9 @@ maintain the assigned harness task list; in its Output, the handoff and plan com
 the named integration owner.
 
 The architect records the briefing's delivery identifier and the assigned acceptance-test names in
-the orchestration report. A reviewer's brief instead follows the template with a reviewer's Steps
-and no commit: its Inputs name the plan, cards, commit range, review cycle and review destination,
-and its Boundaries forbid production edits.
+the orchestration report. A reviewer's brief instead follows the template with a reviewer's Steps,
+its one commit the review and its evidence: its Inputs name the plan, cards, commit range, review
+cycle and review destination, and its Boundaries forbid production edits.
 
 A security brief instead follows the template with a security engineer's Steps and no commit: its
 Inputs hold what the core protocol's "Review and report" names for the briefing, the core security
