@@ -780,6 +780,42 @@ def test_root_agents_md_is_the_whole_rendering(render_repository):
     assert completed.stdout == (REPO / "AGENTS.md").read_bytes()
 
 
+def test_block_names_the_checkouts_own_adr_and_diagram_paths(render_repository):
+    completed = render_repository(
+        "--set",
+        "RIBBON_HOME=/ribbon-protocol",
+        "--set",
+        "RIBBON_PROJECTS=/projects",
+        "--set",
+        "INSTANCE=/projects/example-project",
+        "--set",
+        "PROJECT_NAME=example-project",
+        "--set",
+        "PROJECT_REPO=/project",
+        "--set",
+        "PROTOCOL_DIR=/projects/example-project/.ribbon/protocol",
+        "standalone-structure.md",
+    )
+    assert completed.returncode == 0
+    assert completed.stderr == b""
+
+    block = b" ".join(completed.stdout.split()).decode("utf-8")
+
+    table_row = (
+        "| ADRs and diagrams (final artifacts) | `docs/adrs/`, `docs/diagrams/`"
+        " of the checkout you work in |"
+    )
+    assert table_row in block, f"the block does not name the row: {table_row}"
+    rule = (
+        "- Write ADRs and diagrams only under `docs/adrs/` and `docs/diagrams/`"
+        " of the checkout you work in, the main checkout or a linked worktree,"
+        " committed on the story's contract branch."
+    )
+    assert rule in block, f"the block does not name the rule: {rule}"
+    assert "/project/docs/adrs" not in block
+    assert "/project/docs/diagrams" not in block
+
+
 def test_project_block_has_one_roster_and_one_gate(render_repository):
     completed = render_repository(
         "--set", "PROTOCOL_DIR=.ribbon/protocol", "project-structure.md"

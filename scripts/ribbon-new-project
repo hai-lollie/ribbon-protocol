@@ -25,6 +25,13 @@ set -euo pipefail
 readonly START_MARK='<!-- ribbon:standalone:start -->'
 readonly END_MARK='<!-- ribbon:standalone:end -->'
 readonly POINTER_LINE='Ribbon Protocol (standalone): this machine'"'"'s working files live outside this repository; read AGENTS.local.md for where each file lives.'
+# Why a pointer commit is left to the user; the summary and the uninstall word it so (h-05, R3).
+readonly POINTER_LEFT_OTHER_CHANGES='AGENTS.md has other changes, or HEAD does not hold it'
+readonly POINTER_LEFT_NO_IDENTITY='no Git identity is set'
+readonly POINTER_LEFT_GIT_FAILED='git failed (its message is above)'
+readonly POINTER_LEFT_FILTERED='a Git filter applies to AGENTS.md'
+# Said after Git made the commit and it holds more than the pointer line, or other bytes (h-32, R2).
+readonly POINTER_COMMIT_HOLDS_MORE='but that commit holds more than the pointer line (a Git hook or filter changed it): review it'
 # Old worktree hooks by SHA-256 of their bytes; only a hooks file of these bytes is removed.
 readonly OLD_WORKTREE_HOOK_DIGEST_RIBBON1='40beefad9e13ccb8fe45b05609a22aa03d1271ebf72d84bc3e5004bbab20eb68'
 readonly OLD_WORKTREE_HOOK_DIGEST_RIBBON2='74821b0b6d525fa382265d29c6558075d38ed1924e83df1b2844d57c24c4fbf2'
@@ -59,6 +66,8 @@ RENDER_WORK_DIR=''
 SEAT_SWEEP_FILE=''
 PROTOCOL_SET_ARGS=()
 AGENTS_POINTER_NEEDED=0
+POINTER_COMMIT_PLANNED=0
+POINTER_COMMIT_NOTE=''
 SELECTED_TEMPLATE_RULES=()
 SELECTED_USER_RULES=()
 RULE_CANDIDATE_KINDS=()
@@ -149,7 +158,10 @@ plans, cards and reports are not rewritten. A coding rule installs only when it 
 picked in a terminal or named by --rule or --import-rules; with neither, only the
 rules guide (rules/README.md) installs. A project's existing rules/ moves into the
 instance, all or nothing; in a Git work tree, the removal of the files Git has
-committed is committed, and a commit that Git refuses is left to you.
+committed is committed, and a commit that Git refuses is left to you. In a Git work
+tree, the pointer line in AGENTS.md is committed when it is the file's only change
+and no Git filter applies to it, and so is its removal by --uninstall
+--remove-ribbon.
 In a Git project, the default mode, --force and --update need git 2.56.1 or
 newer, and set a hook in the repository's own Git config that links the local
 files into each new worktree. --uninstall previews the removal of the block,
@@ -611,6 +623,49 @@ plan_the_move() {
     && ! git -C "${PROJECT_REPO}" var GIT_COMMITTER_IDENT > /dev/null 2>&1; then
     die "cannot commit the move: set git user.name and user.email"
   fi
+}
+
+# HEAD holds AGENTS.md, and Git marks it neither assume unchanged nor skip worktree (h-05, R1).
+agents_md_is_committed_and_unmarked() {
+  local records record
+  [[ "$(git -C "${PROJECT_REPO}" cat-file -t 'HEAD:./AGENTS.md' 2> /dev/null)" == blob ]] || return 1
+  records="$(git -C "${PROJECT_REPO}" ls-files -v -- ':(literal)AGENTS.md' 2> /dev/null)" || return 1
+  while IFS= read -r record; do
+    case "${record:0:1}" in
+      [a-z] | S) return 1 ;;
+    esac
+  done <<< "${records}"
+  return 0
+}
+
+# Plans the pointer's commit before any question or write; an unsure answer plans none (h-05, R1).
+plan_the_pointer_commit() {
+  POINTER_COMMIT_PLANNED=0
+  POINTER_COMMIT_NOTE=''
+  ((AGENTS_POINTER_NEEDED == 1)) || return 0
+  in_a_git_work_tree || return 0
+  local attributes attribute
+  # Any filter attribute plans none, a driver named 'unset' or 'unspecified' included (h-33, R1).
+  if ! attributes="$(git -C "${PROJECT_REPO}" check-attr --all -- AGENTS.md)"; then
+    POINTER_COMMIT_NOTE="left uncommitted: ${POINTER_LEFT_GIT_FAILED}; commit the line yourself"
+    return 0
+  fi
+  while IFS= read -r attribute; do
+    if [[ "${attribute}" == 'AGENTS.md: filter: '* ]]; then
+      POINTER_COMMIT_NOTE="left uncommitted: ${POINTER_LEFT_FILTERED}; commit the line yourself"
+      return 0
+    fi
+  done <<< "${attributes}"
+  if ! agents_md_is_committed_and_unmarked; then
+    POINTER_COMMIT_NOTE="left uncommitted: ${POINTER_LEFT_OTHER_CHANGES}; commit the line yourself"
+    return 0
+  fi
+  if ! git -C "${PROJECT_REPO}" var GIT_COMMITTER_IDENT > /dev/null 2>&1 \
+    || ! git -C "${PROJECT_REPO}" var GIT_AUTHOR_IDENT > /dev/null 2>&1; then
+    POINTER_COMMIT_NOTE="left uncommitted: ${POINTER_LEFT_NO_IDENTITY}; commit the line yourself"
+    return 0
+  fi
+  POINTER_COMMIT_PLANNED=1
 }
 
 # A rule the move brings is as good as present (R5.5).
@@ -1928,6 +1983,7 @@ import errno
 import hashlib
 import os
 from pathlib import PurePosixPath
+import re
 import secrets
 import stat
 import subprocess
@@ -1937,10 +1993,17 @@ root, instance, hook_path, ribbon_dir, copy = sys.argv[1:6]
 digest1, digest2 = sys.argv[6:8]
 start, end, pointer = sys.argv[8:11]
 apply, yes = sys.argv[11] == "1", sys.argv[12] == "1"
+reason_other_changes, reason_no_identity, reason_git_failed, reason_filtered = (
+    sys.argv[13:17])
 start = start.encode()
 end = end.encode()
 pointer = pointer.encode()
 SECTION = "hook.ribbon-worktree-links"
+POINTER_COMMIT_SUBJECT = "Remove the Ribbon pointer from AGENTS.md"
+# The reason of a pointer line HEAD never holds: nothing to commit for it (h-32, R3).
+NEVER_COMMITTED = "never committed"
+# A raw diff record of one modified path: two modes, two blobs, the status (h-33, R2).
+RAW_RECORD = re.compile(rb":([0-7]{6}) ([0-7]{6}) ([0-9a-f]+) ([0-9a-f]+) M")
 
 def refuse(message):
     raise SystemExit(f"ribbon-new-project: {message}")
@@ -2002,6 +2065,139 @@ def git(*arguments):
     """Run git config --local in the project repo; its result, unraised."""
     return subprocess.run(["git", "-C", root, "config", "--local", *arguments],
                           capture_output=True)
+
+def git_in_project(*arguments):
+    """Run git in the project repo; the finished process, both streams held."""
+    return subprocess.run(["git", "-C", root, *arguments], capture_output=True)
+
+def in_a_git_work_tree():
+    """Whether the project is in a Git work tree, as Git answers it."""
+    try:
+        asked = git_in_project("rev-parse", "--is-inside-work-tree")
+    except OSError:
+        return False
+    return asked.returncode == 0 and asked.stdout == b"true\n"
+
+def heads_agents_md():
+    """HEAD's AGENTS.md, or None when HEAD holds none."""
+    shown = git_in_project("cat-file", "blob", "HEAD:./AGENTS.md")
+    return shown.stdout if shown.returncode == 0 else None
+
+def index_holds_heads_agents_md():
+    """Whether the index's AGENTS.md is HEAD's."""
+    compared = git_in_project("diff", "--cached", "--quiet", "--",
+                              ":(literal)AGENTS.md")
+    return compared.returncode == 0
+
+def agents_md_is_unmarked():
+    """Whether Git marks AGENTS.md neither assume unchanged nor skip worktree."""
+    listed = git_in_project("ls-files", "-v", "--", ":(literal)AGENTS.md")
+    tags = [line[:1] for line in listed.stdout.splitlines()]
+    return listed.returncode == 0 and not any(
+        tag.islower() or tag == b"S" for tag in tags)
+
+def both_identities_are_set():
+    """Whether Git names the committer and the author."""
+    asked = [git_in_project("var", each)
+             for each in ("GIT_COMMITTER_IDENT", "GIT_AUTHOR_IDENT")]
+    return all(each.returncode == 0 for each in asked)
+
+def agents_md_filter_attributes():
+    """The filter attributes check-attr names for AGENTS.md, or None when Git failed."""
+    asked = subprocess.run(
+        ["git", "-C", root, "check-attr", "--all", "--", "AGENTS.md"],
+        stdout=subprocess.PIPE)
+    if asked.returncode != 0:
+        return None
+    return [line for line in asked.stdout.splitlines()
+            if line.split(b": ")[:2] == [b"AGENTS.md", b"filter"]]
+
+def pointer_commit_reason(entry):
+    """Why the removal stays uncommitted: '' when its commit is planned, None unsaid."""
+    if entry is None or not in_a_git_work_tree():
+        return None
+    # Asked first: a line HEAD never holds leaves nothing to commit (h-33, R3).
+    head_file = heads_agents_md()
+    if (head_file is not None and pointer_removal(head_file) is None
+            and index_holds_heads_agents_md()):
+        return NEVER_COMMITTED
+    # No answer is unsure; any filter attribute plans none, 'unset' included (h-33, R1).
+    attributes = agents_md_filter_attributes()
+    if attributes is None:
+        return reason_git_failed
+    if attributes:
+        return reason_filtered
+    if not (head_file == entry["content"]
+            and index_holds_heads_agents_md()
+            and agents_md_is_unmarked()):
+        return reason_other_changes
+    if not both_identities_are_set():
+        return reason_no_identity
+    return ""
+
+def parents_agents_md():
+    """HEAD^'s AGENTS.md, or None when HEAD^ holds none."""
+    shown = git_in_project("cat-file", "blob", "HEAD^:./AGENTS.md")
+    return shown.stdout if shown.returncode == 0 else None
+
+def blob_without_filters(content):
+    """The name Git gives content as it is, or None when Git failed."""
+    hashed = subprocess.run(["git", "-C", root, "hash-object", "--no-filters", "--stdin"],
+                            input=content, capture_output=True)
+    if hashed.returncode != 0 or not hashed.stdout.endswith(b"\n"):
+        return None
+    return hashed.stdout[:-1]
+
+def commit_holds_the_removal_alone():
+    """Whether HEAD's new commit changed the project's AGENTS.md alone, as meant."""
+    parent_file = parents_agents_md()
+    removed = None if parent_file is None else pointer_removal(parent_file)
+    meant = None if removed is None else blob_without_filters(removed)
+    if meant is None:
+        return False
+    # The exit code is checked first: a read that failed proves nothing (h-33, C2-1).
+    shown = git_in_project("diff-tree", "-r", "--raw", "-z", "--no-renames",
+                           "--ignore-submodules=none", "--no-commit-id", "HEAD^", "HEAD")
+    if shown.returncode != 0:
+        return False
+    fields = shown.stdout.split(b"\0")
+    if len(fields) != 3 or fields[2] != b"":
+        return False
+    prefix = git_in_project("rev-parse", "--show-prefix")
+    if prefix.returncode != 0 or not prefix.stdout.endswith(b"\n"):
+        return False
+    record = RAW_RECORD.fullmatch(fields[0])
+    return (record is not None and record.group(1) == record.group(2)
+            and record.group(4) == meant
+            and fields[1] == prefix.stdout[:-1] + b"AGENTS.md")
+
+def pointer_removal_report(reason):
+    """The last line on the pointer line: committed, or not committed, and why."""
+    if reason == NEVER_COMMITTED:
+        return "The pointer line was never committed: nothing to commit."
+    if reason == "":
+        # Git's message comes after the lines above and before the one returned here.
+        sys.stdout.flush()
+        head_file = heads_agents_md()
+        removed = None if head_file is None else pointer_removal(head_file)
+        _, current = snapshot("AGENTS.md")
+        if (removed is not None and current == removed
+                and index_holds_heads_agents_md()):
+            committed = subprocess.run(
+                ["git", "-C", root, "commit", "-m", POINTER_COMMIT_SUBJECT,
+                 "--", ":(literal)AGENTS.md"])
+            if committed.returncode == 0:
+                # Read back as a raw tree diff: a hook or a filter ran in Git (h-33).
+                if commit_holds_the_removal_alone():
+                    return f"Committed as '{POINTER_COMMIT_SUBJECT}'."
+                return (f"Committed as '{POINTER_COMMIT_SUBJECT}', but that commit holds "
+                        "more than the pointer line's removal (a Git hook or filter changed "
+                        "it): review it.")
+            reason = reason_git_failed
+        else:
+            reason = reason_other_changes
+    return ("The pointer line's removal is left uncommitted: "
+            f"{reason}; commit it yourself.")
 
 def local_config_path():
     """The path of the repository's local config file, best effort."""
@@ -2231,6 +2427,10 @@ def uninstall():
         elif os.path.lexists(hook_path):
             left.append(f"{hook_path} (not Ribbon's hook)")
 
+    pointer_entry = next(
+        (entry for entry in plan if entry["name"] == "AGENTS.md"), None)
+    pointer_reason = pointer_commit_reason(pointer_entry)
+
     print("Would remove Ribbon-owned blocks, lines and files:")
     for entry in plan:
         print(f"  {entry['label']}")
@@ -2238,6 +2438,8 @@ def uninstall():
     print(f"  {instance} (the instance: its plans, cards and reports)")
     for label in left:
         print(f"  {label}")
+    if pointer_reason == "":
+        print(f"Would commit the pointer line's removal as '{POINTER_COMMIT_SUBJECT}'.")
 
     if not apply:
         print("Dry run only; use --uninstall --remove-ribbon to apply.")
@@ -2345,6 +2547,8 @@ def uninstall():
             else:
                 replace_file(fd, leaf, entry["replacement"], now.st_mode)
     print(f"Standalone removal complete. The instance stays: {instance}.")
+    if pointer_reason is not None:
+        print(pointer_removal_report(pointer_reason))
 
 try:
     try:
@@ -2357,7 +2561,66 @@ PY
   )" "${PROJECT_REPO}" "${INSTANCE}" "${hook_path}" "${ribbon_dir}" "${copy}" \
     "${OLD_WORKTREE_HOOK_DIGEST_RIBBON1}" "${OLD_WORKTREE_HOOK_DIGEST_RIBBON2}" \
     "${START_MARK}" "${END_MARK}" "${POINTER_LINE}" \
-    "${REMOVE_RIBBON}" "${ASSUME_YES}"
+    "${REMOVE_RIBBON}" "${ASSUME_YES}" \
+    "${POINTER_LEFT_OTHER_CHANGES}" "${POINTER_LEFT_NO_IDENTITY}" "${POINTER_LEFT_GIT_FAILED}" \
+    "${POINTER_LEFT_FILTERED}"
+}
+
+# AGENTS.md in the work tree is HEAD's file and the pointer line; the index holds HEAD's (h-05, R2).
+agents_md_changed_by_the_pointer_line_only() {
+  local at_head="${RENDER_WORK_DIR}/agents-at-head"
+  git -C "${PROJECT_REPO}" cat-file blob 'HEAD:./AGENTS.md' > "${at_head}" 2> /dev/null || return 1
+  {
+    cat "${at_head}"
+    printf '\n%s\n' "${POINTER_LINE}"
+  } > "${at_head}.with-pointer"
+  cmp -s "${PROJECT_REPO}/AGENTS.md" "${at_head}.with-pointer" || return 1
+  git -C "${PROJECT_REPO}" diff --cached --quiet -- ':(literal)AGENTS.md' 2> /dev/null
+}
+
+# HEAD's commit holds AGENTS.md's change alone, as one raw record of the tree diff says (h-33, R2).
+pointer_commit_holds_the_pointer_line_alone() {
+  local at_parent="${RENDER_WORK_DIR}/agents-at-parent" prefix blob nuls
+  local read_back="${RENDER_WORK_DIR}/pointer-commit-read-back"
+  local record_pattern='^:([0-7]{6}) ([0-7]{6}) ([0-9a-f]+) ([0-9a-f]+) M$'
+  local -a record=()
+  git -C "${PROJECT_REPO}" cat-file blob 'HEAD^:./AGENTS.md' > "${at_parent}" 2> /dev/null || return 1
+  cat "${at_parent}" > "${at_parent}.with-pointer" || return 1
+  printf '\n%s\n' "${POINTER_LINE}" >> "${at_parent}.with-pointer" || return 1
+  blob="$(git -C "${PROJECT_REPO}" hash-object --no-filters --stdin < "${at_parent}.with-pointer")" || return 1
+  # The read goes to a file of the run, so Git's exit code is kept: a process substitution loses it.
+  git -C "${PROJECT_REPO}" diff-tree -r --raw -z --no-renames --ignore-submodules=none --no-commit-id \
+    HEAD^ HEAD > "${read_back}" || return 1
+  mapfile -d '' -t record < "${read_back}"
+  ((${#record[@]} == 2)) || return 1
+  # Two NULs: mapfile also takes a final path that no NUL ends.
+  nuls="$(tr -cd '\0' < "${read_back}" | wc -c)" || return 1
+  ((nuls == 2)) || return 1
+  [[ "${record[0]}" =~ ${record_pattern} ]] || return 1
+  [[ "${BASH_REMATCH[1]}" == "${BASH_REMATCH[2]}" && "${BASH_REMATCH[4]}" == "${blob}" ]] || return 1
+  # Git names paths from the repository's root: a project in a subfolder carries its folder.
+  prefix="$(git -C "${PROJECT_REPO}" rev-parse --show-prefix && printf x)" || return 1
+  prefix="${prefix%?x}"
+  [[ "${record[1]}" == "${prefix}AGENTS.md" ]]
+}
+
+# Commits the pointer line last while it is AGENTS.md's only change; Git's refusal notes (h-05, R2).
+commit_the_pointer_line() {
+  ((POINTER_COMMIT_PLANNED == 1)) || return 0
+  if ! agents_md_changed_by_the_pointer_line_only; then
+    POINTER_COMMIT_NOTE="left uncommitted: ${POINTER_LEFT_OTHER_CHANGES}; commit the line yourself"
+    return 0
+  fi
+  local version
+  version="$(head -1 "${RIBBON_HOME}/VERSION")"
+  if ! git -C "${PROJECT_REPO}" commit -m "Point AGENTS.md at the Ribbon block, ${version}" \
+    -- ':(literal)AGENTS.md'; then
+    POINTER_COMMIT_NOTE="left uncommitted: ${POINTER_LEFT_GIT_FAILED}; commit the line yourself"
+    return 0
+  fi
+  POINTER_COMMIT_NOTE="committed as 'Point AGENTS.md at the Ribbon block, ${version}'"
+  # Hooks and filters ran inside Git: the commit is read back, and said as it is (h-32, R2).
+  pointer_commit_holds_the_pointer_line_alone || POINTER_COMMIT_NOTE+=", ${POINTER_COMMIT_HOLDS_MORE}"
 }
 
 print_summary() {
@@ -2366,7 +2629,8 @@ print_summary() {
   local pointer_note='existing reference left unchanged'
   ((UPDATE == 1)) && mode='Updated'
   [[ "${BLOCK_MODE}" == append ]] && local_note='standalone block appended'
-  ((AGENTS_POINTER_NEEDED == 1)) && pointer_note='one-line pointer appended (see AGENTS.local.md)'
+  ((AGENTS_POINTER_NEEDED == 1)) \
+    && pointer_note="one-line pointer appended (see AGENTS.local.md)${POINTER_COMMIT_NOTE:+; ${POINTER_COMMIT_NOTE}}"
   local rules_line='nothing written' written='' separator='' destination
   for destination in "${RULES_WRITTEN[@]}"; do
     written+="${separator}${destination}"
@@ -2441,6 +2705,7 @@ main() {
   plan_the_move
   validate_instance_seed_instruction_links
   prepare_instruction_files
+  plan_the_pointer_commit
   render_the_protocol
   validate_block_seat_pointers
   validate_update_instruction_aliases
@@ -2466,6 +2731,7 @@ main() {
   ensure_pointer
   seed_rules
   wire_worktree_links
+  commit_the_pointer_line
   print_summary
   warn_unlinked_claude_files
 }

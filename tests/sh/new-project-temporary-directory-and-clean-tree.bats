@@ -257,10 +257,9 @@ setup() {
   assert_success
   run install example-project "${repo}" --yes
   assert_success
-  run git -C "${repo}" add AGENTS.md
+  run --separate-stderr git -C "${repo}" log -1 --format=%s
   assert_success
-  run git -C "${repo}" commit -q -m 'Point AGENTS.md at the Ribbon block'
-  assert_success
+  assert_output 'Point AGENTS.md at the Ribbon block, ribbon 2'
   printf 'edited by hand\n' >> "${repo}/AGENTS.md"
   run cp -a "${repo}" "${SANDBOX}/project-before"
   assert_success
@@ -290,10 +289,9 @@ setup() {
   assert_success
   run install example-project "${repo}" --yes
   assert_success
-  run git -C "${repo}" add AGENTS.md
+  run --separate-stderr git -C "${repo}" log -1 --format=%s
   assert_success
-  run git -C "${repo}" commit -q -m 'Point AGENTS.md at the Ribbon block'
-  assert_success
+  assert_output 'Point AGENTS.md at the Ribbon block, ribbon 2'
   printf 'edited by hand\n' >> "${repo}/AGENTS.md"
   run cp -a "${repo}" "${SANDBOX}/project-before"
   assert_success
@@ -652,10 +650,9 @@ setup() {
   assert_success
   run install example-project "${repo}" --yes
   assert_success
-  run git -C "${repo}" add AGENTS.md
+  run --separate-stderr git -C "${repo}" log -1 --format=%s
   assert_success
-  run git -C "${repo}" commit -q -m 'Point AGENTS.md at the Ribbon block'
-  assert_success
+  assert_output 'Point AGENTS.md at the Ribbon block, ribbon 2'
   run mkdir "${instance}/scratch"
   assert_success
   run chmod 0555 "${instance}/scratch"
