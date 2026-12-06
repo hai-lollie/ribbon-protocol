@@ -3,6 +3,7 @@
 # test_helper/streams.
 
 load 'test_helper/streams'
+load 'test_helper/python-stand-in'
 
 # Pinned, so no user or system config leaks into the sandboxes.
 export GIT_CONFIG_GLOBAL=/dev/null
@@ -245,6 +246,7 @@ def answer_yes(prompt=""):
 sys.stdin = Terminal()
 builtins.input = answer_yes
 PY
+  put_python_stand_in_on_path
 }
 
 # A stderr that ends before the question exits 125; a timeout 124.

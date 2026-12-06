@@ -102,3 +102,42 @@ setup() {
   run --separate-stderr tail -n 1 "${SANDBOX}/stdout"
   assert_output 'Dry run only; use --uninstall --remove-ribbon to apply.'
 }
+
+# A secrets.py beside the installer would shadow a standard module: the uninstall runs isolated.
+@test 'a secrets.py beside the installer changes no uninstall' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" copied="${SANDBOX}/copied"
+  run install example-project "${repo}"
+  assert_success
+  # The installer, its library, its program and a secrets.py holding only a docstring, together.
+  mkdir -p "${copied}/scripts"
+  cp "${INSTALLER}" "${RIBBON_HOME}/scripts/ribbon-uninstall-standalone.py" "${copied}/scripts/"
+  cp -R "${RIBBON_HOME}/scripts/lib" "${copied}/scripts/"
+  printf '%s\n' '"""A file that shadows the standard module."""' > "${copied}/scripts/secrets.py"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    "${copied}/scripts/ribbon-new-project" --projects "${PROJECTS}" --ribbon-home "${RIBBON_HOME}" \
+    --uninstall --remove-ribbon --yes example-project < /dev/null
+
+  assert_success
+  # As without the file: AGENTS.local.md is gone and AGENTS.md holds no pointer line.
+  assert_not_exists "${repo}/AGENTS.local.md"
+  run --separate-stderr grep -Fq 'Ribbon Protocol (standalone)' "${repo}/AGENTS.md"
+  assert_failure 1
+}
+
+# The working directory would let a file shadow a standard module: every program runs isolated.
+@test 'an install from a folder holding secrets.py completes' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" folder="${SANDBOX}/folder"
+  # A secrets.py of one docstring in the folder: plain Python searches the working directory first.
+  mkdir "${folder}"
+  printf '%s\n' '"""A file that shadows the standard module."""' > "${folder}/secrets.py"
+
+  run bash -c 'cd "$1" && shift && exec "$@"' _ "${folder}" \
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" < /dev/null
+
+  assert_success
+  # The instance is written, as from any other folder.
+  assert_file_exists "${PROJECTS}/example-project/project-repo"
+}

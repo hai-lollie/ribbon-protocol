@@ -831,3 +831,24 @@ PY
   grep -Fxq 'Dry run only; use --uninstall --remove-ribbon to apply.' "${SANDBOX}/stdout"
   [[ ! -s "${SANDBOX}/stderr" ]]
 }
+
+# A secrets.py beside the installer would shadow a standard module: the uninstall runs isolated.
+@test 'a secrets.py beside the installer changes no uninstall' {
+  new_repo
+  local repo="${SANDBOX}/example-project" copied="${SANDBOX}/copied"
+  run seed "${repo}" < /dev/null
+  assert_success
+  # The installer, its library, its program and a secrets.py holding only a docstring, together.
+  mkdir -p "${copied}/scripts"
+  cp "${SEEDER}" "${RIBBON_HOME}/scripts/ribbon-uninstall-full.py" "${copied}/scripts/"
+  cp -R "${RIBBON_HOME}/scripts/lib" "${copied}/scripts/"
+  printf '%s\n' '"""A file that shadows the standard module."""' > "${copied}/scripts/secrets.py"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    "${copied}/scripts/ribbon-seed-project" --uninstall --remove-ribbon --yes "${repo}" < /dev/null
+
+  assert_success
+  # As without the file: the block is gone from AGENTS.md.
+  run --separate-stderr grep -Fq "${START_MARK}" "${repo}/AGENTS.md"
+  assert_failure 1
+}
