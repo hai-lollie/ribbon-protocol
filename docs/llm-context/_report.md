@@ -35,10 +35,19 @@ commit: <hash, filled in the next commit when it cannot be known yet>
 
 ## Findings and learnings
 
-Record findings and learnings from this card for the architect, even when the card passes.
-Cite evidence and label unverified observations. Write `None` if there is nothing to hand
-back. If preflight is blocked, capture its findings here and still write the required note.
-Leave persistent memory unchanged.
+One entry per finding or learning, as the README's "Entries" shows, even when the card passes.
+Write `None` if there is nothing to hand back. If preflight is blocked, capture its findings
+here and still write the required note. Leave persistent memory unchanged.
+
+```yaml
+- attempt: <n, and what was tried>
+  prompt: <the instruction or the command given>
+  desired: <the output wanted>
+  real: <the output that came, quoted short, or the artifact path>
+  known_by: <command, exit code and artifact; or the reason it is not checked>
+  status: checked              # checked | unconfirmed
+  lesson: <one line a later session can act on>
+```
 
 ## Scorecard
 

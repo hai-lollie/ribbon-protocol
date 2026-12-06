@@ -12,6 +12,9 @@ The architect owns and updates this file. It records execution evidence; it does
 card report, an acceptance result, a decision-log entry or the independent review. Do not mark it
 `done` or archive it while a timed-out decision awaits senior-architect disposition.
 
+Cap: 300 lines or 24 KB, whichever comes first; then the architect summarizes it in at most 25
+lines under `## Summary`, as the README's "Rules" say.
+
 ## Senior architect attention
 
 Write `None` here when no question timed out. Otherwise, repeat the following subsection for every
@@ -106,9 +109,19 @@ not execute an untracked autonomous default.
 
 ## Attempts and repair interventions
 
-| Card | Every implementation/repair attempt and result | Cumulative repairs | Remaining budget in briefing | Exact architect solution and card revision | Mechanical application and one verification |
-|---|---|---|---|---|---|
-| <task-id> | <dated attempts across every coder and respawn> | 2 | 0 | <complete contract text and briefing id> | <report, checks and commit, or blocked without another edit> |
+```yaml
+- card: <task-id>
+  attempt: <n, and what was tried; every implementation and repair attempt, across coders and respawns>
+  prompt: <the instruction or the command given>
+  desired: <the output wanted>
+  real: <the result (report, checks and commit), or blocked without another edit>
+  known_by: <command, exit code and artifact; or the reason it is not checked>
+  status: checked              # checked | unconfirmed
+  lesson: <one line a later session can act on>
+  repairs: 2                   # cumulative across coders, respawns and card revisions
+  budget_left: 0
+  solution: <the architect's complete contract text and card revision, or none>
+```
 
 The count is cumulative across coders, respawns and card revisions. After two repairs, only a
 mechanical application of the architect's complete solution and one verification remain. A need
@@ -158,3 +171,11 @@ Record equivalent ranges for every unintegrated card branch and any contract com
 integration branch. The return summary links every timed-out decision, pending remote check and
 worktree status. Uncommitted or untracked work is shown separately, never omitted from a diff
 range. Returning to chat does not itself authorize a merge, a deployment or another remote mutation.
+
+## Summary
+
+At most 25 lines, rewritten at each cap:
+`- <what a later session needs> — <the path of its full entries in the -compacted.md file>`;
+a line that carries a lesson starts with its status:
+`- <checked | unconfirmed> — <lesson> — <the path of its full entry>`.
+Write `None` before the first cap.
