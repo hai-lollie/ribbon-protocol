@@ -158,7 +158,8 @@ not when its title needs the next step (move one of two).
   coder runs preflight again on a revised card, reading it from the main branch when its
   own branch has diverged (`git show main:docs/tasks/<task-id>.yaml`). A hand-over (the
   belt's routing rules) is such a revision: it sets the card's `role` and `repair_budget`,
-  and the new session's report section names its seat.
+  and the new session's report section names its seat; the earlier sections and
+  evidence stay as they are.
 
 ## The todo list
 

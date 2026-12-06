@@ -69,6 +69,17 @@ def line_holding(text, words):
     return None
 
 
+def stop_line_block(text):
+    """The lines of a YAML template's stop_line block, its key line included."""
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("stop_line:"))
+    end = next(
+        (i for i in range(start + 1, len(lines)) if re.match(r"[A-Za-z_]+:", lines[i])),
+        len(lines),
+    )
+    return lines[start:end]
+
+
 def test_belt_routing_bullet_routes_a_card_by_its_size():
     bullet = bullet_opening(text_of(BELT), "- Route by")
     assert bullet is not None, "belt.md holds no routing bullet"
@@ -225,7 +236,7 @@ def test_budget_bullet_stops_a_card_still_failing_after_its_second_repair():
 
 def test_plan_template_stop_line_points_to_the_belts_routing_rules():
     text = text_of(PLAN_TEMPLATE)
-    line = line_holding(text, "repair budget spent")
+    line = line_holding("\n".join(stop_line_block(text)), "repair budget spent")
     assert line is not None, "the plan template holds no stop line for a spent budget"
     assert "the belt's routing rules say what follows" in line, (
         'the stop line misses "the belt\'s routing rules say what follows"'
@@ -251,4 +262,62 @@ def test_entry_level_seat_hands_over_only_a_card_still_failing():
     seat = " ".join(text_of(ENTRY_SEAT).split())
     assert "when its card still fails after that repair" in seat, (
         "the seat misses 'when its card still fails after that repair'"
+    )
+
+
+def test_routing_bullet_keeps_a_legacy_cards_seat_and_count_when_sized():
+    bullet = bullet_opening(text_of(BELT), "- Route by")
+    assert bullet is not None, "belt.md holds no routing bullet"
+    assert (
+        "A legacy card that ran before it had a size keeps its seat and its count"
+        in bullet
+    ), "the routing bullet misses the legacy card's kept seat and count"
+
+
+def test_routing_bullet_holds_a_legacy_card_for_the_architects_disposition():
+    bullet = bullet_opening(text_of(BELT), "- Route by")
+    assert bullet is not None, "belt.md holds no routing bullet"
+    assert "does not run again until the architect's disposition" in bullet, (
+        "the routing bullet misses the architect's disposition"
+    )
+
+
+def test_budget_bullet_carries_the_untracked_files_in_the_hand_over_patch():
+    bullet = bullet_opening(text_of(BELT), "- Each coder seat")
+    assert bullet is not None, "belt.md holds no repair-budget bullet"
+    assert (
+        "with its untracked files included (`git add -A --intent-to-add`,"
+        " then `git diff --binary HEAD`)" in bullet
+    ), "the budget bullet's patch misses the untracked files"
+
+
+def test_budget_bullet_offers_a_clean_start_from_a_pinned_commit():
+    bullet = bullet_opening(text_of(BELT), "- Each coder seat")
+    assert bullet is not None, "belt.md holds no repair-budget bullet"
+    assert "or a clean start from a pinned commit" in bullet, (
+        "the budget bullet misses the clean start from a pinned commit"
+    )
+
+
+def test_budget_bullet_keeps_the_entry_level_coders_records():
+    bullet = bullet_opening(text_of(BELT), "- Each coder seat")
+    assert bullet is not None, "belt.md holds no repair-budget bullet"
+    assert "never replace the entry-level coder's" in bullet, (
+        "the budget bullet lets the second attempt replace the first's records"
+    )
+
+
+def test_budget_bullet_drops_the_diff_hash_snapshot():
+    bullet = bullet_opening(text_of(BELT), "- Each coder seat")
+    assert bullet is not None, "belt.md holds no repair-budget bullet"
+    assert "`git diff HEAD | sha256sum`" not in bullet, (
+        "the budget bullet keeps the diff hash that ignores untracked files"
+    )
+
+
+def test_readme_revision_item_keeps_the_earlier_sections_and_evidence():
+    item = bullet_opening(text_of(README), "- **Revision:**")
+    assert item is not None, "README.md holds no Revision item"
+    assert "the earlier sections and evidence stay as they are" in item, (
+        "the Revision item misses the kept sections and evidence"
     )

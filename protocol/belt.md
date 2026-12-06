@@ -61,15 +61,22 @@ The gate: TODO(belt): the exact commands, in order.
   900-line cap (docs/tasks/README.md), goes to the entry-level coder, and one of 460 to
   900 lines to the general coder. A card with no `size`, a legacy card included, does not
   dispatch until a revision gives it one; any later revision keeps the card's seat and its
-  count, and only the hand-over below changes a seat. Ambiguous correctness or risky
-  architecture stays with the architect, before any code.
+  count, and only the hand-over below changes a seat. A legacy card that ran before it
+  had a size keeps its seat and its count when its sizing revision allows that seat;
+  when the size points to the other seat, it does not run again until the architect's
+  disposition, written in the card. Ambiguous correctness or risky architecture stays
+  with the architect, before any code.
 - Each coder seat has its own repair budget, never shared: 1 for the entry-level coder,
   2 for the general coder. A repair that turns the checks green ends nothing: the card
   goes on to its gate and its commit. When the entry-level coder's card still fails after
   its repair, the architect hands it over by a revision: `role` becomes `general-coder`
   and `repair_budget` 2; the report records the entry-level coder's count; and
-  `context.verified` names the snapshot the general coder starts from (the entry-level
-  coder's work with its `git diff HEAD | sha256sum`, or a clean start from the plan's
-  branch), the failed check and its evidence. Then a new general-coder session takes it
-  with a budget of its own, its count at zero. When the general coder's card still fails
-  after its second repair, the card stops `BLOCKED` to the architect.
+  `context.verified` names the snapshot the general coder starts from: either a pinned
+  commit and the entry-level coder's work as a patch the architect writes with its
+  untracked files included (`git add -A --intent-to-add`, then `git diff --binary
+  HEAD`), with the patch's sha256, or a clean start from a pinned commit with that work
+  left on its card branch; and the failed check with its evidence paths. The general
+  coder's report section and evidence files carry its seat in their names and never
+  replace the entry-level coder's. Then a new general-coder session takes it with a
+  budget of its own, its count at zero. When the general coder's card still fails after
+  its second repair, the card stops `BLOCKED` to the architect.
