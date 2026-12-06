@@ -60,6 +60,31 @@ COMPACTED_FILE_ROW = "| `<record>-compacted.md` |"
 LESSONS_CAP = "At most 200 lines"
 LESSONS_CLEAN_UP_CHECK = "one the architect checked then against its evidence"
 LESSONS_HISTORY = "history/lessons.md"
+BRIEF_KEYS = (
+    "brief",
+    "plan",
+    "assignment",
+    "seat",
+    "agent",
+    "vendor",
+    "model",
+    "effort",
+    "size",
+    "cycle",
+    "base",
+    "worktree",
+    "date",
+)
+BRIEF_HEADINGS = [
+    "## Goal",
+    "## Inputs",
+    "## Boundaries",
+    "## Steps",
+    "## Output",
+    "## Lessons",
+    "## Notes",
+]
+BRIEF_ROW_START = "| `<task-id>-brief.md` | the architect |"
 HOMES = REPO / "protocol" / "homes.md"
 HOMES_COMPACTED_FILE = "`<plan-id>-orchestration-compacted.md`"
 HOMES_SUMMARY_CAP = "summarized in at most 25 lines at 300 lines or 24 KB"
@@ -166,6 +191,14 @@ def plain_values_of(fence):
         if value and value[0] not in "'\"{[":
             pairs.append((key, value))
     return pairs
+
+
+def brief_metadata_of(text):
+    """The lines between the leading "---" fence and the next "---" line."""
+    lines = text.splitlines()
+    assert lines[:1] == ["---"], "_brief.md does not start with a line '---'"
+    assert "---" in lines[1:], "_brief.md holds no second line '---' to close its block"
+    return lines[1 : lines.index("---", 1)]
 
 
 def assert_a_yaml_fence_holds(place, section, keys):
@@ -551,4 +584,54 @@ def test_the_homes_row_of_llm_context_names_the_lessons_index():
 
     assert "`lessons.md`" in row, (
         "the llm-context row of protocol/homes.md lacks '`lessons.md`'"
+    )
+
+
+def test_the_brief_template_starts_with_a_metadata_fence():
+    first_line = text_of("_brief.md").splitlines()[:1]
+
+    assert first_line == ["---"], f"_brief.md's first line is {first_line}, not ['---']"
+
+
+def test_the_brief_metadata_block_lists_its_keys_in_order():
+    block = brief_metadata_of(text_of("_brief.md"))
+
+    keys = [line.partition(": ")[0] for line in block]
+    assert keys == list(BRIEF_KEYS), (
+        f"_brief.md's metadata block lists the keys {keys}, not {list(BRIEF_KEYS)}"
+    )
+
+
+def test_no_value_of_the_brief_metadata_block_holds_a_colon_space():
+    block = brief_metadata_of(text_of("_brief.md"))
+
+    holders = [
+        f"{key!r}: {value!r}" for key, value in plain_values_of(block) if ": " in value
+    ]
+    assert not holders, (
+        "values of _brief.md's metadata block hold ': ', which a YAML reader "
+        "takes for a nested mapping:\n" + "\n".join(holders)
+    )
+
+
+def test_the_brief_template_lists_its_sections_in_order():
+    headings = [
+        line for line in text_of("_brief.md").splitlines() if line.startswith("## ")
+    ]
+
+    assert headings == BRIEF_HEADINGS, (
+        f"_brief.md's '## ' headings are {headings}, not {BRIEF_HEADINGS}"
+    )
+
+
+def test_the_readme_table_holds_the_first_row_of_the_brief_template():
+    rows = [
+        line
+        for line in intro_of(text_of("README.md"))
+        if line.startswith(BRIEF_ROW_START)
+    ]
+
+    assert rows, f"the table of README.md holds no row that starts {BRIEF_ROW_START!r}"
+    assert rows[0].endswith("| `_brief.md` |"), (
+        f"the brief row of README.md ends {rows[0][-20:]!r}, not '| `_brief.md` |'"
     )
