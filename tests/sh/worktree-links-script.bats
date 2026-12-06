@@ -275,6 +275,11 @@ setup() {
   # Byte for byte: readlink names the file's name, its newline, and then readlink's own.
   readlink "${WT}/CLAUDE.md" > "${BATS_TEST_TMPDIR}/target"
   printf '%s\n' "${name}" > "${BATS_TEST_TMPDIR}/expected"
+  # A failure shows both byte lists, so the run says which byte differs.
+  printf 'expected:\n'
+  od -c "${BATS_TEST_TMPDIR}/expected"
+  printf 'target:\n'
+  od -c "${BATS_TEST_TMPDIR}/target"
   assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/target"
   [[ "$(cat "${WT}/CLAUDE.md")" = '# the notes behind a newline' ]]
 }

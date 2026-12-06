@@ -175,3 +175,14 @@ added line'
   assert_failure 1
   assert_files_equal "${BATS_TEST_TMPDIR}/before" "${file}"
 }
+
+@test 'git var fails without a committer identity in the configuration' {
+  local repo="${BATS_TEST_TMPDIR}/repo" home="${BATS_TEST_TMPDIR}/home"
+  mkdir "${repo}" "${home}"
+  git -C "${repo}" init -q
+  # An empty HOME, no system config and no GIT_AUTHOR_*/GIT_COMMITTER_*: only Git's guess is left.
+  run env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL \
+    HOME="${home}" GIT_CONFIG_NOSYSTEM=1 git -C "${repo}" var GIT_COMMITTER_IDENT
+
+  assert_failure
+}

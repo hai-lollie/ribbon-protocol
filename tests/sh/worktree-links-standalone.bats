@@ -482,12 +482,15 @@ EOF
 
 @test 'install refuses a bare repository before any write' {
   mkdir -p "${BATS_TEST_TMPDIR}/ribbon-projects" "${BATS_TEST_TMPDIR}/bare"
+  local base
+  # The physical path, so a `pwd -P` from a script compares equal.
+  base="$(cd -P "${BATS_TEST_TMPDIR}" && pwd -P)"
   printf '# bare AGENTS\n' > "${BATS_TEST_TMPDIR}/bare/AGENTS.md"
-  PROJECTS="${BATS_TEST_TMPDIR}/ribbon-projects"
-  PROJ="${BATS_TEST_TMPDIR}/bare"
+  PROJECTS="${base}/ribbon-projects"
+  PROJ="${base}/bare"
   WT=''
   git -C "${PROJ}" init -q --bare -b main
-  cp -a "${PROJ}" "${BATS_TEST_TMPDIR}/project-before"
+  cp -a "${PROJ}" "${base}/project-before"
   run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     install bare "${PROJ}"
   assert_failure 1
@@ -496,7 +499,7 @@ EOF
   [[ ! -e "${PROJ}/ribbon" ]]
   run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
   assert_failure
-  assert_project_unchanged_since "${BATS_TEST_TMPDIR}/project-before" "${PROJ}"
+  assert_project_unchanged_since "${base}/project-before" "${PROJ}"
   [[ ! -e "${PROJECTS}/bare" ]]
 }
 

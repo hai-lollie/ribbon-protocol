@@ -2,6 +2,11 @@
 RIBBON_HOME="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
 export RIBBON_HOME
 
+# Git never guesses an identity in a test, so a test without one has none on every machine.
+export GIT_CONFIG_COUNT=1
+export GIT_CONFIG_KEY_0=user.useConfigOnly
+export GIT_CONFIG_VALUE_0=true
+
 load 'test_helper/bats-support/load'
 load 'test_helper/bats-assert/load'
 load 'test_helper/bats-file/load'
