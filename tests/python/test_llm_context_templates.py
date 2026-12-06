@@ -87,6 +87,20 @@ BRIEF_HEADINGS = [
 BRIEF_ROW_START = "| `<task-id>-brief.md` | the architect |"
 BRIEF_RULE_LEAD = "- **A brief follows `_brief.md`.**"
 BRIEF_RULE_NEVER_REWRITTEN = "never rewritten once sent"
+BRIEF_QUOTED_LINE = re.compile(r'^[a-z_]+: "(?:[^"\\]|\\.)*"(?: +#.*)?$')
+BRIEF_PROSE_QUOTED = "each value is a double-quoted YAML string"
+BRIEF_PROSE_NONE = "`none` where the key does not apply"
+BRIEF_GOAL_DESIGN_PROBLEM = "or the design problem before a plan exists"
+BRIEF_STEPS_REVIEWER = (
+    "A reviewer or a security engineer: its own procedure, with no commit"
+)
+BRIEF_BOUNDARIES_REPORT = "the report that Output names"
+README_BRIEF_IDS = "Each attempt has its own brief and brief id"
+README_BRIEF_STANDALONE = (
+    "in a standalone install it stays in the instance, uncommitted"
+)
+README_BRIEF_NOTE_SLUG = "A note's slug never ends in `brief`"
+REPORT_COST_BRIEF_LINE = '  brief: "<the brief id of the run measured>"'
 BRIEF_HOMES_PHRASE = "`<task-id>-brief.md`, the architect's brief to each assignment"
 FIRST_BRIEFING_PARAGRAPH = "The first briefing"
 FIRST_BRIEFING_TEMPLATE = "The first briefing follows `docs/llm-context/_brief.md`"
@@ -647,16 +661,63 @@ def test_the_brief_template_lists_its_sections_in_order():
     )
 
 
-def test_the_readme_table_holds_the_first_row_of_the_brief_template():
-    rows = [
-        line
-        for line in intro_of(text_of("README.md"))
-        if line.startswith(BRIEF_ROW_START)
-    ]
+def test_every_line_of_the_brief_metadata_block_is_a_quoted_string():
+    block = brief_metadata_of(text_of("_brief.md"))
 
-    assert rows, f"the table of README.md holds no row that starts {BRIEF_ROW_START!r}"
-    assert rows[0].endswith("| `_brief.md` |"), (
-        f"the brief row of README.md ends {rows[0][-20:]!r}, not '| `_brief.md` |'"
+    unquoted = [line for line in block if not BRIEF_QUOTED_LINE.match(line)]
+    assert not unquoted, (
+        "_brief.md's metadata block holds lines that are not a quoted string:\n"
+        + "\n".join(unquoted)
+    )
+
+
+def test_the_brief_template_prose_explains_quoted_values_and_none():
+    lines = text_of("_brief.md").splitlines()
+    prose = flattened(lines[lines.index("---", 1) + 1 :])
+
+    missing = [
+        phrase
+        for phrase in (BRIEF_PROSE_QUOTED, BRIEF_PROSE_NONE)
+        if phrase not in prose
+    ]
+    assert not missing, f"_brief.md's prose lacks {missing}"
+
+
+def test_the_brief_goal_holds_the_design_problem_before_a_plan_exists():
+    goal = flattened(section_of(text_of("_brief.md"), "## Goal"))
+
+    assert BRIEF_GOAL_DESIGN_PROBLEM in goal, (
+        f"the Goal of _brief.md lacks {BRIEF_GOAL_DESIGN_PROBLEM!r}"
+    )
+
+
+def test_the_brief_steps_give_a_reviewer_or_a_security_engineer_no_commit():
+    steps = flattened(section_of(text_of("_brief.md"), "## Steps"))
+
+    assert BRIEF_STEPS_REVIEWER in steps, (
+        f"the Steps of _brief.md lack {BRIEF_STEPS_REVIEWER!r}"
+    )
+
+
+def test_the_brief_boundaries_point_to_the_report_that_output_names():
+    boundaries = flattened(section_of(text_of("_brief.md"), "## Boundaries"))
+
+    assert BRIEF_BOUNDARIES_REPORT in boundaries, (
+        f"the Boundaries of _brief.md lack {BRIEF_BOUNDARIES_REPORT!r}"
+    )
+
+
+def test_the_readme_table_holds_the_first_row_of_the_brief_template():
+    rows = [line for line in intro_of(text_of("README.md")) if line.startswith("| ")]
+    first_row = rows[1]  # the header comes first; its separator starts '|---'
+
+    assert first_row.startswith(BRIEF_ROW_START), (
+        f"the first row of README.md's table starts {first_row[:40]!r}, "
+        f"not {BRIEF_ROW_START!r}"
+    )
+    assert first_row.endswith("| `_brief.md` |"), (
+        f"the first row of README.md's table ends {first_row[-20:]!r}, "
+        "not '| `_brief.md` |'"
     )
 
 
@@ -675,6 +736,38 @@ def test_the_readme_brief_rule_says_a_brief_is_never_rewritten_once_sent():
 
     assert BRIEF_RULE_NEVER_REWRITTEN in item, (
         f"the brief rule of the README lacks {BRIEF_RULE_NEVER_REWRITTEN!r}"
+    )
+
+
+def test_the_readme_brief_rule_gives_each_attempt_its_own_brief_id():
+    item = flattened(rule_item_of(text_of("README.md"), BRIEF_RULE_LEAD))
+
+    assert README_BRIEF_IDS in item, (
+        f"the brief rule of the README lacks {README_BRIEF_IDS!r}"
+    )
+
+
+def test_the_readme_brief_rule_keeps_a_standalone_brief_in_the_instance():
+    item = flattened(rule_item_of(text_of("README.md"), BRIEF_RULE_LEAD))
+
+    assert README_BRIEF_STANDALONE in item, (
+        f"the brief rule of the README lacks {README_BRIEF_STANDALONE!r}"
+    )
+
+
+def test_the_readme_brief_rule_keeps_a_notes_slug_from_ending_in_brief():
+    item = flattened(rule_item_of(text_of("README.md"), BRIEF_RULE_LEAD))
+
+    assert README_BRIEF_NOTE_SLUG in item, (
+        f"the brief rule of the README lacks {README_BRIEF_NOTE_SLUG!r}"
+    )
+
+
+def test_the_report_cost_block_names_the_brief_it_measures():
+    cost = section_of(text_of("_report.md"), "## Cost, measured")
+
+    assert REPORT_COST_BRIEF_LINE in cost, (
+        f"the cost block of _report.md holds no line {REPORT_COST_BRIEF_LINE!r}"
     )
 
 

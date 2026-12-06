@@ -45,9 +45,12 @@ install), never relative to its file, so a line keeps its meaning when it moves.
 
 - **Lowercase ids**, the same spelling as `docs/tasks/`.
 - **A brief follows `_brief.md`.** The architect writes every assignment's brief from it, its
-  metadata block filled, before the agent starts, and commits it on the story's contract branch
-  with its other records; the agent receives its sections as its first prompt. A brief is never
-  rewritten once sent: a revised card gets its own, `<task-id>-r<N>-brief.md`.
+  metadata block filled, before the agent starts; the agent receives its sections as its first
+  prompt. Each attempt has its own brief and brief id: a revised card's is `<task-id>-r<N>`, in
+  `<task-id>-r<N>-brief.md`, and a brief is never rewritten once sent. In a full install the
+  architect commits the brief on the story's contract branch with its other records, which reach
+  a plan's branch only through `main`; in a standalone install it stays in the instance,
+  uncommitted, as the mode's other records do. A note's slug never ends in `brief`.
 - **A card report is written in two moments**, preflight and completion, and nothing in it is
   edited afterwards. A card run twice (a revised card) gets a second report section,
   dated, under the first.
