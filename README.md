@@ -2,10 +2,12 @@
 <sub>リボン・プロトコル</sub>
 ## soon: ribon.dev (official homepage for Ribbon Protocol) (easier to read and search for docs)
 
-Guardrails for a multi-LLM engineering belt: plan with intelligence, implement with
-constraints, verify with evidence. This repository is a project template, a reference
-guide, and the schemas a belt of mixed-capability models needs to work together without
-anybody grading their own work.
+Spec-driven development for a multi-LLM engineering belt: plan with intelligence,
+implement with constraints, verify with evidence. No code comes before its spec: a
+person states the problem, the architect turns it into ADRs, a plan, an acceptance file
+and cards, and each coder builds one card against that written contract. This repository
+is a project template, a reference guide, and the schemas a belt of mixed-capability
+models needs to work together without anybody grading their own work.
 
 The rule worth remembering: **the architect defines what must be true, the coder chooses
 how to make it true within agreed boundaries, and the harness independently verifies
@@ -13,6 +15,33 @@ whether it became true.**
 
 Kawaii does not mean casual about correctness. Pink bows on the outside, strong
 invariants on the inside.
+
+## Is it for you? 💝
+
+Ribbon Protocol fits when:
+
+- You build with more than one model, and want each to do the work it does best: one
+  plans, others code, another reviews.
+- Your AI sessions lose requirements, decisions or acceptance criteria from one session
+  to the next.
+- You want no model to grade its own work: a different model reviews it, and tools decide
+  PASS or FAIL.
+- You want proof, not claims: every check is a command, its exit code and its output,
+  kept on disk.
+- You want every decision written down and kept in Git: ADRs, plans, cards, reports and
+  reviews.
+- You want the design's security questioned before the first line of code.
+- You run several coders at once, and want each to stay inside its own files (the Herdr
+  overlay).
+- You want to stay the senior architect: you state the problem, validate the design and
+  the plan, and merge.
+
+It is probably too much for:
+
+- a typo, a one-line fix or a spike you will throw away;
+- a project where one model does everything, with no second model to review it;
+- a pipeline where agents merge, deploy or release with no person in the loop: Ribbon
+  keeps those decisions with you.
 
 ## The flow at a glance
 
@@ -24,6 +53,30 @@ are recommendations, not claims of current availability. Resolve exact approved 
 identifiers and effort at launch; the architect and implementation reviewer must
 be different models. The security engineer is a fresh session, separate from both design
 authorship and the later implementation-review assignment.
+
+## Spec-driven, with every decision on record 📜
+
+The spec comes first, and it stays in the repository. Each step of the flow writes a
+document that the next step reads, so you can follow any change back to the decision
+that asked for it:
+
+| Question | Where the answer lives | Who writes it |
+|---|---|---|
+| Why build it, and how? | the ADR and its diagrams, `docs/adrs/` and `docs/diagrams/` | the architect; you validate |
+| Is the design safe? | the security report, with the architect's answer to each finding, `docs/llm-context/<adr-id>-security-r<N>.md` | the security engineer, then the architect |
+| What will be built, and in what order? | the plan, `docs/tasks/<plan-id>.plan.yaml` | the architect; you validate |
+| What does done mean? | the acceptance file: each test's name, input and expected output, `docs/tasks/<plan-id>.acceptance.yaml` | the architect |
+| What must one change make true, and what may it touch? | the card: its ADR, the facts it verified, its rules, its scope and its tests, `docs/tasks/<story-id>-NN.yaml` | the architect |
+| Did the coder check the card before the first edit? | the preflight commit, `<task-id>: preflight READY` | the coder |
+| What did the coder run, and what did it decide? | the card's report: each check with its command, exit code and output, `docs/llm-context/<task-id>-report.md` | the coder |
+| What did the review find? | the review: a verdict per card, each finding with a counterexample, `docs/llm-context/<plan-id>-review.md` | the independent reviewer |
+| What changed in the plan, and why? | the decision log, `CHANGELOG.md` | the architect |
+
+Each card's commits start with its id, so `git log` and `git blame` lead from a line of
+code to its card, the card to its plan, and the plan to its ADR. When a plan closes, the
+architect moves its records to `docs/llm-context/history/`: they stay in the repository,
+out of the next plan's way. A standalone install keeps these documents in its instance
+instead of the project.
 
 ## The belt in one screen
 
