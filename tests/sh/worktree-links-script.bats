@@ -285,6 +285,13 @@ setup() {
   ls -A -b "${WT}"
   printf 'main checkout CLAUDE.md target:\n'
   readlink "${PROJ}/CLAUDE.md" | od -c
+  # Python reads the same link, so its repr shows which byte the Mac lost.
+  printf 'main checkout CLAUDE.md target (python):\n'
+  python3 -c 'import os, sys; print(repr(os.readlink(sys.argv[1])))' "${PROJ}/CLAUDE.md"
+  # A plain link shows whether readlink itself adds a newline here.
+  printf 'readlink newline on a plain link:\n'
+  ln -s plain "${BATS_TEST_TMPDIR}/plain-link"
+  readlink "${BATS_TEST_TMPDIR}/plain-link" | od -c
   assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/target"
   [[ "$(cat "${WT}/CLAUDE.md")" = '# the notes behind a newline' ]]
 }
