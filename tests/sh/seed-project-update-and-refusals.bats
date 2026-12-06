@@ -69,7 +69,7 @@ setup() {
   assert_success
   copy_template "${template}"
   rm "${template}/protocol/actors/entry-level-coder_template.md"
-  sed -i '/entry-level-coder/d' "${template}/protocol/seats.md"
+  edit_in_place "${template}/protocol/seats.md" '/entry-level-coder/d'
 
   run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
@@ -268,7 +268,7 @@ PY
 
   run --separate-stderr seed "${repo}" < /dev/null
   assert_success
-  sed -i '/ribbon:full-install:end/d' "${repo}/AGENTS.md"
+  edit_in_place "${repo}/AGENTS.md" '/ribbon:full-install:end/d'
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" < /dev/null
@@ -429,7 +429,7 @@ data = open(path, "rb").read()
 data = data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
 open(path, "wb").write(data)
 PY
-  sed -i "s/TODO(belt): a person's name/Lollie/" "${repo}/AGENTS.md"
+  edit_in_place "${repo}/AGENTS.md" "s/TODO(belt): a person's name/Lollie/"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
 
   run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
@@ -584,7 +584,7 @@ PY
   git -C "${repo}" commit -qm "seat dropped" -- "${dropped}"
   copy_template "${template}"
   rm "${template}/protocol/actors/entry-level-coder_template.md"
-  sed -i '/entry-level-coder/d' "${template}/protocol/seats.md"
+  edit_in_place "${template}/protocol/seats.md" '/entry-level-coder/d'
 
   run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
