@@ -82,9 +82,11 @@ setup() {
   local local_md="${repo}/AGENTS.local.md"
   run install example-project "${repo}"
   assert_success
-  sed -i 's/| Architect | TODO(belt): a nickname, or nothing | TODO(belt): Anthropic | TODO(belt): claude-opus-5-5 |/| Architect | Kuro-chan | Anthropic | claude-opus-5-5 |/' "${local_md}"
-  sed -i 's/The gate: TODO(belt): the exact commands, in order\./The gate: make check./' "${local_md}"
-  sed -i '/ribbon:standalone:start/a stale line inside the block' "${local_md}"
+  edit_in_place "${local_md}" \
+    's/| Architect | TODO(belt): a nickname, or nothing | TODO(belt): Anthropic | TODO(belt): claude-opus-5-5 |/| Architect | Kuro-chan | Anthropic | claude-opus-5-5 |/'
+  edit_in_place "${local_md}" 's/The gate: TODO(belt): the exact commands, in order\./The gate: make check./'
+  edit_in_place "${local_md}" '/ribbon:standalone:start/a\
+stale line inside the block'
   cp "${local_md}" "${SANDBOX}/old-block"
 
   run install example-project --update
@@ -188,9 +190,10 @@ setup() {
   local local_md="${SANDBOX}/repos/example-project/AGENTS.local.md"
   run install example-project "${SANDBOX}/repos/example-project"
   assert_success
-  sed -i "s/TODO(belt): a person's name/Ana/" "${local_md}"
-  sed -i '/ribbon:standalone:start/a stale line inside the block' "${local_md}"
-  sed -i 's/$/\r/' "${local_md}"
+  edit_in_place "${local_md}" "s/TODO(belt): a person's name/Ana/"
+  edit_in_place "${local_md}" '/ribbon:standalone:start/a\
+stale line inside the block'
+  edit_in_place "${local_md}" $'s/$/\r/'
 
   run install example-project --update
 
@@ -336,8 +339,8 @@ setup() {
   assert_files_equal "${SANDBOX}/hook.expected" "${hook}"
   # Its mode stays with its bytes: the hook is a regular file, 755, as the fixture wrote it.
   assert_file_executable "${hook}"
-  hook_kind_mode="$(stat -c '%F %a' "${hook}")"
-  assert_equal 'regular file 755' "${hook_kind_mode}"
+  [[ -f "${hook}" && ! -L "${hook}" ]]
+  assert_equal 755 "$(file_mode "${hook}")"
   assert_line --partial "${repo}/.git/hooks/post-checkout (not Ribbon's hook)"
 }
 
@@ -396,7 +399,7 @@ setup() {
   local repo="${SANDBOX}/repos/example-project"
   run install example-project "${repo}"
   assert_success
-  sed -i '/ribbon:standalone:end/d' "${repo}/AGENTS.local.md"
+  edit_in_place "${repo}/AGENTS.local.md" '/ribbon:standalone:end/d'
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents.before"
   cp "${repo}/AGENTS.local.md" "${SANDBOX}/local.before"
 

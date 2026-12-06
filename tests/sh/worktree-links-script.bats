@@ -275,6 +275,23 @@ setup() {
   # Byte for byte: readlink names the file's name, its newline, and then readlink's own.
   readlink "${WT}/CLAUDE.md" > "${BATS_TEST_TMPDIR}/target"
   printf '%s\n' "${name}" > "${BATS_TEST_TMPDIR}/expected"
+  # A failure shows both byte lists, so the run says which byte differs.
+  printf 'expected:\n'
+  od -c "${BATS_TEST_TMPDIR}/expected"
+  printf 'target:\n'
+  od -c "${BATS_TEST_TMPDIR}/target"
+  # Why macOS took the absolute path: the worktree's names, and the main checkout's link bytes.
+  printf 'worktree names:\n'
+  ls -A -b "${WT}"
+  printf 'main checkout CLAUDE.md target:\n'
+  readlink "${PROJ}/CLAUDE.md" | od -c
+  # Python reads the same link, so its repr shows which byte the Mac lost.
+  printf 'main checkout CLAUDE.md target (python):\n'
+  python3 -c 'import os, sys; print(repr(os.readlink(sys.argv[1])))' "${PROJ}/CLAUDE.md"
+  # A plain link shows whether readlink itself adds a newline here.
+  printf 'readlink newline on a plain link:\n'
+  ln -s plain "${BATS_TEST_TMPDIR}/plain-link"
+  readlink "${BATS_TEST_TMPDIR}/plain-link" | od -c
   assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/target"
   [[ "$(cat "${WT}/CLAUDE.md")" = '# the notes behind a newline' ]]
 }

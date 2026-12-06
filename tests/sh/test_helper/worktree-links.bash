@@ -185,7 +185,7 @@ assert_shared_hooks_folder_untouched() {
   if ! cmp -s "${SHARED_HOOKS}/post-checkout" "${SANDBOX}/shared.before"; then
     fail "${SHARED_HOOKS}/post-checkout is not the file it was before the run"
   fi
-  shared_mode="$(stat -c %a "${SHARED_HOOKS}/post-checkout")"
+  shared_mode="$(file_mode "${SHARED_HOOKS}/post-checkout")"
   if [[ "${shared_mode}" != "${mode}" ]]; then
     fail "${SHARED_HOOKS}/post-checkout has mode ${shared_mode}, not ${mode}"
   fi

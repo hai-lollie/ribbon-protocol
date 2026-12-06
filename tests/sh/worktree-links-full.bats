@@ -175,7 +175,7 @@ setup() {
   chmod 0555 "${tool_hooks}"
   printf '[core]\n\thooksPath = %s\n' "${tool_hooks}" > "${global}"
   GIT_CONFIG_GLOBAL="${global}" run seed_install "${PROJ}"
-  mode="$(stat -c %a "${tool_hooks}/post-checkout")"
+  mode="$(file_mode "${tool_hooks}/post-checkout")"
   # The mode is given back, whatever the assertions find.
   chmod 0755 "${tool_hooks}"
   assert_success
@@ -207,7 +207,7 @@ setup() {
   grep -Fxq "ribbon-seed-project: ${copy} would overwrite CLAUDE.md; refusing to continue" \
     "${BATS_TEST_TMPDIR}/stderr"
   assert_files_equal "${PROJ}/CLAUDE.md" "${SANDBOX}/claude.before"
-  [[ "$(stat -c %h "${copy}")" -eq 2 ]]
+  [[ "$(hard_link_count "${copy}")" -eq 2 ]]
   run gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
   assert_failure
   [[ ! -e "${PROJ}/docs" && ! -e "${PROJ}/rules" && ! -e "${PROJ}/.ribbon" ]]
@@ -407,7 +407,7 @@ setup() {
   assert_failure
   [[ -L "${folder}" && "$(readlink "${folder}")" = 'moved ribbon' ]]
   assert_files_equal "${SANDBOX}/copy.before" "${target}/worktree-links"
-  [[ "$(stat -c %a "${SANDBOX}/copy.before")" = "$(stat -c %a "${target}/worktree-links")" ]]
+  [[ "$(file_mode "${SANDBOX}/copy.before")" = "$(file_mode "${target}/worktree-links")" ]]
 }
 
 @test 'full uninstall removes nothing while the local config is locked' {
@@ -563,7 +563,7 @@ PY
   cp -p "${copy}" "${SANDBOX}/copy.before"
   cp -p "${PROJ}/docs/README.md" "${SANDBOX}/readme.before"
   cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before"
-  mode="$(stat -c %a "${PROJ}/.git/ribbon")"
+  mode="$(file_mode "${PROJ}/.git/ribbon")"
   chmod 0555 "${PROJ}/.git/ribbon"
   run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     seed_uninstall --remove-ribbon --yes "${PROJ}"
@@ -586,7 +586,7 @@ PY
   cp -p "${copy}" "${SANDBOX}/copy.before"
   cp -p "${PROJ}/docs/README.md" "${SANDBOX}/readme.before"
   cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before"
-  mode="$(stat -c %a "${PROJ}/.git")"
+  mode="$(file_mode "${PROJ}/.git")"
   chmod 0555 "${PROJ}/.git"
   run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     seed_uninstall --remove-ribbon --yes "${PROJ}"
@@ -610,7 +610,7 @@ PY
   cp -p "${copy}" "${SANDBOX}/copy.before"
   cp -p "${PROJ}/docs/README.md" "${SANDBOX}/readme.before"
   cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before"
-  mode="$(stat -c %a "${PROJ}/.git")"
+  mode="$(file_mode "${PROJ}/.git")"
   chmod 0555 "${PROJ}/.git"
   run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     seed_uninstall --remove-ribbon --yes "${PROJ}"
@@ -706,7 +706,7 @@ PY
   cp -p "${copy}" "${SANDBOX}/copy.before"
   cp -p "${PROJ}/docs/README.md" "${SANDBOX}/readme.before"
   cp -p "${PROJ}/AGENTS.md" "${SANDBOX}/agents.before"
-  mode="$(stat -c %a "${PROJ}/.git")"
+  mode="$(file_mode "${PROJ}/.git")"
   chmod 0300 "${PROJ}/.git"
   run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     seed_uninstall --remove-ribbon --yes "${PROJ}"
