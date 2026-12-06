@@ -71,7 +71,7 @@ setup() {
   grep -Fxq "  worktrees:       a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree" \
     "${BATS_TEST_TMPDIR}/summary.out"
   assert_files_equal "${hook}" "${SANDBOX}/foreign-hook-copy"
-  [[ "$(stat -c %a "${hook}")" = 700 ]]
+  [[ "$(file_mode "${hook}")" = 700 ]]
   run gitc config --local --get hook.ribbon-worktree-links.event
   assert_success
   assert_output post-checkout
@@ -157,7 +157,7 @@ setup() {
   run install example-project "${PROJ}"
   assert_success
   assert_files_equal "${repo_hooks}/post-checkout" "${SANDBOX}/repo-hook.before"
-  [[ "$(stat -c %a "${repo_hooks}/post-checkout")" = 700 ]]
+  [[ "$(file_mode "${repo_hooks}/post-checkout")" = 700 ]]
   [[ "$(ls -A "${repo_hooks}")" = post-checkout ]]
   run gitc config --local --get hook.ribbon-worktree-links.event
   assert_success
@@ -211,7 +211,7 @@ setup() {
     example-project "${PROJ}" < /dev/null
   WT="${SANDBOX}/wt"
   run env GIT_CONFIG_GLOBAL="${global}" git -C "${PROJ}" worktree add -q -b managed "${WT}"
-  mode="$(stat -c %a "${tool_hooks}/post-checkout")"
+  mode="$(file_mode "${tool_hooks}/post-checkout")"
   chmod 0755 "${tool_hooks}"
   assert_success
   assert_linked AGENTS.local.md CLAUDE.md CLAUDE.local.md
@@ -370,7 +370,7 @@ EOF
   new_sandbox
   shared_hooks_folder
   local mode step
-  mode="$(stat -c %a "${SANDBOX}/shared.before")"
+  mode="$(file_mode "${SANDBOX}/shared.before")"
   for step in install force update; do
     run install_with_a_shared_hooks_folder "${step}"
     assert_success
@@ -482,12 +482,15 @@ EOF
 
 @test 'install refuses a bare repository before any write' {
   mkdir -p "${BATS_TEST_TMPDIR}/ribbon-projects" "${BATS_TEST_TMPDIR}/bare"
+  local base
+  # The physical path, so a `pwd -P` from a script compares equal.
+  base="$(cd -P "${BATS_TEST_TMPDIR}" && pwd -P)"
   printf '# bare AGENTS\n' > "${BATS_TEST_TMPDIR}/bare/AGENTS.md"
-  PROJECTS="${BATS_TEST_TMPDIR}/ribbon-projects"
-  PROJ="${BATS_TEST_TMPDIR}/bare"
+  PROJECTS="${base}/ribbon-projects"
+  PROJ="${base}/bare"
   WT=''
   git -C "${PROJ}" init -q --bare -b main
-  cp -a "${PROJ}" "${BATS_TEST_TMPDIR}/project-before"
+  cp -a "${PROJ}" "${base}/project-before"
   run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     install bare "${PROJ}"
   assert_failure 1
@@ -496,7 +499,7 @@ EOF
   [[ ! -e "${PROJ}/ribbon" ]]
   run --separate-stderr gitc config --local --get-regexp '^hook\.ribbon-worktree-links\.'
   assert_failure
-  assert_project_unchanged_since "${BATS_TEST_TMPDIR}/project-before" "${PROJ}"
+  assert_project_unchanged_since "${base}/project-before" "${PROJ}"
   [[ ! -e "${PROJECTS}/bare" ]]
 }
 
@@ -563,7 +566,7 @@ EOF
   assert_failure
   [[ -L "${folder}" && "$(readlink "${folder}")" = 'moved ribbon' ]]
   assert_files_equal "${SANDBOX}/copy.before" "${target}/worktree-links"
-  [[ "$(stat -c %a "${SANDBOX}/copy.before")" = "$(stat -c %a "${target}/worktree-links")" ]]
+  [[ "$(file_mode "${SANDBOX}/copy.before")" = "$(file_mode "${target}/worktree-links")" ]]
 }
 
 @test 'uninstall goes on past a held lock when no section is planned' {
@@ -592,7 +595,7 @@ EOF
   write_ribbon_2s_hook "${hook}"
   chmod 0755 "${hook}"
   cp -p "${hook}" "${SANDBOX}/shared.before"
-  mode="$(stat -c %a "${hook}")"
+  mode="$(file_mode "${hook}")"
   rm -rf "${PROJ}/.git/hooks"
   ln -s 'shared hooks' "${PROJ}/.git/hooks"
   run --separate-stderr install example-project "${PROJ}"
@@ -602,7 +605,7 @@ EOF
   assert_success
   assert_output post-checkout
   assert_files_equal "${SANDBOX}/shared.before" "${hook}"
-  [[ "$(stat -c %a "${hook}")" = "${mode}" ]]
+  [[ "$(file_mode "${hook}")" = "${mode}" ]]
 }
 
 @test 'uninstall leaves an old hook in a linked hooks folder' {
@@ -673,7 +676,7 @@ EOF
   write_ribbon_2s_hook "${hook}"
   chmod 0755 "${hook}"
   cp -p "${hook}" "${SANDBOX}/shared.before"
-  mode="$(stat -c %a "${hook}")"
+  mode="$(file_mode "${hook}")"
   # The locator sees Ribbon's own real hooks folder before the question.
   [[ -d "${PROJ}/.git/hooks" && ! -L "${PROJ}/.git/hooks" ]]
   run --separate-stderr run_a_command_swapping_the_hooks_at_the_prompt \
@@ -686,7 +689,7 @@ EOF
   assert_success
   assert_output post-checkout
   assert_files_equal "${SANDBOX}/shared.before" "${hook}"
-  [[ "$(stat -c %a "${hook}")" = "${mode}" ]]
+  [[ "$(file_mode "${hook}")" = "${mode}" ]]
 }
 
 @test 'install refuses a change made at the prompt' {

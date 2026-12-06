@@ -245,7 +245,7 @@ PY
   head="$(git -C "${repo}" rev-parse HEAD)"
   copy_template "${template}"
   rm "${template}/protocol/handlers/herdr_template.md"
-  sed -i '/handlers\/herdr.md/d' "${template}/protocol/seats.md"
+  edit_in_place "${template}/protocol/seats.md" '/handlers\/herdr.md/d'
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
     seed --update --ribbon-home "${template}" "${repo}" < /dev/null
@@ -272,7 +272,7 @@ PY
   run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
 
-  run --separate-stderr stat -c %a "${repo}/.ribbon/protocol/flows/adr.md"
+  run --separate-stderr file_mode "${repo}/.ribbon/protocol/flows/adr.md"
   assert_success
   assert_output '600'
 }
@@ -344,7 +344,7 @@ PY
   head="$(git -C "${repo}" rev-parse HEAD)"
   copy_template "${template}"
   rm "${template}/protocol/handlers/herdr_template.md"
-  sed -i '/handlers\/herdr.md/d' "${template}/protocol/seats.md"
+  edit_in_place "${template}/protocol/seats.md" '/handlers\/herdr.md/d'
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
     seed --update --ribbon-home "${template}" "${repo}" < /dev/null

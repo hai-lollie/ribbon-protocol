@@ -1,7 +1,9 @@
 # The sh suites' test helpers
 
 `common.bash` is loaded by every suite in `tests/sh/`. It loads the three
-helper libraries below and points `RIBBON_HOME` at the repository root.
+helper libraries below and points `RIBBON_HOME` at the repository root. It
+also gives `file_mode`, `hard_link_count` and `edit_in_place`, which run on
+GNU and BSD tools alike.
 
 The libraries are **vendored, not installed**: a clone runs
 `bats tests/sh/<suite>.bats` with only bats-core on the machine, with no
