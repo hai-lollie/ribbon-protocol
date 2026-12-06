@@ -280,6 +280,11 @@ setup() {
   od -c "${BATS_TEST_TMPDIR}/expected"
   printf 'target:\n'
   od -c "${BATS_TEST_TMPDIR}/target"
+  # Why macOS took the absolute path: the worktree's names, and the main checkout's link bytes.
+  printf 'worktree names:\n'
+  ls -A -b "${WT}"
+  printf 'main checkout CLAUDE.md target:\n'
+  readlink "${PROJ}/CLAUDE.md" | od -c
   assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/target"
   [[ "$(cat "${WT}/CLAUDE.md")" = '# the notes behind a newline' ]]
 }
