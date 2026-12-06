@@ -85,7 +85,18 @@ BRIEF_HEADINGS = [
     "## Notes",
 ]
 BRIEF_ROW_START = "| `<task-id>-brief.md` | the architect |"
+BRIEF_RULE_LEAD = "- **A brief follows `_brief.md`.**"
+BRIEF_RULE_NEVER_REWRITTEN = "never rewritten once sent"
+BRIEF_HOMES_PHRASE = "`<task-id>-brief.md`, the architect's brief to each assignment"
+FIRST_BRIEFING_PARAGRAPH = "The first briefing"
+FIRST_BRIEFING_TEMPLATE = "The first briefing follows `docs/llm-context/_brief.md`"
+FIRST_BRIEFING_LIST_INTRO = "The first briefing contains:"
+REVIEWER_BRIEF_PARAGRAPH = "The architect records the briefing's delivery identifier"
+REVIEWER_BRIEF_TEMPLATE = "A reviewer's brief follows the same template"
+SECURITY_BRIEF_PARAGRAPH = "the core security checklist"
+SECURITY_BRIEF_TEMPLATE = "A security brief follows the same template"
 HOMES = REPO / "protocol" / "homes.md"
+OVERLAY = REPO / "protocol" / "handlers" / "herdr_template.md"
 HOMES_COMPACTED_FILE = "`<plan-id>-orchestration-compacted.md`"
 HOMES_SUMMARY_CAP = "summarized in at most 25 lines at 300 lines or 24 KB"
 KEY_LINE = re.compile(r"\s*(?:- )?([A-Za-z_]+):(.*)")
@@ -143,6 +154,18 @@ def homes_row(text, path):
         if line.startswith(f"| `{path}`"):
             return line
     raise AssertionError(f"protocol/homes.md holds no row for {path}")
+
+
+def paragraph_holding(text, locator):
+    """The first paragraph, the lines between blank lines, that holds locator."""
+    holders = [block for block in text.split("\n\n") if locator in block]
+    assert holders, f"no paragraph holds the locator {locator!r}"
+    return holders[0]
+
+
+def overlay_text():
+    """The text of protocol/handlers/herdr_template.md, the Herdr overlay."""
+    return OVERLAY.read_text(encoding="utf-8")
 
 
 def lessons_row_of(text):
@@ -634,4 +657,64 @@ def test_the_readme_table_holds_the_first_row_of_the_brief_template():
     assert rows, f"the table of README.md holds no row that starts {BRIEF_ROW_START!r}"
     assert rows[0].endswith("| `_brief.md` |"), (
         f"the brief row of README.md ends {rows[0][-20:]!r}, not '| `_brief.md` |'"
+    )
+
+
+def test_the_readme_rules_hold_the_brief_rule_as_their_second_item():
+    rules = section_of(text_of("README.md"), "## Rules")
+    items = [line for line in rules if line.startswith("- ")]
+
+    assert items[1].startswith(BRIEF_RULE_LEAD), (
+        f"the second rule item of README.md starts {items[1][:40]!r}, "
+        f"not {BRIEF_RULE_LEAD!r}"
+    )
+
+
+def test_the_readme_brief_rule_says_a_brief_is_never_rewritten_once_sent():
+    item = flattened(rule_item_of(text_of("README.md"), BRIEF_RULE_LEAD))
+
+    assert BRIEF_RULE_NEVER_REWRITTEN in item, (
+        f"the brief rule of the README lacks {BRIEF_RULE_NEVER_REWRITTEN!r}"
+    )
+
+
+def test_the_homes_row_of_llm_context_names_the_architects_brief():
+    row = homes_row(HOMES.read_text(encoding="utf-8"), "docs/llm-context/")
+
+    assert BRIEF_HOMES_PHRASE in row, (
+        f"the llm-context row of protocol/homes.md lacks {BRIEF_HOMES_PHRASE!r}"
+    )
+
+
+def test_the_herdr_overlay_first_briefing_follows_the_brief_template():
+    paragraph = paragraph_holding(overlay_text(), FIRST_BRIEFING_PARAGRAPH)
+
+    assert FIRST_BRIEFING_TEMPLATE in paragraph, (
+        "the first-briefing paragraph of the Herdr overlay lacks "
+        f"{FIRST_BRIEFING_TEMPLATE!r}"
+    )
+
+
+def test_the_herdr_overlay_first_briefing_no_longer_opens_a_list():
+    paragraph = paragraph_holding(overlay_text(), FIRST_BRIEFING_PARAGRAPH)
+
+    assert FIRST_BRIEFING_LIST_INTRO not in paragraph, (
+        "the first-briefing paragraph of the Herdr overlay still opens "
+        f"{FIRST_BRIEFING_LIST_INTRO!r}"
+    )
+
+
+def test_the_herdr_overlay_reviewer_brief_follows_the_brief_template():
+    paragraph = paragraph_holding(overlay_text(), REVIEWER_BRIEF_PARAGRAPH)
+
+    assert REVIEWER_BRIEF_TEMPLATE in paragraph, (
+        f"the reviewer paragraph of the Herdr overlay lacks {REVIEWER_BRIEF_TEMPLATE!r}"
+    )
+
+
+def test_the_herdr_overlay_security_brief_follows_the_brief_template():
+    paragraph = paragraph_holding(overlay_text(), SECURITY_BRIEF_PARAGRAPH)
+
+    assert SECURITY_BRIEF_TEMPLATE in paragraph, (
+        f"the security paragraph of the Herdr overlay lacks {SECURITY_BRIEF_TEMPLATE!r}"
     )

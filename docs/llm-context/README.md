@@ -44,6 +44,10 @@ install), never relative to its file, so a line keeps its meaning when it moves.
 ## Rules
 
 - **Lowercase ids**, the same spelling as `docs/tasks/`.
+- **A brief follows `_brief.md`.** The architect writes every assignment's brief from it, its
+  metadata block filled, before the agent starts, and commits it on the story's contract branch
+  with its other records; the agent receives its sections as its first prompt. A brief is never
+  rewritten once sent: a revised card gets its own, `<task-id>-r<N>-brief.md`.
 - **A card report is written in two moments**, preflight and completion, and nothing in it is
   edited afterwards. A card run twice (a revised card) gets a second report section,
   dated, under the first.
