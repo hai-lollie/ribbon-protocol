@@ -159,7 +159,7 @@ stale line inside the block'
     "${fake}/protocol/rules" "${fake}/scripts"
   printf '# rules guide\n' > "${fake}/protocol/rules/README.md"
   cp "${RIBBON_HOME}/protocol/standalone-structure.md" "${fake}/protocol/"
-  printf '#!/usr/bin/env bash\nprintf "boom\\n" >&2\nexit 1\n' \
+  printf '#!/usr/bin/env python3\nimport sys\nsys.exit("boom")\n' \
     > "${fake}/scripts/ribbon-render-protocol"
   chmod +x "${fake}/scripts/ribbon-render-protocol"
   cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
