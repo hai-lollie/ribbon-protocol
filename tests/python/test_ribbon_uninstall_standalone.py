@@ -11,9 +11,8 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 PROGRAM = REPO / "scripts" / "ribbon-uninstall-standalone.py"
 INSTALLERS = ("ribbon-new-project", "ribbon-seed-project")
-# python3 as a command word: where a command starts, not inside a word or a path.
-PYTHON3_COMMAND = re.compile(r'(?:^|[([";&|])\s*python3\b')
-ISOLATED_LAUNCH = "python3 -I "
+# python3 as a word: not a path's last part, nor python3.9 or python3-config.
+PYTHON3_WORD = re.compile(r"(?<![\w/.-])python3(?![\w.-])")
 START_MARK = b"<!-- ribbon:standalone:start -->"
 END_MARK = b"<!-- ribbon:standalone:end -->"
 POINTER_LINE = (
@@ -151,14 +150,17 @@ def test_pointer_removal_returns_none_with_no_pointer_line(program):
 
 
 def test_every_python3_of_both_installers_runs_isolated():
-    launches = {}
+    named = {}
     for installer in INSTALLERS:
         source = (REPO / "scripts" / installer).read_text(encoding="utf-8")
         for number, line in enumerate(source.splitlines(), start=1):
-            if PYTHON3_COMMAND.search(line):
-                launches[f"{installer}:{number}"] = line
+            for word in PYTHON3_WORD.finditer(line):
+                named[(installer, number, word.start())] = line[word.start() :]
     not_isolated = {
-        place: line for place, line in launches.items() if ISOLATED_LAUNCH not in line
+        place: rest
+        for place, rest in named.items()
+        if not rest.startswith("python3 -I ")
     }
 
+    assert {installer for installer, _, _ in named} == set(INSTALLERS)
     assert not_isolated == {}
