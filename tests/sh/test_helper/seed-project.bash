@@ -5,6 +5,7 @@
 load 'test_helper/macos-tools'
 load 'test_helper/git-stand-in'
 load 'test_helper/streams'
+load 'test_helper/python-stand-in'
 
 SEEDER="${RIBBON_HOME}/scripts/ribbon-seed-project"
 
@@ -169,6 +170,7 @@ def unlink(path, *args, **kwargs):
 os.unlink = unlink
 os.rmdir = rmdir
 PY
+  put_python_stand_in_on_path
 }
 
 # Ribbon 1 by hand: the line-oriented block, the seed record, a v1 receipt of digests.
