@@ -447,6 +447,40 @@ setup() {
   assert_file_exists "${instance}/docs/tasks/README.md"
 }
 
+@test 'force keeps the instance rules spelled Rules on a case-insensitive volume' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}" --rule testing
+  assert_success
+  # A rename by case takes two steps: one name to another, then to the new spelling.
+  mv "${instance}/rules" "${instance}/rules-renamed"
+  mv "${instance}/rules-renamed" "${instance}/Rules"
+  [[ "${instance}/Rules" -ef "${instance}/rules" ]] || skip 'needs a case-insensitive volume'
+  printf '# edited in the instance\n' > "${instance}/Rules/testing.md"
+
+  run --separate-stderr install example-project "${repo}" --force
+  assert_success
+
+  run --separate-stderr grep -Fxq '# edited in the instance' "${instance}/rules/testing.md"
+  assert_success
+}
+
+@test 'force keeps the temporary directory spelled Tmp on a case-insensitive volume' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  mv "${instance}/tmp" "${instance}/tmp-renamed"
+  mv "${instance}/tmp-renamed" "${instance}/Tmp"
+  [[ "${instance}/Tmp" -ef "${instance}/tmp" ]] || skip 'needs a case-insensitive volume'
+  printf 'a probe in progress\n' > "${instance}/Tmp/probe.txt"
+
+  run --separate-stderr install example-project "${repo}" --force
+  assert_success
+
+  assert_file_exists "${instance}/tmp/probe.txt"
+}
+
 @test 'refuses a symlinked instance rules directory before any write' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
