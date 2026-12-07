@@ -754,9 +754,10 @@ a project line inside the block'
   run seed "${repo}" < /dev/null
   assert_success
   cp -a "${repo}" "${SANDBOX}/project-before"
-  # The installer alone in a folder's scripts/, with no program beside it.
+  # The installer and its library in a folder's scripts/, with no program beside it.
   mkdir -p "${alone}/scripts"
   cp "${SEEDER}" "${alone}/scripts/"
+  cp -R "${RIBBON_HOME}/scripts/lib" "${alone}/scripts/"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
     "${alone}/scripts/ribbon-seed-project" --uninstall --remove-ribbon --yes "${repo}" < /dev/null
@@ -795,9 +796,10 @@ a project line inside the block'
   run seed "${repo}" < /dev/null
   assert_success
   cp -a "${repo}" "${SANDBOX}/project-before"
-  # The installer and its program in another folder's scripts/, the program unreadable.
+  # The installer, its library and its program in another folder's scripts/, the program unreadable.
   mkdir -p "${copied}/scripts"
   cp "${SEEDER}" "${RIBBON_HOME}/scripts/ribbon-uninstall-full.py" "${copied}/scripts/"
+  cp -R "${RIBBON_HOME}/scripts/lib" "${copied}/scripts/"
   chmod 000 "${copied}/scripts/ribbon-uninstall-full.py"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
@@ -821,6 +823,7 @@ a project line inside the block'
   mkdir -p "${physical}"
   ln -s "${physical}" "${SANDBOX}/entry"
   cp "${SEEDER}" "${RIBBON_HOME}/scripts/ribbon-uninstall-full.py" "${physical}/"
+  cp -R "${RIBBON_HOME}/scripts/lib" "${physical}/"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
     "${SANDBOX}/entry/ribbon-seed-project" --uninstall --yes "${repo}" < /dev/null

@@ -145,13 +145,13 @@ for suite_file in tests/sh/*.bats; do
   fi
 done
 
-# For shellcheck, a script goes by its first line; the suites and the helpers are bash.
+# For shellcheck, a script goes by its first line; the libraries, suites and helpers are bash.
 BASH_FILES=(tests/gate.sh)
 SH_FILES=()
-for file in scripts/* tests/sh/*.bats tests/sh/test_helper/*.bash; do
+for file in scripts/* scripts/lib/*.bash tests/sh/*.bats tests/sh/test_helper/*.bash; do
   # A glob that matches nothing names no file: -f, never -e, keeps a folder out.
   [[ -f "${file}" ]] || continue
-  if [[ "${file}" == scripts/* ]]; then
+  if [[ "${file}" == scripts/* && "${file}" != scripts/lib/* ]]; then
     case "$(head -n 1 "${file}")" in
       '#!/usr/bin/env bash') BASH_FILES+=("${file}") ;;
       '#!/bin/sh') SH_FILES+=("${file}") ;;

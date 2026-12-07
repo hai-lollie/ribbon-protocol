@@ -73,6 +73,15 @@ OUTPUT
   assert_line 'shfmt exit 1 ok 0 FAIL 1'
 }
 
+@test 'a library under scripts/lib: the bash shellcheck check is given it' {
+  mkdir "${REPOSITORY}/scripts/lib"
+  printf '# a library the scripts load\ntrue\n' > "${REPOSITORY}/scripts/lib/common.bash"
+  make_gate_tools "${TOOLS}" shellcheck scripts/lib/common.bash
+  gate_with_stand_ins
+  assert_equal "${status}" 1
+  assert_line 'shellcheck exit 1 ok 0 FAIL 1'
+}
+
 @test 'a root without .editorconfig: the shfmt check fails, and its output names the missing file' {
   local evidence="${BATS_TEST_TMPDIR}/evidence"
   make_gate_tools "${TOOLS}"
