@@ -682,9 +682,19 @@ rebuild_instance() {
   local entry
   local -a entries=()
   while IFS= read -r -d '' entry; do
-    entries+=("${entry}")
+    is_kept_instance_folder "${entry}" || entries+=("${entry}")
   done < "${listing}"
   ((${#entries[@]} == 0)) || rm -rf -- "${entries[@]}"
+}
+
+# On a case-insensitive volume, Rules is rules: kept by its identity, not by its spelling.
+is_kept_instance_folder() {
+  local name="${1##*/}"
+  [[ ! -L "$1" ]] || return 1
+  case "${name,,}" in
+    rules | tmp) [[ "$1" -ef "${INSTANCE}/${name,,}" ]] ;;
+    *) return 1 ;;
+  esac
 }
 
 # A visitor: planned is the caller's local (bash dynamic scoping).
