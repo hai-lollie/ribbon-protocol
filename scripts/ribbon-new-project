@@ -937,7 +937,7 @@ PY
 run_renderer() {
   local output="$1"
   shift
-  if ! "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
+  if ! python3 -I "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
     --protocol "${RIBBON_HOME}/protocol" "${PROTOCOL_SET_ARGS[@]}" "$@" \
     > "${output}" 2> "${RENDER_ERROR_FILE}"; then
     # The render failed either way; its message is best effort.

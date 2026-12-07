@@ -718,7 +718,7 @@ cleanup_render_dir() {
 run_renderer() {
   local output="$1"
   shift
-  if ! "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
+  if ! python3 -I "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
     --protocol "${RIBBON_HOME}/protocol" \
     --set PROTOCOL_DIR=.ribbon/protocol "$@" > "${output}" 2> "${output}.error"; then
     # The message is best effort; the render failed either way.

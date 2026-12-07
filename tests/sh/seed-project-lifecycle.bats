@@ -854,3 +854,17 @@ a project line inside the block'
   run --separate-stderr grep -Fq "${START_MARK}" "${repo}/AGENTS.md"
   assert_failure 1
 }
+
+# An argparse.py beside the renderer would shadow a standard module: the renderer runs isolated.
+@test 'an argparse.py beside the renderer changes no install' {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
+  copy_template "${template}"
+  printf '%s\n' '"""A file that shadows the standard module."""' > "${template}/scripts/argparse.py"
+
+  run --separate-stderr seed --ribbon-home "${template}" "${repo}" < /dev/null
+
+  assert_success
+  # The seat files are rendered, as from a template beside no such file.
+  assert_file_exists "${repo}/.ribbon/protocol/actors/architect.md"
+}
