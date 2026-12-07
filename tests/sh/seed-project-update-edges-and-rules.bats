@@ -259,6 +259,38 @@ PY
   assert_output "${head}"
 }
 
+@test 'update refuses a retired seat in an unwritable folder before any write' {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+  # The template retires herdr.md, and the run would change a seat: the flow's new sentence.
+  copy_template "${template}"
+  rm "${template}/protocol/handlers/herdr_template.md"
+  edit_in_place "${template}/protocol/seats.md" '/handlers\/herdr.md/d'
+  printf '\nAn edited sentence of the adr flow.\n' >> "${template}/protocol/flows/adr.md"
+  chmod 0555 "${repo}/.ribbon/protocol/handlers"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    seed --update --ribbon-home "${template}" "${repo}" < /dev/null
+  chmod u+w "${repo}/.ribbon/protocol/handlers"
+
+  assert_failure 1
+  printf '%s\n' "ribbon-seed-project: not writable: ${repo}/.ribbon/protocol/handlers" \
+    > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash \
+    "${SANDBOX}/stderr" "${SANDBOX}/refusal"
+  assert_success
+  assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  assert_output "${head}"
+}
+
 @test 'update keeps the mode of a rewritten seat' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"

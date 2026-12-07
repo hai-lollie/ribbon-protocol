@@ -719,6 +719,7 @@ validate_write_destinations() {
       [[ -w "${path}" ]] || die "not writable: ${path}"
     fi
   done
+  visit_retired_seats check_removal_folder
 }
 
 # Creating or rebuilding the instance must not change what project instruction links resolve to.
@@ -1512,12 +1513,28 @@ write_seat_files() {
     write_through_temp "${protocol_dir}/${installed}" \
       < "${SEAT_RENDER_DIR}/${installed}"
   done < "${SEAT_LIST_FILE}"
+  visit_retired_seats remove_retired_seat
+}
+
+# A visitor: each file the sweep listed that the template no longer names.
+visit_retired_seats() {
+  local visit="$1" protocol_dir="${INSTANCE}/.ribbon/protocol" path installed
   while IFS= read -r -d '' path; do
     installed="${path#"${protocol_dir}"/}"
     if ! cut -f2 "${SEAT_LIST_FILE}" | grep -Fqx "${installed}"; then
-      rm -f "${path}"
+      "${visit}" "${path}"
     fi
   done < "${SEAT_SWEEP_FILE}"
+}
+
+remove_retired_seat() {
+  rm -f "$1"
+}
+
+# A visitor: removing a file needs its folder writable and searchable, not the file.
+check_removal_folder() {
+  local directory="${1%/*}"
+  [[ -w "${directory}" && -x "${directory}" ]] || die "not writable: ${directory}"
 }
 
 # So agents that read only AGENTS.md find the standalone instructions.
