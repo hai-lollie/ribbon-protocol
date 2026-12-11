@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# The full installer's suite, scripts/ribbon-seed-project: its fourth slice, twenty-five tests.
+# The full installer's suite, scripts/ribbon-seed-project: its fourth slice, thirty-three tests.
 # One test per old test function, named by its name without test_ and with underscores as spaces.
 # Every old assertion is kept, as strict or stricter; each command's status is asserted as measured.
 # The seeder runs with </dev/null on stdin: it asks its questions of a terminal, and waits.
@@ -621,4 +621,115 @@ EOF
   run --separate-stderr git -C "${repo}" show --name-only --format= HEAD
   assert_success
   assert_line 'rules/one.md'
+}
+
+@test 'update seeds a docs template that is new since the install' {
+  new_repo
+  local repo="${SANDBOX}/example-project" lessons='docs/llm-context/_lessons.md'
+  seed_before_the_lessons_template "${repo}"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+  assert_success
+
+  assert_files_equal "${RIBBON_HOME}/${lessons}" "${repo}/${lessons}"
+  run --separate-stderr git -C "${repo}" show --name-only --format= HEAD
+  assert_success
+  assert_line "${lessons}"
+}
+
+@test 'update records the docs template it seeds' {
+  new_repo
+  local repo="${SANDBOX}/example-project" lessons='docs/llm-context/_lessons.md'
+  seed_before_the_lessons_template "${repo}"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+  assert_success
+
+  # The receipt is NUL-separated raw bytes: each entry is a kind, a path and a digest.
+  run --separate-stderr python3 - "${repo}/docs/.ribbon-full-install-receipt" \
+    "${repo}/${lessons}" << 'PY'
+import hashlib
+import sys
+
+fields = open(sys.argv[1], "rb").read().split(b"\0")
+digest = hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest().encode()
+entries = [fields[index:index + 3] for index in range(1, len(fields) - 1, 3)]
+print("receipt records the seeded template:",
+      [b"file", b"docs/llm-context/_lessons.md", digest] in entries)
+PY
+  assert_success
+  assert_output 'receipt records the seeded template: True'
+}
+
+@test 'update counts the docs templates it seeds' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  seed_before_the_lessons_template "${repo}"
+
+  run run_saving_report "${SANDBOX}/output" seed --update "${repo}" < /dev/null
+  assert_success
+
+  grep -Fxq '  docs/           new templates added: 1' "${SANDBOX}/output"
+}
+
+@test 'update leaves deleted a docs template that the install seeded' {
+  new_repo
+  local repo="${SANDBOX}/example-project" note='docs/llm-context/_note.md'
+
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  git -C "${repo}" rm -q -- "${note}"
+  git -C "${repo}" commit -qm 'drop the note template'
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+  assert_success
+
+  assert_not_exists "${repo}/${note}"
+}
+
+@test 'update seeds no docs file that an install leaves unrecorded' {
+  new_repo
+  local repo="${SANDBOX}/example-project" adr='docs/adrs/_template.md'
+
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  git -C "${repo}" rm -q -- "${adr}"
+  git -C "${repo}" commit -qm 'drop the adr template'
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+  assert_success
+
+  assert_not_exists "${repo}/${adr}"
+}
+
+@test 'update keeps a file of the project at a new template path' {
+  new_repo
+  local repo="${SANDBOX}/example-project" lessons='docs/llm-context/_lessons.md'
+  seed_before_the_lessons_template "${repo}"
+  printf 'ours\n' > "${repo}/${lessons}"
+  git -C "${repo}" add -- "${lessons}"
+  git -C "${repo}" commit -qm 'our own lessons'
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+  assert_success
+
+  run --separate-stderr cat "${repo}/${lessons}"
+  assert_success
+  assert_output 'ours'
+}
+
+@test 'update refuses an ignored docs seed before any write' {
+  new_repo
+  local repo="${SANDBOX}/example-project" lessons='docs/llm-context/_lessons.md'
+  seed_before_the_lessons_template "${repo}"
+  printf '/%s\n' "${lessons}" > "${repo}/.gitignore"
+  git -C "${repo}" add .gitignore
+  git -C "${repo}" commit -qm 'ignore the lessons template'
+  cp -R "${repo}" "${SANDBOX}/before"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" < /dev/null
+
+  assert_failure 1
+  grep -Fq "${lessons} is ignored by Git; allow it before installing" "${SANDBOX}/stderr"
+  project_unchanged_since "${SANDBOX}/before" "${repo}"
 }

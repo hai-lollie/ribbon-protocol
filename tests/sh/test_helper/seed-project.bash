@@ -221,3 +221,13 @@ status = process.returncode
 sys.exit(128 - status if status < 0 else status)
 PY
 }
+
+# A full install from a template older than the lessons template: one guidance sentence apart.
+seed_before_the_lessons_template() {
+  local repo="$1" older="${SANDBOX}/older-template"
+  copy_template "${older}"
+  rm "${older}/docs/llm-context/_lessons.md"
+  printf '\nAn older sentence of guidance.\n' >> "${older}/protocol/guidance/memory.md"
+  run --separate-stderr seed --ribbon-home "${older}" "${repo}" < /dev/null
+  assert_success
+}

@@ -59,6 +59,7 @@ OWNED_INSTALL_FILES=()
 AGENTS_BLOCK_KIND=''
 AGENTS_BLOCK_DIGEST=''
 DOC_SEEDS=()
+TEMPLATE_DOCS=()
 SELECTED_RULES=()
 SELECTED_TEMPLATE_RULES=()
 PLANNED_RULE_PATHS=()
@@ -118,7 +119,8 @@ Options:
                      anything is written. Default in a terminal: a
                      multi-select picker offers the files. Non-interactive
                      runs skip with a note and never hang.
-  --update           Render the block and the seat files again; keep the roster and the gate.
+  --update           Render the block and the seat files again, keep the roster and the gate,
+                     and add each docs template that is new since the install.
   --uninstall        Preview removal of a recorded full install; no writes by default.
   --remove-ribbon    Apply the uninstall plan after confirmation; requires --uninstall.
   --yes              Skip confirmation; required for non-interactive removal.
@@ -208,19 +210,22 @@ file_digest() {
   printf '%s\n' "${checksum%% *}"
 }
 
-record_owned_doc() {
+# The docs an install records in its receipt: four guides, and the tasks and llm-context templates.
+owned_install_doc() {
   local rel="$1" name="${1##*/}"
   case "${rel}" in
-    docs/README.md | docs/field-guide.md | docs/tasks/README.md | docs/llm-context/README.md)
-      OWNED_INSTALL_FILES+=("${rel}")
-      ;;
+    docs/README.md | docs/field-guide.md | docs/tasks/README.md | docs/llm-context/README.md) ;;
     *)
-      if [[ "${rel%/*}" == docs/tasks && "${name}" == _template.* ]] \
-        || [[ "${rel%/*}" == docs/llm-context && "${name}" == _*.md ]]; then
-        OWNED_INSTALL_FILES+=("${rel}")
-      fi
+      [[ "${rel%/*}" == docs/tasks && "${name}" == _template.* ]] \
+        || [[ "${rel%/*}" == docs/llm-context && "${name}" == _*.md ]]
       ;;
   esac
+}
+
+record_owned_doc() {
+  if owned_install_doc "$1"; then
+    OWNED_INSTALL_FILES+=("$1")
+  fi
 }
 
 # A planned write goes only through real project directories, never a link or a non-directory entry.
@@ -459,10 +464,9 @@ wire_worktree_links() {
   fi
 }
 
-# Plans only missing template paths: an occupied entry belongs to the project.
-prepare_doc_seeds() {
+# Every file under the template's docs/ but the two install records, in byte order.
+collect_template_docs() {
   local raw_list f rel
-  local -a missing=()
   raw_list="$(mktemp)"
   if ! find "${RIBBON_HOME}/docs" -type f -print0 2> /dev/null | sort -z > "${raw_list}"; then
     rm -f "${raw_list}"
@@ -471,16 +475,44 @@ prepare_doc_seeds() {
   while IFS= read -r -d '' f; do
     rel="${f#"${RIBBON_HOME}"/}"
     [[ "${rel}" != "${SEED_RECORD}" && "${rel}" != "${INSTALL_RECEIPT}" ]] || continue
-    DOC_SEEDS+=("${rel}")
+    TEMPLATE_DOCS+=("${rel}")
   done < "${raw_list}"
   rm -f "${raw_list}"
-  for rel in "${DOC_SEEDS[@]}"; do
+}
+
+# Plans only missing template paths: an occupied entry belongs to the project.
+prepare_doc_seeds() {
+  local rel
+  collect_template_docs
+  for rel in "${TEMPLATE_DOCS[@]}"; do
     validate_project_directory "${rel%/*}"
     path_present "${PROJECT_REPO}/${rel}" && continue
     validate_instruction_destination "${rel}"
-    missing+=("${rel}")
+    DOC_SEEDS+=("${rel}")
   done
-  DOC_SEEDS=("${missing[@]}")
+}
+
+# On --update, a missing template of a recorded kind that the receipt does not name: a new one.
+prepare_update_doc_seeds() {
+  local rel
+  collect_template_docs
+  for rel in "${TEMPLATE_DOCS[@]}"; do
+    owned_install_doc "${rel}" || continue
+    recorded_doc "${rel}" && continue
+    validate_project_directory "${rel%/*}"
+    path_present "${PROJECT_REPO}/${rel}" && continue
+    validate_instruction_destination "${rel}"
+    DOC_SEEDS+=("${rel}")
+  done
+}
+
+# A seed's bytes: the docs README with the version on its first line, any other template as it is.
+seed_doc_text() {
+  if [[ "$1" == docs/README.md ]]; then
+    sed "1s|<ribbon-version>|${SEED_VERSION}|" "${RIBBON_HOME}/$1"
+  else
+    cat "${RIBBON_HOME}/$1"
+  fi
 }
 
 seed_docs() {
@@ -491,7 +523,7 @@ seed_docs() {
     if [[ "${rel}" == docs/README.md ]]; then
       (
         set -o noclobber
-        sed "1s|<ribbon-version>|${SEED_VERSION}|" "${RIBBON_HOME}/${rel}" > "${destination}"
+        seed_doc_text "${rel}" > "${destination}"
       )
     else
       cp "${RIBBON_HOME}/${rel}" "${destination}"
@@ -1508,6 +1540,17 @@ print("changed")
 PY
 }
 
+# A docs path that the receipt names.
+recorded_doc() {
+  local candidate="$1" entry
+  for entry in "${RECORDED_DOCS[@]}"; do
+    if [[ "${entry%%$'\t'*}" == "${candidate}" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 recorded_seat() {
   local candidate="$1" name
   for name in "${RECORDED_SEATS[@]}"; do
@@ -1715,6 +1758,10 @@ build_update_receipt() {
       [[ -n "${name}" ]] || continue
       printf 'file\0%s\0%s\0' "${name}" "${digest}"
     done < "${RENDER_DIR}/receipt-docs"
+    for rel in "${DOC_SEEDS[@]}"; do
+      digest="$(seed_doc_text "${rel}" | file_digest)"
+      printf 'file\0%s\0%s\0' "${rel}" "${digest}"
+    done
     for rel in "${SEAT_FILES[@]}"; do
       digest="$(file_digest < "${SEAT_RENDERS[${index}]}")"
       printf 'file\0%s\0%s\0' "${rel}" "${digest}"
@@ -1762,7 +1809,7 @@ commit_update() {
   fi
 }
 
-# The line order is the contract's (HB2.4, Q6): temporary directory, worktrees, then rules.
+# The line order is the contract's (HB2.4, Q6): temporary directory, worktrees, rules, then docs.
 print_update_summary() {
   if ((UPDATE_CHANGED == 0)); then
     printf 'Nothing to update: %s already holds the current rendering.\n' "${PROJECT_REPO}"
@@ -1782,6 +1829,7 @@ Updated the Ribbon Protocol (${SEED_VERSION}) in ${PROJECT_REPO}:
 $(temporary_directory_line || true)
   worktrees:      ${WORKTREE_NOTE}
   rules/          ${RULES_SUMMARY}
+  docs/           new templates added: ${#DOC_SEEDS[@]}
   git:            ${COMMIT_NOTE}
 EOF
 }
@@ -1832,7 +1880,8 @@ update_full_install() {
   prepare_update_removals
   validate_update_instruction_aliases
   validate_update_destinations
-  prepare_write_paths "${SEAT_FILES[@]}" "${REMOVED_SEAT_PATHS[@]}" \
+  prepare_update_doc_seeds
+  prepare_write_paths "${DOC_SEEDS[@]}" "${SEAT_FILES[@]}" "${REMOVED_SEAT_PATHS[@]}" \
     "AGENTS.md" "${SEED_RECORD}" "${INSTALL_RECEIPT}" "${PLANNED_RULE_PATHS[@]}"
   prepare_temporary_directory
   prepare_worktree_hook
@@ -1842,6 +1891,7 @@ update_full_install() {
   write_update_seat_files
   write_update_agents_md
   remove_update_seats
+  seed_docs
   write_update_records
   write_selected_rules
   write_temporary_directory
