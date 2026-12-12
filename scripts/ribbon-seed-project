@@ -1107,7 +1107,7 @@ validate_rule_source_readability() {
     path_present "${PROJECT_REPO}/${destination}" && continue
     seen=0
     for filled_destination in ${filled[@]+"${filled[@]}"}; do
-      [[ "${filled_destination}" == "${destination}" ]] && seen=1
+      names_one_rule_file "${PROJECT_REPO}/rules" "${filled_destination}" "${destination}" && seen=1
     done
     ((seen == 0)) || continue
     [[ -r "${RIBBON_HOME}/protocol/rules/${name}_rule.md" ]] \
@@ -1119,7 +1119,7 @@ validate_rule_source_readability() {
     path_present "${PROJECT_REPO}/${destination}" && continue
     seen=0
     for filled_destination in ${filled[@]+"${filled[@]}"}; do
-      [[ "${filled_destination}" == "${destination}" ]] && seen=1
+      names_one_rule_file "${PROJECT_REPO}/rules" "${filled_destination}" "${destination}" && seen=1
     done
     ((seen == 0)) || continue
     [[ -r "${HOME}/.claude/rules/${f}" ]] \

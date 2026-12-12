@@ -21,6 +21,32 @@ path_present() {
   [[ -L "$1" || -e "$1" ]]
 }
 
+# Asks the nearest folder that holds an entry for that entry in another case; it writes nothing.
+folder_folds_case() {
+  local folder="$1" entry name other
+  local LC_ALL=C
+  while [[ "${folder}" == */* ]]; do
+    for entry in "${folder}"/* "${folder}"/.[!.]*; do
+      [[ -e "${entry}" && ! -L "${entry}" ]] || continue
+      name="${entry##*/}"
+      other="${name^^}"
+      [[ "${other}" != "${name}" ]] || other="${name,,}"
+      [[ "${other}" != "${name}" ]] || continue
+      [[ ! -L "${folder}/${other}" && "${folder}/${other}" -ef "${entry}" ]] && return 0
+      return 1
+    done
+    folder="${folder%/*}"
+  done
+  return 1
+}
+
+# One rule file under both names: the same spelling, or one ASCII case apart where the folder folds case.
+names_one_rule_file() {
+  local LC_ALL=C
+  [[ "$2" == "$3" ]] && return 0
+  [[ "${2,,}" == "${3,,}" ]] && folder_folds_case "$1"
+}
+
 # Walk the link without dropping missing components canceled by `..`.
 missing_link_component_matches_write() {
   local pending="$1" destination="$2" parent='' component entry target hops=0

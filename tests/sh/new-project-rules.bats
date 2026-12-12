@@ -646,3 +646,35 @@ setup() {
   assert_not_exists "${repo}/rules"
   assert_line '  rules:           wrote rules/README.md; kept 1 existing'
 }
+
+@test 'a template rule fills the destination of an unreadable user rule spelled in another case' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/TESTING.md"
+  [[ -e "${HOME}/.claude/rules/testing.md" ]] || skip 'needs a case-insensitive volume'
+  chmod 000 "${HOME}/.claude/rules/TESTING.md"
+
+  run --separate-stderr install example-project "${repo}" --rule testing --import-rules TESTING.md
+  chmod 644 "${HOME}/.claude/rules/TESTING.md"
+
+  assert_success
+  assert_files_equal "${RIBBON_HOME}/protocol/rules/testing_rule.md" "${instance}/rules/testing.md"
+  assert_line '  rules:           wrote rules/README.md, rules/testing.md; kept 1 existing'
+}
+
+@test 'an unreadable user rule spelled in another case is refused on a case-sensitive volume' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/TESTING.md"
+  [[ ! -e "${HOME}/.claude/rules/testing.md" ]] || skip 'needs a case-sensitive volume'
+  chmod 000 "${HOME}/.claude/rules/TESTING.md"
+
+  run --separate-stderr install example-project "${repo}" --rule testing --import-rules TESTING.md
+  chmod 644 "${HOME}/.claude/rules/TESTING.md"
+
+  assert_failure 1
+  assert_stderr_line --partial "cannot read coding rule: ${HOME}/.claude/rules/TESTING.md"
+  assert_not_exists "${PROJECTS}/example-project"
+}

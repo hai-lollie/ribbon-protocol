@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# The full installer's suite, scripts/ribbon-seed-project: its fifth slice, thirty-two tests.
+# The full installer's suite, scripts/ribbon-seed-project: its fifth slice, thirty-four tests.
 # One test per old test function, named by its name without test_ and with underscores as spaces.
 # Every old assertion is kept, as strict or stricter; each command's status is asserted as measured.
 # The seeder runs with </dev/null on stdin: it asks its questions of a terminal, and waits.
@@ -211,6 +211,42 @@ setup() {
   assert_success
   assert_files_equal "${RIBBON_HOME}/protocol/rules/README.md" "${repo}/rules/README.md"
   grep -Fxq '  rules/          wrote rules/README.md; kept 1 existing' "${SANDBOX}/output"
+}
+
+@test 'a template rule fills the destination of an unreadable user rule spelled in another case' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/TESTING.md"
+  [[ -e "${HOME}/.claude/rules/testing.md" ]] || skip 'needs a case-insensitive volume'
+  chmod 000 "${HOME}/.claude/rules/TESTING.md"
+
+  run run_saving_report "${SANDBOX}/output" seed --rule testing --import-rules TESTING.md "${repo}" < /dev/null
+  # The mode goes back at once, before any assertion can stop the test.
+  chmod 644 "${HOME}/.claude/rules/TESTING.md"
+
+  assert_success
+  assert_files_equal "${RIBBON_HOME}/protocol/rules/testing_rule.md" "${repo}/rules/testing.md"
+  grep -Fxq '  rules/          wrote rules/README.md, rules/testing.md; kept 1 existing' \
+    "${SANDBOX}/output"
+}
+
+@test 'an unreadable user rule spelled in another case is refused on a case-sensitive volume' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/TESTING.md"
+  [[ ! -e "${HOME}/.claude/rules/testing.md" ]] || skip 'needs a case-sensitive volume'
+  chmod 000 "${HOME}/.claude/rules/TESTING.md"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    seed --rule testing --import-rules TESTING.md "${repo}" < /dev/null
+  # The mode goes back at once, before any assertion can stop the test.
+  chmod 644 "${HOME}/.claude/rules/TESTING.md"
+
+  assert_failure 1
+  grep -Fq "cannot read coding rule: ${HOME}/.claude/rules/TESTING.md" "${SANDBOX}/stderr"
+  assert_not_exists "${repo}/rules"
 }
 
 @test 'seed creates a temporary directory that git ignores' {
