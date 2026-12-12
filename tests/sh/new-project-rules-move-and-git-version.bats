@@ -149,6 +149,60 @@ assert_git_stand_in_answers() {
   assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
 }
 
+@test 'move refuses when git cannot read a rule that head holds' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  local blob object head_before
+  run git -C "${repo}" init -q
+  assert_success
+  run git -C "${repo}" config user.email test@example.com
+  assert_success
+  run git -C "${repo}" config user.name test
+  assert_success
+  run install example-project "${repo}"
+  assert_success
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
+  run git -C "${repo}" add rules/house.md
+  assert_success
+  run git -C "${repo}" commit -q -m 'Add the house rule'
+  assert_success
+  run --separate-stderr git -C "${repo}" rev-parse HEAD:rules/house.md
+  assert_success
+  blob="${output}"
+  run --separate-stderr git -C "${repo}" rev-parse --git-path "objects/${blob:0:2}/${blob:2}"
+  assert_success
+  object="${output}"
+  # HEAD's tree still names the blob, but the object store has lost it.
+  rm "${repo}/${object}"
+  cp -R "${instance}" "${SANDBOX}/instance-before"
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  head_before="${output}"
+
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
+  # shellcheck disable=SC2016
+  run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
+
+  assert_failure 1
+  run --separate-stderr grep -Fxq \
+    "ribbon-new-project: cannot move rules/house.md: Git cannot read HEAD (its message is above)" \
+    "${SANDBOX}/stderr"
+  assert_success
+  run --separate-stderr grep -Fq 'could not get object info' "${SANDBOX}/stderr"
+  assert_success
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  assert_output "${head_before}"
+  run --separate-stderr git -C "${repo}" ls-files -- rules/house.md
+  assert_success
+  assert_output 'rules/house.md'
+  assert_files_equal "${SANDBOX}/house.md" "${repo}/rules/house.md"
+  assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+}
+
 @test 'install refuses a staged rule on an unborn branch' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project"

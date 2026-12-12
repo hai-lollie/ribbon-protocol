@@ -564,8 +564,12 @@ plan_the_move() {
     if ((${#index_paths[@]} == 1)) && [[ "${index_paths[0]}" == "rules/${entry}" ]]; then
       MOVING_RULE_ENTRIES_TO_UNSTAGE+=("${entry}")
     fi
-    # A lost exit code reads as no blob: a path HEAD lacks is not one, as today.
-    object_type="$(git -C "${PROJECT_REPO}" cat-file -t "HEAD:./rules/${entry}" 2> /dev/null)" || object_type=""
+    object_type=''
+    # The loop above leaves HEAD's listing empty or holding the entry alone; Git must name its type.
+    if ((${#tree_paths[@]} > 0)); then
+      object_type="$(git -C "${PROJECT_REPO}" cat-file -t "HEAD:./rules/${entry}")" \
+        || die "cannot move rules/${entry}: Git cannot read HEAD (its message is above)"
+    fi
     if [[ "${object_type}" == blob ]]; then
       MOVING_RULE_ENTRIES_TO_COMMIT+=("${entry}")
     fi
