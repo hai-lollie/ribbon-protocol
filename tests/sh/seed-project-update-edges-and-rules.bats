@@ -315,6 +315,54 @@ PY
   assert_output $'D\t.ribbon/protocol/handlers/herdr.md'
 }
 
+@test 'update leaves the retired seat folders when it cannot read the project, and commits' {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  head="$(git -C "${repo}" rev-parse HEAD)"
+  copy_template "${template}"
+  rm "${template}/protocol/handlers/herdr_template.md"
+  edit_in_place "${template}/protocol/seats.md" '/handlers\/herdr.md/d'
+  # The project's root is writable and searchable, not readable: the folder sweep cannot open it.
+  chmod 0333 "${repo}"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    seed --update --ribbon-home "${template}" "${repo}" < /dev/null
+  chmod 0755 "${repo}"
+
+  assert_success
+  grep -Fq "note: left the folders under ${repo}/.ribbon in place:" "${SANDBOX}/stderr"
+  run --separate-stderr git -C "${repo}" diff --name-status "${head}" HEAD -- .ribbon/protocol/handlers
+  assert_success
+  assert_output $'D\t.ribbon/protocol/handlers/herdr.md'
+}
+
+@test 'update commits when its stderr refuses the note of a folder it leaves' {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
+  [[ -c /dev/full ]] || skip 'needs /dev/full'
+  # Both rules installed: the update has no note of its own to write before the folder sweep.
+  run --separate-stderr seed --rule testing --rule xunit-patterns "${repo}" < /dev/null
+  assert_success
+  head="$(git -C "${repo}" rev-parse HEAD)"
+  copy_template "${template}"
+  rm "${template}/protocol/handlers/herdr_template.md"
+  edit_in_place "${template}/protocol/seats.md" '/handlers\/herdr.md/d'
+  chmod 0555 "${repo}/.ribbon/protocol"
+
+  # Every write to /dev/full fails: the note of the folder left cannot be written.
+  run run_saving_streams "${SANDBOX}/stdout" /dev/full \
+    seed --update --ribbon-home "${template}" --rule testing --rule xunit-patterns "${repo}" < /dev/null
+  chmod u+w "${repo}/.ribbon/protocol"
+
+  assert_success
+  assert_dir_exists "${repo}/.ribbon/protocol/handlers"
+  run --separate-stderr git -C "${repo}" diff --name-status "${head}" HEAD -- .ribbon/protocol/handlers
+  assert_success
+  assert_output $'D\t.ribbon/protocol/handlers/herdr.md'
+}
+
 @test 'update keeps the mode of a rewritten seat' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
