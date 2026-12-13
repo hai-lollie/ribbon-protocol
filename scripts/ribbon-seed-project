@@ -1691,7 +1691,7 @@ write_update_agents_md() {
   fi
 }
 
-# Then the directories they leave empty, os.rmdir deepest first, and never through a link.
+# Then the folders left empty, deepest first, never through a link; one it cannot remove stays.
 remove_update_seats() {
   local rel
   ((${#REMOVED_SEAT_PATHS[@]} > 0)) || return 0
@@ -1735,9 +1735,9 @@ try:
         except FileNotFoundError:
             continue
         except OSError as error:
-            if error.errno in (errno.ENOTEMPTY, errno.EEXIST):
-                continue
-            raise
+            if error.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                print(f"note: left the folder {root}/{name} in place: {error.strerror}",
+                      file=sys.stderr)
         finally:
             os.close(fd)
 finally:

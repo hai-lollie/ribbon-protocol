@@ -291,6 +291,30 @@ PY
   assert_output "${head}"
 }
 
+@test 'update leaves a retired seat folder that it cannot remove, and commits the update' {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  head="$(git -C "${repo}" rev-parse HEAD)"
+  copy_template "${template}"
+  rm "${template}/protocol/handlers/herdr_template.md"
+  edit_in_place "${template}/protocol/seats.md" '/handlers\/herdr.md/d'
+  # The retired seat's folder is writable and its parent is not: the file goes, the folder stays.
+  chmod 0555 "${repo}/.ribbon/protocol"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    seed --update --ribbon-home "${template}" "${repo}" < /dev/null
+  chmod u+w "${repo}/.ribbon/protocol"
+
+  assert_success
+  grep -Fq "note: left the folder ${repo}/.ribbon/protocol/handlers in place:" "${SANDBOX}/stderr"
+  assert_dir_exists "${repo}/.ribbon/protocol/handlers"
+  run --separate-stderr git -C "${repo}" diff --name-status "${head}" HEAD -- .ribbon/protocol/handlers
+  assert_success
+  assert_output $'D\t.ribbon/protocol/handlers/herdr.md'
+}
+
 @test 'update keeps the mode of a rewritten seat' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
