@@ -249,6 +249,30 @@ setup() {
   assert_not_exists "${repo}/rules"
 }
 
+@test 'two hard links one case apart do not make a case-sensitive folder fold case' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  mkdir -p "${HOME}/.claude/rules" "${repo}/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/TESTING.md"
+  [[ ! -e "${HOME}/.claude/rules/testing.md" ]] || skip 'needs a case-sensitive volume'
+  # The folder the preflight asks lists both spellings of one file: a case-sensitive folder.
+  printf 'one file\n' > "${repo}/rules/foo"
+  ln "${repo}/rules/foo" "${repo}/rules/FOO"
+  git -C "${repo}" add rules
+  git -C "${repo}" commit -qm 'two names of one rule file'
+  chmod 000 "${HOME}/.claude/rules/TESTING.md"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    seed --rule testing --import-rules TESTING.md "${repo}" < /dev/null
+  # The mode goes back at once, before any assertion can stop the test.
+  chmod 644 "${HOME}/.claude/rules/TESTING.md"
+
+  assert_failure 1
+  grep -Fq "cannot read coding rule: ${HOME}/.claude/rules/TESTING.md" "${SANDBOX}/stderr"
+  assert_not_exists "${repo}/rules/testing.md"
+  assert_not_exists "${repo}/docs"
+}
+
 @test 'seed creates a temporary directory that git ignores' {
   new_repo
   local repo="${SANDBOX}/example-project"

@@ -678,3 +678,22 @@ setup() {
   assert_stderr_line --partial "cannot read coding rule: ${HOME}/.claude/rules/TESTING.md"
   assert_not_exists "${PROJECTS}/example-project"
 }
+
+@test 'two hard links one case apart do not make a case-sensitive folder fold case' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/TESTING.md"
+  [[ ! -e "${HOME}/.claude/rules/testing.md" ]] || skip 'needs a case-sensitive volume'
+  # The folder the preflight asks lists both spellings of one file: a case-sensitive folder.
+  printf 'one file\n' > "${PROJECTS}/foo"
+  ln "${PROJECTS}/foo" "${PROJECTS}/FOO"
+  chmod 000 "${HOME}/.claude/rules/TESTING.md"
+
+  run --separate-stderr install example-project "${repo}" --rule testing --import-rules TESTING.md
+  chmod 644 "${HOME}/.claude/rules/TESTING.md"
+
+  assert_failure 1
+  assert_stderr_line --partial "cannot read coding rule: ${HOME}/.claude/rules/TESTING.md"
+  assert_not_exists "${PROJECTS}/example-project"
+}
