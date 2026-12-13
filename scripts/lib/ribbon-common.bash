@@ -23,7 +23,7 @@ path_present() {
 
 # Asks the nearest folder that holds an entry for that entry in another case; it writes nothing.
 folder_folds_case() {
-  local folder="$1" entry name other
+  local folder="$1" entry name other listed
   local LC_ALL=C
   while [[ "${folder}" == */* ]]; do
     for entry in "${folder}"/* "${folder}"/.[!.]*; do
@@ -32,6 +32,10 @@ folder_folds_case() {
       other="${name^^}"
       [[ "${other}" != "${name}" ]] || other="${name,,}"
       [[ "${other}" != "${name}" ]] || continue
+      # A folder that lists both spellings keeps them apart, even as two links to one file.
+      for listed in "${folder}"/* "${folder}"/.[!.]*; do
+        [[ "${listed##*/}" != "${other}" ]] || return 1
+      done
       [[ ! -L "${folder}/${other}" && "${folder}/${other}" -ef "${entry}" ]] && return 0
       return 1
     done
