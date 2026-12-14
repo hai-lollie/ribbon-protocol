@@ -802,3 +802,34 @@ EOF
   run --separate-stderr cat "${BATS_TEST_TMPDIR}/stderr"
   assert_line "  ${copy}"
 }
+
+@test 'uninstall removes no section from a config that Git selects only after the prompt' {
+  new_sandbox
+  install example-project "${PROJ}"
+  local first="${SANDBOX}/config-first" second="${SANDBOX}/config-second"
+  mv "${PROJ}/.git/config" "${first}"
+  ln -s "${first}" "${PROJ}/.git/config"
+  prompt_fixture
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_ANSWER=retarget RIBBON_TEST_TARGET="${PROJ}/.git/config" \
+    RIBBON_TEST_AWAY="${second}" \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    uninstall example-project --remove-ribbon
+  assert_failure 1
+  run --separate-stderr git config --file "${second}" --get hook.ribbon-worktree-links.event
+  assert_success
+}
+
+@test 'uninstall removes the section of a linked config whose name ends in a space' {
+  new_sandbox
+  install example-project "${PROJ}"
+  local target="${SANDBOX}/external-config "
+  mv "${PROJ}/.git/config" "${target}"
+  ln -s "${target}" "${PROJ}/.git/config"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    uninstall example-project --remove-ribbon --yes
+  assert_success
+  # The target is read below, so it must be there: a vanished file would satisfy the assertion.
+  assert_file_exists "${target}"
+  run --separate-stderr git config --file "${target}" --get-regexp '^hook\.ribbon-worktree-links\.'
+  assert_failure
+}

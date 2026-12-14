@@ -890,3 +890,32 @@ PY
   run --separate-stderr cat "${BATS_TEST_TMPDIR}/stderr"
   assert_line "  ${copy}"
 }
+
+@test 'full uninstall counts the ribbon folder as removed when the close after its removal fails' {
+  new_sandbox
+  local folder="${PROJ}/.git/ribbon"
+  seed_install "${PROJ}"
+  removal_fault_fixture
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_PROJECT="${PROJ}" RIBBON_TEST_FAULT=close-after-folder \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    "${FULL_INSTALLER}" --uninstall --remove-ribbon --yes "${PROJ}"
+  assert_failure 1
+  assert_not_exists "${folder}"
+  grep -Fxq "  ${folder} (empty folder)" "${BATS_TEST_TMPDIR}/stderr"
+  grep -Fxq "ribbon-seed-project: uninstall stopped at ${folder} (empty folder): [Errno 5] Input/output error" \
+    "${BATS_TEST_TMPDIR}/stderr"
+}
+
+@test 'full uninstall lists the folders it pruned when the receipt cannot be removed' {
+  new_sandbox
+  seed_install "${PROJ}"
+  removal_fault_fixture
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_PROJECT="${PROJ}" RIBBON_TEST_FAULT=unlink-receipt \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    "${FULL_INSTALLER}" --uninstall --remove-ribbon --yes "${PROJ}"
+  assert_failure 1
+  assert_not_exists "${PROJ}/.ribbon/protocol"
+  grep -Fxq '  .ribbon/protocol' "${BATS_TEST_TMPDIR}/stderr"
+  grep -Fxq 'ribbon-seed-project: uninstall stopped at docs/.ribbon-full-install-receipt: [Errno 5] Input/output error' \
+    "${BATS_TEST_TMPDIR}/stderr"
+}

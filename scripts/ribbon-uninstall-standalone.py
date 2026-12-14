@@ -19,6 +19,7 @@ POINTER_COMMIT_SUBJECT = "Remove the Ribbon pointer from AGENTS.md"
 # The reason of a pointer line HEAD never holds: nothing to commit for it (h-32, R3).
 NEVER_COMMITTED = "never committed"
 # A raw diff record of one modified path: two modes, two blobs, the status (h-33, R2).
+OBJECT_NAME = re.compile(rb"[0-9a-f]{40,64}\n")
 RAW_RECORD = re.compile(rb":([0-7]{6}) ([0-7]{6}) ([0-9a-f]+) ([0-9a-f]+) M")
 
 
@@ -104,6 +105,21 @@ def git(*arguments: str) -> subprocess.CompletedProcess[bytes]:
         capture_output=True,
         check=False,
     )
+
+
+def git_read(
+    *arguments: str, given: bytes | None = None
+) -> subprocess.CompletedProcess[bytes] | None:
+    """Run a Git read in the project repo; None when Git could not start."""
+    try:
+        return subprocess.run(
+            ["git", "-C", root, *arguments],
+            input=given,
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return None
 
 
 def git_in_project(*arguments: str) -> subprocess.CompletedProcess[bytes]:
@@ -201,19 +217,16 @@ def pointer_commit_reason(entry: dict[str, object] | None) -> str | None:
 
 def parents_agents_md() -> bytes | None:
     """HEAD^'s AGENTS.md, or None when HEAD^ holds none."""
-    shown = git_in_project("cat-file", "blob", "HEAD^:./AGENTS.md")
-    return shown.stdout if shown.returncode == 0 else None
+    shown = git_read("cat-file", "blob", "HEAD^:./AGENTS.md")
+    return shown.stdout if shown is not None and shown.returncode == 0 else None
 
 
 def blob_without_filters(content: bytes) -> bytes | None:
     """Return the name Git gives content as it is, or None when Git failed."""
-    hashed = subprocess.run(
-        ["git", "-C", root, "hash-object", "--no-filters", "--stdin"],
-        input=content,
-        capture_output=True,
-        check=False,
-    )
-    if hashed.returncode != 0 or not hashed.stdout.endswith(b"\n"):
+    hashed = git_read("hash-object", "--no-filters", "--stdin", given=content)
+    if hashed is None or hashed.returncode != 0:
+        return None
+    if OBJECT_NAME.fullmatch(hashed.stdout) is None:
         return None
     return hashed.stdout[:-1]
 
@@ -230,7 +243,7 @@ def commit_reading() -> str:
     if meant is None:
         return "git hash-object"
     # The exit code is checked first: a read that failed proves nothing (h-33, C2-1).
-    shown = git_in_project(
+    shown = git_read(
         "diff-tree",
         "-r",
         "--raw",
@@ -241,13 +254,13 @@ def commit_reading() -> str:
         "HEAD^",
         "HEAD",
     )
-    if shown.returncode != 0:
+    if shown is None or shown.returncode != 0:
         return "git diff-tree"
     fields = shown.stdout.split(b"\0")
     if len(fields) != 3 or fields[2] != b"":
         return "more"
-    prefix = git_in_project("rev-parse", "--show-prefix")
-    if prefix.returncode != 0 or not prefix.stdout.endswith(b"\n"):
+    prefix = git_read("rev-parse", "--show-prefix")
+    if prefix is None or prefix.returncode != 0 or not prefix.stdout.endswith(b"\n"):
         return "git rev-parse --show-prefix"
     record = RAW_RECORD.fullmatch(fields[0])
     alone = (
@@ -323,8 +336,9 @@ def local_config_path() -> str:
         text=True,
         check=False,
     )
-    if located.returncode == 0 and located.stdout.strip():
-        return located.stdout.strip()
+    path = located.stdout.removesuffix("\n")
+    if located.returncode == 0 and path.strip():
+        return path
     return os.path.join(root, ".git", "config")
 
 
@@ -370,6 +384,11 @@ def folder_unchanged(
     if not same_file(folder_stat, os.lstat(folder_path)):
         return False
     return allowed is None or not set(os.listdir(folder_path)) - allowed
+
+
+def section_still_planned(entry: dict[str, object]) -> bool:
+    """Return whether Git still selects the config the preview saw, as it was."""
+    return local_config_path() == entry["path"] and still_planned(entry)
 
 
 def still_planned(entry: dict[str, object]) -> bool:
@@ -506,7 +525,7 @@ def remove_folder(entry: dict[str, object]) -> None:
 def remove_entry(entry: dict[str, object]) -> None:
     """Remove one entry of the plan, or stop when it is not as the preview saw it."""
     if entry["action"] == "section":
-        if not still_planned(entry) or not worktree_hook_section_present():
+        if not section_still_planned(entry) or not worktree_hook_section_present():
             stop(entry["label"], "path changed since preview")
         if git("--remove-section", SECTION).returncode != 0:
             refuse(
@@ -707,7 +726,10 @@ def uninstall() -> None:  # noqa: C901
                 )
             break
     for entry in plan:
-        if not still_planned(entry):
+        planned = (
+            section_still_planned if entry["action"] == "section" else still_planned
+        )
+        if not planned(entry):
             refuse(f"path changed since preview: {entry['label']}; nothing removed")
         if entry["action"] == "section":
             directory = os.path.dirname(entry["path"]) or root

@@ -270,6 +270,12 @@ def answer_yes(prompt=""):
     elif answer == "config-gone":
         config = Path(os.environ["RIBBON_TEST_COMMON"]) / "config"
         config.rename(Path(os.environ["RIBBON_TEST_AWAY"]))
+    elif answer == "retarget":
+        link = Path(os.environ["RIBBON_TEST_TARGET"])
+        other = Path(os.environ["RIBBON_TEST_AWAY"])
+        other.write_bytes(link.read_bytes())
+        link.unlink()
+        link.symlink_to(other)
     elif answer in ("gone", "dangle"):
         target = Path(os.environ["RIBBON_TEST_TARGET"])
         target.rename(Path(os.environ["RIBBON_TEST_AWAY"]))
@@ -298,7 +304,8 @@ from pathlib import Path
 project = Path(os.environ["RIBBON_TEST_PROJECT"])
 fault = os.environ["RIBBON_TEST_FAULT"]
 real_unlink, real_replace, real_close = os.unlink, os.replace, os.close
-copy_removed = False
+real_rmdir = os.rmdir
+close_fails = False
 
 
 def after(name):
@@ -309,22 +316,30 @@ def after(name):
     elif fault == "link-git" and name == "worktree-links":
         (project / ".git").rename(project / ".git-away")
         (project / ".git").symlink_to(".git-away")
-    elif fault == "close-after-copy" and name == "worktree-links":
-        global copy_removed
-        copy_removed = True
+    elif (fault, name) in (("close-after-copy", "worktree-links"), ("close-after-folder", "ribbon")):
+        global close_fails
+        close_fails = True
 
 
 def close(fd):
-    """Close the descriptor; the first close after the copy's removal then fails."""
-    global copy_removed
+    """Close the descriptor; the first close after the fault's removal then fails."""
+    global close_fails
     real_close(fd)
-    if copy_removed:
-        copy_removed = False
+    if close_fails:
+        close_fails = False
         raise OSError(5, "Input/output error")
 
 
 def unlink(path, *args, **kwargs):
+    name = os.path.basename(os.fsdecode(path))
+    if fault == "unlink-receipt" and name == ".ribbon-full-install-receipt":
+        raise OSError(5, "Input/output error")
     real_unlink(path, *args, **kwargs)
+    after(name)
+
+
+def rmdir(path, *args, **kwargs):
+    real_rmdir(path, *args, **kwargs)
     after(os.path.basename(os.fsdecode(path)))
 
 
@@ -333,7 +348,7 @@ def replace(source, destination, *args, **kwargs):
     after(os.path.basename(os.fsdecode(destination)))
 
 
-os.unlink, os.replace, os.close = unlink, replace, close
+os.unlink, os.replace, os.close, os.rmdir = unlink, replace, close, rmdir
 PY
   put_python_stand_in_on_path
 }

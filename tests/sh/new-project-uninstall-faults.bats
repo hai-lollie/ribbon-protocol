@@ -367,3 +367,40 @@ setup() {
   grep -Fxq "ribbon-new-project: uninstall stopped at ${label}: path changed since preview" \
     "${BATS_TEST_TMPDIR}/stderr"
 }
+
+@test 'uninstall names the read-back that failed when Git cannot start for it' {
+  new_sandbox
+  install example-project "${PROJ}"
+  gitc add AGENTS.md
+  gitc commit -q -m 'Point AGENTS.md at the Ribbon block'
+  gitc config --local user.name 'Ribbon Test'
+  gitc config --local user.email 'ribbon@test.invalid'
+  removal_fault_fixture
+
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_FAULT=diff-tree-cannot-start \
+    RIBBON_TEST_PROJECT="${PROJ}" \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    uninstall example-project --remove-ribbon --yes
+
+  assert_success
+  run --separate-stderr tail -n 1 "${BATS_TEST_TMPDIR}/stdout"
+  assert_output "Committed as 'Remove the Ribbon pointer from AGENTS.md', but 'git diff-tree' failed, so whether it holds the pointer line's removal alone is not checked: review it."
+}
+
+@test 'uninstall names the read-back that failed when Git prints no object name' {
+  new_sandbox
+  install example-project "${PROJ}"
+  gitc add AGENTS.md
+  gitc commit -q -m 'Point AGENTS.md at the Ribbon block'
+  gitc config --local user.name 'Ribbon Test'
+  gitc config --local user.email 'ribbon@test.invalid'
+  removal_fault_fixture
+
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_FAULT=empty-hash RIBBON_TEST_PROJECT="${PROJ}" \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    uninstall example-project --remove-ribbon --yes
+
+  assert_success
+  run --separate-stderr tail -n 1 "${BATS_TEST_TMPDIR}/stdout"
+  assert_output "Committed as 'Remove the Ribbon pointer from AGENTS.md', but 'git hash-object' failed, so whether it holds the pointer line's removal alone is not checked: review it."
+}

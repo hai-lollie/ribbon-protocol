@@ -190,8 +190,8 @@ def report_changed(changed: list[str]) -> None:
             print(f"  {display(name)}")
 
 
-def remove_empty_directories(removed: list[str]) -> None:
-    """Remove the now-empty directories on a removed seat file's path, deepest first."""
+def remove_empty_directories(removed: list[str], completed: list[str]) -> None:
+    """Remove the empty directories on removed seat files' paths; record each one."""
     directories = set()
     for name in removed:
         parts = PurePosixPath(name).parts
@@ -209,6 +209,7 @@ def remove_empty_directories(removed: list[str]) -> None:
                 if not stat.S_ISDIR(info.st_mode):
                     continue
                 os.rmdir(leaf, dir_fd=fd)
+                completed.append(name)
         except FileNotFoundError:
             continue
         except OSError as error:
@@ -656,21 +657,22 @@ def uninstall() -> None:  # noqa: C901
             except OSError:
                 stopped(entry["label"], OSError("path changed since preview"))
             try:
-                now = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
-                if not stat.S_ISDIR(now.st_mode) or not same_inode(
-                    entry["original"], now
-                ):
-                    raise OSError("path changed since preview")
-                os.rmdir(leaf, dir_fd=parent_fd)
-                completed.append(entry["label"])
+                try:
+                    now = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
+                    if not stat.S_ISDIR(now.st_mode) or not same_inode(
+                        entry["original"], now
+                    ):
+                        raise OSError("path changed since preview")
+                    os.rmdir(leaf, dir_fd=parent_fd)
+                    completed.append(entry["label"])
+                finally:
+                    os.close(parent_fd)
             except FileNotFoundError:
                 stopped(entry["label"], OSError("path changed since preview"))
             except OSError as error:
                 stopped(entry["label"], error)
-            finally:
-                os.close(parent_fd)
         try:
-            remove_empty_directories(seats)
+            remove_empty_directories(seats, completed)
         except OSError as error:
             stopped(error.filename or ".ribbon/protocol", error)
         try:
