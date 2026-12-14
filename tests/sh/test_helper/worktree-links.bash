@@ -270,6 +270,11 @@ def answer_yes(prompt=""):
     elif answer == "config-gone":
         config = Path(os.environ["RIBBON_TEST_COMMON"]) / "config"
         config.rename(Path(os.environ["RIBBON_TEST_AWAY"]))
+    elif answer in ("gone", "dangle"):
+        target = Path(os.environ["RIBBON_TEST_TARGET"])
+        target.rename(Path(os.environ["RIBBON_TEST_AWAY"]))
+        if answer == "dangle":
+            target.symlink_to("nothing-here")
     else:
         folder = Path(os.environ["RIBBON_TEST_COMMON"]) / "ribbon"
         folder.rename(folder.with_name("ribbon-away"))
@@ -292,7 +297,8 @@ from pathlib import Path
 
 project = Path(os.environ["RIBBON_TEST_PROJECT"])
 fault = os.environ["RIBBON_TEST_FAULT"]
-real_unlink, real_replace = os.unlink, os.replace
+real_unlink, real_replace, real_close = os.unlink, os.replace, os.close
+copy_removed = False
 
 
 def after(name):
@@ -303,6 +309,18 @@ def after(name):
     elif fault == "link-git" and name == "worktree-links":
         (project / ".git").rename(project / ".git-away")
         (project / ".git").symlink_to(".git-away")
+    elif fault == "close-after-copy" and name == "worktree-links":
+        global copy_removed
+        copy_removed = True
+
+
+def close(fd):
+    """Close the descriptor; the first close after the copy's removal then fails."""
+    global copy_removed
+    real_close(fd)
+    if copy_removed:
+        copy_removed = False
+        raise OSError(5, "Input/output error")
 
 
 def unlink(path, *args, **kwargs):
@@ -315,7 +333,7 @@ def replace(source, destination, *args, **kwargs):
     after(os.path.basename(os.fsdecode(destination)))
 
 
-os.unlink, os.replace = unlink, replace
+os.unlink, os.replace, os.close = unlink, replace, close
 PY
   put_python_stand_in_on_path
 }

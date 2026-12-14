@@ -218,13 +218,17 @@ def blob_without_filters(content: bytes) -> bytes | None:
     return hashed.stdout[:-1]
 
 
-def commit_holds_the_removal_alone() -> bool:
-    """Whether HEAD's new commit changed the project's AGENTS.md alone, as meant."""
+def commit_reading() -> str:
+    """Return alone or more for HEAD's new commit, or the Git command that failed."""
     parent_file = parents_agents_md()
-    removed = None if parent_file is None else pointer_removal(parent_file)
-    meant = None if removed is None else blob_without_filters(removed)
+    if parent_file is None:
+        return "git cat-file"
+    removed = pointer_removal(parent_file)
+    if removed is None:
+        return "more"
+    meant = blob_without_filters(removed)
     if meant is None:
-        return False
+        return "git hash-object"
     # The exit code is checked first: a read that failed proves nothing (h-33, C2-1).
     shown = git_in_project(
         "diff-tree",
@@ -238,20 +242,21 @@ def commit_holds_the_removal_alone() -> bool:
         "HEAD",
     )
     if shown.returncode != 0:
-        return False
+        return "git diff-tree"
     fields = shown.stdout.split(b"\0")
     if len(fields) != 3 or fields[2] != b"":
-        return False
+        return "more"
     prefix = git_in_project("rev-parse", "--show-prefix")
     if prefix.returncode != 0 or not prefix.stdout.endswith(b"\n"):
-        return False
+        return "git rev-parse --show-prefix"
     record = RAW_RECORD.fullmatch(fields[0])
-    return (
+    alone = (
         record is not None
         and record.group(1) == record.group(2)
         and record.group(4) == meant
         and fields[1] == prefix.stdout[:-1] + b"AGENTS.md"
     )
+    return "alone" if alone else "more"
 
 
 def pointer_removal_report(reason: str) -> str:
@@ -280,12 +285,19 @@ def pointer_removal_report(reason: str) -> str:
             )
             if committed.returncode == 0:
                 # Read back as a raw tree diff: a hook or a filter ran in Git (h-33).
-                if commit_holds_the_removal_alone():
+                reading = commit_reading()
+                if reading == "alone":
                     return f"Committed as '{POINTER_COMMIT_SUBJECT}'."
+                if reading == "more":
+                    return (
+                        f"Committed as '{POINTER_COMMIT_SUBJECT}', but that "
+                        "commit holds more than the pointer line's removal (a Git "
+                        "hook or filter changed it): review it."
+                    )
                 return (
-                    f"Committed as '{POINTER_COMMIT_SUBJECT}', but that commit holds "
-                    "more than the pointer line's removal (a Git hook or filter "
-                    "changed it): review it."
+                    f"Committed as '{POINTER_COMMIT_SUBJECT}', but '{reading}' failed, "
+                    "so whether it holds the pointer line's removal alone is not "
+                    "checked: review it."
                 )
             reason = reason_git_failed
         else:
@@ -360,6 +372,14 @@ def folder_unchanged(
     return allowed is None or not set(os.listdir(folder_path)) - allowed
 
 
+def still_planned(entry: dict[str, object]) -> bool:
+    """Return whether the entry's path is, by lstat, the object the preview saw."""
+    try:
+        return same_file(entry["original"], os.lstat(entry["path"]))
+    except OSError:
+        return False
+
+
 def unlink_in_its_folder(entry: dict[str, object]) -> None:
     """Unlink the copy through a descriptor of the folder the plan recorded it in."""
     folder = os.path.dirname(entry["name"])
@@ -381,6 +401,7 @@ def unlink_in_its_folder(entry: dict[str, object]) -> None:
         ):
             stop(entry["label"], "path changed since preview")
         os.unlink(leaf, dir_fd=fd)
+        completed.append(entry["label"])
     finally:
         os.close(fd)
 
@@ -475,6 +496,7 @@ def remove_folder(entry: dict[str, object]) -> None:
         if not stat.S_ISDIR(now.st_mode) or not same_file(entry["original"], now):
             stop(entry["label"], "path changed since preview")
         os.rmdir(leaf, dir_fd=parent_fd)
+        completed.append(entry["label"])
     except FileNotFoundError:
         stop(entry["label"], "path changed since preview")
     finally:
@@ -484,13 +506,14 @@ def remove_folder(entry: dict[str, object]) -> None:
 def remove_entry(entry: dict[str, object]) -> None:
     """Remove one entry of the plan, or stop when it is not as the preview saw it."""
     if entry["action"] == "section":
-        if not worktree_hook_section_present():
+        if not still_planned(entry) or not worktree_hook_section_present():
             stop(entry["label"], "path changed since preview")
         if git("--remove-section", SECTION).returncode != 0:
             refuse(
                 f"cannot remove {SECTION} from the local Git config; "
                 "nothing more removed"
             )
+        completed.append(entry["label"])
         return
     if entry["action"] == "rmdir":
         remove_folder(entry)
@@ -511,6 +534,7 @@ def remove_entry(entry: dict[str, object]) -> None:
             os.unlink(leaf, dir_fd=fd)
         else:
             replace_file(fd, leaf, entry["replacement"], now.st_mode)
+        completed.append(entry["label"])
 
 
 # The complexity stays: a plan/apply split of uninstall is a later card's.
@@ -578,6 +602,7 @@ def uninstall() -> None:  # noqa: C901
                     "action": "section",
                     "label": f"{config} ({SECTION} section)",
                     "path": config,
+                    "original": os.lstat(config),
                 }
             )
         # The copy and the folder are planned only under a real folder, by
@@ -682,7 +707,7 @@ def uninstall() -> None:  # noqa: C901
                 )
             break
     for entry in plan:
-        if not os.path.lexists(entry["path"]):
+        if not still_planned(entry):
             refuse(f"path changed since preview: {entry['label']}; nothing removed")
         if entry["action"] == "section":
             directory = os.path.dirname(entry["path"]) or root
@@ -740,7 +765,6 @@ def uninstall() -> None:  # noqa: C901
             remove_entry(entry)
         except OSError as error:
             stop(entry["label"], str(error))
-        completed.append(entry["label"])
     print(f"Standalone removal complete. The instance stays: {instance}.")
     if pointer_reason is not None:
         print(pointer_removal_report(pointer_reason))

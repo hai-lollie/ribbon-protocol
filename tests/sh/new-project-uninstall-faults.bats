@@ -229,7 +229,7 @@ setup() {
   run ! grep -Fq 'Ribbon Protocol (standalone)' "${PROJ}/AGENTS.md"
 }
 
-@test 'uninstall reports a pointer commit holding more when Git cannot hash the blob' {
+@test 'uninstall names the read-back that failed when Git cannot hash the blob' {
   new_sandbox
   install example-project "${PROJ}"
   gitc add AGENTS.md
@@ -242,11 +242,11 @@ setup() {
     uninstall_with_git_stand_in example-project --remove-ribbon --yes
 
   assert_success
-  grep -Fq "Committed as 'Remove the Ribbon pointer from AGENTS.md', but that commit holds more than the pointer line's removal (a Git hook or filter changed it): review it." \
+  grep -Fq "Committed as 'Remove the Ribbon pointer from AGENTS.md', but 'git hash-object' failed, so whether it holds the pointer line's removal alone is not checked: review it." \
     "${BATS_TEST_TMPDIR}/stdout"
 }
 
-@test 'uninstall reports a pointer commit holding more when Git cannot show the prefix' {
+@test 'uninstall names the read-back that failed when Git cannot show the prefix' {
   new_sandbox
   install example-project "${PROJ}"
   gitc add AGENTS.md
@@ -259,8 +259,42 @@ setup() {
     uninstall_with_git_stand_in example-project --remove-ribbon --yes
 
   assert_success
-  grep -Fq "Committed as 'Remove the Ribbon pointer from AGENTS.md', but that commit holds more than the pointer line's removal (a Git hook or filter changed it): review it." \
+  grep -Fq "Committed as 'Remove the Ribbon pointer from AGENTS.md', but 'git rev-parse --show-prefix' failed, so whether it holds the pointer line's removal alone is not checked: review it." \
     "${BATS_TEST_TMPDIR}/stdout"
+}
+
+@test 'uninstall names the read-back that failed when Git cannot read the parent commit' {
+  new_sandbox
+  install example-project "${PROJ}"
+  gitc add AGENTS.md
+  gitc commit -q -m 'Point AGENTS.md at the Ribbon block'
+  gitc config --local user.name 'Ribbon Test'
+  gitc config --local user.email 'ribbon@test.invalid'
+  make_git_stand_in_failing_at 'HEAD^:./AGENTS.md'
+
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    uninstall_with_git_stand_in example-project --remove-ribbon --yes
+
+  assert_success
+  grep -Fq "Committed as 'Remove the Ribbon pointer from AGENTS.md', but 'git cat-file' failed, so whether it holds the pointer line's removal alone is not checked: review it." \
+    "${BATS_TEST_TMPDIR}/stdout"
+}
+
+@test 'uninstall removes a block whose lines end with CRLF and keeps the notes above it' {
+  new_sandbox
+  install example-project "${PROJ}"
+  local local_file="${PROJ}/AGENTS.local.md"
+  {
+    printf '# my notes\r\n\r\n'
+    awk '{ printf "%s\r\n", $0 }' "${local_file}"
+  } > "${SANDBOX}/crlf.md"
+  cat "${SANDBOX}/crlf.md" > "${local_file}"
+
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    uninstall example-project --remove-ribbon --yes
+
+  assert_success
+  assert_equal "$(od -An -c "${local_file}" | tr -s ' ')" "$(printf '# my notes\r\n' | od -An -c | tr -s ' ')"
 }
 
 @test 'uninstall stops at the copy when its folder is swapped after the section' {
