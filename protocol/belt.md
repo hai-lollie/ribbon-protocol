@@ -56,6 +56,29 @@ The gate: TODO(belt): the exact commands, in order.
 - The architect and the reviewer of one plan are different models, from different
   vendors when possible, and the reviewer is none of the plan's coders' models either;
   they may swap roles between plans, and every plan names both.
-- Route by task class and risk, never by price: the entry-level coder for low ambiguity
-  and a small blast radius, the general coder for multi-file work on known interfaces,
-  the architect, before any code, for ambiguous correctness or risky architecture.
+- Route by size, task class and risk, never by price: a card's `size` chooses its seat
+  once, before its first dispatch: a card of at most 459 lines, 51 percent of a card's
+  900-line cap (docs/tasks/README.md), goes to the entry-level coder, and one of 460 to
+  900 lines to the general coder. A card with no `size`, a legacy card included, does not
+  dispatch until a revision gives it one; any later revision keeps the card's seat and its
+  count, and only the hand-over below changes a seat. A legacy card that ran before it
+  had a size keeps its seat and its count when its sizing revision allows that seat;
+  when the size points to the other seat, it does not run again until the architect's
+  disposition, written in the card. Ambiguous correctness or risky architecture stays
+  with the architect, before any code.
+- Each coder seat has its own repair budget, never shared: 1 for the entry-level coder,
+  2 for the general coder. A repair that turns the checks green ends nothing: the card
+  goes on to its gate and its commit. When the entry-level coder's card still fails after
+  its repair, the architect hands it over. First it commits all the work that the stopped
+  worktree holds, untracked files included, on the entry-level coder's card branch, until
+  `git status --short` prints nothing there. This snapshot commit is never merged, and its
+  branch stays until the plan's clean-up; a card without one does not run again. Then a
+  revision makes `role` `general-coder` and `repair_budget` 2; the report records the
+  entry-level coder's count; and `context.verified` names the snapshot commit, the failed
+  check with its evidence paths, and the general coder's start: the commit that the
+  entry-level coder started from, with the stopped work brought in uncommitted (`git
+  restore --source=<snapshot commit> --worktree :/`), or a clean start from a pinned
+  commit. The general coder's report section and evidence files carry its seat in their
+  names and never replace the entry-level coder's. Then a new general-coder session takes
+  it with a budget of its own, its count at zero. When the general coder's card still
+  fails after its second repair, the card stops `BLOCKED` to the architect.

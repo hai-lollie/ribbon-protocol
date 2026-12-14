@@ -128,7 +128,8 @@ report.
    names; the coder reads its last lines and greps the words the gate forbids. Output is
    evidence on disk, never context.
 5. **Repair, or stop the line.** A mechanical failure gets a focused repair, at most
-   `repair_budget` times. The coder stops, writes a note, and makes no edit when: a
+   `repair_budget` times, its seat's budget (the belt's routing rules). The coder stops,
+   writes a note, and makes no edit when: a
    precondition cannot be verified; correctness needs an edit outside `scope.writable`,
    a protected path or a forbidden change; the contract is silent on a shape, a policy
    or a failure mode the card must answer; a semantic failure (an ambiguous behaviour, a

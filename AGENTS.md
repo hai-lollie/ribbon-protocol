@@ -68,9 +68,32 @@ The gate: TODO(belt): the exact commands, in order.
 - The architect and the reviewer of one plan are different models, from different
   vendors when possible, and the reviewer is none of the plan's coders' models either;
   they may swap roles between plans, and every plan names both.
-- Route by task class and risk, never by price: the entry-level coder for low ambiguity
-  and a small blast radius, the general coder for multi-file work on known interfaces,
-  the architect, before any code, for ambiguous correctness or risky architecture.
+- Route by size, task class and risk, never by price: a card's `size` chooses its seat
+  once, before its first dispatch: a card of at most 459 lines, 51 percent of a card's
+  900-line cap (docs/tasks/README.md), goes to the entry-level coder, and one of 460 to
+  900 lines to the general coder. A card with no `size`, a legacy card included, does not
+  dispatch until a revision gives it one; any later revision keeps the card's seat and its
+  count, and only the hand-over below changes a seat. A legacy card that ran before it
+  had a size keeps its seat and its count when its sizing revision allows that seat;
+  when the size points to the other seat, it does not run again until the architect's
+  disposition, written in the card. Ambiguous correctness or risky architecture stays
+  with the architect, before any code.
+- Each coder seat has its own repair budget, never shared: 1 for the entry-level coder,
+  2 for the general coder. A repair that turns the checks green ends nothing: the card
+  goes on to its gate and its commit. When the entry-level coder's card still fails after
+  its repair, the architect hands it over. First it commits all the work that the stopped
+  worktree holds, untracked files included, on the entry-level coder's card branch, until
+  `git status --short` prints nothing there. This snapshot commit is never merged, and its
+  branch stays until the plan's clean-up; a card without one does not run again. Then a
+  revision makes `role` `general-coder` and `repair_budget` 2; the report records the
+  entry-level coder's count; and `context.verified` names the snapshot commit, the failed
+  check with its evidence paths, and the general coder's start: the commit that the
+  entry-level coder started from, with the stopped work brought in uncommitted (`git
+  restore --source=<snapshot commit> --worktree :/`), or a clean start from a pinned
+  commit. The general coder's report section and evidence files carry its seat in their
+  names and never replace the entry-level coder's. Then a new general-coder session takes
+  it with a budget of its own, its count at zero. When the general coder's card still
+  fails after its second repair, the card stops `BLOCKED` to the architect.
 
 ## Memory and reports
 
@@ -449,7 +472,8 @@ report.
    names; the coder reads its last lines and greps the words the gate forbids. Output is
    evidence on disk, never context.
 5. **Repair, or stop the line.** A mechanical failure gets a focused repair, at most
-   `repair_budget` times. The coder stops, writes a note, and makes no edit when: a
+   `repair_budget` times, its seat's budget (the belt's routing rules). The coder stops,
+   writes a note, and makes no edit when: a
    precondition cannot be verified; correctness needs an edit outside `scope.writable`,
    a protected path or a forbidden change; the contract is silent on a shape, a policy
    or a failure mode the card must answer; a semantic failure (an ambiguous behaviour, a
@@ -511,7 +535,9 @@ architect validated, so the history of `main` reads as a list of decisions.
   range.
 - **An agent's branch**, `<plan branch>-card-NN` for a coder's assignment, named after its
   card, or `<plan branch>-review-N` for a review (for example `quiz/scoring-p1-card-01`), lives
-  only from its assignment to the architect's merge.
+  only from its assignment to the architect's merge. A card that the belt hands over to the
+  general coder is the exception: the belt says what happens to the entry-level coder's branch,
+  and the general coder's branch adds the card's revision, `<plan branch>-card-NN-rM`.
 - **A revision during execution** (a repair card, an answer to a note, a timed-out
   decision) is a commit on the contract branch, merged into `main` before the coder is
   told. The coder never edits the architect's paths, so these merges never conflict with
@@ -529,8 +555,10 @@ on its own branch, never on a shared one. At handoff the agent stops, and the ar
 removes its worktree, compares every changed path with the assignment (`git diff
 --name-only`), merges the agent's branch into the plan's branch (a fast-forward when the plan's
 branch has not moved, otherwise `--no-ff`) and deletes it. The next assignment's branch starts
-from the plan's branch after that merge. Nothing reaches a plan branch before the path check,
-so a prompt-only write boundary gets a gate, not only an audit.
+from the plan's branch after that merge. At a hand-over from the entry-level coder, the belt's
+snapshot commit comes before the worktree's removal, with no merge and no deletion. Nothing
+reaches a plan branch before the path check, so a prompt-only write boundary gets a gate, not
+only an audit.
 
 Nobody switches the main checkout's branch: it is where the senior architect reads branches.
 The architect commits there only on the branch it has, and edits any other branch in a
@@ -721,7 +749,8 @@ The general coder's part is "The coder's seven steps, per card", for the one car
 ## The entry-level coder's seat
 
 The entry-level coder's part is the general coder's: "The coder's seven steps, per card". Its row
-of the belt says its limits, and the belt's routing rule says which cards it gets.
+of the belt says its limits; the belt's routing rules say which cards it gets, its repair budget
+of one, and the hand-over to a general coder when its card still fails after that repair.
 
 ## The trusted verifier's seat
 

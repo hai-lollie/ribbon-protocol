@@ -31,14 +31,14 @@ tests it names, and the reviewer and the senior architect check the result again
 
 | Field | Required | Meaning |
 |---|---|---|
-| `schema_version` | yes | `2`; `1` on a plan written before the phases rule, whose cards have no `size` |
+| `schema_version` | yes | `2`; `1` on a plan written before the phases rule, whose cards have no `size`; such a card dispatches only after a revision gives it a size |
 | `plan_id`, `title` | yes | the id above; the pull request's title, which a person reads and which stands without the next phase |
 | `story_id`, `after` | no | on a phase only: the story this plan is one phase of, and the plan that must be `done` before this one is validated |
 | `revision` | yes | `1`, bumped by the architect on every change after validation |
 | `branch`, `from` | yes | the plan's branch, `<prefix>/<plan slug>` under the story's prefix ("The branches", the architect's seat file), which only the architect changes: each coder and the reviewer work on their own branch from it, in a worktree, and the architect merges them; and what it starts from: `main` after the contract branch's merge, or the approved head of the plan under `after` |
 | `compare_with` | no | branches that did the same work another way, one or a list; the coder never reads them |
 | `architect`, `reviewer` | yes | two different agents, different vendors when possible |
-| `coder`, `role` | yes | the default coder, and the hat the plan needs: `general-coder` or `entry-coder`. A card may lower the role, never raise it; Herdr assignments name each visible coder in the orchestration report |
+| `coder`, `role` | yes | the default coder, and the hat the plan needs: `general-coder` or `entry-coder`. Each card's role follows its `size`, as the belt's routing rules say; the hand-over raises an `entry-coder` card to `general-coder` by a revision; Herdr assignments name each visible coder in the orchestration report |
 | `adrs` | yes | the accepted ADRs this plan implements, none with a pending open question |
 | `decisions` | yes | the entries of the project's decision log that bind this plan, by id, for example `[D-067, D-073]`; `[]` when none. The coder reads those entries and no other |
 | `story` | yes | one sentence: who asks for what, and what they get; with `success`, the pull request's body |
@@ -59,7 +59,7 @@ sections are omitted, not left blank.
 | Field | Required | Meaning |
 |---|---|---|
 | `schema_version`, `task_id`, `plan`, `title`, `revision` | yes | as for a plan |
-| `role` | yes | `general-coder` or `entry-coder` |
+| `role` | yes | `general-coder` or `entry-coder`, by the card's `size` (the belt's routing rules) |
 | `size` | yes | the architect's estimate of the card's inserted lines under the unit of "The phases of a story"; a card over 900 splits |
 | `depends_on` | yes | the cards that must be `pass` first; `[]` when none |
 | `adr` | no | the ADR this card implements, when one applies |
@@ -83,7 +83,7 @@ sections are omitted, not left blank.
 | `verification.gate` | yes | the project's gate, in order |
 | `verification.diff_policy` | yes | usually "changed paths are in scope.writable" |
 | `stop_line` | yes | this card's stop lines, in addition to the protocol's |
-| `repair_budget` | yes | focused repairs allowed before escalating; `2` by default |
+| `repair_budget` | yes | the seat's budget, never more: `1` for `entry-coder`, `2` for `general-coder` (the belt's routing rules) |
 | `completion` | yes | what done means: the report, the commit, the status |
 
 ## The phases of a story
@@ -156,7 +156,10 @@ not when its title needs the next step (move one of two).
 - **Revision:** the architect bumps `revision` when a card changes after a note, on the
   story's contract branch, and merges it into the main branch before the coder is told. The
   coder runs preflight again on a revised card, reading it from the main branch when its
-  own branch has diverged (`git show main:docs/tasks/<task-id>.yaml`).
+  own branch has diverged (`git show main:docs/tasks/<task-id>.yaml`). A hand-over (the
+  belt's routing rules) is such a revision: it sets the card's `role` and `repair_budget`,
+  and the new session's report section names its seat; the earlier sections and
+  evidence stay as they are.
 
 ## The todo list
 

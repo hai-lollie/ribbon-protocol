@@ -13,7 +13,7 @@ compare_with: none                       # another branch that did the same work
 architect: <agent>                       # different from reviewer, different vendors when possible
 reviewer: <agent>
 coder: <agent>                           # default coder; Herdr assignments live in the orchestration report
-role: general-coder                      # general-coder | entry-coder; a card may lower it, never raise it
+role: general-coder                      # the plan's default; each card's role follows its size (the belt's routing rules)
 adrs: [docs/adrs/NNNN-<slug>.md]         # accepted ADRs only, none with a pending open question
 decisions: []                            # entries of the project's decision log that bind this plan, by id; the coder reads those only
 acceptance_tests: docs/tasks/<plan-id>.acceptance.yaml   # every acceptance test named before any code
@@ -31,7 +31,7 @@ constraints:
   - "<what holds across every card>"
 stop_line:
   - "a card needs an edit outside its scope"
-  - "two focused repairs failed on one card; only the Herdr overlay's single mechanical application may follow"
+  - "a seat's repair budget spent with the card still failing: the belt's routing rules say what follows"
 tasks:                                   # execution order; each card's row loaded verbatim into its coder's todo tool
   - {id: <story-id>-01, title: "<the smallest change that ends in a green commit>", size: <lines>, status: todo}
   - {id: <story-id>-02, title: "<...>", size: <lines>, status: todo}
