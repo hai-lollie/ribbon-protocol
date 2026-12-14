@@ -882,7 +882,7 @@ def test_whole_rendering_reads_every_piece_but_the_install_ones(render_repositor
             continue
         if path.name.endswith("-structure.md") or path.name == "seats.md":
             continue
-        if relative.parts[0] == "handlers" or relative.parts[:2] == (
+        if relative.parts[0] in ("handlers", "steps") or relative.parts[:2] == (
             "parts",
             "handlers",
         ):
@@ -1314,9 +1314,18 @@ def test_seat_files_skip_a_directory_and_a_fifo_named_md(
     expect_render("c_template.md\tc.md", "--seat-files", "a.md")
 
 
+ARCHITECT_GUARD = (
+    "Seat guard: this step file is for the architect. If your seat is another, stop "
+    "here: do not follow this file, and say so."
+)
+
+
 def step_file(name, description, body):
-    """A step file's bytes: its front matter, then its body."""
-    return f"---\nname: {name}\ndescription: {description}\n---\n{body}".encode()
+    """A step file's bytes: its front matter, its seat guard line, then its body."""
+    return (
+        f"---\nname: {name}\ndescription: {description}\n---\n"
+        f"<!-- ribbon:seat-guard -->\n{body}"
+    ).encode()
 
 
 def words(count):
@@ -1324,8 +1333,24 @@ def words(count):
     return " ".join(["word"] * count) + "\n"
 
 
+def rendered_head(name):
+    """The words a rendered step of the architect holds before its body."""
+    head = f"---\nname: {name}\ndescription: Use when.\n---\n{ARCHITECT_GUARD}\n"
+    return len(head.split())
+
+
+@pytest.fixture
+def seat_lists(write_piece):
+    """The seat lists of a sandbox protocol: the architect reads both steps."""
+    return write_piece(
+        "steps/seat-lists.md",
+        b"| Step file | Seats |\n|---|---|\n"
+        b"| `ribbon-a` | architect |\n| `ribbon-architect-away` | architect |\n",
+    )
+
+
 def test_a_step_renders_its_step_file_and_the_pieces_it_includes(
-    write_piece, expect_render
+    write_piece, seat_lists, expect_render
 ):
     write_piece(
         "steps/ribbon-architect-away/SKILL.md",
@@ -1336,7 +1361,8 @@ def test_a_step_renders_its_step_file_and_the_pieces_it_includes(
     write_piece("a.md", b"rule\n")
 
     expect_render(
-        "---\nname: ribbon-architect-away\ndescription: Use when.\n---\nrule",
+        "---\nname: ribbon-architect-away\ndescription: Use when.\n---\n"
+        f"{ARCHITECT_GUARD}\nrule",
         "--step",
         "steps/ribbon-architect-away/SKILL.md",
     )
@@ -1408,20 +1434,20 @@ def test_a_step_description_over_1024_characters_fails(
     )
 
 
-def test_a_step_file_of_900_words_renders(write_piece, render):
+def test_a_step_file_of_900_words_renders(write_piece, seat_lists, render):
     head = step_file("ribbon-a", "Use when.", "")
-    write_piece(
-        "steps/ribbon-a/SKILL.md", head + words(900 - len(head.split())).encode()
-    )
+    body = words(900 - rendered_head("ribbon-a")).encode()
+    write_piece("steps/ribbon-a/SKILL.md", head + body)
 
     assert render("--step", "steps/ribbon-a/SKILL.md").returncode == 0
 
 
-def test_a_step_file_over_900_words_fails(write_piece, expect_render_failure):
+def test_a_step_file_over_900_words_fails(
+    write_piece, seat_lists, expect_render_failure
+):
     head = step_file("ribbon-a", "Use when.", "")
-    write_piece(
-        "steps/ribbon-a/SKILL.md", head + words(901 - len(head.split())).encode()
-    )
+    body = words(901 - rendered_head("ribbon-a")).encode()
+    write_piece("steps/ribbon-a/SKILL.md", head + body)
 
     expect_render_failure(
         "ribbon-render-protocol: over 900 words: steps/ribbon-a/SKILL.md",
@@ -1430,7 +1456,9 @@ def test_a_step_file_over_900_words_fails(write_piece, expect_render_failure):
     )
 
 
-def test_a_reference_over_900_words_fails(write_piece, expect_render_failure):
+def test_a_reference_over_900_words_fails(
+    write_piece, seat_lists, expect_render_failure
+):
     write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", "rule\n"))
     write_piece("steps/ribbon-a/references/more.md", words(901).encode())
 
@@ -1442,7 +1470,7 @@ def test_a_reference_over_900_words_fails(write_piece, expect_render_failure):
 
 
 def test_a_step_with_its_references_over_1800_words_fails(
-    write_piece, expect_render_failure
+    write_piece, seat_lists, expect_render_failure
 ):
     write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", "rule\n"))
     write_piece("steps/ribbon-a/references/one.md", words(900).encode())
@@ -1470,3 +1498,100 @@ def test_seat_files_leave_out_the_parts(write_piece, expect_render):
     write_piece("parts/c/01-one.md", b"one\n")
 
     expect_render("c.md\tc.md", "--seat-files", "a.md")
+
+
+def test_a_step_of_two_seats_names_both_in_its_guard(write_piece, expect_render):
+    write_piece(
+        "steps/seat-lists.md",
+        b"| `ribbon-coder-card` | general coder, entry-level coder |\n",
+    )
+    write_piece(
+        "steps/ribbon-coder-card/SKILL.md",
+        step_file("ribbon-coder-card", "Use when.", "rule\n"),
+    )
+
+    expect_render(
+        "---\nname: ribbon-coder-card\ndescription: Use when.\n---\n"
+        "Seat guard: this step file is for the general coder and the entry-level "
+        "coder. If your seat is another, stop here: do not follow this file, and say "
+        "so.\nrule",
+        "--step",
+        "steps/ribbon-coder-card/SKILL.md",
+    )
+
+
+def test_a_step_of_every_seat_says_so_in_its_guard(write_piece, expect_render):
+    write_piece("steps/seat-lists.md", b"| `ribbon-any-done` | every seat |\n")
+    write_piece(
+        "steps/ribbon-any-done/SKILL.md",
+        step_file("ribbon-any-done", "Use when.", "rule\n"),
+    )
+
+    expect_render(
+        "---\nname: ribbon-any-done\ndescription: Use when.\n---\n"
+        "Seat guard: this step file is for every seat.\nrule",
+        "--step",
+        "steps/ribbon-any-done/SKILL.md",
+    )
+
+
+def test_a_step_without_its_seat_guard_line_fails(
+    write_piece, seat_lists, expect_render_failure
+):
+    write_piece(
+        "steps/ribbon-a/SKILL.md",
+        b"---\nname: ribbon-a\ndescription: Use when.\n---\nrule\n",
+    )
+
+    expect_render_failure(
+        "ribbon-render-protocol: no seat guard line in steps/ribbon-a/SKILL.md",
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )
+
+
+def test_a_step_that_the_seat_lists_do_not_name_fails(
+    write_piece, seat_lists, expect_render_failure
+):
+    write_piece("steps/ribbon-b/SKILL.md", step_file("ribbon-b", "Use when.", "x\n"))
+
+    expect_render_failure(
+        "ribbon-render-protocol: the seat lists name no step ribbon-b",
+        "--step",
+        "steps/ribbon-b/SKILL.md",
+    )
+
+
+def test_a_seat_the_belt_does_not_have_fails(write_piece, expect_render_failure):
+    write_piece("steps/seat-lists.md", b"| `ribbon-a` | architect, tester |\n")
+    write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", "x\n"))
+
+    expect_render_failure(
+        "ribbon-render-protocol: unknown seat in the seat lists: tester",
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )
+
+
+def test_a_step_named_twice_in_the_seat_lists_fails(write_piece, expect_render_failure):
+    write_piece(
+        "steps/seat-lists.md",
+        b"| `ribbon-a` | architect |\n| `ribbon-a` | general coder |\n",
+    )
+    write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", "x\n"))
+
+    expect_render_failure(
+        "ribbon-render-protocol: a step named twice in the seat lists: ribbon-a",
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )
+
+
+def test_a_step_without_seat_lists_fails(write_piece, expect_render_failure):
+    write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", "x\n"))
+
+    expect_render_failure(
+        "ribbon-render-protocol: cannot read the seat lists: steps/seat-lists.md",
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )

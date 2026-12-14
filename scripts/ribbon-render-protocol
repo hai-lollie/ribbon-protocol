@@ -4,7 +4,8 @@
 Each include line becomes its piece; each {{NAME}} takes its --set NAME=VALUE value.
 A --keep-from region keeps the old block's body of that name.
 --seat-files lists the pieces an install copies on their own.
---step renders steps/<id>/SKILL.md, checked with its references/ against their limits.
+--step renders steps/<id>/SKILL.md, checked with its references/ against their limits,
+its seat guard written from steps/seat-lists.md.
 On failure: nothing on stdout, one line on stderr (cards p1-01, p2-01).
 """
 
@@ -31,6 +32,16 @@ MAX_STEP_WORDS = 900
 MAX_STEP_TOTAL_WORDS = 1800
 MAX_DESCRIPTION_WORDS = 60
 MAX_DESCRIPTION_CHARACTERS = 1024
+SEAT_LISTS = "steps/seat-lists.md"
+SEAT_LIST_ROW = re.compile(r"\| `([^`]+)` \| ([^|]+) \|")
+SEAT_GUARD_LINE = "<!-- ribbon:seat-guard -->"
+SEATS = (
+    "architect",
+    "security engineer",
+    "independent reviewer",
+    "general coder",
+    "entry-level coder",
+)
 
 
 class RenderError(Exception):
@@ -370,6 +381,60 @@ def check_words(texts: list[tuple[str, str]], path_as_written: str) -> None:
         )
 
 
+def seat_lists(protocol_root: str) -> dict[str, tuple[str, ...]]:
+    """Read steps/seat-lists.md: each step file's id and the seats that read it."""
+    try:
+        with open(
+            os.path.join(protocol_root, SEAT_LISTS), encoding="utf-8"
+        ) as lists_file:
+            text = lists_file.read()
+    except (OSError, UnicodeDecodeError) as error:
+        raise RenderError(f"cannot read the seat lists: {SEAT_LISTS}") from error
+    lists = {}
+    for line in text.splitlines():
+        row = SEAT_LIST_ROW.match(line)
+        if row is None:
+            continue
+        step_id, cell = row.group(1), row.group(2).strip()
+        seats = SEATS if cell == "every seat" else tuple(cell.split(", "))
+        for seat in seats:
+            if seat not in SEATS:
+                raise RenderError(
+                    f"unknown seat in the seat lists: {message_path(seat)}"
+                )
+        if step_id in lists:
+            raise RenderError(
+                f"a step named twice in the seat lists: {message_path(step_id)}"
+            )
+        lists[step_id] = seats
+    return lists
+
+
+def seat_guard(seats: tuple[str, ...]) -> str:
+    """Return the guard line of a step file that the given seats read."""
+    if set(seats) == set(SEATS):
+        return "Seat guard: this step file is for every seat.\n"
+    names = [f"the {seat}" for seat in seats]
+    joined = " and ".join([", ".join(names[:-1]), names[-1]] if names[1:] else names)
+    return (
+        f"Seat guard: this step file is for {joined}. If your seat is another, "
+        "stop here: do not follow this file, and say so.\n"
+    )
+
+
+def guarded(rendered: str, step_id: str, protocol_root: str, path: str) -> str:
+    """Write the step's seat guard over its one guard line, from the seat lists."""
+    seats = seat_lists(protocol_root).get(step_id)
+    if seats is None:
+        raise RenderError(f"the seat lists name no step {message_path(step_id)}")
+    lines = lf_lines(rendered)
+    guards = [n for n, line in enumerate(lines) if line == SEAT_GUARD_LINE + "\n"]
+    if len(guards) != 1:
+        raise RenderError(f"no seat guard line in {message_path(path)}")
+    lines[guards[0]] = seat_guard(seats)
+    return "".join(lines)
+
+
 def checked_step(
     path_as_written: str, protocol_root: str, values: dict[str, str]
 ) -> str:
@@ -381,6 +446,7 @@ def checked_step(
         )
     rendered = render_piece(path_as_written, protocol_root, values, set(), [], 0)
     check_front_matter(rendered, step.group(1), path_as_written)
+    rendered = guarded(rendered, step.group(1), protocol_root, path_as_written)
     references = f"{STEPS_DIRECTORY}/{step.group(1)}/references"
     folder = os.path.join(protocol_root, references)
     names = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
