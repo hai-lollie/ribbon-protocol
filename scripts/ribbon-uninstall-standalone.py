@@ -27,6 +27,20 @@ def refuse(message: str) -> None:
     raise SystemExit(f"ribbon-new-project: {message}")
 
 
+# The labels of what this run removed, in order: a stop after one names them.
+completed: list[str] = []
+
+
+def stop(label: str, reason: str) -> None:
+    """Refuse at a path: with what was removed before it, or saying nothing was."""
+    if not completed:
+        refuse(f"{reason}: {label}; nothing removed")
+    print("Completed before uninstall stopped:", file=sys.stderr)
+    for done in completed:
+        print(f"  {done}", file=sys.stderr)
+    refuse(f"uninstall stopped at {label}: {reason}")
+
+
 @contextmanager
 def bound_parent(name: str) -> Iterator[tuple[int, str]]:
     """Yield the descriptor of name's parent folder under root_fd, and name's leaf."""
@@ -353,19 +367,19 @@ def unlink_in_its_folder(entry: dict[str, object]) -> None:
     try:
         fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except OSError:
-        refuse(f"path changed since preview: {entry['label']}; nothing removed")
+        stop(entry["label"], "path changed since preview")
     try:
         if entry.get("folder") is not None and not same_file(
             entry["folder"], os.fstat(fd)
         ):
-            refuse(f"path changed since preview: {entry['label']}; nothing removed")
+            stop(entry["label"], "path changed since preview")
         now, current = entry_state_in(fd, leaf)
         if (
             now is None
             or not same_file(entry["original"], now)
             or current != entry["content"]
         ):
-            refuse(f"path changed since preview: {entry['label']}; nothing removed")
+            stop(entry["label"], "path changed since preview")
         os.unlink(leaf, dir_fd=fd)
     finally:
         os.close(fd)
@@ -446,6 +460,57 @@ def pointer_removal(content: bytes) -> bytes | None:
             continue
         out.append(line)
     return b"".join(out) if removed else None
+
+
+def remove_folder(entry: dict[str, object]) -> None:
+    """Remove the emptied ribbon folder, never through a link, or stop."""
+    parent = os.path.dirname(entry["path"])
+    leaf = os.path.basename(entry["path"])
+    try:
+        parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        stop(entry["label"], "path changed since preview")
+    try:
+        now = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
+        if not stat.S_ISDIR(now.st_mode) or not same_file(entry["original"], now):
+            stop(entry["label"], "path changed since preview")
+        os.rmdir(leaf, dir_fd=parent_fd)
+    except FileNotFoundError:
+        stop(entry["label"], "path changed since preview")
+    finally:
+        os.close(parent_fd)
+
+
+def remove_entry(entry: dict[str, object]) -> None:
+    """Remove one entry of the plan, or stop when it is not as the preview saw it."""
+    if entry["action"] == "section":
+        if not worktree_hook_section_present():
+            stop(entry["label"], "path changed since preview")
+        if git("--remove-section", SECTION).returncode != 0:
+            refuse(
+                f"cannot remove {SECTION} from the local Git config; "
+                "nothing more removed"
+            )
+        return
+    if entry["action"] == "rmdir":
+        remove_folder(entry)
+        return
+    name = entry["name"]
+    if os.path.isabs(name):
+        unlink_in_its_folder(entry)
+        return
+    with bound_parent(name) as (fd, leaf):
+        now, current = snapshot(name)
+        if (
+            now is None
+            or not same_file(entry["original"], now)
+            or current != entry["content"]
+        ):
+            stop(entry["label"], "path changed since preview")
+        if entry["action"] == "unlink":
+            os.unlink(leaf, dir_fd=fd)
+        else:
+            replace_file(fd, leaf, entry["replacement"], now.st_mode)
 
 
 # The complexity stays: a plan/apply split of uninstall is a later card's.
@@ -617,6 +682,8 @@ def uninstall() -> None:  # noqa: C901
                 )
             break
     for entry in plan:
+        if not os.path.lexists(entry["path"]):
+            refuse(f"path changed since preview: {entry['label']}; nothing removed")
         if entry["action"] == "section":
             directory = os.path.dirname(entry["path"]) or root
             if not os.access(directory, os.W_OK | os.X_OK) or not os.access(
@@ -667,53 +734,13 @@ def uninstall() -> None:  # noqa: C901
             refuse(f"path changed since preview: {entry['label']}; nothing removed")
     # The config section goes first, before any file is rewritten or removed,
     # so a failure there leaves every file as it was (revision 6, item 5).
+    completed.clear()
     for entry in sorted(plan, key=lambda item: item["action"] != "section"):
-        if entry["action"] == "section":
-            if not worktree_hook_section_present():
-                refuse(f"path changed since preview: {entry['label']}; nothing removed")
-            if git("--remove-section", SECTION).returncode != 0:
-                refuse(
-                    f"cannot remove {SECTION} from the local Git config; "
-                    "nothing more removed"
-                )
-            continue
-        if entry["action"] == "rmdir":
-            parent = os.path.dirname(entry["path"])
-            leaf = os.path.basename(entry["path"])
-            try:
-                parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
-            except OSError:
-                refuse(f"path changed since preview: {entry['label']}; nothing removed")
-            try:
-                now = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
-                if not stat.S_ISDIR(now.st_mode) or not same_file(
-                    entry["original"], now
-                ):
-                    refuse(
-                        f"path changed since preview: {entry['label']}; nothing removed"
-                    )
-                os.rmdir(leaf, dir_fd=parent_fd)
-            except FileNotFoundError:
-                refuse(f"path changed since preview: {entry['label']}; nothing removed")
-            finally:
-                os.close(parent_fd)
-            continue
-        name = entry["name"]
-        if os.path.isabs(name):
-            unlink_in_its_folder(entry)
-            continue
-        with bound_parent(name) as (fd, leaf):
-            now, current = snapshot(name)
-            if (
-                now is None
-                or not same_file(entry["original"], now)
-                or current != entry["content"]
-            ):
-                refuse(f"path changed since preview: {entry['label']}; nothing removed")
-            if entry["action"] == "unlink":
-                os.unlink(leaf, dir_fd=fd)
-            else:
-                replace_file(fd, leaf, entry["replacement"], now.st_mode)
+        try:
+            remove_entry(entry)
+        except OSError as error:
+            stop(entry["label"], str(error))
+        completed.append(entry["label"])
     print(f"Standalone removal complete. The instance stays: {instance}.")
     if pointer_reason is not None:
         print(pointer_removal_report(pointer_reason))

@@ -505,6 +505,9 @@ def uninstall() -> None:  # noqa: C901
                 break
         for name, _, _, replacement in preview:
             path = root / name
+            if not os.path.lexists(path):
+                report_changed(changed)
+                refuse(f"path changed since preview: {name}; nothing removed")
             if not os.access(path.parent, os.W_OK | os.X_OK) or (
                 replacement is not None and not os.access(path, os.W_OK)
             ):
@@ -518,6 +521,9 @@ def uninstall() -> None:  # noqa: C901
         # so that parent must be readable too (B5); the section's and the
         # copy's checks are unchanged.
         for entry in hook_plan:
+            if not os.path.lexists(entry["path"]):
+                report_changed(changed)
+                refuse(f"path changed since preview: {entry['label']}; nothing removed")
             directory = os.path.dirname(entry["path"])
             needs = os.W_OK | os.X_OK
             if entry["action"] == "rmdir":

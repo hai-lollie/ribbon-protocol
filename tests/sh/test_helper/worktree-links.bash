@@ -267,6 +267,9 @@ def answer_yes(prompt=""):
         away = Path(os.environ["RIBBON_TEST_AWAY"])
         config.rename(away)
         config.symlink_to(away)
+    elif answer == "config-gone":
+        config = Path(os.environ["RIBBON_TEST_COMMON"]) / "config"
+        config.rename(Path(os.environ["RIBBON_TEST_AWAY"]))
     else:
         folder = Path(os.environ["RIBBON_TEST_COMMON"]) / "ribbon"
         folder.rename(folder.with_name("ribbon-away"))
@@ -276,6 +279,43 @@ def answer_yes(prompt=""):
 
 sys.stdin = Terminal()
 builtins.input = answer_yes
+PY
+  put_python_stand_in_on_path
+}
+
+# RIBBON_TEST_FAULT names a change made right after a removal; the removal itself runs.
+removal_fault_fixture() {
+  mkdir "${SANDBOX}/python"
+  cat > "${SANDBOX}/python/sitecustomize.py" << 'PY'
+import os
+from pathlib import Path
+
+project = Path(os.environ["RIBBON_TEST_PROJECT"])
+fault = os.environ["RIBBON_TEST_FAULT"]
+real_unlink, real_replace = os.unlink, os.replace
+
+
+def after(name):
+    """Change the project as the fault says, once the named file is removed."""
+    if fault == "edit-agents" and name == "AGENTS.local.md":
+        with (project / "AGENTS.md").open("a") as stream:
+            stream.write("edited while the removal ran\n")
+    elif fault == "link-git" and name == "worktree-links":
+        (project / ".git").rename(project / ".git-away")
+        (project / ".git").symlink_to(".git-away")
+
+
+def unlink(path, *args, **kwargs):
+    real_unlink(path, *args, **kwargs)
+    after(os.path.basename(os.fsdecode(path)))
+
+
+def replace(source, destination, *args, **kwargs):
+    real_replace(source, destination, *args, **kwargs)
+    after(os.path.basename(os.fsdecode(destination)))
+
+
+os.unlink, os.replace = unlink, replace
 PY
   put_python_stand_in_on_path
 }

@@ -707,3 +707,43 @@ EOF
   [[ ! -e "${PROJECTS}/example-project" ]]
   [[ "$(diff -rq "${SANDBOX}/project.before" "${PROJ}")" = "Files ${SANDBOX}/project.before/AGENTS.md and ${PROJ}/AGENTS.md differ" ]]
 }
+
+@test 'uninstall stopped partway names what it removed before the stop' {
+  new_sandbox
+  install example-project "${PROJ}"
+  local config="${PROJ}/.git/config"
+  removal_fault_fixture
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_PROJECT="${PROJ}" RIBBON_TEST_FAULT=edit-agents \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    uninstall example-project --remove-ribbon --yes
+  assert_failure 1
+  run --separate-stderr cat "${BATS_TEST_TMPDIR}/stderr"
+  assert_line 'Completed before uninstall stopped:'
+  assert_line "  ${config} (hook.ribbon-worktree-links section)"
+  assert_line 'ribbon-new-project: uninstall stopped at AGENTS.md (Ribbon pointer line only): path changed since preview'
+}
+
+@test 'uninstall keeps the ribbon folder when the Git folder becomes a link before its removal' {
+  new_sandbox
+  install example-project "${PROJ}"
+  removal_fault_fixture
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_PROJECT="${PROJ}" RIBBON_TEST_FAULT=link-git \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    uninstall example-project --remove-ribbon --yes
+  assert_failure 1
+  assert_dir_exists "${PROJ}/.git-away/ribbon"
+}
+
+@test 'uninstall reports a config that went away at the prompt as changed' {
+  new_sandbox
+  install example-project "${PROJ}"
+  local config="${PROJ}/.git/config"
+  prompt_fixture
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_COMMON="${PROJ}/.git" RIBBON_TEST_ANSWER=config-gone \
+    RIBBON_TEST_AWAY="${SANDBOX}/config.away" \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    uninstall example-project --remove-ribbon
+  assert_failure 1
+  grep -Fq -- "ribbon-new-project: path changed since preview: ${config} (hook.ribbon-worktree-links section); nothing removed" \
+    "${BATS_TEST_TMPDIR}/stderr"
+}
