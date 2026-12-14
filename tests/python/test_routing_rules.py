@@ -11,6 +11,7 @@ README = REPO / "docs" / "tasks" / "README.md"
 PLAN_TEMPLATE = REPO / "docs" / "tasks" / "_template.plan.yaml"
 TASK_TEMPLATE = REPO / "docs" / "tasks" / "_template.task.yaml"
 ENTRY_SEAT = REPO / "protocol" / "actors" / "entry-level-coder_template.md"
+BRANCHES = REPO / "protocol" / "guidance" / "branches.md"
 
 
 def text_of(path):
@@ -212,12 +213,13 @@ def test_budget_bullet_hands_over_only_a_card_still_failing_after_its_repair():
     assert "repair is spent" not in bullet, "the budget bullet keeps 'repair is spent'"
 
 
-def test_budget_bullet_names_the_snapshot_the_general_coder_starts_from():
+def test_budget_bullet_names_the_snapshot_and_the_general_coders_start():
     bullet = bullet_opening(text_of(BELT), "- Each coder seat")
     assert bullet is not None, "belt.md holds no repair-budget bullet"
-    assert "names the snapshot the general coder starts from" in bullet, (
-        "the budget bullet misses 'names the snapshot the general coder starts from'"
-    )
+    assert (
+        "`context.verified` names the snapshot commit, the failed check with its"
+        " evidence paths, and the general coder's start" in bullet
+    ), "the budget bullet misses what context.verified names at a hand-over"
 
 
 def test_budget_bullet_counts_the_new_general_coders_repairs_from_zero():
@@ -282,13 +284,88 @@ def test_routing_bullet_holds_a_legacy_card_for_the_architects_disposition():
     )
 
 
-def test_budget_bullet_carries_the_untracked_files_in_the_hand_over_patch():
+def test_budget_bullet_commits_the_stopped_work_with_its_untracked_files():
     bullet = bullet_opening(text_of(BELT), "- Each coder seat")
     assert bullet is not None, "belt.md holds no repair-budget bullet"
     assert (
-        "with its untracked files included (`git add -A --intent-to-add`,"
-        " then `git diff --binary HEAD`)" in bullet
-    ), "the budget bullet's patch misses the untracked files"
+        "First it commits all the work that the stopped worktree holds,"
+        " untracked files included" in bullet
+    ), "the budget bullet misses the commit of the stopped work"
+
+
+def test_budget_bullet_proves_the_snapshot_whole_by_git_status():
+    bullet = bullet_opening(text_of(BELT), "- Each coder seat")
+    assert bullet is not None, "belt.md holds no repair-budget bullet"
+    assert "until `git status --short` prints nothing there" in bullet, (
+        "the budget bullet misses the check that the snapshot is whole"
+    )
+
+
+def test_budget_bullet_never_merges_the_snapshot_commit():
+    bullet = bullet_opening(text_of(BELT), "- Each coder seat")
+    assert bullet is not None, "belt.md holds no repair-budget bullet"
+    assert "This snapshot commit is never merged" in bullet, (
+        "the budget bullet lets the failed work reach the plan's branch"
+    )
+
+
+def test_budget_bullet_keeps_the_snapshots_branch_until_clean_up():
+    bullet = bullet_opening(text_of(BELT), "- Each coder seat")
+    assert bullet is not None, "belt.md holds no repair-budget bullet"
+    assert "its branch stays until the plan's clean-up" in bullet, (
+        "the budget bullet lets the snapshot's branch go at the hand-over"
+    )
+
+
+def test_budget_bullet_holds_a_card_without_a_snapshot_commit():
+    bullet = bullet_opening(text_of(BELT), "- Each coder seat")
+    assert bullet is not None, "belt.md holds no repair-budget bullet"
+    assert "a card without one does not run again" in bullet, (
+        "the budget bullet lets a card run again with no snapshot commit"
+    )
+
+
+def test_budget_bullet_brings_the_stopped_work_in_uncommitted():
+    bullet = bullet_opening(text_of(BELT), "- Each coder seat")
+    assert bullet is not None, "belt.md holds no repair-budget bullet"
+    assert (
+        "brought in uncommitted"
+        " (`git restore --source=<snapshot commit> --worktree :/`)" in bullet
+    ), "the budget bullet misses how the stopped work comes in"
+
+
+def test_budget_bullet_drops_the_hand_over_patch():
+    bullet = bullet_opening(text_of(BELT), "- Each coder seat")
+    assert bullet is not None, "belt.md holds no repair-budget bullet"
+    assert "git diff" not in bullet, (
+        "the budget bullet keeps a patch that an external diff driver can empty"
+    )
+
+
+def test_agent_branch_rule_excepts_a_handed_over_card():
+    bullet = bullet_opening(text_of(BRANCHES), "- **An agent's branch**")
+    assert bullet is not None, "branches.md holds no agent's-branch bullet"
+    assert (
+        "A card that the belt hands over to the general coder is the exception"
+        in bullet
+    ), "the agent's-branch bullet misses the hand-over's exception"
+
+
+def test_agent_branch_rule_gives_the_general_coder_a_branch_of_its_own():
+    bullet = bullet_opening(text_of(BRANCHES), "- **An agent's branch**")
+    assert bullet is not None, "branches.md holds no agent's-branch bullet"
+    assert "adds the card's revision, `<plan branch>-card-NN-rM`" in bullet, (
+        "the general coder's branch takes the name of the entry-level coder's"
+    )
+
+
+def test_handoff_rule_commits_the_snapshot_before_the_worktree_goes():
+    paragraph = paragraph_holding(text_of(BRANCHES), "At handoff the agent stops")
+    assert paragraph is not None, "branches.md holds no handoff paragraph"
+    assert (
+        "snapshot commit comes before the worktree's removal,"
+        " with no merge and no deletion" in paragraph
+    ), "the handoff paragraph removes a worktree whose work no commit holds"
 
 
 def test_budget_bullet_offers_a_clean_start_from_a_pinned_commit():
