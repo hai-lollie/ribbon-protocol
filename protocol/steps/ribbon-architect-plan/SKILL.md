@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-plan
-description: "Use when this holds: an ADR that the senior architect accepted, with no plan that she validated."
+description: "Use when this holds: an ADR that the senior architect accepted, with no plan, or with a phase of its plan that she has not validated."
 ---
 <!-- ribbon:seat-guard -->
 
