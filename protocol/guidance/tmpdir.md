@@ -9,7 +9,8 @@ project's instance. The installers create it at install and at update, in the ma
 only: a full install aimed at a linked worktree leaves it to the main checkout. A standalone
 `--force` and every uninstall keep it with what it holds. All the agents of the project share
 the one directory, from every worktree: a linked worktree's own `.ribbon/tmp/` is not it, and
-the architect names its absolute path in every coder's briefing.
+the architect names its absolute path in every coder's brief, under its Boundaries
+(`docs/llm-context/_brief.md`).
 
 The architect and the coders use it as they would use `/tmp`, for what they need only while the
 work goes on: spikes, proofs of concept, probes, experiment runs, scratch copies, temporary lists

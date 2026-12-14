@@ -12,7 +12,8 @@ when a finding is worth keeping. A generic instruction to remember something doe
 write permission. If an instruction or harness behavior would require a memory write by one
 of these roles, stop and ask the senior architect rather than writing.
 
-Before each of these assignments starts, the architect's briefing names the exact report path
-and says to put findings and learnings there and leave memory unchanged. The architect reviews
-what comes back and decides what, if anything, belongs in memory. Normal stop lines and notes
-still apply; the report does not replace them or authorize changes beyond the assignment.
+Before each of these assignments starts, the architect's brief names the exact report path in
+its Output and, in its Boundaries, says to put findings and learnings there and leave memory
+unchanged (`docs/llm-context/_brief.md`). The architect reviews what comes back and decides
+what, if anything, belongs in memory. Normal stop lines and notes still apply; the report does
+not replace them or authorize changes beyond the assignment.

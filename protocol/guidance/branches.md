@@ -19,15 +19,18 @@ architect validated, so the history of `main` reads as a list of decisions.
   range.
 - **An agent's branch**, `<plan branch>-card-NN` for a coder's assignment, named after its
   card, or `<plan branch>-review-N` for a review (for example `quiz/scoring-p1-card-01`), lives
-  only from its assignment to the architect's merge.
+  only from its assignment to the architect's merge. A card that the belt hands over to the
+  general coder is the exception: the belt says what happens to the entry-level coder's branch,
+  and the general coder's branch adds the card's revision, `<plan branch>-card-NN-rM`.
 - **A revision during execution** (a repair card, an answer to a note, a timed-out
   decision) is a commit on the contract branch, merged into `main` before the coder is
   told. The coder never edits the architect's paths, so these merges never conflict with
   the plan's branch.
 - **Work outside a story** (a protocol port, a tooling change) takes its own short branch,
   `<topic>/<slug>`, under the same rule: reviewed there, merged into `main` when accepted.
-- **Parallel and unrelated work stays apart:** two stories never share a branch, and a
-  plan's branch never carries the architect's records.
+- **Parallel and unrelated work stays apart:** two stories never share a branch, and
+  the architect never commits its records on a plan's branch: they reach it only through
+  `main`.
 
 ### Who changes a branch, and where
 
@@ -37,8 +40,10 @@ on its own branch, never on a shared one. At handoff the agent stops, and the ar
 removes its worktree, compares every changed path with the assignment (`git diff
 --name-only`), merges the agent's branch into the plan's branch (a fast-forward when the plan's
 branch has not moved, otherwise `--no-ff`) and deletes it. The next assignment's branch starts
-from the plan's branch after that merge. Nothing reaches a plan branch before the path check,
-so a prompt-only write boundary gets a gate, not only an audit.
+from the plan's branch after that merge. At a hand-over from the entry-level coder, the belt's
+snapshot commit comes before the worktree's removal, with no merge and no deletion. Nothing
+reaches a plan branch before the path check, so a prompt-only write boundary gets a gate, not
+only an audit.
 
 Nobody switches the main checkout's branch: it is where the senior architect reads branches.
 The architect commits there only on the branch it has, and edits any other branch in a

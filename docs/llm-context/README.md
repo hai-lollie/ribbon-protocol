@@ -9,6 +9,7 @@ lessons index. What a card needs from one, the architect copies into the card.
 
 | File | Who writes | When | Template |
 |---|---|---|---|
+| `<task-id>-brief.md` | the architect | before each assignment: what the agent is told, sent as its prompt; a review's is `<plan-id>-review-<N>-brief.md`, a security run's `<adr-id>-security-r<N>-brief.md` | `_brief.md` |
 | `<adr-id>-security-r<N>.md` | the security engineer; the architect appends its response | before the reconciled ADR's commit and senior review; a new revision, the next run, after security-relevant design changes; at most three runs for one design | `_security.md` |
 | `<task-id>-report.md` | the coder | every card: the preflight block before any edit, the completion block before the commit | `_report.md` |
 | `<task-id>-<slug>.md` | the coder | only on a block, a misleading card or a question | `_note.md` |
@@ -43,6 +44,19 @@ install), never relative to its file, so a line keeps its meaning when it moves.
 ## Rules
 
 - **Lowercase ids**, the same spelling as `docs/tasks/`.
+- **A brief follows `_brief.md`.** The architect writes every assignment's brief from it, its
+  metadata block filled, before the agent starts; the agent receives its sections as its first
+  prompt. Each attempt has its own brief and brief id: the card's id, a revised card's
+  `<task-id>-r<N>`, a review's `<plan-id>-review-<N>`, a security run's `<adr-id>-security-r<N>` or
+  a helper's `<root>--helper-<N>`, and a relaunch of the same assignment adds `-a<N>`, N from 2. A
+  helper's root is its parent's brief id or, when the architect starts it with no brief above it,
+  the id of the story, the ADR or the topic at hand; no other id holds two hyphens in a row. The
+  file is `<brief id>-brief.md`, and a brief is never rewritten once sent. In a full install the
+  architect commits the brief on the story's contract branch with its other records, which reach a
+  plan's branch only through `main`: a brief written after the contract's merge reaches `main` with
+  the contract branch's next merge, at the latest at the plan's clean-up; in a standalone install it
+  stays in the instance, uncommitted, as the mode's other records do. A note's slug never ends in
+  `brief`.
 - **A card report is written in two moments**, preflight and completion, and nothing in it is
   edited afterwards. A card run twice (a revised card) gets a second report section,
   dated, under the first.
