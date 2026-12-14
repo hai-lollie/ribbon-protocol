@@ -19,7 +19,7 @@ POINTER_COMMIT_SUBJECT = "Remove the Ribbon pointer from AGENTS.md"
 # The reason of a pointer line HEAD never holds: nothing to commit for it (h-32, R3).
 NEVER_COMMITTED = "never committed"
 # A raw diff record of one modified path: two modes, two blobs, the status (h-33, R2).
-OBJECT_NAME = re.compile(rb"[0-9a-f]{40,64}\n")
+OBJECT_NAME = re.compile(rb"(?:[0-9a-f]{40}|[0-9a-f]{64})\n")
 RAW_RECORD = re.compile(rb":([0-7]{6}) ([0-7]{6}) ([0-9a-f]+) ([0-9a-f]+) M")
 
 
@@ -333,10 +333,9 @@ def local_config_path() -> str:
             "config",
         ],
         capture_output=True,
-        text=True,
         check=False,
     )
-    path = located.stdout.removesuffix("\n")
+    path = os.fsdecode(located.stdout.removesuffix(b"\n"))
     if located.returncode == 0 and path.strip():
         return path
     return os.path.join(root, ".git", "config")
@@ -525,7 +524,7 @@ def remove_folder(entry: dict[str, object]) -> None:
 def remove_entry(entry: dict[str, object]) -> None:
     """Remove one entry of the plan, or stop when it is not as the preview saw it."""
     if entry["action"] == "section":
-        if not section_still_planned(entry) or not worktree_hook_section_present():
+        if not worktree_hook_section_present() or not section_still_planned(entry):
             stop(entry["label"], "path changed since preview")
         if git("--remove-section", SECTION).returncode != 0:
             refuse(
