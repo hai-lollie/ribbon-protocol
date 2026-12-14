@@ -148,6 +148,10 @@ def swap_the_ribbon_folder():
 def run(arguments, *args, **kwargs):
     """Run git as asked; after the section's removal, do what the fault says."""
     global fired
+    if fault == "diff-tree-cannot-start" and "diff-tree" in arguments:
+        raise OSError(11, "Resource temporarily unavailable")
+    if fault == "empty-hash" and "hash-object" in arguments:
+        return subprocess.CompletedProcess(arguments, 0, b"\n", b"")
     result = real_run(arguments, *args, **kwargs)
     if not fired and fault == "swap-folder-after-section":
         if "--remove-section" in arguments:
