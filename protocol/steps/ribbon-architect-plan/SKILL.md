@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-plan
-description: Architect seat only. Use when this holds: an accepted ADR with no validated plan.
+description: "Use when this holds: an accepted ADR with no validated plan."
 ---
 <!-- ribbon:seat-guard -->
 

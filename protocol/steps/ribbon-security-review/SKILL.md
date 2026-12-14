@@ -1,6 +1,6 @@
 ---
 name: ribbon-security-review
-description: Security engineer seat, and the architect who briefs it. Use when this holds: a brief that names an ADR's snapshot.
+description: "Use when this holds: a brief that names an ADR's snapshot."
 ---
 <!-- ribbon:seat-guard -->
 

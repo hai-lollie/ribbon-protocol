@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-launch
-description: Architect seat only. Use when this holds: inside Herdr, a brief on disk for an agent that the record shows as not started.
+description: "Use when this holds: inside Herdr, a brief on disk for an agent that the record shows as not started."
 ---
 <!-- ribbon:seat-guard -->
 

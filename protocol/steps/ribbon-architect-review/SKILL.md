@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-review
-description: Architect seat only. Use when this holds: every card of a plan merged, and no terminal review.
+description: "Use when this holds: every card of a plan merged, and no terminal review."
 ---
 <!-- ribbon:seat-guard -->
 

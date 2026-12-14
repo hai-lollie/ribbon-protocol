@@ -1,6 +1,6 @@
 ---
 name: ribbon-coder-card
-description: Coder seats only. Use when this holds: a brief that names a card.
+description: "Use when this holds: a brief that names a card."
 ---
 <!-- ribbon:seat-guard -->
 

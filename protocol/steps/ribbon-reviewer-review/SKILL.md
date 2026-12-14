@@ -1,6 +1,6 @@
 ---
 name: ribbon-reviewer-review
-description: Reviewer seat, and the architect who briefs it. Use when this holds: a brief that names a plan's commit range.
+description: "Use when this holds: a brief that names a plan's commit range."
 ---
 <!-- ribbon:seat-guard -->
 

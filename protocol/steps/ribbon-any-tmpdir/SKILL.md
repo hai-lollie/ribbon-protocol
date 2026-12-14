@@ -1,6 +1,6 @@
 ---
 name: ribbon-any-tmpdir
-description: Architect and coder seats. Use when this holds: a file to write that no home of "The homes" holds.
+description: "Use when this holds: a file to write that no home of \"The homes\" holds."
 ---
 <!-- ribbon:seat-guard -->
 

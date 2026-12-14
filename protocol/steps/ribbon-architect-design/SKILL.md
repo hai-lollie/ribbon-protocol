@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-design
-description: Architect seat only. Use when this holds: the senior architect states a problem that no accepted ADR holds.
+description: "Use when this holds: the senior architect states a problem that no accepted ADR holds."
 ---
 <!-- ribbon:seat-guard -->
 

@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-away
-description: Architect seat only. Use when this holds: a question for the senior architect, or her word that she is away.
+description: "Use when this holds: a question for the senior architect, or her word that she is away."
 ---
 <!-- ribbon:seat-guard -->
 

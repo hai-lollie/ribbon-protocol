@@ -1,6 +1,6 @@
 ---
 name: ribbon-any-done
-description: Every seat. Use when this holds: a plan's last card, or a review.
+description: "Use when this holds: a plan's last card, or a review."
 ---
 <!-- ribbon:seat-guard -->
 

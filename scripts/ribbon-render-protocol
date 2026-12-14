@@ -26,14 +26,19 @@ STRUCTURE_SUFFIX = "-structure.md"
 MAX_INCLUDE_DEPTH = 100
 STEPS_DIRECTORY = "steps"
 STEP_FILE = re.compile(r"steps/([^/]+)/SKILL\.md")
-STEP_FRONT_MATTER = re.compile(r"---\nname: ([^\n]*)\ndescription: ([^\n]*)\n---\n")
+STEP_FRONT_MATTER = re.compile(
+    r'---\nname: ([^\n]*)\ndescription: "((?:[^"\\\n]|\\["\\])*)"\n---\n'
+)
+STEP_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+MAX_STEP_NAME = 64
+REFERENCE_NAMED = re.compile(r"`references/([^`]+)`")
 STEP_PREFIX = "ribbon-"
 MAX_STEP_WORDS = 900
 MAX_STEP_TOTAL_WORDS = 1800
 MAX_DESCRIPTION_WORDS = 60
 MAX_DESCRIPTION_CHARACTERS = 1024
 SEAT_LISTS = "steps/seat-lists.md"
-SEAT_LIST_ROW = re.compile(r"\| `([^`]+)` \| ([^|]+) \|")
+SEAT_LIST_ROW = re.compile(r"\| `([^`]*)` \|([^|]*)\|([^|]*)\|([^|]*)\|")
 SEAT_GUARD_LINE = "<!-- ribbon:seat-guard -->"
 SEATS = (
     "architect",
@@ -342,28 +347,50 @@ def seat_files(protocol_root: str, read_pieces: set[str]) -> list[tuple[str, str
     return listing
 
 
-def check_front_matter(rendered: str, step_id: str, path_as_written: str) -> None:
-    """Refuse a step file whose front matter is missing, misnamed or too long."""
-    front_matter = STEP_FRONT_MATTER.match(rendered)
-    if front_matter is None:
-        raise RenderError(f"no front matter in {message_path(path_as_written)}")
-    name, description = front_matter.groups()
-    if name != step_id:
-        raise RenderError(f"the step's name is not its folder's: {message_path(name)}")
+def inside(protocol_root: str, relative: str) -> str:
+    """Return a protocol path's real path; refuse one that resolves outside the root."""
+    real = os.path.realpath(os.path.join(protocol_root, relative))
+    if outside_protocol_directory(real, protocol_root):
+        raise RenderError(
+            f"template outside the protocol directory: {message_path(relative)}"
+        )
+    return real
+
+
+def check_step_name(name: str) -> None:
+    """Refuse a name outside the Agent Skills grammar or the protocol's prefix."""
+    if len(name) > MAX_STEP_NAME or not STEP_NAME.fullmatch(name):
+        raise RenderError(f"not a step name: {message_path(name)}")
     if not name.startswith(STEP_PREFIX):
         raise RenderError(
             f"a step's name starts with {STEP_PREFIX}: {message_path(name)}"
         )
+
+
+def check_front_matter(rendered: str, step_id: str, path_as_written: str) -> int:
+    """Refuse a step file's bad front matter; return where the front matter ends."""
+    where = message_path(path_as_written)
+    if rendered.startswith("\ufeff"):
+        raise RenderError(f"a step file starts with a byte order mark: {where}")
+    if "\r" in rendered:
+        raise RenderError(f"a step file holds a carriage return: {where}")
+    front_matter = STEP_FRONT_MATTER.match(rendered)
+    if front_matter is None:
+        raise RenderError(f"no front matter in {where}")
+    name, quoted = front_matter.groups()
+    check_step_name(name)
+    if name != step_id:
+        raise RenderError(f"the step's name is not its folder's: {message_path(name)}")
+    description = re.sub(r'\\(["\\])', r"\1", quoted)
+    if not description.strip():
+        raise RenderError(f"an empty description in {where}")
     if len(description.split()) > MAX_DESCRIPTION_WORDS:
-        raise RenderError(
-            f"description over {MAX_DESCRIPTION_WORDS} words in "
-            f"{message_path(path_as_written)}"
-        )
+        raise RenderError(f"description over {MAX_DESCRIPTION_WORDS} words in {where}")
     if len(description) > MAX_DESCRIPTION_CHARACTERS:
         raise RenderError(
-            f"description over {MAX_DESCRIPTION_CHARACTERS} characters in "
-            f"{message_path(path_as_written)}"
+            f"description over {MAX_DESCRIPTION_CHARACTERS} characters in {where}"
         )
+    return front_matter.end()
 
 
 def check_words(texts: list[tuple[str, str]], path_as_written: str) -> None:
@@ -381,32 +408,43 @@ def check_words(texts: list[tuple[str, str]], path_as_written: str) -> None:
         )
 
 
+def seat_list(cell: str, line: int) -> tuple[str, ...]:
+    """Return a row's seats: every seat, or distinct seats of the belt, comma-joined."""
+    if cell == "every seat":
+        return SEATS
+    seats = tuple(cell.split(", "))
+    for seat in seats:
+        if seat not in SEATS:
+            raise RenderError(f"unknown seat in the seat lists: {message_path(seat)}")
+    if len(set(seats)) != len(seats):
+        raise RenderError(f"a malformed row in the seat lists, line {line}")
+    return seats
+
+
 def seat_lists(protocol_root: str) -> dict[str, tuple[str, ...]]:
     """Read steps/seat-lists.md: each step file's id and the seats that read it."""
+    real = inside(protocol_root, SEAT_LISTS)
+    if not os.path.isfile(real):
+        raise RenderError(f"cannot read the seat lists: {SEAT_LISTS}")
     try:
-        with open(
-            os.path.join(protocol_root, SEAT_LISTS), encoding="utf-8"
-        ) as lists_file:
+        with open(real, encoding="utf-8") as lists_file:
             text = lists_file.read()
     except (OSError, UnicodeDecodeError) as error:
         raise RenderError(f"cannot read the seat lists: {SEAT_LISTS}") from error
     lists = {}
-    for line in text.splitlines():
-        row = SEAT_LIST_ROW.match(line)
-        if row is None:
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.startswith("| `"):
             continue
-        step_id, cell = row.group(1), row.group(2).strip()
-        seats = SEATS if cell == "every seat" else tuple(cell.split(", "))
-        for seat in seats:
-            if seat not in SEATS:
-                raise RenderError(
-                    f"unknown seat in the seat lists: {message_path(seat)}"
-                )
-        if step_id in lists:
+        row = SEAT_LIST_ROW.fullmatch(line)
+        cells = [cell.strip() for cell in row.groups()] if row else []
+        if not cells or not all(cells):
+            raise RenderError(f"a malformed row in the seat lists, line {number}")
+        check_step_name(cells[0])
+        if cells[0] in lists:
             raise RenderError(
-                f"a step named twice in the seat lists: {message_path(step_id)}"
+                f"a step named twice in the seat lists: {message_path(cells[0])}"
             )
-        lists[step_id] = seats
+        lists[cells[0]] = seat_list(cells[1], number)
     return lists
 
 
@@ -422,17 +460,37 @@ def seat_guard(seats: tuple[str, ...]) -> str:
     )
 
 
-def guarded(rendered: str, step_id: str, protocol_root: str, path: str) -> str:
-    """Write the step's seat guard over its one guard line, from the seat lists."""
-    seats = seat_lists(protocol_root).get(step_id)
+def guarded(rendered: str, start: int, step_id: str, root: str, path: str) -> str:
+    """Write the seat guard over the guard line that opens the body, the only one."""
+    seats = seat_lists(root).get(step_id)
     if seats is None:
         raise RenderError(f"the seat lists name no step {message_path(step_id)}")
-    lines = lf_lines(rendered)
-    guards = [n for n, line in enumerate(lines) if line == SEAT_GUARD_LINE + "\n"]
-    if len(guards) != 1:
+    body = lf_lines(rendered[start:])
+    if body[:1] != [SEAT_GUARD_LINE + "\n"]:
         raise RenderError(f"no seat guard line in {message_path(path)}")
-    lines[guards[0]] = seat_guard(seats)
-    return "".join(lines)
+    if SEAT_GUARD_LINE in "".join(body[1:]):
+        raise RenderError(f"a second seat guard line in {message_path(path)}")
+    return rendered[:start] + seat_guard(seats) + "".join(body[1:])
+
+
+def reference_paths(step_id: str, rendered: str, root: str) -> list[str]:
+    """Return the step's references: each one it names, all of references/, no other."""
+    references = f"{STEPS_DIRECTORY}/{step_id}/references"
+    names = []
+    if os.path.lexists(os.path.join(root, references)):
+        real = inside(root, references)
+        try:
+            names = sorted(os.listdir(real))
+        except OSError as error:
+            raise RenderError(f"cannot read {message_path(references)}") from error
+    for name in names:
+        if not name.endswith(".md") or not os.path.isfile(os.path.join(real, name)):
+            raise RenderError(f"an unsupported reference: {references}/{name}")
+    named = set(REFERENCE_NAMED.findall(rendered))
+    for name in sorted(named.symmetric_difference(names)):
+        state = "missing" if name in named else "not named by its step"
+        raise RenderError(f"a reference {state}: {message_path(references)}/{name}")
+    return [f"{references}/{name}" for name in names]
 
 
 def checked_step(
@@ -445,14 +503,11 @@ def checked_step(
             f"a step file is steps/<id>/SKILL.md: {message_path(path_as_written)}"
         )
     rendered = render_piece(path_as_written, protocol_root, values, set(), [], 0)
-    check_front_matter(rendered, step.group(1), path_as_written)
-    rendered = guarded(rendered, step.group(1), protocol_root, path_as_written)
-    references = f"{STEPS_DIRECTORY}/{step.group(1)}/references"
-    folder = os.path.join(protocol_root, references)
-    names = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+    start = check_front_matter(rendered, step.group(1), path_as_written)
+    rendered = guarded(rendered, start, step.group(1), protocol_root, path_as_written)
     texts = [(path_as_written, rendered)] + [
         (path, render_piece(path, protocol_root, values, set(), [], 0))
-        for path in (f"{references}/{name}" for name in names if name.endswith(".md"))
+        for path in reference_paths(step.group(1), rendered, protocol_root)
     ]
     check_words(texts, path_as_written)
     return rendered
@@ -533,6 +588,8 @@ def main(argv: list[str]) -> int:
         "template", metavar="TEMPLATE", help="a path relative to the protocol directory"
     )
     args = cli.parse_args(argv)
+    if args.step_mode and args.keep_from is not None:
+        cli.error("--keep-from does not apply to --step")
 
     values = placeholder_values(cli, args.sets)
     protocol_root = os.path.realpath(args.protocol or default_protocol_directory())

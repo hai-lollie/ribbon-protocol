@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-coders
-description: Architect seat only. Use when this holds: a validated plan with a card whose code commit is not merged.
+description: "Use when this holds: a validated plan with a card whose code commit is not merged."
 ---
 <!-- ribbon:seat-guard -->
 

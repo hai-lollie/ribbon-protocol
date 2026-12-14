@@ -1,6 +1,6 @@
 ---
 name: ribbon-any-removal
-description: Every seat. Use when this holds: a file that an agent wants removed.
+description: "Use when this holds: a file that an agent wants removed."
 ---
 <!-- ribbon:seat-guard -->
 

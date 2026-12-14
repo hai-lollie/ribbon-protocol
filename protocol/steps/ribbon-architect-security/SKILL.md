@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-security
-description: Architect seat only. Use when this holds: a draft ADR whose last security run has no complete response.
+description: "Use when this holds: a draft ADR whose last security run has no complete response."
 ---
 <!-- ribbon:seat-guard -->
 

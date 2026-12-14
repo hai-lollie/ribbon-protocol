@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-branches
-description: Architect seat only. Use when this holds: a merge, a push or a pull request to make.
+description: "Use when this holds: a merge, a push or a pull request to make."
 ---
 <!-- ribbon:seat-guard -->
 
