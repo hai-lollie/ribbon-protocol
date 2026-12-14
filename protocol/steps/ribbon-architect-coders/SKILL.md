@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-coders
-description: "Use when this holds: a validated plan with a card that has no code commit merged into the plan's branch."
+description: "Use when this holds: a validated plan with a card that has no code commit merged into the plan's branch, or an open launch line for a merged card."
 ---
 <!-- ribbon:seat-guard -->
 
@@ -10,13 +10,16 @@ Work on one card at one revision. Resolve the approved generation once, `git rev
 the card and the acceptance file from that commit (`git show <commit>:<path>`), never from the working tree. The
 record's launch lines and the card's report choose the phase, and exactly one applies:
 
-- no launch line for this card at this revision, open or closed: Start;
-- an open launch line, and no report whose last line is a status: Watch;
-- an open launch line, a report whose last line is `Status: PASS`, and the card's code commit on its branch: Check;
-- an open launch line, and a report whose last line is `Status: BLOCKED` or `Status: ESCALATED`, or `Status: PASS`
+- an open launch line, and the card's code commit already merged into the plan's branch: Check's last step, an
+  interrupted merge;
+- no launch line for this card at this revision, or only lines closed as not started: Start;
+- an open launch line, and the agent still running or no `status` in the report's Completion block: Watch;
+- an open launch line, the agent finished, the Completion block's `status: PASS`, and the card's code commit on its
+  branch: Check;
+- an open launch line, the agent finished, and the Completion block's `status: BLOCKED` or `ESCALATED`, or `PASS`
   without a code commit: Stop.
 
-A closed launch line for this card at this revision chooses no phase: the card waits for a new revision.
+A launch line closed as merged, stopped or superseded chooses no phase: the card waits for a new revision.
 
 ## Start
 
@@ -25,7 +28,8 @@ A closed launch line for this card at this revision chooses no phase: the card w
    named and exists (`git rev-parse --verify refs/heads/<branch>`). When one fails, take no action: name it and stop.
 2. The brief names the card, its revision and the resolved commit, so that the coder reads its card at that commit.
 3. Write the launch line and start the agent in one command, so that nothing starts when the line was not written:
-   `printf '%s\n' '<the launch line>' >> <the record> && <the start command>`. The line names the card, its revision,
+   `printf '%s\n' '<the launch line>' >> <the record> && <the start command>`. When the start fails, close the line
+   as not started, with the failure; a later Start writes a new line. The line names the card, its revision,
    its branch, the resolved commit and the agent. Inside Herdr, the start is ribbon-architect-launch's.
 
 ## Watch
@@ -39,7 +43,8 @@ and stop.
 1. Pin the card branch's commit and the plan branch's head with `git rev-parse`.
 2. Compare every path of the whole incoming change, `git diff --name-only <plan head>...<card commit>`, and every
    uncommitted or untracked path of the coder's worktree, with the card's `scope.writable`, its report and its
-   evidence folder; a path outside them stops the card, and nothing is merged.
+   evidence folder; a path outside them stops the card: nothing is merged, and the launch line closes as stopped,
+   with the path (Stop).
 3. Only then merge that commit, not the branch's name: in a detached worktree at the plan's head, merge it (a
    fast-forward when the head is its base, otherwise `--no-ff`), then move the branch with `git update-ref
    refs/heads/<plan branch> <result> <plan head>`. A refusal means that the branch moved: check again from fresh refs.

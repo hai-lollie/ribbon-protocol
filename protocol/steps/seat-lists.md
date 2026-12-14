@@ -6,12 +6,12 @@ from this table. A step starts when its condition, a fact on disk, holds, and en
 | Step file | Seats | Starts when | Leaves |
 |---|---|---|---|
 | `ribbon-architect-design` | architect | the record names a problem from the senior architect that no ADR answers | a draft ADR and its diagrams |
-| `ribbon-architect-security` | architect | a draft ADR with fewer than three security runs whose latest snapshot has no report, or a report with no complete response | the response, and the reconciled ADR |
+| `ribbon-architect-security` | architect | a draft ADR with fewer than three security runs whose latest snapshot has no report, a report with no complete response, or a complete response not committed with its ADR | the response and the reconciled ADR, committed, and the senior architect's review asked |
 | `ribbon-architect-plan` | architect | an ADR that the senior architect accepted, with no plan that she validated | a plan, its acceptance file and its cards |
-| `ribbon-architect-route` | architect | inside Herdr, an assignment in the record whose seat has no model chosen | the seat's model and effort, recorded, and the brief that names them |
-| `ribbon-architect-launch` | architect | inside Herdr, a brief on disk for an agent with no launch line | the agent's tab, its verified model and its launch line |
+| `ribbon-architect-route` | architect | inside Herdr, an assignment in the record with no brief on disk | the seat's model and effort, recorded, and the brief that names them |
+| `ribbon-architect-launch` | architect | inside Herdr, a brief on disk for an agent that no harness runs, with no launch line or an open one that names no session | the agent's tab, its verified model, and its open launch line naming its session |
 | `ribbon-architect-watch` | architect | inside Herdr, a launch line that is open | the agent's report, review or stop; a coder's launch line left open for coder control, any other closed |
-| `ribbon-architect-coders` | architect | a validated plan with a card that has no code commit merged into the plan's branch | the commit merged, or the card stopped for the senior architect |
+| `ribbon-architect-coders` | architect | a validated plan with a card that has no code commit merged into the plan's branch, or an open launch line for a merged card | the commit merged, or the card stopped for the senior architect |
 | `ribbon-architect-review` | architect | a plan whose every card is merged, with no review yet, or with a card merged after the disposition of its latest review, of cycle 1 or 2 | the review's disposition: repair cards, or debt |
 | `ribbon-architect-branches` | architect | a merge, a push or a pull request that the record shows the senior architect approved, or that her AFK word allows | the branch moved, or the request recorded |
 | `ribbon-architect-away` | architect | a question to the senior architect in the record, or her word in the record that she is away | the question and its deadline in the record |

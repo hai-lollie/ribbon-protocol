@@ -1324,7 +1324,8 @@ ARCHITECT_GUARD = (
 def step_file(name, description, body):
     """A step file's bytes: its front matter, its seat guard line, then its body."""
     return (
-        f"---\nname: {name}\ndescription: {json.dumps(description)}\n---\n"
+        f"---\nname: {name}\n"
+        f"description: {json.dumps(description, ensure_ascii=False)}\n---\n"
         f"<!-- ribbon:seat-guard -->\n{body}"
     ).encode()
 
@@ -2064,6 +2065,22 @@ def test_a_reference_name_with_a_unicode_line_break_fails_in_one_line(
 
     expect_render_failure(
         f"ribbon-render-protocol: {refusal}: steps/ribbon-a/references/{shown}",
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )
+
+
+def test_a_description_in_raw_non_ascii_text_renders(
+    write_piece, seat_lists, expect_render
+):
+    write_piece(
+        "steps/ribbon-a/SKILL.md",
+        step_file("ribbon-a", "Use when a café opens.", "rule\n"),
+    )
+
+    expect_render(
+        '---\nname: ribbon-a\ndescription: "Use when a café opens."\n---\n'
+        f"{ARCHITECT_GUARD}\nrule",
         "--step",
         "steps/ribbon-a/SKILL.md",
     )

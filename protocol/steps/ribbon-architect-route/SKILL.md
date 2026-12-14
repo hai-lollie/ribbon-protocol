@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-route
-description: "Use when this holds: inside Herdr, an assignment in the record whose seat has no model chosen."
+description: "Use when this holds: inside Herdr, an assignment in the record with no brief on disk."
 ---
 <!-- ribbon:seat-guard -->
 
