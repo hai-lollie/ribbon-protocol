@@ -564,8 +564,12 @@ plan_the_move() {
     if ((${#index_paths[@]} == 1)) && [[ "${index_paths[0]}" == "rules/${entry}" ]]; then
       MOVING_RULE_ENTRIES_TO_UNSTAGE+=("${entry}")
     fi
-    # A lost exit code reads as no blob: a path HEAD lacks is not one, as today.
-    object_type="$(git -C "${PROJECT_REPO}" cat-file -t "HEAD:./rules/${entry}" 2> /dev/null)" || object_type=""
+    object_type=''
+    # The loop above leaves HEAD's listing empty or holding the entry alone; Git must name its type.
+    if ((${#tree_paths[@]} > 0)); then
+      object_type="$(git -C "${PROJECT_REPO}" cat-file -t "HEAD:./rules/${entry}")" \
+        || die "cannot move rules/${entry}: Git cannot read HEAD (its message is above)"
+    fi
     if [[ "${object_type}" == blob ]]; then
       MOVING_RULE_ENTRIES_TO_COMMIT+=("${entry}")
     fi
@@ -640,7 +644,7 @@ instance_has_rule() {
   local entry
   path_present "${INSTANCE}/rules/$1" && return 0
   for entry in "${MOVING_RULE_ENTRIES[@]}"; do
-    [[ "${entry}" == "$1" ]] && return 0
+    names_one_rule_file "${INSTANCE}/rules" "${entry}" "$1" && return 0
   done
   return 1
 }
@@ -682,9 +686,19 @@ rebuild_instance() {
   local entry
   local -a entries=()
   while IFS= read -r -d '' entry; do
-    entries+=("${entry}")
+    is_kept_instance_folder "${entry}" || entries+=("${entry}")
   done < "${listing}"
   ((${#entries[@]} == 0)) || rm -rf -- "${entries[@]}"
+}
+
+# On a case-insensitive volume, Rules is rules: kept by its identity, not by its spelling.
+is_kept_instance_folder() {
+  local name="${1##*/}"
+  [[ ! -L "$1" ]] || return 1
+  case "${name,,}" in
+    rules | tmp) [[ "$1" -ef "${INSTANCE}/${name,,}" ]] ;;
+    *) return 1 ;;
+  esac
 }
 
 # A visitor: planned is the caller's local (bash dynamic scoping).
@@ -719,6 +733,7 @@ validate_write_destinations() {
       [[ -w "${path}" ]] || die "not writable: ${path}"
     fi
   done
+  visit_retired_seats check_removal_folder
 }
 
 # Creating or rebuilding the instance must not change what project instruction links resolve to.
@@ -926,7 +941,7 @@ PY
 run_renderer() {
   local output="$1"
   shift
-  if ! "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
+  if ! python3 -I "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
     --protocol "${RIBBON_HOME}/protocol" "${PROTOCOL_SET_ARGS[@]}" "$@" \
     > "${output}" 2> "${RENDER_ERROR_FILE}"; then
     # The render failed either way; its message is best effort.
@@ -1356,6 +1371,8 @@ move_the_rules() {
   RULES_MOVE_NOTE='not a git repository, nothing committed'
   in_a_git_work_tree || return 0
   RULES_MOVE_NOTE='nothing to commit (untracked files)'
+  # No removal succeeded: nothing is committed, and the summary lists each file left (R6.8).
+  ((${#removed[@]} > 0)) || RULES_MOVE_NOTE='nothing committed (no file removed)'
   if ((${#MOVING_RULE_ENTRIES_TO_UNSTAGE[@]} > 0)); then
     for entry in "${MOVING_RULE_ENTRIES_TO_UNSTAGE[@]}"; do
       unstage_specs+=(":(literal)rules/${entry}")
@@ -1512,12 +1529,28 @@ write_seat_files() {
     write_through_temp "${protocol_dir}/${installed}" \
       < "${SEAT_RENDER_DIR}/${installed}"
   done < "${SEAT_LIST_FILE}"
+  visit_retired_seats remove_retired_seat
+}
+
+# A visitor: each file the sweep listed that the template no longer names.
+visit_retired_seats() {
+  local visit="$1" protocol_dir="${INSTANCE}/.ribbon/protocol" path installed
   while IFS= read -r -d '' path; do
     installed="${path#"${protocol_dir}"/}"
     if ! cut -f2 "${SEAT_LIST_FILE}" | grep -Fqx "${installed}"; then
-      rm -f "${path}"
+      "${visit}" "${path}"
     fi
   done < "${SEAT_SWEEP_FILE}"
+}
+
+remove_retired_seat() {
+  rm -f "$1"
+}
+
+# A visitor: removing a file needs its folder writable and searchable, not the file.
+check_removal_folder() {
+  local directory="${1%/*}"
+  [[ -w "${directory}" && -x "${directory}" ]] || die "not writable: ${directory}"
 }
 
 # So agents that read only AGENTS.md find the standalone instructions.
@@ -1571,7 +1604,7 @@ validate_rule_source_readability() {
     instance_has_rule "${name}.md" && continue
     seen=0
     for filled_destination in "${filled[@]}"; do
-      [[ "${filled_destination}" == "${destination}" ]] && seen=1
+      names_one_rule_file "${INSTANCE}/rules" "${filled_destination}" "${destination}" && seen=1
     done
     ((seen == 0)) || continue
     [[ -r "${RIBBON_HOME}/protocol/rules/${name}_rule.md" ]] \
@@ -1583,7 +1616,7 @@ validate_rule_source_readability() {
     instance_has_rule "${name}" && continue
     seen=0
     for filled_destination in "${filled[@]}"; do
-      [[ "${filled_destination}" == "${destination}" ]] && seen=1
+      names_one_rule_file "${INSTANCE}/rules" "${filled_destination}" "${destination}" && seen=1
     done
     ((seen == 0)) || continue
     [[ -r "${HOME}/.claude/rules/${name}" ]] \
@@ -1924,7 +1957,7 @@ print_summary() {
   ((${#MOVING_RULE_ENTRIES[@]} > 0)) \
     && rules_line+=$'\n'"  moved rules:     ${#MOVING_RULE_ENTRIES[@]} file(s) from the project into ${INSTANCE}/rules; ${RULES_MOVE_NOTE}"
   # A rules/ the move failed to remove holds no entry, so it never meets the list below (R7.6).
-  ((${#MOVING_RULE_ENTRIES[@]} > 0 && MOVING_RULES_DIRECTORY_NOT_REMOVED == 1)) \
+  ((MOVING_RULES_DIRECTORY_NOT_REMOVED == 1)) \
     && rules_line+=$'\n'"  not removed:     rules/ (empty; remove it)"
   # Entries a failed removal left in the project, in byte order, after the moved rules (R6.8).
   local not_removed='' not_removed_separator='' entry

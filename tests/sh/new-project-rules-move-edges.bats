@@ -728,9 +728,9 @@ EOF
     "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
 
   assert_success
-  # The note and the list of what stays, as 9d17f41's installer prints them (report).
+  # No file was removed, so the note says nothing is committed; the list names what stays (R6.8).
   run --separate-stderr grep -Fxq \
-    "  moved rules:     2 file(s) from the project into ${instance}/rules; nothing to commit (untracked files)" \
+    "  moved rules:     2 file(s) from the project into ${instance}/rules; nothing committed (no file removed)" \
     "${SANDBOX}/stdout"
   assert_success
   run --separate-stderr grep -Fxq \

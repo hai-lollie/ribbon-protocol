@@ -141,3 +141,21 @@ setup() {
   # The instance is written, as from any other folder.
   assert_file_exists "${PROJECTS}/example-project/project-repo"
 }
+
+# An argparse.py beside the renderer would shadow a standard module: the renderer runs isolated.
+@test 'an argparse.py beside the renderer changes no install' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" template="${SANDBOX}/template"
+  # The template's docs, protocol, version and two scripts, with an argparse.py of one docstring.
+  mkdir -p "${template}/scripts"
+  cp -R "${RIBBON_HOME}/docs" "${RIBBON_HOME}/protocol" "${RIBBON_HOME}/VERSION" "${template}/"
+  cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
+    "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${template}/scripts/"
+  printf '%s\n' '"""A file that shadows the standard module."""' > "${template}/scripts/argparse.py"
+
+  run --separate-stderr install example-project "${repo}" --ribbon-home "${template}"
+
+  assert_success
+  # The seat files are rendered, as from a template beside no such file.
+  assert_file_exists "${PROJECTS}/example-project/.ribbon/protocol/actors/architect.md"
+}

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# The full installer's suite, scripts/ribbon-seed-project: its fourth slice, twenty-five tests.
+# The full installer's suite, scripts/ribbon-seed-project: its fourth slice, thirty-three tests.
 # One test per old test function, named by its name without test_ and with underscores as spaces.
 # Every old assertion is kept, as strict or stricter; each command's status is asserted as measured.
 # The seeder runs with </dev/null on stdin: it asks its questions of a terminal, and waits.
@@ -257,6 +257,110 @@ PY
   run --separate-stderr git -C "${repo}" rev-parse HEAD
   assert_success
   assert_output "${head}"
+}
+
+@test 'update refuses a retired seat in an unwritable folder before any write' {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+  # The template retires herdr.md, and the run would change a seat: the flow's new sentence.
+  copy_template "${template}"
+  rm "${template}/protocol/handlers/herdr_template.md"
+  edit_in_place "${template}/protocol/seats.md" '/handlers\/herdr.md/d'
+  printf '\nAn edited sentence of the adr flow.\n' >> "${template}/protocol/flows/adr.md"
+  chmod 0555 "${repo}/.ribbon/protocol/handlers"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    seed --update --ribbon-home "${template}" "${repo}" < /dev/null
+  chmod u+w "${repo}/.ribbon/protocol/handlers"
+
+  assert_failure 1
+  printf '%s\n' "ribbon-seed-project: not writable: ${repo}/.ribbon/protocol/handlers" \
+    > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash \
+    "${SANDBOX}/stderr" "${SANDBOX}/refusal"
+  assert_success
+  assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  assert_output "${head}"
+}
+
+@test 'update leaves a retired seat folder that it cannot remove, and commits the update' {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  head="$(git -C "${repo}" rev-parse HEAD)"
+  copy_template "${template}"
+  rm "${template}/protocol/handlers/herdr_template.md"
+  edit_in_place "${template}/protocol/seats.md" '/handlers\/herdr.md/d'
+  # The retired seat's folder is writable and its parent is not: the file goes, the folder stays.
+  chmod 0555 "${repo}/.ribbon/protocol"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    seed --update --ribbon-home "${template}" "${repo}" < /dev/null
+  chmod u+w "${repo}/.ribbon/protocol"
+
+  assert_success
+  grep -Fq "note: left the folder ${repo}/.ribbon/protocol/handlers in place:" "${SANDBOX}/stderr"
+  assert_dir_exists "${repo}/.ribbon/protocol/handlers"
+  run --separate-stderr git -C "${repo}" diff --name-status "${head}" HEAD -- .ribbon/protocol/handlers
+  assert_success
+  assert_output $'D\t.ribbon/protocol/handlers/herdr.md'
+}
+
+@test 'update leaves the retired seat folders when it cannot read the project, and commits' {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  head="$(git -C "${repo}" rev-parse HEAD)"
+  copy_template "${template}"
+  rm "${template}/protocol/handlers/herdr_template.md"
+  edit_in_place "${template}/protocol/seats.md" '/handlers\/herdr.md/d'
+  # The project's root is writable and searchable, not readable: the folder sweep cannot open it.
+  chmod 0333 "${repo}"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    seed --update --ribbon-home "${template}" "${repo}" < /dev/null
+  chmod 0755 "${repo}"
+
+  assert_success
+  grep -Fq "note: left the folders under ${repo}/.ribbon in place:" "${SANDBOX}/stderr"
+  run --separate-stderr git -C "${repo}" diff --name-status "${head}" HEAD -- .ribbon/protocol/handlers
+  assert_success
+  assert_output $'D\t.ribbon/protocol/handlers/herdr.md'
+}
+
+@test 'update commits when its stderr refuses the note of a folder it leaves' {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
+  [[ -c /dev/full ]] || skip 'needs /dev/full'
+  # Both rules installed: the update has no note of its own to write before the folder sweep.
+  run --separate-stderr seed --rule testing --rule xunit-patterns "${repo}" < /dev/null
+  assert_success
+  head="$(git -C "${repo}" rev-parse HEAD)"
+  copy_template "${template}"
+  rm "${template}/protocol/handlers/herdr_template.md"
+  edit_in_place "${template}/protocol/seats.md" '/handlers\/herdr.md/d'
+  chmod 0555 "${repo}/.ribbon/protocol"
+
+  # Every write to /dev/full fails: the note of the folder left cannot be written.
+  run run_saving_streams "${SANDBOX}/stdout" /dev/full \
+    seed --update --ribbon-home "${template}" --rule testing --rule xunit-patterns "${repo}" < /dev/null
+  chmod u+w "${repo}/.ribbon/protocol"
+
+  assert_success
+  assert_dir_exists "${repo}/.ribbon/protocol/handlers"
+  run --separate-stderr git -C "${repo}" diff --name-status "${head}" HEAD -- .ribbon/protocol/handlers
+  assert_success
+  assert_output $'D\t.ribbon/protocol/handlers/herdr.md'
 }
 
 @test 'update keeps the mode of a rewritten seat' {
@@ -589,4 +693,115 @@ EOF
   run --separate-stderr git -C "${repo}" show --name-only --format= HEAD
   assert_success
   assert_line 'rules/one.md'
+}
+
+@test 'update seeds a docs template that is new since the install' {
+  new_repo
+  local repo="${SANDBOX}/example-project" lessons='docs/llm-context/_lessons.md'
+  seed_before_the_lessons_template "${repo}"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+  assert_success
+
+  assert_files_equal "${RIBBON_HOME}/${lessons}" "${repo}/${lessons}"
+  run --separate-stderr git -C "${repo}" show --name-only --format= HEAD
+  assert_success
+  assert_line "${lessons}"
+}
+
+@test 'update records the docs template it seeds' {
+  new_repo
+  local repo="${SANDBOX}/example-project" lessons='docs/llm-context/_lessons.md'
+  seed_before_the_lessons_template "${repo}"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+  assert_success
+
+  # The receipt is NUL-separated raw bytes: each entry is a kind, a path and a digest.
+  run --separate-stderr python3 - "${repo}/docs/.ribbon-full-install-receipt" \
+    "${repo}/${lessons}" << 'PY'
+import hashlib
+import sys
+
+fields = open(sys.argv[1], "rb").read().split(b"\0")
+digest = hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest().encode()
+entries = [fields[index:index + 3] for index in range(1, len(fields) - 1, 3)]
+print("receipt records the seeded template:",
+      [b"file", b"docs/llm-context/_lessons.md", digest] in entries)
+PY
+  assert_success
+  assert_output 'receipt records the seeded template: True'
+}
+
+@test 'update counts the docs templates it seeds' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  seed_before_the_lessons_template "${repo}"
+
+  run run_saving_report "${SANDBOX}/output" seed --update "${repo}" < /dev/null
+  assert_success
+
+  grep -Fxq '  docs/           new templates added: 1' "${SANDBOX}/output"
+}
+
+@test 'update leaves deleted a docs template that the install seeded' {
+  new_repo
+  local repo="${SANDBOX}/example-project" note='docs/llm-context/_note.md'
+
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  git -C "${repo}" rm -q -- "${note}"
+  git -C "${repo}" commit -qm 'drop the note template'
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+  assert_success
+
+  assert_not_exists "${repo}/${note}"
+}
+
+@test 'update seeds no docs file that an install leaves unrecorded' {
+  new_repo
+  local repo="${SANDBOX}/example-project" adr='docs/adrs/_template.md'
+
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  git -C "${repo}" rm -q -- "${adr}"
+  git -C "${repo}" commit -qm 'drop the adr template'
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+  assert_success
+
+  assert_not_exists "${repo}/${adr}"
+}
+
+@test 'update keeps a file of the project at a new template path' {
+  new_repo
+  local repo="${SANDBOX}/example-project" lessons='docs/llm-context/_lessons.md'
+  seed_before_the_lessons_template "${repo}"
+  printf 'ours\n' > "${repo}/${lessons}"
+  git -C "${repo}" add -- "${lessons}"
+  git -C "${repo}" commit -qm 'our own lessons'
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+  assert_success
+
+  run --separate-stderr cat "${repo}/${lessons}"
+  assert_success
+  assert_output 'ours'
+}
+
+@test 'update refuses an ignored docs seed before any write' {
+  new_repo
+  local repo="${SANDBOX}/example-project" lessons='docs/llm-context/_lessons.md'
+  seed_before_the_lessons_template "${repo}"
+  printf '/%s\n' "${lessons}" > "${repo}/.gitignore"
+  git -C "${repo}" add .gitignore
+  git -C "${repo}" commit -qm 'ignore the lessons template'
+  cp -R "${repo}" "${SANDBOX}/before"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" < /dev/null
+
+  assert_failure 1
+  grep -Fq "${lessons} is ignored by Git; allow it before installing" "${SANDBOX}/stderr"
+  project_unchanged_since "${SANDBOX}/before" "${repo}"
 }

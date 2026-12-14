@@ -616,3 +616,12 @@ PY
   assert_failure 1
   grep -Fq 'has a standalone install in AGENTS.local.md' "${SANDBOX}/stderr"
 }
+
+@test 'the python3 stand-in refuses a second setup in one sandbox' {
+  new_repo
+  put_python_stand_in_on_path
+
+  run put_python_stand_in_on_path
+
+  assert_failure 1
+}

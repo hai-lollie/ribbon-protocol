@@ -6,6 +6,8 @@ put_python_stand_in_on_path() {
   mkdir -p "${bin}" || return 1
   # Without a python3 on PATH to hand the calls to, there is no stand-in to write.
   real_python="$(command -v python3)" || return 1
+  # A second call would find the stand-in itself and run it forever.
+  [[ "${real_python}" != "${bin}/python3" ]] || return 1
   # The single quotes are the point: the stand-in is a script, written literally.
   # shellcheck disable=SC2016
   printf '#!/usr/bin/env bash\nif [[ "$1" == -I ]]; then shift; fi\nexec %q "$@"\n' \

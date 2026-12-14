@@ -49,9 +49,9 @@ VERIFIED_PINS = [
 REQUIREMENT_FILES = ["requirements-gate.txt", "requirements-gate-py39.txt"]
 # A hash line: the sha256 of one file of the requirement above it.
 HASH_LINE = re.compile(r"\s+--hash=sha256:[0-9a-f]{64} \\?")
-# The macos job: its runner, its status until plan F's fix, and its own steps' lines.
+# The macos job: its runner, the key that would let it fail, and its own steps' lines.
 MACOS_RUNS_ON = "    runs-on: macos-26"
-MACOS_INFORMATIONAL = "    continue-on-error: true"
+CONTINUE_ON_ERROR = "continue-on-error:"
 MACOS_BREW = "        run: brew install bash coreutils git"
 CASE_PROBE_STEP = "      - name: Probe the volume's case"
 CASE_INSENSITIVE = "            echo 'case-insensitive volume'"
@@ -368,10 +368,14 @@ def test_every_requirement_is_pinned_with_a_sha256_hash(requirements):
     assert numbers and all(HASH_LINE.fullmatch(hash_line) for hash_line in first_hashes)
 
 
-def test_the_macos_job_runs_on_macos_26_and_is_informational_for_now():
+def test_the_macos_job_runs_on_macos_26():
     macos = block(workflow_lines(), "  macos:")
     assert MACOS_RUNS_ON in macos
-    assert MACOS_INFORMATIONAL in macos
+
+
+def test_the_macos_job_blocks_the_run_when_it_fails():
+    macos = block(workflow_lines(), "  macos:")
+    assert not [line for line in macos if line.lstrip().startswith(CONTINUE_ON_ERROR)]
 
 
 def test_the_macos_job_installs_bash_coreutils_and_git_with_brew():

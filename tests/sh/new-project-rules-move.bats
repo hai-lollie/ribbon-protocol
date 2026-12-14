@@ -117,6 +117,23 @@ setup() {
   assert_success
 }
 
+@test 'a moving rule fills the destination of an unreadable user rule spelled in another case' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  mkdir -p "${repo}/rules" "${HOME}/.claude/rules"
+  printf '# the project testing theme\n' > "${repo}/rules/TESTING.md"
+  printf '# locked\n' > "${HOME}/.claude/rules/testing.md"
+  [[ -e "${HOME}/.claude/rules/TESTING.md" ]] || skip 'needs a case-insensitive volume'
+  chmod 000 "${HOME}/.claude/rules/testing.md"
+
+  run --separate-stderr install example-project "${repo}" --yes --import-rules testing.md
+  chmod 644 "${HOME}/.claude/rules/testing.md"
+
+  assert_success
+  run --separate-stderr grep -Fxq '# the project testing theme' "${instance}/rules/testing.md"
+  assert_success
+}
+
 @test 'update moves committed rules and commits the removal' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
