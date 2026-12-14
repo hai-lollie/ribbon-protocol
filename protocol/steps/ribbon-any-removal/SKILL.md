@@ -1,6 +1,6 @@
 ---
 name: ribbon-any-removal
-description: "Use when this holds: a file that an agent wants removed."
+description: "Use when this holds: a path under Cleanup requests in a report, or a removal that a card or the record names."
 ---
 <!-- ribbon:seat-guard -->
 

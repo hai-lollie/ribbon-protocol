@@ -1942,3 +1942,89 @@ def test_keep_from_with_step_is_a_usage_error(write_piece, seat_lists, render):
     assert completed.stderr.endswith(
         b"ribbon-render-protocol: error: --keep-from does not apply to --step\n"
     )
+
+
+def test_a_row_of_the_seat_lists_with_spaces_after_it_renders(
+    write_piece, expect_render
+):
+    write_piece(
+        "steps/seat-lists.md", b"| `ribbon-a` | architect | a fact | a file | \t\n"
+    )
+    write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", "rule\n"))
+
+    expect_render(
+        f'---\nname: ribbon-a\ndescription: "Use when."\n---\n{ARCHITECT_GUARD}\nrule',
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )
+
+
+def test_seat_lists_that_are_not_utf_8_fail_in_one_line(
+    write_piece, expect_render_failure
+):
+    write_piece(
+        "steps/seat-lists.md", b"| `ribbon-a` | architect | a fact \xff | a file |\n"
+    )
+    write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", "rule\n"))
+
+    expect_render_failure(
+        "ribbon-render-protocol: cannot read the seat lists: steps/seat-lists.md",
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "refusal"),
+    [
+        ("bad\nname.md", "a reference not named by its step"),
+        ("bad\nname.txt", "an unsupported reference"),
+    ],
+    ids=["not-named", "unsupported"],
+)
+def test_a_reference_name_with_a_newline_fails_in_one_line(
+    name, refusal, write_piece, seat_lists, expect_render_failure
+):
+    write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", "rule\n"))
+    write_piece(f"steps/ribbon-a/references/{name}", b"more\n")
+
+    expect_render_failure(
+        f"ribbon-render-protocol: {refusal}: steps/ribbon-a/references/"
+        + name.replace("\n", "\\x0a"),
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )
+
+
+@pytest.mark.parametrize(
+    "character", [b"\x00", b"\x1b", b"\x7f"], ids=["nul", "esc", "del"]
+)
+def test_a_description_with_a_character_yaml_refuses_fails(
+    character, write_piece, seat_lists, expect_render_failure
+):
+    write_piece(
+        "steps/ribbon-a/SKILL.md",
+        b'---\nname: ribbon-a\ndescription: "Use' + character + b' when."\n---\n'
+        b"<!-- ribbon:seat-guard -->\nrule\n",
+    )
+
+    expect_render_failure(
+        "ribbon-render-protocol: a character that YAML refuses in the description "
+        "in steps/ribbon-a/SKILL.md",
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )
+
+
+def test_a_step_that_names_the_guard_marker_inside_a_line_renders(
+    write_piece, seat_lists, expect_render
+):
+    body = "The marker <!-- ribbon:seat-guard --> is reserved.\n"
+    write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", body))
+
+    expect_render(
+        f'---\nname: ribbon-a\ndescription: "Use when."\n---\n{ARCHITECT_GUARD}\n'
+        + body.rstrip("\n"),
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )

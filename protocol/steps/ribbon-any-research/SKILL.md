@@ -1,6 +1,6 @@
 ---
 name: ribbon-any-research
-description: "Use when this holds: a question to give a research helper."
+description: "Use when this holds: a research question written in the agent's record, report or note."
 ---
 <!-- ribbon:seat-guard -->
 

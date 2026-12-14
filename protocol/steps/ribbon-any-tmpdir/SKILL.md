@@ -1,6 +1,6 @@
 ---
 name: ribbon-any-tmpdir
-description: "Use when this holds: a file to write that no home of \"The homes\" holds."
+description: "Use when this holds: a brief, a card or the record that names the temporary directory."
 ---
 <!-- ribbon:seat-guard -->
 

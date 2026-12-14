@@ -29,6 +29,9 @@ STEP_FILE = re.compile(r"steps/([^/]+)/SKILL\.md")
 STEP_FRONT_MATTER = re.compile(
     r'---\nname: ([^\n]*)\ndescription: "((?:[^"\\\n]|\\["\\])*)"\n---\n'
 )
+YAML_REFUSED = re.compile(
+    r"[^\t\n\x20-\x7e\x85\xa0-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]"
+)
 STEP_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 MAX_STEP_NAME = 64
 REFERENCE_NAMED = re.compile(r"`references/([^`]+)`")
@@ -38,7 +41,7 @@ MAX_STEP_TOTAL_WORDS = 1800
 MAX_DESCRIPTION_WORDS = 60
 MAX_DESCRIPTION_CHARACTERS = 1024
 SEAT_LISTS = "steps/seat-lists.md"
-SEAT_LIST_ROW = re.compile(r"\| `([^`]*)` \|([^|]*)\|([^|]*)\|([^|]*)\|")
+SEAT_LIST_ROW = re.compile(r"\| `([^`]*)` \|([^|]*)\|([^|]*)\|([^|]*)\|[ \t]*")
 SEAT_GUARD_LINE = "<!-- ribbon:seat-guard -->"
 SEATS = (
     "architect",
@@ -382,6 +385,10 @@ def check_front_matter(rendered: str, step_id: str, path_as_written: str) -> int
     if name != step_id:
         raise RenderError(f"the step's name is not its folder's: {message_path(name)}")
     description = re.sub(r'\\(["\\])', r"\1", quoted)
+    if YAML_REFUSED.search(description):
+        raise RenderError(
+            f"a character that YAML refuses in the description in {where}"
+        )
     if not description.strip():
         raise RenderError(f"an empty description in {where}")
     if len(description.split()) > MAX_DESCRIPTION_WORDS:
@@ -468,7 +475,7 @@ def guarded(rendered: str, start: int, step_id: str, root: str, path: str) -> st
     body = lf_lines(rendered[start:])
     if body[:1] != [SEAT_GUARD_LINE + "\n"]:
         raise RenderError(f"no seat guard line in {message_path(path)}")
-    if SEAT_GUARD_LINE in "".join(body[1:]):
+    if any(line.rstrip("\n") == SEAT_GUARD_LINE for line in body[1:]):
         raise RenderError(f"a second seat guard line in {message_path(path)}")
     return rendered[:start] + seat_guard(seats) + "".join(body[1:])
 
@@ -485,11 +492,14 @@ def reference_paths(step_id: str, rendered: str, root: str) -> list[str]:
             raise RenderError(f"cannot read {message_path(references)}") from error
     for name in names:
         if not name.endswith(".md") or not os.path.isfile(os.path.join(real, name)):
-            raise RenderError(f"an unsupported reference: {references}/{name}")
+            where = message_path(f"{references}/{name}")
+            raise RenderError(f"an unsupported reference: {where}")
     named = set(REFERENCE_NAMED.findall(rendered))
     for name in sorted(named.symmetric_difference(names)):
         state = "missing" if name in named else "not named by its step"
-        raise RenderError(f"a reference {state}: {message_path(references)}/{name}")
+        raise RenderError(
+            f"a reference {state}: {message_path(f'{references}/{name}')}"
+        )
     return [f"{references}/{name}" for name in names]
 
 

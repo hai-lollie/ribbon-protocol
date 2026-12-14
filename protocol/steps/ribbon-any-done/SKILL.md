@@ -1,6 +1,6 @@
 ---
 name: ribbon-any-done
-description: "Use when this holds: a plan's last card, or a review."
+description: "Use when this holds: a brief that names a plan's last card or a review, or a review with no disposition in the record."
 ---
 <!-- ribbon:seat-guard -->
 

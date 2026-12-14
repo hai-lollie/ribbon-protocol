@@ -1,6 +1,6 @@
 ---
 name: ribbon-any-gate
-description: "Use when this holds: a gate to name in a plan or a card, or to run."
+description: "Use when this holds: a plan or a card on disk with no gate line, or a brief or a card that says to run the gate."
 ---
 <!-- ribbon:seat-guard -->
 

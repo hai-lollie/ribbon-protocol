@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-coders
-description: "Use when this holds: a validated plan with a card whose code commit is not merged into the plan's branch."
+description: "Use when this holds: a validated plan with a card that has no code commit merged into the plan's branch."
 ---
 <!-- ribbon:seat-guard -->
 
