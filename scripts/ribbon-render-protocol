@@ -313,7 +313,7 @@ def seat_files(protocol_root: str, read_pieces: set[str]) -> list[tuple[str, str
     for directory, directories, names in os.walk(protocol_root, onerror=unreadable):
         if directory == protocol_root:
             directories[:] = [
-                d for d in directories if d not in ("rules", STEPS_DIRECTORY)
+                d for d in directories if d not in ("rules", "parts", STEPS_DIRECTORY)
             ]
         for name in names:
             if not is_seat_file(name):

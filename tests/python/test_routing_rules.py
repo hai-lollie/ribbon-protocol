@@ -1,9 +1,13 @@
 """Plan K's routing rules: the belt, step 5, the overlay, the schema, the seat."""
 
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
+PROTOCOL = REPO / "protocol"
+RENDER = REPO / "scripts" / "ribbon-render-protocol"
 BELT = REPO / "protocol" / "belt.md"
 IMPLEMENTATION = REPO / "protocol" / "flows" / "implementation.md"
 OVERLAY = REPO / "protocol" / "handlers" / "herdr_template.md"
@@ -15,7 +19,13 @@ BRANCHES = REPO / "protocol" / "guidance" / "branches.md"
 
 
 def text_of(path):
-    """The text of one protocol piece."""
+    """The text of one file; a protocol piece with the parts it includes."""
+    if PROTOCOL in path.parents:
+        return subprocess.run(
+            [sys.executable, str(RENDER), str(path.relative_to(PROTOCOL))],
+            capture_output=True,
+            check=True,
+        ).stdout.decode("utf-8")
     return path.read_text(encoding="utf-8")
 
 

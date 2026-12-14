@@ -882,7 +882,10 @@ def test_whole_rendering_reads_every_piece_but_the_install_ones(render_repositor
             continue
         if path.name.endswith("-structure.md") or path.name == "seats.md":
             continue
-        if relative.parts[0] == "handlers":
+        if relative.parts[0] == "handlers" or relative.parts[:2] == (
+            "parts",
+            "handlers",
+        ):
             continue
         expected.append(str(relative))
     expected.append("whole-structure.md")
@@ -1457,5 +1460,13 @@ def test_seat_files_leave_out_the_steps(write_piece, expect_render):
     write_piece("a.md", b"a\n")
     write_piece("c.md", b"c\n")
     write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", "rule\n"))
+
+    expect_render("c.md\tc.md", "--seat-files", "a.md")
+
+
+def test_seat_files_leave_out_the_parts(write_piece, expect_render):
+    write_piece("a.md", b"a\n")
+    write_piece("c.md", b"<!-- ribbon:include parts/c/01-one.md -->\n")
+    write_piece("parts/c/01-one.md", b"one\n")
 
     expect_render("c.md\tc.md", "--seat-files", "a.md")
