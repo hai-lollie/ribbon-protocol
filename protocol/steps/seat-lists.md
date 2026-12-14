@@ -6,7 +6,7 @@ from this table. A step starts when its condition, a fact on disk, holds, and en
 | Step file | Seats | Starts when | Leaves |
 |---|---|---|---|
 | `ribbon-architect-design` | architect | the record names a problem from the senior architect that no ADR answers | a draft ADR and its diagrams |
-| `ribbon-architect-security` | architect | a draft ADR whose latest snapshot has no report, with fewer than three security runs; a report with no complete response; or a complete response not committed with its ADR | the response and the reconciled ADR, committed, and the senior architect's review asked |
+| `ribbon-architect-security` | architect | a draft ADR whose latest snapshot has no report, with fewer than three security runs; a report with no complete response; a complete response not committed with its ADR; or a security-relevant change after the third run not yet sent to the senior architect with the architect's analysis | the response and the reconciled ADR, committed, and the senior architect's review asked |
 | `ribbon-architect-plan` | architect | an ADR that the senior architect accepted, with no plan that she validated | a plan, its acceptance file and its cards |
 | `ribbon-architect-route` | architect | inside Herdr, an assignment in the record with no brief on disk | the seat's model and effort, recorded, and the brief that names them |
 | `ribbon-architect-launch` | architect | inside Herdr, a brief on disk for an agent that no harness runs, with no launch line, an open one that names no session, or only lines closed as not started | the agent's tab, its verified model, and its open launch line naming its session |
