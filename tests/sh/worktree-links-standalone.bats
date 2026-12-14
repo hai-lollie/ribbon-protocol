@@ -747,3 +747,58 @@ EOF
   grep -Fq -- "ribbon-new-project: path changed since preview: ${config} (hook.ribbon-worktree-links section); nothing removed" \
     "${BATS_TEST_TMPDIR}/stderr"
 }
+
+@test 'uninstall reports an AGENTS.md swapped for a dangling link at the prompt as changed' {
+  new_sandbox
+  install example-project "${PROJ}"
+  prompt_fixture
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_ANSWER=dangle RIBBON_TEST_TARGET="${PROJ}/AGENTS.md" \
+    RIBBON_TEST_AWAY="${SANDBOX}/agents.away" \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    uninstall example-project --remove-ribbon
+  assert_failure 1
+  grep -Fq -- 'ribbon-new-project: path changed since preview: AGENTS.md (Ribbon pointer line only); nothing removed' \
+    "${BATS_TEST_TMPDIR}/stderr"
+}
+
+@test 'uninstall reports a config swapped for a dangling link at the prompt as changed' {
+  new_sandbox
+  install example-project "${PROJ}"
+  local config="${PROJ}/.git/config"
+  prompt_fixture
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_ANSWER=dangle RIBBON_TEST_TARGET="${config}" \
+    RIBBON_TEST_AWAY="${SANDBOX}/config.away" \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    uninstall example-project --remove-ribbon
+  assert_failure 1
+  grep -Fq -- "ribbon-new-project: path changed since preview: ${config} (hook.ribbon-worktree-links section); nothing removed" \
+    "${BATS_TEST_TMPDIR}/stderr"
+}
+
+@test 'uninstall removes no section through a config swapped for a link to its copy at the prompt' {
+  new_sandbox
+  install example-project "${PROJ}"
+  local away="${SANDBOX}/config.away"
+  prompt_fixture
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_COMMON="${PROJ}/.git" RIBBON_TEST_ANSWER=config \
+    RIBBON_TEST_AWAY="${away}" \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    uninstall example-project --remove-ribbon
+  assert_failure 1
+  run --separate-stderr git config --file "${away}" --get hook.ribbon-worktree-links.event
+  assert_success
+}
+
+@test 'uninstall counts the copy as removed when the close after its removal fails' {
+  new_sandbox
+  install example-project "${PROJ}"
+  local copy="${PROJ}/.git/ribbon/worktree-links"
+  removal_fault_fixture
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_PROJECT="${PROJ}" RIBBON_TEST_FAULT=close-after-copy \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    uninstall example-project --remove-ribbon --yes
+  assert_failure 1
+  assert_not_exists "${copy}"
+  run --separate-stderr cat "${BATS_TEST_TMPDIR}/stderr"
+  assert_line "  ${copy}"
+}

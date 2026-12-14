@@ -322,8 +322,16 @@ def config_unchanged(entry: dict[str, object]) -> bool:
         return False
 
 
-def unlink_in_its_folder(entry: dict[str, object]) -> None:
-    """Unlink the hook's copy through a descriptor of the folder it was planned in."""
+def unchanged_since_preview(path: object, original: os.stat_result) -> bool:
+    """Return whether the path is, by lstat, the object the preview saw."""
+    try:
+        return same_inode(original, os.lstat(path))
+    except OSError:
+        return False
+
+
+def unlink_in_its_folder(entry: dict[str, object], completed: list[str]) -> None:
+    """Unlink the hook's copy in its planned folder's descriptor; record it done."""
     folder = os.path.dirname(entry["name"])
     leaf = os.path.basename(entry["name"])
     try:
@@ -341,6 +349,7 @@ def unlink_in_its_folder(entry: dict[str, object]) -> None:
         ):
             raise OSError("path changed since preview")
         os.unlink(leaf, dir_fd=fd)
+        completed.append(entry["label"])
     finally:
         os.close(fd)
 
@@ -503,9 +512,9 @@ def uninstall() -> None:  # noqa: C901
                         "nothing removed"
                     )
                 break
-        for name, _, _, replacement in preview:
+        for name, original, _, replacement in preview:
             path = root / name
-            if not os.path.lexists(path):
+            if not unchanged_since_preview(path, original):
                 report_changed(changed)
                 refuse(f"path changed since preview: {name}; nothing removed")
             if not os.access(path.parent, os.W_OK | os.X_OK) or (
@@ -521,7 +530,11 @@ def uninstall() -> None:  # noqa: C901
         # so that parent must be readable too (B5); the section's and the
         # copy's checks are unchanged.
         for entry in hook_plan:
-            if not os.path.lexists(entry["path"]):
+            if not (
+                config_unchanged(entry)
+                if entry["action"] == "section"
+                else unchanged_since_preview(entry["path"], entry["original"])
+            ):
                 report_changed(changed)
                 refuse(f"path changed since preview: {entry['label']}; nothing removed")
             directory = os.path.dirname(entry["path"])
@@ -616,7 +629,7 @@ def uninstall() -> None:  # noqa: C901
                         os.unlink(leaf, dir_fd=fd)
                     else:
                         replace_block(fd, leaf, replacement, now.st_mode)
-                completed.append(name)
+                    completed.append(name)
             except OSError as error:
                 stopped(name, error)
         # Then the hook's copy, through a descriptor of the ribbon/ folder it
@@ -628,8 +641,7 @@ def uninstall() -> None:  # noqa: C901
             if entry["action"] != "unlink":
                 continue
             try:
-                unlink_in_its_folder(entry)
-                completed.append(entry["label"])
+                unlink_in_its_folder(entry, completed)
             except OSError as error:
                 stopped(entry["label"], error)
         for entry in hook_plan:
@@ -667,7 +679,7 @@ def uninstall() -> None:  # noqa: C901
                 if now is None or not same_inode(receipt_stat, now) or current != proof:
                     raise OSError("path changed since preview")
                 os.unlink(leaf, dir_fd=fd)
-            completed.append(receipt)
+                completed.append(receipt)
         except OSError as error:
             stopped(receipt, error)
         print("Full-install removal complete. No Git changes were staged.")

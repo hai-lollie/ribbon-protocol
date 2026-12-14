@@ -859,7 +859,7 @@ vendor/component'
   assert_output "Committed as 'Remove the Ribbon pointer from AGENTS.md', but that commit holds more than the pointer line's removal (a Git hook or filter changed it): review it."
 }
 
-@test 'uninstall says the commit holds more when the read-back of the commit fails' {
+@test 'uninstall names the read-back that failed when Git cannot diff the commit' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project"
   make_a_committed_pointer
@@ -878,7 +878,7 @@ vendor/component'
   assert_output '# example-project AGENTS'
   run --separate-stderr tail -n 1 "${SANDBOX}/stdout"
   assert_success
-  assert_output "Committed as 'Remove the Ribbon pointer from AGENTS.md', but that commit holds more than the pointer line's removal (a Git hook or filter changed it): review it."
+  assert_output "Committed as 'Remove the Ribbon pointer from AGENTS.md', but 'git diff-tree' failed, so whether it holds the pointer line's removal alone is not checked: review it."
 }
 
 @test 'uninstall under a Git filter on AGENTS.md leaves the removal uncommitted' {

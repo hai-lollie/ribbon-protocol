@@ -849,3 +849,44 @@ PY
   grep -Fq -- "ribbon-seed-project: path changed since preview: ${config} (hook.ribbon-worktree-links section); nothing removed" \
     "${BATS_TEST_TMPDIR}/stderr"
 }
+
+@test 'full uninstall reports a config swapped for a dangling link at the prompt as changed' {
+  new_sandbox
+  local config="${PROJ}/.git/config"
+  seed_install "${PROJ}"
+  prompt_fixture
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_ANSWER=dangle RIBBON_TEST_TARGET="${config}" \
+    RIBBON_TEST_AWAY="${SANDBOX}/config.away" \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    "${FULL_INSTALLER}" --uninstall --remove-ribbon "${PROJ}"
+  assert_failure 1
+  grep -Fq -- "ribbon-seed-project: path changed since preview: ${config} (hook.ribbon-worktree-links section); nothing removed" \
+    "${BATS_TEST_TMPDIR}/stderr"
+}
+
+@test 'full uninstall reports an owned file that went away at the prompt as changed' {
+  new_sandbox
+  seed_install "${PROJ}"
+  prompt_fixture
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_ANSWER=gone RIBBON_TEST_TARGET="${PROJ}/docs/README.md" \
+    RIBBON_TEST_AWAY="${SANDBOX}/readme.away" \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    "${FULL_INSTALLER}" --uninstall --remove-ribbon "${PROJ}"
+  assert_failure 1
+  grep -Fq -- 'ribbon-seed-project: path changed since preview: docs/README.md; nothing removed' \
+    "${BATS_TEST_TMPDIR}/stderr"
+}
+
+@test 'full uninstall counts the copy as removed when the close after its removal fails' {
+  new_sandbox
+  local copy="${PROJ}/.git/ribbon/worktree-links"
+  seed_install "${PROJ}"
+  removal_fault_fixture
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_PROJECT="${PROJ}" RIBBON_TEST_FAULT=close-after-copy \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    "${FULL_INSTALLER}" --uninstall --remove-ribbon --yes "${PROJ}"
+  assert_failure 1
+  assert_not_exists "${copy}"
+  run --separate-stderr cat "${BATS_TEST_TMPDIR}/stderr"
+  assert_line "  ${copy}"
+}
