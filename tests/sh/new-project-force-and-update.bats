@@ -123,7 +123,7 @@ setup() {
   local local_md="${SANDBOX}/repos/example-project/AGENTS.local.md"
   run install example-project "${SANDBOX}/repos/example-project"
   assert_success
-  sed -i "s/TODO(belt): a person's name/Ana/" "${local_md}"
+  edit_in_place "${local_md}" "s/TODO(belt): a person's name/Ana/"
 
   run install example-project --update
   assert_success
@@ -144,9 +144,11 @@ setup() {
   } > "${SANDBOX}/with-notes.md"
   cp "${SANDBOX}/with-notes.md" "${repo}/AGENTS.local.md"
   # A roster row and the gate, filled before the update: an update keeps them.
-  sed -i 's/| Architect | TODO(belt): a nickname, or nothing | TODO(belt): Anthropic | TODO(belt): claude-opus-5-5 |/| Architect | Kuro-chan | Anthropic | claude-opus-5-5 |/' "${repo}/AGENTS.local.md"
-  sed -i 's/The gate: TODO(belt): the exact commands, in order\./The gate: make check./' "${repo}/AGENTS.local.md"
-  sed -i '/ribbon:standalone:start/a dropped line inside the managed block' "${repo}/AGENTS.local.md"
+  edit_in_place "${repo}/AGENTS.local.md" \
+    's/| Architect | TODO(belt): a nickname, or nothing | TODO(belt): Anthropic | TODO(belt): claude-opus-5-5 |/| Architect | Kuro-chan | Anthropic | claude-opus-5-5 |/'
+  edit_in_place "${repo}/AGENTS.local.md" 's/The gate: TODO(belt): the exact commands, in order\./The gate: make check./'
+  edit_in_place "${repo}/AGENTS.local.md" '/ribbon:standalone:start/a\
+dropped line inside the managed block'
   cp "${repo}/AGENTS.md" "${SANDBOX}/AGENTS.md.before"
   block_outside "${repo}/AGENTS.local.md" "${SANDBOX}/outside.before"
 
@@ -224,8 +226,9 @@ EOF
   local repo="${SANDBOX}/repos/example-project"
   run install example-project "${repo}"
   assert_success
-  sed -i "s/TODO(belt): a person's name/Ana/" "${repo}/AGENTS.local.md"
-  sed -i '/ribbon:standalone:start/a dropped line inside the managed block' "${repo}/AGENTS.local.md"
+  edit_in_place "${repo}/AGENTS.local.md" "s/TODO(belt): a person's name/Ana/"
+  edit_in_place "${repo}/AGENTS.local.md" '/ribbon:standalone:start/a\
+dropped line inside the managed block'
   cp "${repo}/AGENTS.md" "${SANDBOX}/AGENTS.md.before"
 
   run install example-project "${repo}" --force
@@ -268,7 +271,7 @@ EOF
   local local_md="${SANDBOX}/repos/example-project/AGENTS.local.md"
   run install example-project "${SANDBOX}/repos/example-project"
   assert_success
-  sed -i "s/TODO(belt): a person's name/{{INSTANCE}}/" "${local_md}"
+  edit_in_place "${local_md}" "s/TODO(belt): a person's name/{{INSTANCE}}/"
 
   run install example-project --update
   assert_success
@@ -283,7 +286,7 @@ EOF
   local local_md="${SANDBOX}/repos/example-project/AGENTS.local.md"
   run install example-project "${SANDBOX}/repos/example-project"
   assert_success
-  sed -i '/ribbon:standalone:end/d' "${local_md}"
+  edit_in_place "${local_md}" '/ribbon:standalone:end/d'
   cp "${local_md}" "${SANDBOX}/local-md-before.md"
 
   run --separate-stderr install example-project --update
@@ -298,7 +301,7 @@ EOF
   local local_md="${SANDBOX}/repos/example-project/AGENTS.local.md"
   run install example-project "${SANDBOX}/repos/example-project"
   assert_success
-  sed -i '/ribbon:belt:end/d' "${local_md}"
+  edit_in_place "${local_md}" '/ribbon:belt:end/d'
   cp "${local_md}" "${SANDBOX}/local-md-before.md"
 
   run --separate-stderr install example-project --update

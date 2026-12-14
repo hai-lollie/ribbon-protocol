@@ -262,21 +262,34 @@ setup() {
 
 @test 'script keeps a target that ends with a newline' {
   new_sandbox
-  # The main checkout's CLAUDE.md leads to a committed file whose name ends with a newline.
-  local name=$'notes\n'
-  printf '# the notes behind a newline\n' > "${PROJ}/${name}"
-  gitc add -- "${name}"
-  gitc commit -q -m 'track a name that ends with a newline'
-  ln -s -- "${name}" "${PROJ}/CLAUDE.md"
+  link_claude_to_a_name_ending_with_a_newline
   WT="${SANDBOX}/wt"
   gitc worktree add -q -b newline "${WT}"
   run bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
   assert_success
-  # Byte for byte: readlink names the file's name, its newline, and then readlink's own.
-  readlink "${WT}/CLAUDE.md" > "${BATS_TEST_TMPDIR}/target"
-  printf '%s\n' "${name}" > "${BATS_TEST_TMPDIR}/expected"
+  # Byte for byte: readlink -n prints the target as it is, its newline included.
+  readlink -n "${WT}/CLAUDE.md" > "${BATS_TEST_TMPDIR}/target"
+  printf 'notes\n' > "${BATS_TEST_TMPDIR}/expected"
+  # A failure shows both byte lists, so the run says which byte differs.
+  printf 'expected:\n'
+  od -c "${BATS_TEST_TMPDIR}/expected"
+  printf 'target:\n'
+  od -c "${BATS_TEST_TMPDIR}/target"
   assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/target"
   [[ "$(cat "${WT}/CLAUDE.md")" = '# the notes behind a newline' ]]
+}
+
+@test 'script keeps a target that ends with a newline where readlink adds none after it' {
+  new_sandbox
+  link_claude_to_a_name_ending_with_a_newline
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b newline "${WT}"
+  put_bsd_readlink_on_path
+  run bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
+  assert_success
+  readlink -n "${WT}/CLAUDE.md" > "${BATS_TEST_TMPDIR}/target"
+  printf 'notes\n' > "${BATS_TEST_TMPDIR}/expected"
+  assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/target"
 }
 
 @test 'script leaves a dangling link the worktree already has' {

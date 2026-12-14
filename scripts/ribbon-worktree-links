@@ -59,8 +59,8 @@ for f in AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
     && [ ! -e "${top}/${f}" ] && [ ! -L "${top}/${f}" ]; then
     target=${main}/${f}
     if [ -L "${main}/${f}" ]; then
-      link=$(readlink "${main}/${f}" && printf x)
-      link=${link%?x}
+      link=$(readlink -n "${main}/${f}" && printf x)
+      link=${link%x}
       case ${link} in
         /*) ;;
         *)

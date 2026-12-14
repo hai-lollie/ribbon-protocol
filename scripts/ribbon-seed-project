@@ -12,6 +12,9 @@
 # amendment; a coding rule installs only by choice. --ribbon-home DIR is the template checkout, this
 # script's repository by default. Needs bash 4.4 (macOS ships 3.2): before it, `set -u` treats an
 # empty array as unbound; this script expands them.
+
+# shellcheck enable=require-variable-braces,add-default-case,deprecate-which
+# shellcheck enable=avoid-nullary-conditions,check-extra-masked-returns
 if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
   printf 'ribbon-seed-project: needs bash 4.4 or newer, not %s; on macOS: brew install bash\n' \
     "${BASH_VERSION}" >&2
@@ -56,6 +59,7 @@ OWNED_INSTALL_FILES=()
 AGENTS_BLOCK_KIND=''
 AGENTS_BLOCK_DIGEST=''
 DOC_SEEDS=()
+TEMPLATE_DOCS=()
 SELECTED_RULES=()
 SELECTED_TEMPLATE_RULES=()
 PLANNED_RULE_PATHS=()
@@ -94,10 +98,12 @@ commits it for every collaborator. A project seeded before rules/ existed
 gets a rules-only amendment instead of a refusal. A coding rule installs
 only when picked in a terminal or named by a flag.
 
-In a Git project, a seed and --update need git 2.56.1 or newer, and set a
-hook in the repository's own Git config that links the local files into
-each new worktree. --uninstall previews the removal of that hook too (its
-config section and its script copy); --remove-ribbon applies it.
+In a Git project, a seed and --update need git 2.56.1 or newer, and, from
+the main checkout, set a hook in the repository's own Git config that
+links the local files into each new worktree; a linked worktree, a
+subdirectory of the repository and a checkout whose Git folder lies
+outside it get no hook. --uninstall previews the removal of that hook too
+(its config section and its script copy); --remove-ribbon applies it.
 In a Git repository, a seed, a rules amendment and --update also need a
 work tree with no uncommitted change to a tracked file (untracked files
 are fine), and stop before writing anything otherwise.
@@ -113,7 +119,8 @@ Options:
                      anything is written. Default in a terminal: a
                      multi-select picker offers the files. Non-interactive
                      runs skip with a note and never hang.
-  --update           Render the block and the seat files again; keep the roster and the gate.
+  --update           Render the block and the seat files again, keep the roster and the gate,
+                     and add each docs template that is new since the install.
   --uninstall        Preview removal of a recorded full install; no writes by default.
   --remove-ribbon    Apply the uninstall plan after confirmation; requires --uninstall.
   --yes              Skip confirmation; required for non-interactive removal.
@@ -130,17 +137,6 @@ Examples:
   scripts/ribbon-seed-project ~/dev/my-app \
       --import-rules xunit-patterns.md --import-rules clojure-preferences.md
 EOF
-}
-
-# Checked before any mutating step, so a typo in --import-rules fails before anything is written.
-validate_import_rules() {
-  [[ "${#IMPORT_RULES[@]}" -gt 0 ]] || return 0
-  local f
-  for f in "${IMPORT_RULES[@]}"; do
-    [[ "${f}" != */* ]] || die "--import-rules takes file names, not paths: ${f}"
-    [[ -f "${HOME}/.claude/rules/${f}" ]] \
-      || die "--import-rules file not found: ${HOME}/.claude/rules/${f}"
-  done
 }
 
 parse_args() {
@@ -194,14 +190,9 @@ parse_args() {
     || die "unexpected extra arguments: ${positional[*]:1}"
 }
 
-# -L first: a link is known as one without consulting its target.
-path_present() {
-  [[ -L "$1" || -e "$1" ]]
-}
-
 # Refuses a character below U+0020 or U+007F: a canonicalization could trim it into another path.
 validate_path_characters() {
-  python3 - "$1" "$2" << 'PY'
+  python3 -I - "$1" "$2" << 'PY'
 import sys
 
 what, path = sys.argv[1:3]
@@ -219,19 +210,22 @@ file_digest() {
   printf '%s\n' "${checksum%% *}"
 }
 
-record_owned_doc() {
+# The docs an install records in its receipt: four guides, and the tasks and llm-context templates.
+owned_install_doc() {
   local rel="$1" name="${1##*/}"
   case "${rel}" in
-    docs/README.md | docs/field-guide.md | docs/tasks/README.md | docs/llm-context/README.md)
-      OWNED_INSTALL_FILES+=("${rel}")
-      ;;
+    docs/README.md | docs/field-guide.md | docs/tasks/README.md | docs/llm-context/README.md) ;;
     *)
-      if [[ "${rel%/*}" == docs/tasks && "${name}" == _template.* ]] \
-        || [[ "${rel%/*}" == docs/llm-context && "${name}" == _*.md ]]; then
-        OWNED_INSTALL_FILES+=("${rel}")
-      fi
+      [[ "${rel%/*}" == docs/tasks && "${name}" == _template.* ]] \
+        || [[ "${rel%/*}" == docs/llm-context && "${name}" == _*.md ]]
       ;;
   esac
+}
+
+record_owned_doc() {
+  if owned_install_doc "$1"; then
+    OWNED_INSTALL_FILES+=("$1")
+  fi
 }
 
 # A planned write goes only through real project directories, never a link or a non-directory entry.
@@ -296,52 +290,6 @@ canonicalize_project_repo() {
   validate_path_characters 'the project repo path' "${PROJECT_REPO}"
 }
 
-# Walk the link without dropping missing components canceled by `..`.
-missing_link_component_matches_write() {
-  local pending="$1" destination="$2" parent='' component entry target hops=0
-  while [[ -n "${pending}" ]]; do
-    component="${pending%%/*}"
-    if [[ "${pending}" == */* ]]; then pending="${pending#*/}"; else pending=''; fi
-    case "${component}" in
-      '' | .) continue ;;
-      ..)
-        parent="${parent%/*}"; continue
-        ;;
-    esac
-    entry="${parent}/${component}"
-    if [[ -L "${entry}" ]]; then
-      if ((++hops > 40)); then return 1; fi
-      target="$(readlink -n -- "${entry}" && printf /)" || die "cannot read project link: ${entry}"
-      if [[ "${target}" == /* ]]; then parent=''; fi
-      pending="${target}${pending}"
-    else
-      if [[ ! -e "${entry}" && ("${destination}" == "${entry}" || "${destination}" == "${entry}/"*) ]]; then
-        return 0
-      fi
-      parent="${entry}"
-    fi
-  done
-  return 1
-}
-
-validate_existing_project_paths() {
-  local destination="$1" path resolved_destination='' target
-  for path in "${EXISTING_PROJECT_DOCS_AND_RULES[@]}"; do
-    if [[ ! "${destination}" -ef "${path}" ]]; then
-      [[ -L "${path}" ]] || continue
-      if [[ -z "${resolved_destination}" ]]; then
-        resolved_destination="$(canonical_path "${destination}")"
-      fi
-      target="$(canonical_path "${path}")"
-      if [[ "${resolved_destination}" != "${target}" && "${resolved_destination}" != "${target%/}/"* ]] \
-        && { [[ -e "${path}" ]] || ! missing_link_component_matches_write "${path}" "${resolved_destination}"; }; then
-        continue
-      fi
-    fi
-    die "${destination} would change existing project path: ${path#"${PROJECT_REPO}"/}"
-  done
-}
-
 resolve_repo() {
   [[ -n "${PROJECT_REPO}" ]] || {
     usage
@@ -398,39 +346,6 @@ confirm_target() {
     if [[ "${answer}" != "y" && "${answer}" != "Y" ]]; then
       die "aborted"
     fi
-  fi
-}
-
-# A bare repository answers 'false' with exit 0, and is no work tree (R6.4).
-in_a_git_work_tree() {
-  local inside
-  inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2> /dev/null)" || return 1
-  [[ "${inside}" == true ]]
-}
-
-# The worktree links need Git 2.56.1 or newer (H1); an unreadable version is refused, never guessed.
-refuse_an_old_git() {
-  in_a_git_work_tree || return 0
-  local output version numbers rest major=0 minor=0 patch=0
-  output="$(git --version 2> /dev/null)" || output=''
-  version="${output#git version }"
-  numbers=''
-  if [[ "${output}" == 'git version '* ]] \
-    && [[ "${version}" =~ ^([0-9]+(\.[0-9]+){0,2})(.*)$ ]]; then
-    rest="${BASH_REMATCH[3]}"
-    if [[ -z "${rest}" || "${rest:0:1}" == '.' || "${rest:0:1}" == ' ' ]]; then
-      numbers="${BASH_REMATCH[1]}"
-    fi
-  fi
-  if [[ -n "${numbers}" ]]; then
-    IFS=. read -r major minor patch <<< "${numbers}"
-    minor="${minor:-0}"
-    patch="${patch:-0}"
-  fi
-  if ((10#${major} < 2
-    || (10#${major} == 2 && 10#${minor} < 56)
-    || (10#${major} == 2 && 10#${minor} == 56 && 10#${patch} < 1))); then
-    die "needs git 2.56.1 or newer for its worktree links, not ${version}; on macOS: brew install git"
   fi
 }
 
@@ -502,57 +417,6 @@ refuse_scratch_inside_a_destination() {
   done
 }
 
-validate_refresh_destination() {
-  local destination="$1" name instruction resolved_destination resolved_instruction
-  validate_existing_project_paths "${destination}"
-  for name in AGENTS.md AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
-    instruction="${PROJECT_REPO}/${name}"
-    if [[ "${destination}" -ef "${instruction}" ]]; then
-      die "${destination} would overwrite ${name}; refusing to continue"
-    fi
-    # A link to a not-yet-existing destination has no inode to compare.
-    if [[ -L "${instruction}" && ! -e "${instruction}" ]]; then
-      resolved_destination="$(canonical_path "${destination}")"
-      resolved_instruction="$(canonical_path "${instruction}")"
-      if [[ "${resolved_instruction}" == "${resolved_destination}" ]]; then
-        die "${destination} would overwrite ${name}; refusing to continue"
-      fi
-    fi
-  done
-}
-
-# Three tests; WORKTREE_REASON says which one failed, for the summary (revision 6, item 1).
-is_the_main_worktree() {
-  WORKTREE_REASON='no git repository — '
-  local inside top git_dir common_dir
-  inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2> /dev/null)" \
-    || return 1
-  if [[ "${inside}" != true ]]; then
-    WORKTREE_REASON='no git work tree — '
-    return 1
-  fi
-  WORKTREE_REASON="not the repository's main worktree — "
-  top="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute \
-    --show-toplevel 2> /dev/null)" || return 1
-  [[ "$(canonical_path "${top}")" == "$(canonical_path "${PROJECT_REPO}")" ]] \
-    || return 1
-  git_dir="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute \
-    --git-dir 2> /dev/null)" || return 1
-  common_dir="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute \
-    --git-common-dir 2> /dev/null)" || return 1
-  [[ "$(canonical_path "${git_dir}")" == "$(canonical_path "${common_dir}")" ]]
-}
-
-# A checkout whose Git folder lies outside it is not listed first: a hook there links nothing (K2).
-git_lists_the_project_first() {
-  local listing first
-  listing="$(git -C "${PROJECT_REPO}" worktree list --porcelain 2> /dev/null)" \
-    || return 1
-  first="$(printf '%s\n' "${listing}" | sed -n '1s/^worktree //p')"
-  [[ -n "${first}"
-    && "$(canonical_path "${first}")" == "$(canonical_path "${PROJECT_REPO}")" ]]
-}
-
 # Read only; the uninstall reads it too, so it finds Ribbon's own hook whatever the layout (item 4).
 locate_worktree_hook() {
   WORKTREE_SCRIPT=''
@@ -600,20 +464,9 @@ wire_worktree_links() {
   fi
 }
 
-write_worktree_hook_keys() {
-  # Git runs the command, not this script: the value is written literally.
-  # shellcheck disable=SC2016
-  git -C "${PROJECT_REPO}" config --local \
-    hook.ribbon-worktree-links.event post-checkout 2> /dev/null \
-    && git -C "${PROJECT_REPO}" config --local \
-      hook.ribbon-worktree-links.command \
-      'sh "$(git rev-parse --git-common-dir)/ribbon/worktree-links"' 2> /dev/null
-}
-
-# Plans only missing template paths: an occupied entry belongs to the project.
-prepare_doc_seeds() {
+# Every file under the template's docs/ but the two install records, in byte order.
+collect_template_docs() {
   local raw_list f rel
-  local -a missing=()
   raw_list="$(mktemp)"
   if ! find "${RIBBON_HOME}/docs" -type f -print0 2> /dev/null | sort -z > "${raw_list}"; then
     rm -f "${raw_list}"
@@ -622,16 +475,44 @@ prepare_doc_seeds() {
   while IFS= read -r -d '' f; do
     rel="${f#"${RIBBON_HOME}"/}"
     [[ "${rel}" != "${SEED_RECORD}" && "${rel}" != "${INSTALL_RECEIPT}" ]] || continue
-    DOC_SEEDS+=("${rel}")
+    TEMPLATE_DOCS+=("${rel}")
   done < "${raw_list}"
   rm -f "${raw_list}"
-  for rel in "${DOC_SEEDS[@]}"; do
+}
+
+# Plans only missing template paths: an occupied entry belongs to the project.
+prepare_doc_seeds() {
+  local rel
+  collect_template_docs
+  for rel in "${TEMPLATE_DOCS[@]}"; do
     validate_project_directory "${rel%/*}"
     path_present "${PROJECT_REPO}/${rel}" && continue
     validate_instruction_destination "${rel}"
-    missing+=("${rel}")
+    DOC_SEEDS+=("${rel}")
   done
-  DOC_SEEDS=("${missing[@]}")
+}
+
+# On --update, a missing template of a recorded kind that the receipt does not name: a new one.
+prepare_update_doc_seeds() {
+  local rel
+  collect_template_docs
+  for rel in "${TEMPLATE_DOCS[@]}"; do
+    owned_install_doc "${rel}" || continue
+    recorded_doc "${rel}" && continue
+    validate_project_directory "${rel%/*}"
+    path_present "${PROJECT_REPO}/${rel}" && continue
+    validate_instruction_destination "${rel}"
+    DOC_SEEDS+=("${rel}")
+  done
+}
+
+# A seed's bytes: the docs README with the version on its first line, any other template as it is.
+seed_doc_text() {
+  if [[ "$1" == docs/README.md ]]; then
+    sed "1s|<ribbon-version>|${SEED_VERSION}|" "${RIBBON_HOME}/$1"
+  else
+    cat "${RIBBON_HOME}/$1"
+  fi
 }
 
 seed_docs() {
@@ -642,7 +523,7 @@ seed_docs() {
     if [[ "${rel}" == docs/README.md ]]; then
       (
         set -o noclobber
-        sed "1s|<ribbon-version>|${SEED_VERSION}|" "${RIBBON_HOME}/${rel}" > "${destination}"
+        seed_doc_text "${rel}" > "${destination}"
       )
     else
       cp "${RIBBON_HOME}/${rel}" "${destination}"
@@ -718,7 +599,8 @@ uninstall_full_install() {
     || die "missing ${program}"
   [[ -r "${program}" ]] \
     || die "cannot read ${program}"
-  python3 "${program}" \
+  # -I: neither the program's folder nor the working directory shadows a standard module.
+  python3 -I "${program}" \
     "${PROJECT_REPO}" "${INSTALL_RECEIPT}" "${SEED_RECORD}" "${START_MARK}" "${END_MARK}" \
     "${hook_copy}" "${REMOVE_RIBBON}" "${ASSUME_YES}"
 }
@@ -805,7 +687,7 @@ validate_instruction_destination() {
 
 # Refuses an AGENTS.md that already holds a Ribbon block, or is a link or has other names.
 prepare_agents_md() {
-  local agents="${PROJECT_REPO}/AGENTS.md"
+  local agents="${PROJECT_REPO}/AGENTS.md" links
   if [[ -f "${agents}" ]]; then
     [[ -r "${agents}" ]] || die "not readable: ${agents}"
     if grep -qE "^${START_MARK}"$'\r''?$' "${agents}"; then
@@ -815,10 +697,11 @@ prepare_agents_md() {
   fi
   validate_instruction_destination AGENTS.md
   if path_present "${agents}"; then
-    if [[ -L "${agents}" || ! -f "${agents}" ]] \
-      || [[ "$(python3 -c 'import os, sys; print(os.stat(sys.argv[1]).st_nlink)' "${agents}")" != "1" ]]; then
+    if [[ -L "${agents}" || ! -f "${agents}" ]]; then
       die "AGENTS.md is a link or has other names; refusing to write it"
     fi
+    links="$(python3 -I -c 'import os, sys; print(os.stat(sys.argv[1]).st_nlink)' "${agents}")" || links=""
+    [[ "${links}" == 1 ]] || die "AGENTS.md is a link or has other names; refusing to write it"
   fi
 }
 
@@ -867,10 +750,11 @@ cleanup_render_dir() {
 run_renderer() {
   local output="$1"
   shift
-  if ! "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
+  if ! python3 -I "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
     --protocol "${RIBBON_HOME}/protocol" \
     --set PROTOCOL_DIR=.ribbon/protocol "$@" > "${output}" 2> "${output}.error"; then
-    die "cannot render the protocol: $(cat "${output}.error")"
+    # The message is best effort; the render failed either way.
+    die "cannot render the protocol: $(cat "${output}.error" || true)"
   fi
 }
 
@@ -901,7 +785,7 @@ render_protocol() {
   done < "${SEAT_LIST_FILE}"
   index=0
   for path in "${SEAT_PATHS[@]}"; do
-    run_renderer "${SEAT_RENDERS[$index]}" "${path}"
+    run_renderer "${SEAT_RENDERS[${index}]}" "${path}"
     index=$((index + 1))
   done
 }
@@ -1028,7 +912,8 @@ normalized_block_digest() {
 full_instruction_block() {
   printf '\n%s\n' "${START_MARK}"
   cat "${BLOCK_FILE}"
-  if [[ -s "${BLOCK_FILE}" ]] && [[ -n "$(tail -c 1 "${BLOCK_FILE}")" ]]; then
+  # A file just written; a failed read adds no newline.
+  if [[ -s "${BLOCK_FILE}" ]] && [[ -n "$(tail -c 1 "${BLOCK_FILE}" || true)" ]]; then
     printf '\n'
   fi
   printf '%s\n' "${END_MARK}"
@@ -1056,7 +941,7 @@ write_seat_files() {
     mkdir -p "${PROJECT_REPO}/${rel%/*}"
     (
       set -o noclobber
-      cat "${SEAT_RENDERS[$index]}" > "${PROJECT_REPO}/${rel}"
+      cat "${SEAT_RENDERS[${index}]}" > "${PROJECT_REPO}/${rel}"
     )
     WRITTEN_PATHS+=("${rel}")
     index=$((index + 1))
@@ -1074,7 +959,7 @@ write_temporary_directory() {
     return 0
   fi
   # Both paths stay out of WRITTEN_PATHS: the uninstall keeps them.
-  python3 - "${PROJECT_REPO}" << 'PY'
+  python3 -I - "${PROJECT_REPO}" << 'PY'
 import errno
 import os
 import sys
@@ -1122,7 +1007,7 @@ PY
 
 # A regular file only; fstat's device and inode must match lstat's, so a swapped path is refused.
 ribbon_owns_the_temporary_gitignore() {
-  python3 - "${PROJECT_REPO}/.ribbon/tmp/.gitignore" << 'PY'
+  python3 -I - "${PROJECT_REPO}/.ribbon/tmp/.gitignore" << 'PY'
 import os
 import stat
 import sys
@@ -1162,21 +1047,6 @@ temporary_directory_line() {
   fi
 }
 
-# Linked is a link to the AGENTS file or an @ import of it; neither Claude file is ever touched.
-warn_unlinked_claude_files() {
-  local suffix agents claude
-  for suffix in .md .local.md; do
-    agents="AGENTS${suffix}"
-    claude="CLAUDE${suffix}"
-    [[ -f "${PROJECT_REPO}/${agents}" && -f "${PROJECT_REPO}/${claude}" ]] || continue
-    if [[ -L "${PROJECT_REPO}/${claude}" && "${PROJECT_REPO}/${claude}" -ef "${PROJECT_REPO}/${agents}" ]] \
-      || grep -Eq "^@(\./)?${agents//./\\.}[[:space:]]*$" "${PROJECT_REPO}/${claude}" 2> /dev/null; then
-      continue
-    fi
-    printf 'warning: %s does not point to %s; left unchanged\n' "${claude}" "${agents}" >&2
-  done
-}
-
 # "Nothing to commit" needs a commit to compare with: with no HEAD yet, the install commits.
 commit_seed() {
   local version
@@ -1205,6 +1075,7 @@ commit_seed() {
 print_summary() {
   local version
   version="$(head -1 "${RIBBON_HOME}/VERSION")"
+  # $(temporary_directory_line) in the text below: a summary line; the run's work is done.
   cat << EOF
 Seeded the Ribbon Protocol (${version}) into ${PROJECT_REPO}:
 
@@ -1214,7 +1085,7 @@ Seeded the Ribbon Protocol (${version}) into ${PROJECT_REPO}:
   uninstall proof ${INSTALL_RECEIPT}
   AGENTS.md       the rules that bind every seat (${START_MARK} .. ${END_MARK})
   .ribbon/        each seat's files under .ribbon/protocol/ (${#SEAT_FILES[@]} files)
-$(temporary_directory_line)
+$(temporary_directory_line || true)
   worktrees:      ${WORKTREE_NOTE}
   Claude files   left unchanged
   git:            ${COMMIT_NOTE}
@@ -1236,7 +1107,7 @@ validate_rule_source_readability() {
     path_present "${PROJECT_REPO}/${destination}" && continue
     seen=0
     for filled_destination in ${filled[@]+"${filled[@]}"}; do
-      [[ "${filled_destination}" == "${destination}" ]] && seen=1
+      names_one_rule_file "${PROJECT_REPO}/rules" "${filled_destination}" "${destination}" && seen=1
     done
     ((seen == 0)) || continue
     [[ -r "${RIBBON_HOME}/protocol/rules/${name}_rule.md" ]] \
@@ -1248,7 +1119,7 @@ validate_rule_source_readability() {
     path_present "${PROJECT_REPO}/${destination}" && continue
     seen=0
     for filled_destination in ${filled[@]+"${filled[@]}"}; do
-      [[ "${filled_destination}" == "${destination}" ]] && seen=1
+      names_one_rule_file "${PROJECT_REPO}/rules" "${filled_destination}" "${destination}" && seen=1
     done
     ((seen == 0)) || continue
     [[ -r "${HOME}/.claude/rules/${f}" ]] \
@@ -1261,7 +1132,8 @@ validate_rule_source_readability() {
 select_rules() {
   local -a template_names=() candidates=()
   local name f picked list known t
-  mapfile -t template_names < <(list_template_rules)
+  # resolve_repo and resolve_update_repo tested protocol/rules; an empty list refuses each --rule.
+  mapfile -t template_names < <(list_template_rules || true)
 
   for name in ${TEMPLATE_RULES[@]+"${TEMPLATE_RULES[@]}"}; do
     [[ "${name}" != */* ]] || die "--rule takes rule names, not paths: ${name}"
@@ -1302,6 +1174,7 @@ select_rules() {
       case "${picked}" in
         *'  (Ribbon Protocol)') SELECTED_TEMPLATE_RULES+=("${picked%"  (Ribbon Protocol)"}") ;;
         *'  (~/.claude/rules)') SELECTED_RULES+=("${picked%"  (~/.claude/rules)"}") ;;
+        *) ;;
       esac
     done
   else
@@ -1350,7 +1223,7 @@ pick_rules() {
             printf 'Not a rule number: %s\n' "${tok}" >&2
             continue
           fi
-          local num=$((10#$tok))
+          local num=$((10#${tok}))
           if ((num < 1 || num > ${#options[@]})); then
             printf 'No rule number %s.\n' "${tok}" >&2
             continue
@@ -1473,7 +1346,7 @@ resolve_update_repo() {
 
 # Refuses an invalid v2 receipt; fills RECORDED_DOCS, RECORDED_SEATS and UPDATE_BLOCK_KIND.
 read_update_receipt() {
-  python3 - "${PROJECT_REPO}/${INSTALL_RECEIPT}" "${SEED_RECORD}" \
+  python3 -I - "${PROJECT_REPO}/${INSTALL_RECEIPT}" "${SEED_RECORD}" \
     "${RENDER_DIR}/receipt-docs" "${RENDER_DIR}/receipt-seats" \
     "${RENDER_DIR}/receipt-kind" << 'PY'
 import re
@@ -1568,7 +1441,7 @@ prepare_update_agents_md() {
 }
 
 extract_agents_block() {
-  python3 - "${PROJECT_REPO}/AGENTS.md" "${START_MARK}" "${END_MARK}" \
+  python3 -I - "${PROJECT_REPO}/AGENTS.md" "${START_MARK}" "${END_MARK}" \
     "${OLD_BLOCK_FILE}" << 'PY'
 import sys
 
@@ -1607,7 +1480,7 @@ PY
 
 # Prints 'changed' or 'same', and writes only when a byte changed.
 splice_agents_block() {
-  python3 - "${PROJECT_REPO}/AGENTS.md" "${START_MARK}" "${END_MARK}" \
+  python3 -I - "${PROJECT_REPO}/AGENTS.md" "${START_MARK}" "${END_MARK}" \
     "${BLOCK_FILE}" << 'PY'
 import os
 import secrets
@@ -1667,6 +1540,17 @@ print("changed")
 PY
 }
 
+# A docs path that the receipt names.
+recorded_doc() {
+  local candidate="$1" entry
+  for entry in "${RECORDED_DOCS[@]}"; do
+    if [[ "${entry%%$'\t'*}" == "${candidate}" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 recorded_seat() {
   local candidate="$1" name
   for name in "${RECORDED_SEATS[@]}"; do
@@ -1722,7 +1606,7 @@ validate_update_instruction_aliases() {
 
 # An existing leaf must be a regular file with one hard link; retired seats join the chain check.
 validate_update_destinations() {
-  local rel path current component
+  local rel path current component links
   local -a parts
   for rel in "${SEAT_FILES[@]}" "${SEED_RECORD}" "${INSTALL_RECEIPT}" "AGENTS.md"; do
     current="${PROJECT_REPO}"
@@ -1735,10 +1619,11 @@ validate_update_destinations() {
     done
     path="${PROJECT_REPO}/${rel}"
     if [[ -e "${path}" || -L "${path}" ]]; then
-      if [[ -L "${path}" || ! -f "${path}" ]] \
-        || [[ -n "$(find "${path}" -maxdepth 0 -links +1 -print -quit)" ]]; then
+      if [[ -L "${path}" || ! -f "${path}" ]]; then
         die "unsafe destination: ${rel}"
       fi
+      links="$(find "${path}" -maxdepth 0 -links +1 -print -quit)" || die "unsafe destination: ${rel}"
+      [[ -z "${links}" ]] || die "unsafe destination: ${rel}"
     fi
   done
   for rel in "${REMOVED_SEAT_PATHS[@]}"; do
@@ -1755,7 +1640,7 @@ validate_update_destinations() {
 
 # Arguments: the source file, then the target, which keeps its mode (0644 for a new file).
 write_update_file() {
-  python3 - "$1" "$2" << 'PY'
+  python3 -I - "$1" "$2" << 'PY'
 import os
 import secrets
 import stat
@@ -1786,9 +1671,9 @@ PY
 write_update_seat_files() {
   local rel index=0
   for rel in "${SEAT_FILES[@]}"; do
-    if ! cmp -s "${SEAT_RENDERS[$index]}" "${PROJECT_REPO}/${rel}" 2> /dev/null; then
+    if ! cmp -s "${SEAT_RENDERS[${index}]}" "${PROJECT_REPO}/${rel}" 2> /dev/null; then
       mkdir -p "${PROJECT_REPO}/${rel%/*}"
-      write_update_file "${SEAT_RENDERS[$index]}" "${PROJECT_REPO}/${rel}"
+      write_update_file "${SEAT_RENDERS[${index}]}" "${PROJECT_REPO}/${rel}"
       UPDATED_PATHS+=("${rel}")
       UPDATED_SEATS=$((UPDATED_SEATS + 1))
       UPDATE_CHANGED=1
@@ -1806,7 +1691,7 @@ write_update_agents_md() {
   fi
 }
 
-# Then the directories they leave empty, os.rmdir deepest first, and never through a link.
+# Then the folders left empty, deepest first, never through a link; what it cannot remove stays.
 remove_update_seats() {
   local rel
   ((${#REMOVED_SEAT_PATHS[@]} > 0)) || return 0
@@ -1816,7 +1701,7 @@ remove_update_seats() {
     REMOVED_SEAT_COUNT=$((REMOVED_SEAT_COUNT + 1))
     UPDATE_CHANGED=1
   done
-  python3 - "${PROJECT_REPO}" "${REMOVED_SEAT_PATHS[@]}" << 'PY'
+  python3 -I - "${PROJECT_REPO}" "${REMOVED_SEAT_PATHS[@]}" << 'PY'
 import errno
 import os
 from pathlib import PurePosixPath
@@ -1832,31 +1717,42 @@ for name in sys.argv[2:]:
     for depth in range(len(parts) - 1, 0, -1):
         directories.add(PurePosixPath(*parts[:depth]).as_posix())
 ordered = sorted(directories, key=lambda path: (-len(PurePosixPath(path).parts), path))
-root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+
+
+def note(text):
+    try:
+        os.write(2, os.fsencode(f"note: {text}\n"))
+    except OSError:
+        pass
+
+
 try:
-    for name in ordered:
-        fd = os.dup(root_fd)
-        try:
-            parts = PurePosixPath(name).parts
-            for component in parts[:-1]:
-                child = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                                dir_fd=fd)
+    root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for name in ordered:
+            fd = os.dup(root_fd)
+            try:
+                parts = PurePosixPath(name).parts
+                for component in parts[:-1]:
+                    child = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                    dir_fd=fd)
+                    os.close(fd)
+                    fd = child
+                info = os.stat(parts[-1], dir_fd=fd, follow_symlinks=False)
+                if not stat.S_ISDIR(info.st_mode):
+                    continue
+                os.rmdir(parts[-1], dir_fd=fd)
+            except FileNotFoundError:
+                continue
+            except OSError as error:
+                if error.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                    note(f"left the folder {root}/{name} in place: {error.strerror}")
+            finally:
                 os.close(fd)
-                fd = child
-            info = os.stat(parts[-1], dir_fd=fd, follow_symlinks=False)
-            if not stat.S_ISDIR(info.st_mode):
-                continue
-            os.rmdir(parts[-1], dir_fd=fd)
-        except FileNotFoundError:
-            continue
-        except OSError as error:
-            if error.errno in (errno.ENOTEMPTY, errno.EEXIST):
-                continue
-            raise
-        finally:
-            os.close(fd)
-finally:
-    os.close(root_fd)
+    finally:
+        os.close(root_fd)
+except OSError as error:
+    note(f"left the folders under {root}/.ribbon in place: {error.strerror}")
 PY
 }
 
@@ -1873,8 +1769,12 @@ build_update_receipt() {
       [[ -n "${name}" ]] || continue
       printf 'file\0%s\0%s\0' "${name}" "${digest}"
     done < "${RENDER_DIR}/receipt-docs"
+    for rel in "${DOC_SEEDS[@]}"; do
+      digest="$(seed_doc_text "${rel}" | file_digest)"
+      printf 'file\0%s\0%s\0' "${rel}" "${digest}"
+    done
     for rel in "${SEAT_FILES[@]}"; do
-      digest="$(file_digest < "${SEAT_RENDERS[$index]}")"
+      digest="$(file_digest < "${SEAT_RENDERS[${index}]}")"
       printf 'file\0%s\0%s\0' "${rel}" "${digest}"
       index=$((index + 1))
     done
@@ -1920,7 +1820,7 @@ commit_update() {
   fi
 }
 
-# The line order is the contract's (HB2.4, Q6): temporary directory, worktrees, then rules.
+# The line order is the contract's (HB2.4, Q6): temporary directory, worktrees, rules, then docs.
 print_update_summary() {
   if ((UPDATE_CHANGED == 0)); then
     printf 'Nothing to update: %s already holds the current rendering.\n' "${PROJECT_REPO}"
@@ -1931,14 +1831,16 @@ print_update_summary() {
     fi
     return 0
   fi
+  # $(temporary_directory_line) in the text below: a summary line; the run's work is done.
   cat << EOF
 Updated the Ribbon Protocol (${SEED_VERSION}) in ${PROJECT_REPO}:
 
   AGENTS.md       the block rendered again; the roster and the gate kept
   .ribbon/        ${UPDATED_SEATS} seat files written, ${REMOVED_SEAT_COUNT} removed
-$(temporary_directory_line)
+$(temporary_directory_line || true)
   worktrees:      ${WORKTREE_NOTE}
   rules/          ${RULES_SUMMARY}
+  docs/           new templates added: ${#DOC_SEEDS[@]}
   git:            ${COMMIT_NOTE}
 EOF
 }
@@ -1962,6 +1864,7 @@ update_full_install() {
     none)
       die "no full install in ${PROJECT_REPO}; install it first"
       ;;
+    *) ;;
   esac
   validate_import_rules
   if ! path_present "${PROJECT_REPO}/rules"; then
@@ -1988,7 +1891,8 @@ update_full_install() {
   prepare_update_removals
   validate_update_instruction_aliases
   validate_update_destinations
-  prepare_write_paths "${SEAT_FILES[@]}" "${REMOVED_SEAT_PATHS[@]}" \
+  prepare_update_doc_seeds
+  prepare_write_paths "${DOC_SEEDS[@]}" "${SEAT_FILES[@]}" "${REMOVED_SEAT_PATHS[@]}" \
     "AGENTS.md" "${SEED_RECORD}" "${INSTALL_RECEIPT}" "${PLANNED_RULE_PATHS[@]}"
   prepare_temporary_directory
   prepare_worktree_hook
@@ -1998,6 +1902,7 @@ update_full_install() {
   write_update_seat_files
   write_update_agents_md
   remove_update_seats
+  seed_docs
   write_update_records
   write_selected_rules
   write_temporary_directory
@@ -2012,9 +1917,22 @@ update_full_install() {
   print_update_summary
 }
 
+# The shared functions, from lib/ beside the real installer, once GNU realpath is found.
+load_common_library() {
+  local library
+  library="$(canonical_path "${BASH_SOURCE[0]}")" || die "cannot find the installer's own folder"
+  library="${library%/*}/lib/ribbon-common.bash"
+  [[ -f "${library}" ]] || die "missing ${library}"
+  [[ -r "${library}" ]] || die "cannot read ${library}"
+  # shellcheck source-path=SCRIPTDIR
+  # shellcheck source=lib/ribbon-common.bash
+  source "${library}" || die "cannot load ${library}"
+}
+
 main() {
   parse_args "$@"
   find_gnu_realpath
+  load_common_library
   if ((UPDATE == 1)); then
     ((UNINSTALL == 0)) || die "--update cannot be used with --uninstall"
     ((REMOVE_RIBBON == 0)) || die "--update cannot be used with --remove-ribbon"

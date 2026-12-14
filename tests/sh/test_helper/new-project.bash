@@ -17,6 +17,9 @@ NO_WORK_TREE_REFUSAL='is a Git repository without a work tree; run the installer
 # A test with several cases names each sandbox, so a failure's paths name the case.
 new_sandbox() {
   SANDBOX="${BATS_TEST_TMPDIR}/${1:-sandbox}"
+  mkdir -p "${SANDBOX}"
+  # The physical path, so a `pwd -P` from a script compares equal.
+  SANDBOX="$(cd -P "${SANDBOX}" && pwd -P)"
   PROJECTS="${SANDBOX}/ribbon-projects"
   mkdir -p "${SANDBOX}/home" "${PROJECTS}" "${SANDBOX}/repos/example-project"
   printf '# example-project AGENTS\n' > "${SANDBOX}/repos/example-project/AGENTS.md"

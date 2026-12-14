@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# The full installer's suite, scripts/ribbon-seed-project: its sixth and last slice, thirty tests.
+# The full installer's suite, scripts/ribbon-seed-project: its sixth, last slice, thirty-one tests.
 # One test per old test function, named by its name without test_ and with underscores as spaces.
 # Every old assertion is kept, as strict or stricter; each command's status is asserted as measured.
 # The seeder runs with </dev/null on stdin: it asks its questions of a terminal, and waits.
@@ -475,6 +475,15 @@ setup() {
   printf '%s\n' "${output}" > "${BATS_TEST_TMPDIR}/help"
   normalized="$(tr '\n' ' ' < "${BATS_TEST_TMPDIR}/help" | tr -s ' ')"
   [[ "${normalized}" == *'In a Git repository, a seed, a rules amendment and --update also need a work tree with no uncommitted change to a tracked file (untracked files are fine), and stop before writing anything otherwise.'* ]]
+}
+
+@test 'help says where the hook goes' {
+  local normalized
+  run --separate-stderr "${SEEDER}" --help < /dev/null
+  assert_success
+  printf '%s\n' "${output}" > "${BATS_TEST_TMPDIR}/help"
+  normalized="$(tr '\n' ' ' < "${BATS_TEST_TMPDIR}/help" | tr -s ' ')"
+  [[ "${normalized}" == *"In a Git project, a seed and --update need git 2.56.1 or newer, and, from the main checkout, set a hook in the repository's own Git config that links the local files into each new worktree; a linked worktree, a subdirectory of the repository and a checkout whose Git folder lies outside it get no hook."* ]]
 }
 
 @test 'seed refuses an unstaged change outside its subdirectory under diff relative' {

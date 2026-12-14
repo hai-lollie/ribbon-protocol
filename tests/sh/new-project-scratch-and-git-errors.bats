@@ -93,7 +93,7 @@ setup() {
 
   assert_failure 1
   # The mode as the run left it, read before the restore; a failed read reads as empty.
-  scratch_mode="$(stat -c %a "${git_folder}/scratch" 2> /dev/null || true)"
+  scratch_mode="$(file_mode "${git_folder}/scratch" 2> /dev/null || true)"
   # The mode goes back before any other assertion can stop the test.
   run chmod 0755 "${git_folder}/scratch"
   assert_success

@@ -3,6 +3,7 @@
 # test_helper/streams.
 
 load 'test_helper/streams'
+load 'test_helper/python-stand-in'
 
 # Pinned, so no user or system config leaks into the sandboxes.
 export GIT_CONFIG_GLOBAL=/dev/null
@@ -103,6 +104,37 @@ worktree_with_own_file() {
   gitc worktree add -q "${WT}" "$1"
 }
 
+# The main checkout's CLAUDE.md leads to a committed file whose name ends with a newline.
+link_claude_to_a_name_ending_with_a_newline() {
+  local name=$'notes\n'
+  printf '# the notes behind a newline\n' > "${PROJ}/${name}"
+  gitc add -- "${name}"
+  gitc commit -q -m 'track a name that ends with a newline'
+  ln -s -- "${name}" "${PROJ}/CLAUDE.md"
+}
+
+# readlink as macOS prints a target: its own newline only after a last byte that is not one.
+put_bsd_readlink_on_path() {
+  local bin="${BATS_TEST_TMPDIR}/bsd-readlink" real_readlink
+  mkdir -p "${bin}" || return 1
+  real_readlink="$(command -v readlink)" || return 1
+  # A second call would find the stand-in itself and run it forever.
+  [[ "${real_readlink}" != "${bin}/readlink" ]] || return 1
+  {
+    printf '#!/usr/bin/env bash\nreal_readlink=%q\n' "${real_readlink}"
+    cat << 'STAND_IN'
+no_newline=0
+if [[ "$1" == -n ]]; then no_newline=1; shift; fi
+target="$("${real_readlink}" -n -- "$1" && printf x)" || exit 1
+target="${target%x}"
+printf '%s' "${target}"
+if ((no_newline == 0)) && [[ "${target}" != *$'\n' ]]; then printf '\n'; fi
+STAND_IN
+  } > "${bin}/readlink" || return 1
+  chmod +x "${bin}/readlink" || return 1
+  export PATH="${bin}:${PATH}"
+}
+
 # Git's porcelain list's first-line reader cuts at the newline, naming the ordinary repository.
 newline_main_checkout_beside_another_repository() {
   CHECKOUT_LF="${SANDBOX}/checkout"$'\n'
@@ -184,7 +216,7 @@ assert_shared_hooks_folder_untouched() {
   if ! cmp -s "${SHARED_HOOKS}/post-checkout" "${SANDBOX}/shared.before"; then
     fail "${SHARED_HOOKS}/post-checkout is not the file it was before the run"
   fi
-  shared_mode="$(stat -c %a "${SHARED_HOOKS}/post-checkout")"
+  shared_mode="$(file_mode "${SHARED_HOOKS}/post-checkout")"
   if [[ "${shared_mode}" != "${mode}" ]]; then
     fail "${SHARED_HOOKS}/post-checkout has mode ${shared_mode}, not ${mode}"
   fi
@@ -245,6 +277,7 @@ def answer_yes(prompt=""):
 sys.stdin = Terminal()
 builtins.input = answer_yes
 PY
+  put_python_stand_in_on_path
 }
 
 # A stderr that ends before the question exits 125; a timeout 124.
