@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-away
-description: "Use when this holds: a question to the senior architect in the record, or her word in the record that she is away."
+description: "Use when this holds: a question to the senior architect in the record with no answer or disposition, or her word in the record that she is away, with no return after it."
 ---
 <!-- ribbon:seat-guard -->
 

@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-branches
-description: "Use when this holds: a merge, a push or a pull request that the record shows the senior architect approved, or that her AFK word allows."
+description: "Use when this holds: a merge, a push or a pull request not done yet, which the record shows the senior architect approved, or her AFK word allows."
 ---
 <!-- ribbon:seat-guard -->
 

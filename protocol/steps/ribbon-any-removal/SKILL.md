@@ -1,6 +1,6 @@
 ---
 name: ribbon-any-removal
-description: "Use when this holds: a path under Cleanup requests in a report, or a removal that a card or the record names."
+description: "Use when this holds: a path under Cleanup requests in a report, or one that a card or the record names for removal, while the path is still there."
 ---
 <!-- ribbon:seat-guard -->
 

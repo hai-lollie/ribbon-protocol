@@ -1,6 +1,6 @@
 ---
 name: ribbon-any-research
-description: "Use when this holds: a research question written in the agent's record, report or note."
+description: "Use when this holds: a research question with no answer, in the agent's record, report or note."
 ---
 <!-- ribbon:seat-guard -->
 

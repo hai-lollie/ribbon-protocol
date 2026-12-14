@@ -5,7 +5,7 @@ from this table. A step starts when its condition, a fact on disk, holds, and en
 
 | Step file | Seats | Starts when | Leaves |
 |---|---|---|---|
-| `ribbon-architect-design` | architect | the record names a problem from the senior architect that no finished ADR answers, or a change that she asked for in an ADR | a draft ADR and its diagrams |
+| `ribbon-architect-design` | architect | the record names a problem from the senior architect that no finished ADR answers, or a change that she asked for in an ADR and that no revision she accepted holds | a draft ADR and its diagrams |
 | `ribbon-architect-security` | architect | a finished draft ADR with security-relevant text that no report covers, within three runs; a report with no complete response; a complete response not committed with its ADR; or, after the third run, a security-relevant change not sent to the senior architect with the architect's analysis | the response and the reconciled ADR, committed, and the senior architect's review asked |
 | `ribbon-architect-plan` | architect | an ADR that the senior architect accepted, with no plan, or with a phase of its plan that she has not validated | a plan, its acceptance file and its cards |
 | `ribbon-architect-route` | architect | inside Herdr, an assignment in the record with no brief on disk | the seat's model and effort, recorded, and the brief that names them |
@@ -13,13 +13,13 @@ from this table. A step starts when its condition, a fact on disk, holds, and en
 | `ribbon-architect-watch` | architect | inside Herdr, a launch line that is open | the agent's report, review or stop; a coder's launch line left open for coder control, any other closed |
 | `ribbon-architect-coders` | architect | a validated plan with a card that has no code commit merged into the plan's branch, or an open launch line for a merged card | the commit merged, or the card stopped for the senior architect |
 | `ribbon-architect-review` | architect | a plan whose every card is merged, with no review yet, or with a card merged after the disposition of its latest review, of cycle 1 or 2 | the review's disposition: repair cards, or debt |
-| `ribbon-architect-branches` | architect | a merge, a push or a pull request that the record shows the senior architect approved, or that her AFK word allows | the branch moved, or the request recorded |
-| `ribbon-architect-away` | architect | a question to the senior architect in the record, or her word in the record that she is away | the question and its deadline in the record |
+| `ribbon-architect-branches` | architect | a merge, a push or a pull request not done yet, which the record shows the senior architect approved, or her AFK word allows | the branch moved, or the request recorded |
+| `ribbon-architect-away` | architect | a question to the senior architect in the record with no answer or disposition, or her word in the record that she is away, with no return after it | the question and its deadline in the record |
 | `ribbon-coder-card` | general coder, entry-level coder | a brief that names a card, its revision and the commit to read it at | the card's two commits and its report |
 | `ribbon-reviewer-review` | independent reviewer, architect | a brief that names a plan's commit range | the review |
 | `ribbon-security-review` | security engineer, architect | a brief that names an ADR's snapshot | the security report |
 | `ribbon-any-done` | every seat | a brief that names a plan's last card or a review, or a review with no disposition in the record | the five of Done, each with its evidence |
-| `ribbon-any-gate` | architect, independent reviewer, general coder, entry-level coder | a draft card with no verification.gate, a card that names one, or a review brief that names a commit range | the gate's commands, or their results on disk |
-| `ribbon-any-research` | every seat | a research question written in the agent's record, report or note | the helper's answer, with its sources |
-| `ribbon-any-removal` | every seat | a path under Cleanup requests in a report, or a removal that a card or the record names | the removal, or a cleanup request |
+| `ribbon-any-gate` | architect, independent reviewer, general coder, entry-level coder | a draft card with no verification.gate, or a card or a review brief whose gate has no results on disk | the gate's commands, or their results on disk |
+| `ribbon-any-research` | every seat | a research question with no answer, in the agent's record, report or note | the helper's answer, with its sources |
+| `ribbon-any-removal` | every seat | a path under Cleanup requests in a report, or one that a card or the record names for removal, while the path is still there | the removal, or a cleanup request |
 | `ribbon-any-tmpdir` | architect, general coder, entry-level coder | a brief, a card or the record that names the temporary directory | the file under the temporary directory |

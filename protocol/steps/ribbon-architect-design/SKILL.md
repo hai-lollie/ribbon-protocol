@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-design
-description: "Use when this holds: the record names a problem from the senior architect that no finished ADR answers, or a change that she asked for in an ADR."
+description: "Use when this holds: the record names a problem from the senior architect that no finished ADR answers, or a change that she asked for in an ADR and that no revision she accepted holds."
 ---
 <!-- ribbon:seat-guard -->
 

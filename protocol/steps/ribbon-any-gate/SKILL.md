@@ -1,6 +1,6 @@
 ---
 name: ribbon-any-gate
-description: "Use when this holds: a draft card with no verification.gate, a card that names one, or a review brief that names a commit range."
+description: "Use when this holds: a draft card with no verification.gate, or a card or a review brief whose gate has no results on disk."
 ---
 <!-- ribbon:seat-guard -->
 
