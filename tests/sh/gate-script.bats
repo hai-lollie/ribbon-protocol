@@ -387,6 +387,37 @@ STAND_IN
   assert_equal "$(cat "${evidence}/own-bats-a.txt")" "${REPOSITORY}/bin/python3"
 }
 
+@test 'a python3 on a relative PATH entry reaches every suite' {
+  make_gate_tools "${TOOLS}"
+  local evidence="${BATS_TEST_TMPDIR}/evidence"
+  mkdir relative-bin
+  cat > relative-bin/python3 << 'STAND_IN'
+#!/usr/bin/env bash
+echo 'python3 of the caller'
+STAND_IN
+  chmod +x relative-bin/python3
+  # A bats that changes folder before it runs python3, as a suite does.
+  cat > "${TOOLS}/bats" << 'STAND_IN'
+#!/usr/bin/env bash
+cd /
+python3 --version
+STAND_IN
+  run --separate-stderr env PATH="relative-bin:${PATH}" BATS="${TOOLS}/bats" \
+    SHELLCHECK="${TOOLS}/shellcheck" SHFMT="${TOOLS}/shfmt" RUFF="${TOOLS}/ruff" \
+    PYTHON="${TOOLS}/python3" "${REPOSITORY}/tests/gate.sh" --label own --evidence "${evidence}"
+  assert_equal "$(cat "${evidence}/own-bats-a.txt")" 'python3 of the caller'
+}
+
+@test 'a refused PYTHON leaves no coverage folder in the way of a retry' {
+  make_gate_tools "${TOOLS}"
+  local evidence="${BATS_TEST_TMPDIR}/evidence"
+  run --separate-stderr env BATS="${TOOLS}/bats" SHELLCHECK="${TOOLS}/shellcheck" \
+    SHFMT="${TOOLS}/shfmt" RUFF="${TOOLS}/ruff" PYTHON=no-such-python \
+    "${REPOSITORY}/tests/gate.sh" --label own --evidence "${evidence}"
+  assert_equal "${status}" 2
+  assert_not_exists "${evidence}/own-coverage"
+}
+
 @test 'a PYTHON that names no program is refused before any check' {
   make_gate_tools "${TOOLS}"
   run --separate-stderr env BATS="${TOOLS}/bats" SHELLCHECK="${TOOLS}/shellcheck" \

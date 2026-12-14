@@ -136,8 +136,32 @@ else
 fi
 readonly OUTPUT_FOLDER
 
+# anchored <program>: its file, absolute: a suite that changes folder still runs it.
+anchored() {
+  local found
+  found="$(command -v -- "$1")" || return 1
+  [[ "${found}" == /* ]] || found="${PWD}/${found}"
+  printf '%s\n' "${found}"
+}
+
+# A name is found on the caller's PATH from the caller's folder; a path is the repository's.
+REAL_PYTHON3="$(anchored python3)" || REAL_PYTHON3=''
+COVERAGE_PYTHON=''
+if [[ "${PYTHON}" != */* ]]; then
+  COVERAGE_PYTHON="$(anchored "${PYTHON}")" || COVERAGE_PYTHON=''
+fi
+
 # The gate runs from the repository that holds it, whatever the caller's folder.
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." || exit 2
+
+# The launcher hands the uninstall programs to PYTHON, and any other call to the caller's python3.
+if [[ "${PYTHON}" == */* ]]; then
+  COVERAGE_PYTHON="$(anchored "${PYTHON}")" || COVERAGE_PYTHON=''
+fi
+if [[ -z "${COVERAGE_PYTHON}" ]]; then
+  printf 'tests/gate.sh: no such program: %s\n' "${PYTHON}" >&2
+  exit 2
+fi
 
 # Each run's data goes to a new folder of its own: an earlier run's would count for this one.
 coverage_folder="${OUTPUT_FOLDER}/${LABEL}-coverage"
@@ -147,21 +171,6 @@ if [[ -e "${coverage_folder}" || -L "${coverage_folder}" ]]; then
 fi
 mkdir -- "${coverage_folder}" || exit 2
 COVERAGE_FOLDER="${coverage_folder}"
-
-# anchored <program>: its file on PATH, absolute: a suite that changes folder still runs it.
-anchored() {
-  local found
-  found="$(command -v -- "$1")" || return 1
-  [[ "${found}" == /* ]] || found="${PWD}/${found}"
-  printf '%s\n' "${found}"
-}
-
-# The launcher hands the uninstall programs to PYTHON, and any other call to the caller's python3.
-if ! COVERAGE_PYTHON="$(anchored "${PYTHON}")"; then
-  printf 'tests/gate.sh: no such program: %s\n' "${PYTHON}" >&2
-  exit 2
-fi
-REAL_PYTHON3="$(anchored python3)" || REAL_PYTHON3=''
 
 # Before any check runs: a suite name of another shape, or one ending in -macos, is refused.
 for suite_file in tests/sh/*.bats; do
@@ -213,7 +222,7 @@ refuse_shfmt_defaults() {
   return 1
 }
 
-# measured <command...>: the command with the launcher first on PATH: the programs' runs are measured.
+# measured <command...>: the command with the launcher first on PATH, to measure the programs.
 # shellcheck disable=SC2329
 measured() {
   env PATH="${PWD}/tests/coverage:${PATH}" RIBBON_COVERAGE_DATA="${COVERAGE_FOLDER}" \
@@ -255,7 +264,7 @@ check py-compile "${PYTHON}" -I -c 'import ast, sys; ast.parse(open(sys.argv[1])
 check pytest env PYTHONDONTWRITEBYTECODE=1 "${PYTHON}" -m coverage run \
   --rcfile=tests/coverage/coveragerc --data-file="${COVERAGE_FOLDER}/unit" --source=scripts \
   -m pytest -p no:cacheprovider -rA tests/python
-# Each uninstall program at 95 percent of its lines or more, from the unit tests and the suites' runs.
+# Each uninstall program at 95 percent of its lines or more, from the unit tests and the suites.
 check coverage "${PYTHON}" -I tests/coverage/report.py "${COVERAGE_FOLDER}"
 check test-lint env PYTHONDONTWRITEBYTECODE=1 "${PYTHON}" -I tests/lint/bats_traps.py tests/sh
 check ruff-check "${RUFF}" check --no-cache
