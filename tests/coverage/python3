@@ -14,4 +14,8 @@ case "${program}" in
     exec "${RIBBON_COVERAGE_PYTHON}" "${here}/run.py" "$@"
     ;;
 esac
+if [[ -z "${RIBBON_COVERAGE_REAL_PYTHON3}" ]]; then
+  printf 'python3: command not found\n' >&2
+  exit 127
+fi
 exec "${RIBBON_COVERAGE_REAL_PYTHON3}" "$@"

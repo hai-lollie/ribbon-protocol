@@ -139,11 +139,29 @@ readonly OUTPUT_FOLDER
 # The gate runs from the repository that holds it, whatever the caller's folder.
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." || exit 2
 
-COVERAGE_FOLDER="${OUTPUT_FOLDER}/${LABEL}-coverage"
-mkdir -p -- "${COVERAGE_FOLDER}" || exit 2
+# Each run's data goes to a new folder of its own: an earlier run's would count for this one.
+coverage_folder="${OUTPUT_FOLDER}/${LABEL}-coverage"
+if [[ -e "${coverage_folder}" || -L "${coverage_folder}" ]]; then
+  printf 'tests/gate.sh: the coverage data of an earlier run is in the way: %s\n' "${coverage_folder}" >&2
+  exit 2
+fi
+mkdir -- "${coverage_folder}" || exit 2
+COVERAGE_FOLDER="${coverage_folder}"
+
+# anchored <program>: its file on PATH, absolute: a suite that changes folder still runs it.
+anchored() {
+  local found
+  found="$(command -v -- "$1")" || return 1
+  [[ "${found}" == /* ]] || found="${PWD}/${found}"
+  printf '%s\n' "${found}"
+}
+
 # The launcher hands the uninstall programs to PYTHON, and any other call to the caller's python3.
-COVERAGE_PYTHON="$(command -v -- "${PYTHON}")"
-REAL_PYTHON3="$(command -v python3)"
+if ! COVERAGE_PYTHON="$(anchored "${PYTHON}")"; then
+  printf 'tests/gate.sh: no such program: %s\n' "${PYTHON}" >&2
+  exit 2
+fi
+REAL_PYTHON3="$(anchored python3)" || REAL_PYTHON3=''
 
 # Before any check runs: a suite name of another shape, or one ending in -macos, is refused.
 for suite_file in tests/sh/*.bats; do
@@ -233,9 +251,9 @@ else
 fi
 check py-compile "${PYTHON}" -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' \
   scripts/ribbon-render-protocol
+# The gate's own settings file: a caller's coverage configuration would send the data elsewhere.
 check pytest env PYTHONDONTWRITEBYTECODE=1 "${PYTHON}" -m coverage run \
-  --data-file="${COVERAGE_FOLDER}/unit" \
-  --include=scripts/ribbon-uninstall-full.py,scripts/ribbon-uninstall-standalone.py \
+  --rcfile=tests/coverage/coveragerc --data-file="${COVERAGE_FOLDER}/unit" --source=scripts \
   -m pytest -p no:cacheprovider -rA tests/python
 # Each uninstall program at 95 percent of its lines or more, from the unit tests and the suites' runs.
 check coverage "${PYTHON}" -I tests/coverage/report.py "${COVERAGE_FOLDER}"

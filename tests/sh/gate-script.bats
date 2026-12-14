@@ -163,7 +163,7 @@ OUTPUT
     'shellcheck-sh|shellcheck -s sh scripts/two' \
     'shfmt|shfmt -d scripts tests' \
     'py-compile|python3 -I -c import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1]) scripts/ribbon-render-protocol' \
-    "pytest|python3 -m coverage run --data-file=${evidence}/own-coverage/unit --include=scripts/ribbon-uninstall-full.py,scripts/ribbon-uninstall-standalone.py -m pytest -p no:cacheprovider -rA tests/python" \
+    "pytest|python3 -m coverage run --rcfile=tests/coverage/coveragerc --data-file=${evidence}/own-coverage/unit --source=scripts -m pytest -p no:cacheprovider -rA tests/python" \
     "coverage|python3 -I tests/coverage/report.py ${evidence}/own-coverage" \
     'test-lint|python3 -I tests/lint/bats_traps.py tests/sh' \
     'ruff-check|ruff check --no-cache' \
@@ -359,6 +359,41 @@ STAND_IN
   gate_with_stand_ins --label own --evidence "${evidence}"
   assert_equal "$(cat "${evidence}/own-bats-a.txt")" \
     "$(printf '%s\n%s\n' "${REPOSITORY}/tests/coverage/python3" "${evidence}/own-coverage")"
+}
+
+@test 'a coverage folder that an earlier run left is refused before any check' {
+  make_gate_tools "${TOOLS}"
+  local evidence="${BATS_TEST_TMPDIR}/evidence"
+  mkdir -p "${evidence}/own-coverage"
+  gate_with_stand_ins --label own --evidence "${evidence}"
+  assert_equal "${status}" 2
+  assert_output ''
+  assert_stderr "tests/gate.sh: the coverage data of an earlier run is in the way: ${evidence}/own-coverage"
+}
+
+@test 'a PYTHON relative to the repository reaches the suites as an absolute path' {
+  make_gate_tools "${TOOLS}"
+  local evidence="${BATS_TEST_TMPDIR}/evidence"
+  mkdir "${REPOSITORY}/bin"
+  cp "${TOOLS}/python3" "${REPOSITORY}/bin/python3"
+  # A bats that prints the python the launcher would run.
+  cat > "${TOOLS}/bats" << 'STAND_IN'
+#!/usr/bin/env bash
+printf '%s\n' "${RIBBON_COVERAGE_PYTHON}"
+STAND_IN
+  run --separate-stderr env BATS="${TOOLS}/bats" SHELLCHECK="${TOOLS}/shellcheck" \
+    SHFMT="${TOOLS}/shfmt" RUFF="${TOOLS}/ruff" PYTHON=bin/python3 \
+    "${REPOSITORY}/tests/gate.sh" --label own --evidence "${evidence}"
+  assert_equal "$(cat "${evidence}/own-bats-a.txt")" "${REPOSITORY}/bin/python3"
+}
+
+@test 'a PYTHON that names no program is refused before any check' {
+  make_gate_tools "${TOOLS}"
+  run --separate-stderr env BATS="${TOOLS}/bats" SHELLCHECK="${TOOLS}/shellcheck" \
+    SHFMT="${TOOLS}/shfmt" RUFF="${TOOLS}/ruff" PYTHON=no-such-python "${REPOSITORY}/tests/gate.sh"
+  assert_equal "${status}" 2
+  assert_output ''
+  assert_stderr 'tests/gate.sh: no such program: no-such-python'
 }
 
 @test 'a program under its floor: the coverage check fails, and the gate exits 1' {

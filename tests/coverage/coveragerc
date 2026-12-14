@@ -1,0 +1,3 @@
+# The gate's settings for the unit tests' run: one data file, nothing from the caller's configuration.
+[run]
+parallel = False
