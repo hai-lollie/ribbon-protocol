@@ -5,7 +5,7 @@ from this table. A step starts when its condition, a fact on disk, holds, and en
 
 | Step file | Seats | Starts when | Leaves |
 |---|---|---|---|
-| `ribbon-architect-design` | architect | the record names a problem from the senior architect that no finished ADR answers, or a change that she asked for in an ADR and that no revision she accepted holds | a draft ADR and its diagrams |
+| `ribbon-architect-design` | architect | the record names a problem from the senior architect that no finished ADR answers, or a change that she asked for in an ADR and that the ADR's text does not hold yet | a draft ADR and its diagrams |
 | `ribbon-architect-security` | architect | a finished draft ADR with security-relevant text that no report covers, within three runs; a report with no complete response; a complete response not committed with its ADR; or, after the third run, a security-relevant change not sent to the senior architect with the architect's analysis | the response and the reconciled ADR, committed, and the senior architect's review asked |
 | `ribbon-architect-plan` | architect | an ADR that the senior architect accepted, with no plan, or with a phase of its plan that she has not validated | a plan, its acceptance file and its cards |
 | `ribbon-architect-route` | architect | inside Herdr, an assignment in the record with no brief on disk | the seat's model and effort, recorded, and the brief that names them |
@@ -21,5 +21,5 @@ from this table. A step starts when its condition, a fact on disk, holds, and en
 | `ribbon-any-done` | every seat | a brief that names a plan's last card or a review, or a review with no disposition in the record | the five of Done, each with its evidence |
 | `ribbon-any-gate` | architect, independent reviewer, general coder, entry-level coder | a draft card with no verification.gate, or a card or a review brief whose gate has no results on disk | the gate's commands, or their results on disk |
 | `ribbon-any-research` | every seat | a research question with no answer, in the agent's record, report or note | the helper's answer, with its sources |
-| `ribbon-any-removal` | every seat | a path under Cleanup requests in a report, or one that a card or the record names for removal, while the path is still there | the removal, or a cleanup request |
+| `ribbon-any-removal` | every seat | for the architect, a path still there under Cleanup requests in a report, or named for removal by a card or the record; for another seat, a file of its own left in place and not yet under Cleanup requests in its report | the removal, or a cleanup request |
 | `ribbon-any-tmpdir` | architect, general coder, entry-level coder | a brief, a card or the record that names the temporary directory | the file under the temporary directory |
