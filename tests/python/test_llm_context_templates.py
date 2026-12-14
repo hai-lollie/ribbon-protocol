@@ -87,11 +87,13 @@ BRIEF_HEADINGS = [
 BRIEF_ROW_START = "| `<task-id>-brief.md` | the architect |"
 BRIEF_RULE_LEAD = "- **A brief follows `_brief.md`.**"
 BRIEF_RULE_NEVER_REWRITTEN = "never rewritten once sent"
-# A metadata value may escape only \" , \\ and \n; no other escape passes.
-BRIEF_QUOTED_LINE = re.compile(r'^[a-z_]+: "(?:[^"\\]|\\["\\n])*"(?: +#.*)?$')
+# A metadata value may escape only \" , \\ , \n and \r; no other escape passes.
+BRIEF_QUOTED_LINE = re.compile(r'^[a-z_]+: "(?:[^"\\]|\\["\\nr])*"(?: +#.*)?$')
 BRIEF_PROSE_QUOTED = "each value is a double-quoted YAML string"
 BRIEF_PROSE_NONE = "`none` where the key does not apply"
-BRIEF_PROSE_LINE_BREAK = 'a line break in it written `\\"`, `\\\\` or `\\n`'
+BRIEF_PROSE_LINE_BREAK = (
+    'a line feed or a carriage return in it written `\\"`, `\\\\`, `\\n` or `\\r`'
+)
 BRIEF_GOAL_DESIGN_PROBLEM = "or the design problem before a plan exists"
 BRIEF_GOAL_CODER_SUCCESS = "A coder's Goal also names the plan's success"
 BRIEF_INPUTS_HELPER = "or a helper's one question"
@@ -99,12 +101,26 @@ BRIEF_STEPS_EVIDENCE = "the checks it runs with each one's evidence path"
 BRIEF_STEPS_REVIEWER = (
     "one commit of the review and its evidence only, on its review branch"
 )
+BRIEF_STEPS_STANDALONE_REVIEWER = (
+    "in a standalone install both stay in the instance, uncommitted"
+)
 BRIEF_STEPS_SECURITY = "A security engineer: its own procedure, with no commit"
 BRIEF_STEPS_HELPER = "A helper: read-only work, with no file written"
 BRIEF_OUTPUT_HELPER = "A helper writes no report"
+BRIEF_OUTPUT_HELPER_PARENT = (
+    "its answer returns to its parent, the agent that started it"
+)
+BRIEF_BOUNDARIES_HELPER = (
+    "A helper has no report: its findings and a wanted removal go in its answer"
+)
 BRIEF_BOUNDARIES_REPORT = "the report that Output names"
 README_BRIEF_IDS = "Each attempt has its own brief and brief id"
-README_BRIEF_HELPER_ID = "a helper's `<parent brief id>-helper-<N>`"
+README_BRIEF_HELPER_ID = "a helper's `<root>--helper-<N>`"
+README_BRIEF_HELPER_ROOT = (
+    "when the architect starts it with no brief above it, the id of the story, "
+    "the ADR or the topic at hand"
+)
+README_BRIEF_DISJOINT = "no other id holds two hyphens in a row"
 README_BRIEF_RELAUNCH = "adds `-a<N>`, N from 2"
 README_BRIEF_LATE_MAIN = (
     "a brief written after the contract's merge reaches `main` with "
@@ -143,12 +159,17 @@ ADR_BRIEF_METADATA = (
 REVIEWER_BRIEF_PARAGRAPH = "The architect records the briefing's delivery identifier"
 REVIEWER_BRIEF_TEMPLATE = (
     "A reviewer's brief instead follows the template with a reviewer's Steps, "
-    "its one commit the review and its evidence"
+    "as the install's mode has them"
 )
+REVIEWER_BRIEF_DESTINATION = "review destination"
+REVIEWER_BRIEF_COMMIT = "one commit"
 SECURITY_BRIEF_PARAGRAPH = "A security brief"
 SECURITY_BRIEF_TEMPLATE = (
     "A security brief instead follows the template with a security engineer's "
     "Steps and no commit"
+)
+SECURITY_BRIEF_HOMES = (
+    "the model and the destinations stay where that section places them"
 )
 BRANCHES_ARCHITECT_RECORDS = (
     "the architect never commits its records on a plan's branch"
@@ -739,6 +760,12 @@ def test_every_line_of_the_brief_metadata_block_is_a_quoted_string():
     )
 
 
+def test_a_brief_metadata_value_may_hold_an_escaped_carriage_return():
+    assert BRIEF_QUOTED_LINE.match(r'worktree: "/work/feature\r\ncopy, branch x"'), (
+        "the metadata check refuses a path whose line break is a CRLF"
+    )
+
+
 def test_the_brief_template_prose_explains_quoted_values_and_none():
     lines = text_of("_brief.md").splitlines()
     prose = flattened(lines[lines.index("---", 1) + 1 :])
@@ -800,6 +827,14 @@ def test_the_brief_steps_give_a_reviewer_one_commit_of_the_review():
     )
 
 
+def test_the_brief_steps_keep_a_standalone_review_in_the_instance():
+    steps = flattened(section_of(text_of("_brief.md"), "## Steps"))
+
+    assert BRIEF_STEPS_STANDALONE_REVIEWER in steps, (
+        f"the Steps of _brief.md lack {BRIEF_STEPS_STANDALONE_REVIEWER!r}"
+    )
+
+
 def test_the_brief_steps_give_a_security_engineer_no_commit():
     steps = flattened(section_of(text_of("_brief.md"), "## Steps"))
 
@@ -821,6 +856,22 @@ def test_the_brief_boundaries_point_to_the_report_that_output_names():
 
     assert BRIEF_BOUNDARIES_REPORT in boundaries, (
         f"the Boundaries of _brief.md lack {BRIEF_BOUNDARIES_REPORT!r}"
+    )
+
+
+def test_the_brief_boundaries_send_a_helpers_findings_to_its_answer():
+    boundaries = flattened(section_of(text_of("_brief.md"), "## Boundaries"))
+
+    assert BRIEF_BOUNDARIES_HELPER in boundaries, (
+        f"the Boundaries of _brief.md lack {BRIEF_BOUNDARIES_HELPER!r}"
+    )
+
+
+def test_the_brief_output_returns_a_helpers_answer_to_the_agent_that_started_it():
+    output = flattened(section_of(text_of("_brief.md"), "## Output"))
+
+    assert BRIEF_OUTPUT_HELPER_PARENT in output, (
+        f"the Output of _brief.md lacks {BRIEF_OUTPUT_HELPER_PARENT!r}"
     )
 
 
@@ -877,6 +928,22 @@ def test_the_readme_brief_rule_names_a_helpers_brief_id():
 
     assert README_BRIEF_HELPER_ID in item, (
         f"the brief rule of the README lacks {README_BRIEF_HELPER_ID!r}"
+    )
+
+
+def test_the_readme_brief_rule_roots_a_helper_that_has_no_parent_brief():
+    item = flattened(rule_item_of(text_of("README.md"), BRIEF_RULE_LEAD))
+
+    assert README_BRIEF_HELPER_ROOT in item, (
+        f"the brief rule of the README lacks {README_BRIEF_HELPER_ROOT!r}"
+    )
+
+
+def test_the_readme_brief_rule_keeps_a_helpers_id_apart_from_every_other():
+    item = flattened(rule_item_of(text_of("README.md"), BRIEF_RULE_LEAD))
+
+    assert README_BRIEF_DISJOINT in item, (
+        f"the brief rule of the README lacks {README_BRIEF_DISJOINT!r}"
     )
 
 
@@ -1001,6 +1068,35 @@ def test_the_herdr_overlay_reviewer_brief_follows_the_brief_template():
 
     assert REVIEWER_BRIEF_TEMPLATE in text, (
         f"the reviewer paragraph of the Herdr overlay lacks {REVIEWER_BRIEF_TEMPLATE!r}"
+    )
+
+
+def test_the_herdr_overlay_reviewer_brief_leaves_the_destination_to_the_template():
+    paragraph = paragraph_holding(overlay_text(), REVIEWER_BRIEF_PARAGRAPH)
+    text = flattened(paragraph.splitlines())
+
+    assert REVIEWER_BRIEF_DESTINATION not in text, (
+        f"the reviewer paragraph of the Herdr overlay names the "
+        f"{REVIEWER_BRIEF_DESTINATION}, which the template's Output holds"
+    )
+
+
+def test_the_herdr_overlay_reviewer_brief_asks_no_commit_of_every_mode():
+    paragraph = paragraph_holding(overlay_text(), REVIEWER_BRIEF_PARAGRAPH)
+    text = flattened(paragraph.splitlines())
+
+    assert REVIEWER_BRIEF_COMMIT not in text, (
+        f"the reviewer paragraph of the Herdr overlay asks for "
+        f"{REVIEWER_BRIEF_COMMIT!r} in a standalone install too"
+    )
+
+
+def test_the_herdr_overlay_security_brief_leaves_the_model_and_the_destinations():
+    paragraph = paragraph_holding(overlay_text(), SECURITY_BRIEF_PARAGRAPH)
+    text = flattened(paragraph.splitlines())
+
+    assert SECURITY_BRIEF_HOMES in text, (
+        f"the security paragraph of the Herdr overlay lacks {SECURITY_BRIEF_HOMES!r}"
     )
 
 

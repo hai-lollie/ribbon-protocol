@@ -17,9 +17,9 @@ date: "<YYYY-MM-DD HH:MM, with the timezone>"
 # <brief id>: <the assignment in one line>
 
 Every brief the architect sends follows this template, in this order. The block above is for
-people and tools: each value is a double-quoted YAML string, with a `"`, a `\` or a line break in
-it written `\"`, `\\` or `\n`, and `none` where the key does not apply to the seat. The sections
-below are for the agent.
+people and tools: each value is a double-quoted YAML string, with a `"`, a `\`, a line feed or a
+carriage return in it written `\"`, `\\`, `\n` or `\r`, and `none` where the key does not apply to
+the seat. The sections below are for the agent.
 
 ## Goal
 
@@ -38,20 +38,22 @@ read. What to read first, in order.
 The writable paths and the forbidden changes; the project's temporary directory by its absolute
 path; findings and learnings in the report that Output names, with persistent memory left
 unchanged; files left in place, and a wanted removal named under `Cleanup requests`; every probe
-bounded in memory and time.
+bounded in memory and time. A helper has no report: its findings and a wanted removal go in its
+answer.
 
 ## Steps
 
 A coder: the preflight and its commit, the work, the checks it runs with each one's evidence path,
 the gate, the completion block and the code commit; then the stop lines and the repair budget. A
 reviewer: its own procedure, then, in a full install, one commit of the review and its evidence
-only, on its review branch. A security engineer: its own procedure, with no commit. A helper:
-read-only work, with no file written. Each: how to ask a question.
+only, on its review branch; in a standalone install both stay in the instance, uncommitted. A
+security engineer: its own procedure, with no commit. A helper: read-only work, with no file
+written. Each: how to ask a question.
 
 ## Output
 
 The report's path and its last line; the handoff, when this assignment owns it; what the agent
-sends back. A helper writes no report: its answer returns to the brief's parent.
+sends back. A helper writes no report: its answer returns to its parent, the agent that started it.
 
 ## Lessons
 

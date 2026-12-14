@@ -308,16 +308,17 @@ the named integration owner.
 
 The architect records the briefing's delivery identifier and the assigned acceptance-test names in
 the orchestration report. A reviewer's brief instead follows the template with a reviewer's Steps,
-its one commit the review and its evidence: its Inputs name the plan, cards, commit range, review
-cycle and review destination, and its Boundaries forbid production edits.
+as the install's mode has them; this overlay adds to its Boundaries that production edits are
+forbidden.
 
 A security brief instead follows the template with a security engineer's Steps and no commit: its
-Inputs hold what the core protocol's "Review and report" names for the briefing, the core security
-checklist and the selection record. It includes permission and model-verification requirements, the
-monitoring and question procedure, and an explicit ban on design/code edits, commits, live attacks
-and remote mutations. Completion means an on-disk report, a return message to the architect and no
-further work; it does not mean approval of the ADR. The architect verifies the first message before
-substantive work.
+Inputs hold the files, constraints, snapshot and earlier reports that the core protocol's "Review
+and report" names, the core security checklist and the selection record; the model and the
+destinations stay where that section places them. It includes permission and model-verification
+requirements, the monitoring and question procedure, and an explicit ban on design/code edits,
+commits, live attacks and remote mutations. Completion means an on-disk report, a return message to
+the architect and no further work; it does not mean approval of the ADR. The architect verifies the
+first message before substantive work.
 
 The coder performs the core protocol's read-only preflight and commits `READY` before its first
 edit. `BLOCKED` stops that card without an invented answer.
