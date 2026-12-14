@@ -37,6 +37,7 @@ shellcheck-sh exit 0 ok 1 FAIL 0
 shfmt exit 0 ok 1 FAIL 0
 py-compile exit 0 ok 1 FAIL 0
 pytest exit 0 ok 1 FAIL 0
+coverage exit 0 ok 1 FAIL 0
 test-lint exit 0 ok 1 FAIL 0
 ruff-check exit 0 ok 1 FAIL 0
 ruff-format exit 0 ok 1 FAIL 0
@@ -58,6 +59,7 @@ shellcheck-sh exit 0 ok 1 FAIL 0
 shfmt exit 0 ok 1 FAIL 0
 py-compile exit 0 ok 1 FAIL 0
 pytest exit 0 ok 1 FAIL 0
+coverage exit 0 ok 1 FAIL 0
 test-lint exit 0 ok 1 FAIL 0
 ruff-check exit 0 ok 1 FAIL 0
 ruff-format exit 0 ok 1 FAIL 0
@@ -157,11 +159,12 @@ OUTPUT
     'bats-a|bats --tap tests/sh/a.bats' \
     'bats-b|bats --tap tests/sh/b.bats' \
     'bats-b-macos|RIBBON_TEST_TOOLS=macos-coreutils bats --tap tests/sh/b.bats' \
-    'shellcheck|shellcheck tests/gate.sh scripts/one tests/sh/a.bats tests/sh/b.bats' \
+    'shellcheck|shellcheck tests/gate.sh tests/coverage/python3 scripts/one tests/sh/a.bats tests/sh/b.bats' \
     'shellcheck-sh|shellcheck -s sh scripts/two' \
     'shfmt|shfmt -d scripts tests' \
     'py-compile|python3 -I -c import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1]) scripts/ribbon-render-protocol' \
-    'pytest|python3 -m pytest -p no:cacheprovider -rA tests/python' \
+    "pytest|python3 -m coverage run --data-file=${evidence}/own-coverage/unit --include=scripts/ribbon-uninstall-full.py,scripts/ribbon-uninstall-standalone.py -m pytest -p no:cacheprovider -rA tests/python" \
+    "coverage|python3 -I tests/coverage/report.py ${evidence}/own-coverage" \
     'test-lint|python3 -I tests/lint/bats_traps.py tests/sh' \
     'ruff-check|ruff check --no-cache' \
     'ruff-format|ruff format --no-cache --check'; do
@@ -279,6 +282,7 @@ shellcheck-sh exit 0 ok 1 FAIL 0
 shfmt exit 0 ok 1 FAIL 0
 py-compile exit 0 ok 1 FAIL 0
 pytest exit 0 ok 1 FAIL 0
+coverage exit 0 ok 1 FAIL 0
 test-lint exit 0 ok 1 FAIL 0
 ruff-check exit 0 ok 1 FAIL 0
 ruff-format exit 0 ok 1 FAIL 0
@@ -340,4 +344,26 @@ OUTPUT
   assert_equal "${status}" 2
   assert_stderr "${message}: tests/sh/"$'a\n'.bats
   assert_output ''
+}
+
+@test 'every suite runs with the coverage launcher first on PATH, and its data folder named' {
+  make_gate_tools "${TOOLS}"
+  local evidence="${BATS_TEST_TMPDIR}/evidence"
+  # A bats that prints the python3 it would run and the folder the launcher writes to.
+  cat > "${TOOLS}/bats" << 'STAND_IN'
+#!/usr/bin/env bash
+command -v python3
+printf '%s\n' "${RIBBON_COVERAGE_DATA}"
+STAND_IN
+  chmod +x "${TOOLS}/bats"
+  gate_with_stand_ins --label own --evidence "${evidence}"
+  assert_equal "$(cat "${evidence}/own-bats-a.txt")" \
+    "$(printf '%s\n%s\n' "${REPOSITORY}/tests/coverage/python3" "${evidence}/own-coverage")"
+}
+
+@test 'a program under its floor: the coverage check fails, and the gate exits 1' {
+  make_gate_tools "${TOOLS}" python3 report.py
+  gate_with_stand_ins
+  assert_equal "${status}" 1
+  assert_line 'coverage exit 1 ok 0 FAIL 1'
 }

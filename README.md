@@ -559,13 +559,14 @@ git diff --check main...HEAD
 ```
 
 The gate needs what the installers need, bats-core 1.5 or newer, ShellCheck and shfmt (on macOS:
-`brew install bats-core shellcheck shfmt`). It runs the bats suites of `tests/sh/`, each
-installer suite a second time as a Mac with Homebrew coreutils; pytest on `tests/python/`;
-a compile check of the Python scripts; ShellCheck; `shfmt -d`; ruff; the bats-trap lint; and
-`git diff --check HEAD`. It prints one line per check and the overall result, and with
-`--evidence DIR` it keeps each check's output there. `tests/sh/bash-versions.bats` runs both
-installers under bash 3.2 and 4.4 and needs podman: drop `--exclude-suite bash-versions` when you
-have it.
+`brew install bats-core shellcheck shfmt`). It runs the bats suites of `tests/sh/`, each installer
+suite a second time as a Mac with Homebrew coreutils; pytest on `tests/python/`; the coverage
+check, which fails when an uninstall program runs less than 95 percent of its lines in those
+suites and tests; a compile check of the Python scripts; ShellCheck; `shfmt -d`; ruff; the
+bats-trap lint; and `git diff --check HEAD`. It prints one line per check and the overall result,
+and with `--evidence DIR` it keeps each check's output there. `tests/sh/bash-versions.bats` runs
+both installers under bash 3.2 and 4.4 and needs podman: drop `--exclude-suite bash-versions` when
+you have it.
 
 CI (`.github/workflows/gate.yml`) runs on every pull request and every push to `main`: the gate
 and the range check on Linux, the Python suites on Python 3.9, and every bats suite but

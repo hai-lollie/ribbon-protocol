@@ -1,7 +1,7 @@
 # The repository's own style; no .editorconfig above this folder applies.
 root = true
 
-[{**.sh,**.bash,**.bats,scripts/ribbon-{new-project,seed-project,worktree-links,link-worktree}}]
+[{**.sh,**.bash,**.bats,scripts/ribbon-{new-project,seed-project,worktree-links,link-worktree},tests/coverage/python3}]
 indent_style = space
 indent_size = 2
 switch_case_indent = true
