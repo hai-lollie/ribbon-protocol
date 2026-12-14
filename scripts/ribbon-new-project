@@ -14,6 +14,9 @@
 # own rules/ moves in, all or nothing. --update renders the block and the seat
 # files again, keeps the roster and the gate, and never touches live work. Needs
 # bash 4.4: before it, `set -u` treats an empty array as unbound.
+
+# shellcheck enable=require-variable-braces,add-default-case,deprecate-which
+# shellcheck enable=avoid-nullary-conditions,check-extra-masked-returns
 if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4))); then
   printf 'ribbon-new-project: needs bash 4.4 or newer, not %s; on macOS: brew install bash\n' \
     "${BASH_VERSION}" >&2
@@ -92,17 +95,6 @@ cleanup_work_dir() {
 }
 trap cleanup_work_dir EXIT
 
-# Before any mutating step, so a typo fails fast instead of halfway through an install.
-validate_import_rules() {
-  [[ "${#IMPORT_RULES[@]}" -gt 0 ]] || return 0
-  local f
-  for f in "${IMPORT_RULES[@]}"; do
-    [[ "${f}" != */* ]] || die "--import-rules takes file names, not paths: ${f}"
-    [[ -f "${HOME}/.claude/rules/${f}" ]] \
-      || die "--import-rules file not found: ${HOME}/.claude/rules/${f}"
-  done
-}
-
 # Any other file under protocol/rules/ is not a rule, and the names come in byte order (Q1).
 template_rule_names() {
   local template name
@@ -124,7 +116,8 @@ validate_rule_names() {
     names+=("${name}")
     listed+="${separator}${name}"
     separator=', '
-  done < <(template_rule_names)
+    # An empty listing refuses each --rule by name, as today.
+  done < <(template_rule_names || true)
   for name in "${RULE_FLAGS[@]}"; do
     [[ "${name}" != */* ]] || die "--rule takes rule names, not paths: ${name}"
     known=0
@@ -294,7 +287,7 @@ validate_flags() {
 
 # The canonical form is computed inside python, so no command substitution trims a byte.
 validate_canonical_path() {
-  python3 - "$1" "$2" << 'PY'
+  python3 -I - "$1" "$2" << 'PY'
 import os
 import sys
 
@@ -318,14 +311,9 @@ validate_projects_dir() {
   PROJECTS_DIR="$(canonical_path "${PROJECTS_DIR}")"
 }
 
-# -L first: a link is known as one without consulting its target.
-path_present() {
-  [[ -L "$1" || -e "$1" ]]
-}
-
 # Below U+0020, U+007F or a backtick: formats cannot carry it; canonicalizing must not trim it.
 validate_path_characters() {
-  python3 - "$1" "$2" << 'PY'
+  python3 -I - "$1" "$2" << 'PY'
 import sys
 
 what, path = sys.argv[1:3]
@@ -387,39 +375,6 @@ collect_existing_project_docs_and_rules() {
       die "unsafe project directory link: ${path}"
     fi
   done
-}
-
-# A bare repository answers 'false' with exit 0, and is no work tree (R6.4).
-in_a_git_work_tree() {
-  local inside
-  inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2> /dev/null)" || return 1
-  [[ "${inside}" == true ]]
-}
-
-# Git 2.56.1+ for the worktree hook, checked before any write; unreadable refused, never guessed.
-refuse_an_old_git() {
-  in_a_git_work_tree || return 0
-  local output version numbers rest major=0 minor=0 patch=0
-  output="$(git --version 2> /dev/null)" || output=''
-  version="${output#git version }"
-  numbers=''
-  if [[ "${output}" == 'git version '* ]] \
-    && [[ "${version}" =~ ^([0-9]+(\.[0-9]+){0,2})(.*)$ ]]; then
-    rest="${BASH_REMATCH[3]}"
-    if [[ -z "${rest}" || "${rest:0:1}" == '.' || "${rest:0:1}" == ' ' ]]; then
-      numbers="${BASH_REMATCH[1]}"
-    fi
-  fi
-  if [[ -n "${numbers}" ]]; then
-    IFS=. read -r major minor patch <<< "${numbers}"
-    minor="${minor:-0}"
-    patch="${patch:-0}"
-  fi
-  if ((10#${major} < 2
-    || (10#${major} == 2 && 10#${minor} < 56)
-    || (10#${major} == 2 && 10#${minor} == 56 && 10#${patch} < 1))); then
-    die "needs git 2.56.1 or newer for its worktree links, not ${version}; on macOS: brew install git"
-  fi
 }
 
 # Any rev-parse failure but Git's own "not a repository" line refuses (HC2.1), before any write.
@@ -535,10 +490,11 @@ plan_the_move() {
   local listing="${RENDER_WORK_DIR}/moving-rules"
   # A name with a line break is read unsplit, before the line listing (R6.2).
   find "${rules}" -mindepth 1 -maxdepth 1 -print0 > "${listing}.unsplit"
-  local entry instruction resolved_entry destination record tag path
+  local entry instruction resolved_entry destination record tag path links resolved_instruction object_type
   while IFS= read -r -d '' path; do
     case "${path##*/}" in
       *$'\n'*) die 'cannot move a rules/ entry whose name holds a line break: rename it first' ;;
+      *) ;;
     esac
   done < "${listing}.unsplit"
   # The listing goes to a file, never a process substitution, so find's exit status stops the run.
@@ -554,14 +510,17 @@ plan_the_move() {
     MOVING_RULE_ENTRIES+=("${entry}")
     [[ -f "${rules}/${entry}" && ! -L "${rules}/${entry}" ]] \
       || die "cannot move rules/${entry}: not a regular file"
-    [[ -z "$(find "${rules}/${entry}" -maxdepth 0 -links +1 -print -quit)" ]] \
+    links="$(find "${rules}/${entry}" -maxdepth 0 -links +1 -print -quit)" \
       || die "cannot move rules/${entry}: it has other hard links"
+    [[ -z "${links}" ]] || die "cannot move rules/${entry}: it has other hard links"
     [[ -r "${rules}/${entry}" ]] \
       || die "cannot move rules/${entry}: not readable"
     resolved_entry="$(canonical_path "${rules}/${entry}")"
     for instruction in AGENTS.md AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
       [[ -L "${PROJECT_REPO}/${instruction}" ]] || continue
-      [[ "$(canonical_path "${PROJECT_REPO}/${instruction}")" != "${resolved_entry}" ]] \
+      resolved_instruction="$(canonical_path "${PROJECT_REPO}/${instruction}")" \
+        || die "cannot move rules/${entry}: cannot resolve ${instruction}"
+      [[ "${resolved_instruction}" != "${resolved_entry}" ]] \
         || die "cannot move rules/${entry}: ${instruction} links to it"
     done
     destination="${INSTANCE}/rules/${entry}"
@@ -569,7 +528,9 @@ plan_the_move() {
       # cmp reads only a plain regular file; a link, FIFO or directory could block (R6.3).
       [[ -f "${destination}" && ! -L "${destination}" ]] \
         || die "cannot move rules/${entry}: ${destination} is not a regular file"
-      [[ -z "$(find "${destination}" -maxdepth 0 -links +1 -print -quit)" ]] \
+      links="$(find "${destination}" -maxdepth 0 -links +1 -print -quit)" \
+        || die "cannot move rules/${entry}: ${destination} has other hard links"
+      [[ -z "${links}" ]] \
         || die "cannot move rules/${entry}: ${destination} has other hard links"
       cmp -s "${rules}/${entry}" "${destination}" \
         || die "cannot move rules/${entry}: ${destination} exists and differs"
@@ -603,7 +564,13 @@ plan_the_move() {
     if ((${#index_paths[@]} == 1)) && [[ "${index_paths[0]}" == "rules/${entry}" ]]; then
       MOVING_RULE_ENTRIES_TO_UNSTAGE+=("${entry}")
     fi
-    if [[ "$(git -C "${PROJECT_REPO}" cat-file -t "HEAD:./rules/${entry}" 2> /dev/null)" == blob ]]; then
+    object_type=''
+    # The loop above leaves HEAD's listing empty or holding the entry alone; Git must name its type.
+    if ((${#tree_paths[@]} > 0)); then
+      object_type="$(git -C "${PROJECT_REPO}" cat-file -t "HEAD:./rules/${entry}")" \
+        || die "cannot move rules/${entry}: Git cannot read HEAD (its message is above)"
+    fi
+    if [[ "${object_type}" == blob ]]; then
       MOVING_RULE_ENTRIES_TO_COMMIT+=("${entry}")
     fi
     write_git_listing "${listing}.marks" ls-files -v -z -- ":(literal)rules/${entry}" \
@@ -612,6 +579,7 @@ plan_the_move() {
       tag="${record:0:1}"
       case "${tag}" in
         [a-z] | S) die "cannot move rules/${entry}: Git marks it assume-unchanged or skip-worktree" ;;
+        *) ;;
       esac
     done < "${listing}.marks"
   done < "${listing}.ordered"
@@ -627,12 +595,15 @@ plan_the_move() {
 
 # HEAD holds AGENTS.md, and Git marks it neither assume unchanged nor skip worktree (h-05, R1).
 agents_md_is_committed_and_unmarked() {
-  local records record
-  [[ "$(git -C "${PROJECT_REPO}" cat-file -t 'HEAD:./AGENTS.md' 2> /dev/null)" == blob ]] || return 1
+  local records record object_type
+  # A lost exit code reads as no blob: no HEAD or no AGENTS.md is not one, as today.
+  object_type="$(git -C "${PROJECT_REPO}" cat-file -t 'HEAD:./AGENTS.md' 2> /dev/null)" || object_type=""
+  [[ "${object_type}" == blob ]] || return 1
   records="$(git -C "${PROJECT_REPO}" ls-files -v -- ':(literal)AGENTS.md' 2> /dev/null)" || return 1
   while IFS= read -r record; do
     case "${record:0:1}" in
       [a-z] | S) return 1 ;;
+      *) ;;
     esac
   done <<< "${records}"
   return 0
@@ -673,7 +644,7 @@ instance_has_rule() {
   local entry
   path_present "${INSTANCE}/rules/$1" && return 0
   for entry in "${MOVING_RULE_ENTRIES[@]}"; do
-    [[ "${entry}" == "$1" ]] && return 0
+    names_one_rule_file "${INSTANCE}/rules" "${entry}" "$1" && return 0
   done
   return 1
 }
@@ -705,52 +676,6 @@ canonical_path() {
   "${GNU_REALPATH}" -m -- "$1"
 }
 
-# Walk the link without dropping missing components canceled by `..`.
-missing_link_component_matches_write() {
-  local pending="$1" destination="$2" parent='' component entry target hops=0
-  while [[ -n "${pending}" ]]; do
-    component="${pending%%/*}"
-    if [[ "${pending}" == */* ]]; then pending="${pending#*/}"; else pending=''; fi
-    case "${component}" in
-      '' | .) continue ;;
-      ..)
-        parent="${parent%/*}"; continue
-        ;;
-    esac
-    entry="${parent}/${component}"
-    if [[ -L "${entry}" ]]; then
-      if ((++hops > 40)); then return 1; fi
-      target="$(readlink -n -- "${entry}" && printf /)" || die "cannot read project link: ${entry}"
-      if [[ "${target}" == /* ]]; then parent=''; fi
-      pending="${target}${pending}"
-    else
-      if [[ ! -e "${entry}" && ("${destination}" == "${entry}" || "${destination}" == "${entry}/"*) ]]; then
-        return 0
-      fi
-      parent="${entry}"
-    fi
-  done
-  return 1
-}
-
-validate_existing_project_paths() {
-  local destination="$1" path resolved_destination='' target
-  for path in "${EXISTING_PROJECT_DOCS_AND_RULES[@]}"; do
-    if [[ ! "${destination}" -ef "${path}" ]]; then
-      [[ -L "${path}" ]] || continue
-      if [[ -z "${resolved_destination}" ]]; then
-        resolved_destination="$(canonical_path "${destination}")"
-      fi
-      target="$(canonical_path "${path}")"
-      if [[ "${resolved_destination}" != "${target}" && "${resolved_destination}" != "${target%/}/"* ]] \
-        && { [[ -e "${path}" ]] || ! missing_link_component_matches_write "${path}" "${resolved_destination}"; }; then
-        continue
-      fi
-    fi
-    die "${destination} would change existing project path: ${path#"${PROJECT_REPO}"/}"
-  done
-}
-
 # Only after validation and confirmation; rules/ and tmp/ stay, and find's failure stops first.
 rebuild_instance() {
   ((NEEDS_REBUILD == 1)) || return 0
@@ -761,9 +686,19 @@ rebuild_instance() {
   local entry
   local -a entries=()
   while IFS= read -r -d '' entry; do
-    entries+=("${entry}")
+    is_kept_instance_folder "${entry}" || entries+=("${entry}")
   done < "${listing}"
   ((${#entries[@]} == 0)) || rm -rf -- "${entries[@]}"
+}
+
+# On a case-insensitive volume, Rules is rules: kept by its identity, not by its spelling.
+is_kept_instance_folder() {
+  local name="${1##*/}"
+  [[ ! -L "$1" ]] || return 1
+  case "${name,,}" in
+    rules | tmp) [[ "$1" -ef "${INSTANCE}/${name,,}" ]] ;;
+    *) return 1 ;;
+  esac
 }
 
 # A visitor: planned is the caller's local (bash dynamic scoping).
@@ -798,12 +733,13 @@ validate_write_destinations() {
       [[ -w "${path}" ]] || die "not writable: ${path}"
     fi
   done
+  visit_retired_seats check_removal_folder
 }
 
 # Creating or rebuilding the instance must not change what project instruction links resolve to.
 path_uses_instance() {
   local path="$1" enters
-  enters="$(python3 - "${INSTANCE}" "${path}" << 'PY'
+  enters="$(python3 -I - "${INSTANCE}" "${path}" << 'PY'
 from collections import deque
 import os
 from pathlib import Path
@@ -854,35 +790,18 @@ validate_instance_seed_instruction_links() {
   done
 }
 
-# By identity, or by resolved path for a dangling symlink that a new file would populate.
-validate_refresh_destination() {
-  local destination="$1" name instruction resolved_destination resolved_instruction
-  validate_existing_project_paths "${destination}"
-  for name in AGENTS.md AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
-    instruction="${PROJECT_REPO}/${name}"
-    if [[ "${destination}" -ef "${instruction}" ]]; then
-      die "${destination} would overwrite ${name}; refusing to continue"
-    fi
-    # A link to a not-yet-existing destination has no inode to compare.
-    if [[ -L "${instruction}" && ! -e "${instruction}" ]]; then
-      resolved_destination="$(canonical_path "${destination}")"
-      resolved_instruction="$(canonical_path "${instruction}")"
-      if [[ "${resolved_instruction}" == "${resolved_destination}" ]]; then
-        die "${destination} would overwrite ${name}; refusing to continue"
-      fi
-    fi
-  done
-}
-
 validate_instance_refresh_destination() {
-  local destination="$1"
+  local destination="$1" links
   if [[ -L "${destination}" ]] || { [[ -e "${destination}" ]] && [[ ! -f "${destination}" ]]; }; then
     die "unsafe instance file: ${destination}"
   fi
   validate_refresh_destination "${destination}"
-  if [[ -f "${destination}" ]] \
-    && [[ -n "$(find "${destination}" -maxdepth 0 -links +1 -print -quit)" ]]; then
-    die "unsafe instance file: ${destination}"
+  if [[ -f "${destination}" ]]; then
+    links="$(find "${destination}" -maxdepth 0 -links +1 -print -quit)" \
+      || die "unsafe instance file: ${destination}"
+    if [[ -n "${links}" ]]; then
+      die "unsafe instance file: ${destination}"
+    fi
   fi
 }
 
@@ -928,7 +847,7 @@ prepare_local_block() {
   fi
   BLOCK_MODE=append
   local state
-  state="$(python3 - "${local_md}" "${OLD_BLOCK_FILE}" "${BELT_ROWS_FILE}" << 'PY'
+  state="$(python3 -I - "${local_md}" "${OLD_BLOCK_FILE}" "${BELT_ROWS_FILE}" << 'PY'
 import sys
 
 local_md, old_block_file, belt_rows_file = sys.argv[1:4]
@@ -1022,10 +941,11 @@ PY
 run_renderer() {
   local output="$1"
   shift
-  if ! "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
+  if ! python3 -I "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
     --protocol "${RIBBON_HOME}/protocol" "${PROTOCOL_SET_ARGS[@]}" "$@" \
     > "${output}" 2> "${RENDER_ERROR_FILE}"; then
-    die "cannot render the protocol: $(cat "${RENDER_ERROR_FILE}")"
+    # The render failed either way; its message is best effort.
+    die "cannot render the protocol: $(cat "${RENDER_ERROR_FILE}" || true)"
   fi
 }
 
@@ -1056,7 +976,7 @@ render_the_protocol() {
 
 # Every backticked .ribbon/protocol path in the block must name a seat file of the run.
 validate_block_seat_pointers() {
-  python3 - "${BLOCK_RENDERING_FILE}" "${SEAT_LIST_FILE}" \
+  python3 -I - "${BLOCK_RENDERING_FILE}" "${SEAT_LIST_FILE}" \
     "${INSTANCE}/.ribbon/protocol/" << 'PY'
 import re
 import sys
@@ -1079,7 +999,7 @@ PY
 
 # Folders below it are real, not links; an existing leaf is a regular file with one hard link.
 validate_seat_files() {
-  python3 - "${INSTANCE}" "${SEAT_LIST_FILE}" << 'PY'
+  python3 -I - "${INSTANCE}" "${SEAT_LIST_FILE}" << 'PY'
 import os
 import stat
 import sys
@@ -1143,7 +1063,7 @@ validate_instruction_link_safety() {
 
 # A Claude file linking to the AGENTS file is supported; a hard link fails the one-hard-link check.
 resolve_instruction_chain() {
-  python3 - "${PROJECT_REPO}" "$1" << 'PY'
+  python3 -I - "${PROJECT_REPO}" "$1" << 'PY'
 import os
 import stat
 import sys
@@ -1451,6 +1371,8 @@ move_the_rules() {
   RULES_MOVE_NOTE='not a git repository, nothing committed'
   in_a_git_work_tree || return 0
   RULES_MOVE_NOTE='nothing to commit (untracked files)'
+  # No removal succeeded: nothing is committed, and the summary lists each file left (R6.8).
+  ((${#removed[@]} > 0)) || RULES_MOVE_NOTE='nothing committed (no file removed)'
   if ((${#MOVING_RULE_ENTRIES_TO_UNSTAGE[@]} > 0)); then
     for entry in "${MOVING_RULE_ENTRIES_TO_UNSTAGE[@]}"; do
       unstage_specs+=(":(literal)rules/${entry}")
@@ -1481,7 +1403,8 @@ seed_rules() {
 
 # A temp file and os.replace, never the inode; the file keeps its mode, or 0644 when new.
 write_through_temp() {
-  python3 -c "$(cat << 'PY'
+  local program
+  program="$(cat << 'PY'
 import os
 import secrets
 import stat
@@ -1506,7 +1429,8 @@ finally:
     if temporary is not None:
         os.unlink(temporary)
 PY
-  )" "$1"
+  )" || return 1
+  python3 -I -c "${program}" "$1"
 }
 
 write_instance_readme() {
@@ -1528,7 +1452,7 @@ write_pointer() {
 
 # Append, or replace the old block through a temp file and os.replace; bytes outside it stay.
 write_block() {
-  python3 - "${LOCAL_BLOCK_TARGET}" "${BLOCK_RENDERING_FILE}" \
+  python3 -I - "${LOCAL_BLOCK_TARGET}" "${BLOCK_RENDERING_FILE}" \
     "${BLOCK_MODE}" "${START_MARK}" "${END_MARK}" << 'PY'
 import os
 import stat
@@ -1605,12 +1529,28 @@ write_seat_files() {
     write_through_temp "${protocol_dir}/${installed}" \
       < "${SEAT_RENDER_DIR}/${installed}"
   done < "${SEAT_LIST_FILE}"
+  visit_retired_seats remove_retired_seat
+}
+
+# A visitor: each file the sweep listed that the template no longer names.
+visit_retired_seats() {
+  local visit="$1" protocol_dir="${INSTANCE}/.ribbon/protocol" path installed
   while IFS= read -r -d '' path; do
     installed="${path#"${protocol_dir}"/}"
     if ! cut -f2 "${SEAT_LIST_FILE}" | grep -Fqx "${installed}"; then
-      rm -f "${path}"
+      "${visit}" "${path}"
     fi
   done < "${SEAT_SWEEP_FILE}"
+}
+
+remove_retired_seat() {
+  rm -f "$1"
+}
+
+# A visitor: removing a file needs its folder writable and searchable, not the file.
+check_removal_folder() {
+  local directory="${1%/*}"
+  [[ -w "${directory}" && -x "${directory}" ]] || die "not writable: ${directory}"
 }
 
 # So agents that read only AGENTS.md find the standalone instructions.
@@ -1619,20 +1559,6 @@ ensure_pointer() {
     printf '\n%s\n' "${POINTER_LINE}" \
       >> "${PROJECT_REPO}/AGENTS.md"
   fi
-}
-
-warn_unlinked_claude_files() {
-  local suffix agents claude
-  for suffix in .md .local.md; do
-    agents="AGENTS${suffix}"
-    claude="CLAUDE${suffix}"
-    [[ -f "${PROJECT_REPO}/${agents}" && -f "${PROJECT_REPO}/${claude}" ]] || continue
-    if [[ -L "${PROJECT_REPO}/${claude}" && "${PROJECT_REPO}/${claude}" -ef "${PROJECT_REPO}/${agents}" ]] \
-      || grep -Eq "^@(\./)?${agents//./\\.}[[:space:]]*$" "${PROJECT_REPO}/${claude}" 2> /dev/null; then
-      continue
-    fi
-    printf 'warning: %s does not point to %s; left unchanged\n' "${claude}" "${agents}" >&2
-  done
 }
 
 # The template rules come first, in byte order of their names, then the user rules.
@@ -1644,7 +1570,8 @@ collect_rule_candidates() {
     instance_has_rule "${name}.md" && continue
     RULE_CANDIDATE_KINDS+=(template)
     RULE_CANDIDATE_NAMES+=("${name}")
-  done < <(template_rule_names)
+    # An empty listing offers no template rule, as today.
+  done < <(template_rule_names || true)
   [[ -d "${HOME}/.claude/rules" ]] || return 0
   for file in "${HOME}/.claude/rules"/*.md; do
     [[ -f "${file}" ]] || continue
@@ -1677,7 +1604,7 @@ validate_rule_source_readability() {
     instance_has_rule "${name}.md" && continue
     seen=0
     for filled_destination in "${filled[@]}"; do
-      [[ "${filled_destination}" == "${destination}" ]] && seen=1
+      names_one_rule_file "${INSTANCE}/rules" "${filled_destination}" "${destination}" && seen=1
     done
     ((seen == 0)) || continue
     [[ -r "${RIBBON_HOME}/protocol/rules/${name}_rule.md" ]] \
@@ -1689,7 +1616,7 @@ validate_rule_source_readability() {
     instance_has_rule "${name}" && continue
     seen=0
     for filled_destination in "${filled[@]}"; do
-      [[ "${filled_destination}" == "${destination}" ]] && seen=1
+      names_one_rule_file "${INSTANCE}/rules" "${filled_destination}" "${destination}" && seen=1
     done
     ((seen == 0)) || continue
     [[ -r "${HOME}/.claude/rules/${name}" ]] \
@@ -1726,10 +1653,10 @@ pick_rules() {
     printf '\nChoose the coding rules to write into rules/ (only those the project lacks are listed):\n' >&2
     i=1
     for entry in "${!RULE_CANDIDATE_NAMES[@]}"; do
-      if [[ "${RULE_CANDIDATE_KINDS[$entry]}" == template ]]; then
-        label="${RULE_CANDIDATE_NAMES[$entry]}  (Ribbon Protocol)"
+      if [[ "${RULE_CANDIDATE_KINDS[${entry}]}" == template ]]; then
+        label="${RULE_CANDIDATE_NAMES[${entry}]}  (Ribbon Protocol)"
       else
-        label="${RULE_CANDIDATE_NAMES[$entry]}  (~/.claude/rules)"
+        label="${RULE_CANDIDATE_NAMES[${entry}]}  (~/.claude/rules)"
       fi
       mark=' '
       for picked_entry in "${picked[@]}"; do
@@ -1781,38 +1708,6 @@ pick_rules() {
   PICKED_RULE_NUMBERS=("${picked[@]}")
 }
 
-# In a work tree, top is the project and git dir is the common dir, compared physically (rev. 6).
-is_the_main_worktree() {
-  WORKTREE_REASON='no git repository — '
-  local inside top git_dir common_dir
-  inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2> /dev/null)" \
-    || return 1
-  if [[ "${inside}" != true ]]; then
-    WORKTREE_REASON='no git work tree — '
-    return 1
-  fi
-  WORKTREE_REASON="not the repository's main worktree — "
-  top="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute \
-    --show-toplevel 2> /dev/null)" || return 1
-  [[ "$(canonical_path "${top}")" == "$(canonical_path "${PROJECT_REPO}")" ]] \
-    || return 1
-  git_dir="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute \
-    --git-dir 2> /dev/null)" || return 1
-  common_dir="$(git -C "${PROJECT_REPO}" rev-parse --path-format=absolute \
-    --git-common-dir 2> /dev/null)" || return 1
-  [[ "$(canonical_path "${git_dir}")" == "$(canonical_path "${common_dir}")" ]]
-}
-
-# The link script's main checkout; a separate-git-dir checkout names its Git folder (K2, a8).
-git_lists_the_project_first() {
-  local listing first
-  listing="$(git -C "${PROJECT_REPO}" worktree list --porcelain 2> /dev/null)" \
-    || return 1
-  first="$(printf '%s\n' "${listing}" | sed -n '1s/^worktree //p')"
-  [[ -n "${first}"
-    && "$(canonical_path "${first}")" == "$(canonical_path "${PROJECT_REPO}")" ]]
-}
-
 # Read only: the script copy and old hooks post-checkout (rev. 6 item 3), read by both.
 locate_worktree_hook() {
   WORKTREE_SCRIPT=''
@@ -1831,7 +1726,7 @@ locate_worktree_hook() {
     WORKTREE_OLD_HOOK="${common_dir}/hooks/post-checkout"
     WORKTREE_HOOKS_DIR="${common_dir}/hooks"
     local hooks_identity=''
-    hooks_identity="$(python3 - "${WORKTREE_HOOKS_DIR}" << 'PY'
+    hooks_identity="$(python3 -I - "${WORKTREE_HOOKS_DIR}" << 'PY'
 import os
 import sys
 
@@ -1881,19 +1776,9 @@ wire_worktree_links() {
   remove_ribbon_old_hook || true
 }
 
-write_worktree_hook_keys() {
-  # Git runs the command, not this script: the value is written literally.
-  # shellcheck disable=SC2016
-  git -C "${PROJECT_REPO}" config --local \
-    hook.ribbon-worktree-links.event post-checkout 2> /dev/null \
-    && git -C "${PROJECT_REPO}" config --local \
-      hook.ribbon-worktree-links.command \
-      'sh "$(git rev-parse --git-common-dir)/ribbon/worktree-links"' 2> /dev/null
-}
-
 # By SHA-256 and the hooks folder's recorded identity; anything unproven is left (rev. 8 item 3).
 remove_ribbon_old_hook() {
-  python3 - "${WORKTREE_OLD_HOOK}" "${WORKTREE_HOOKS_DIR}" \
+  python3 -I - "${WORKTREE_OLD_HOOK}" "${WORKTREE_HOOKS_DIR}" \
     "${WORKTREE_HOOKS_DEV}" "${WORKTREE_HOOKS_INO}" \
     "${OLD_WORKTREE_HOOK_DIGEST_RIBBON1}" \
     "${OLD_WORKTREE_HOOK_DIGEST_RIBBON2}" << 'PY'
@@ -1941,7 +1826,7 @@ PY
 resolve_uninstall_repo() {
   INSTANCE="${PROJECTS_DIR}/${PROJECT_NAME}"
   if [[ -d "${INSTANCE}" ]]; then
-    local pointer="${INSTANCE}/project-repo" recorded
+    local pointer="${INSTANCE}/project-repo" recorded resolved_repo resolved_recorded
     if [[ ! -f "${pointer}" || -L "${pointer}" ]]; then
       die "the instance has no usable project-repo pointer; nothing removed"
     fi
@@ -1954,7 +1839,11 @@ resolve_uninstall_repo() {
     if [[ -n "${PROJECT_REPO}" ]]; then
       validate_path_characters 'the project repo path' "${PROJECT_REPO}"
       validate_canonical_path 'the project repo path' "${PROJECT_REPO}"
-      [[ "$(canonical_path "${PROJECT_REPO}")" == "$(canonical_path "${recorded}")" ]] \
+      resolved_repo="$(canonical_path "${PROJECT_REPO}")" \
+        || die "the instance links ${recorded}, not ${PROJECT_REPO}"
+      resolved_recorded="$(canonical_path "${recorded}")" \
+        || die "the instance links ${recorded}, not ${PROJECT_REPO}"
+      [[ "${resolved_repo}" == "${resolved_recorded}" ]] \
         || die "the instance links ${recorded}, not ${PROJECT_REPO}"
     fi
     PROJECT_REPO="${recorded}"
@@ -1971,594 +1860,21 @@ resolve_uninstall_repo() {
 uninstall_standalone() {
   [[ -f "${RIBBON_HOME}/scripts/ribbon-worktree-links" ]] \
     || die "template not found: ${RIBBON_HOME}/scripts/ribbon-worktree-links (point --ribbon-home at the template repo)"
-  local hook_path='' ribbon_dir='' copy=''
+  local hook_path='' ribbon_dir='' copy='' program
   if locate_worktree_hook; then
     hook_path="${WORKTREE_OLD_HOOK}"
     copy="${WORKTREE_SCRIPT}"
     ribbon_dir="${copy%/*}"
   fi
-  python3 -c "$(cat << 'PY'
-from contextlib import contextmanager
-import errno
-import hashlib
-import os
-from pathlib import PurePosixPath
-import re
-import secrets
-import stat
-import subprocess
-import sys
-
-root, instance, hook_path, ribbon_dir, copy = sys.argv[1:6]
-digest1, digest2 = sys.argv[6:8]
-start, end, pointer = sys.argv[8:11]
-apply, yes = sys.argv[11] == "1", sys.argv[12] == "1"
-reason_other_changes, reason_no_identity, reason_git_failed, reason_filtered = (
-    sys.argv[13:17])
-start = start.encode()
-end = end.encode()
-pointer = pointer.encode()
-SECTION = "hook.ribbon-worktree-links"
-POINTER_COMMIT_SUBJECT = "Remove the Ribbon pointer from AGENTS.md"
-# The reason of a pointer line HEAD never holds: nothing to commit for it (h-32, R3).
-NEVER_COMMITTED = "never committed"
-# A raw diff record of one modified path: two modes, two blobs, the status (h-33, R2).
-RAW_RECORD = re.compile(rb":([0-7]{6}) ([0-7]{6}) ([0-9a-f]+) ([0-9a-f]+) M")
-
-def refuse(message):
-    raise SystemExit(f"ribbon-new-project: {message}")
-
-root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-
-@contextmanager
-def bound_parent(name):
-    fd = os.dup(root_fd)
-    parts = PurePosixPath(name).parts
-    try:
-        for component in parts[:-1]:
-            child = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                            dir_fd=fd)
-            os.close(fd)
-            fd = child
-        yield fd, parts[-1]
-    finally:
-        os.close(fd)
-
-def entry_state_in(fd, leaf):
-    """(stat, bytes) of a regular file at leaf in the open folder fd, by
-    snapshot's rule: (None, b"") when absent, (None, None) when it is not a
-    regular file. No link is followed."""
-    try:
-        before = os.stat(leaf, dir_fd=fd, follow_symlinks=False)
-        if not stat.S_ISREG(before.st_mode):
-            return None, None
-        with os.fdopen(os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd),
-                       "rb") as stream:
-            current = os.fstat(stream.fileno())
-            if (current.st_dev, current.st_ino) != (before.st_dev, before.st_ino):
-                raise OSError(f"path changed during uninstall: {leaf}")
-            return before, stream.read()
-    except FileNotFoundError:
-        return None, b""
-    except OSError as error:
-        if error.errno in (errno.ELOOP, errno.ENOTDIR):
-            return None, None
-        raise
-
-def snapshot(name):
-    """(stat, bytes) of a regular file; (None, b"") when absent;
-    (None, None) when it is not a regular file. No link is followed."""
-    try:
-        with bound_parent(name) as (fd, leaf):
-            return entry_state_in(fd, leaf)
-    except FileNotFoundError:
-        return None, b""
-    except OSError as error:
-        if error.errno in (errno.ELOOP, errno.ENOTDIR):
-            return None, None
-        raise
-
-def same_file(first, second):
-    return (first.st_dev, first.st_ino) == (second.st_dev, second.st_ino)
-
-def git(*arguments):
-    """Run git config --local in the project repo; its result, unraised."""
-    return subprocess.run(["git", "-C", root, "config", "--local", *arguments],
-                          capture_output=True)
-
-def git_in_project(*arguments):
-    """Run git in the project repo; the finished process, both streams held."""
-    return subprocess.run(["git", "-C", root, *arguments], capture_output=True)
-
-def in_a_git_work_tree():
-    """Whether the project is in a Git work tree, as Git answers it."""
-    try:
-        asked = git_in_project("rev-parse", "--is-inside-work-tree")
-    except OSError:
-        return False
-    return asked.returncode == 0 and asked.stdout == b"true\n"
-
-def heads_agents_md():
-    """HEAD's AGENTS.md, or None when HEAD holds none."""
-    shown = git_in_project("cat-file", "blob", "HEAD:./AGENTS.md")
-    return shown.stdout if shown.returncode == 0 else None
-
-def index_holds_heads_agents_md():
-    """Whether the index's AGENTS.md is HEAD's."""
-    compared = git_in_project("diff", "--cached", "--quiet", "--",
-                              ":(literal)AGENTS.md")
-    return compared.returncode == 0
-
-def agents_md_is_unmarked():
-    """Whether Git marks AGENTS.md neither assume unchanged nor skip worktree."""
-    listed = git_in_project("ls-files", "-v", "--", ":(literal)AGENTS.md")
-    tags = [line[:1] for line in listed.stdout.splitlines()]
-    return listed.returncode == 0 and not any(
-        tag.islower() or tag == b"S" for tag in tags)
-
-def both_identities_are_set():
-    """Whether Git names the committer and the author."""
-    asked = [git_in_project("var", each)
-             for each in ("GIT_COMMITTER_IDENT", "GIT_AUTHOR_IDENT")]
-    return all(each.returncode == 0 for each in asked)
-
-def agents_md_filter_attributes():
-    """The filter attributes check-attr names for AGENTS.md, or None when Git failed."""
-    asked = subprocess.run(
-        ["git", "-C", root, "check-attr", "--all", "--", "AGENTS.md"],
-        stdout=subprocess.PIPE)
-    if asked.returncode != 0:
-        return None
-    return [line for line in asked.stdout.splitlines()
-            if line.split(b": ")[:2] == [b"AGENTS.md", b"filter"]]
-
-def pointer_commit_reason(entry):
-    """Why the removal stays uncommitted: '' when its commit is planned, None unsaid."""
-    if entry is None or not in_a_git_work_tree():
-        return None
-    # Asked first: a line HEAD never holds leaves nothing to commit (h-33, R3).
-    head_file = heads_agents_md()
-    if (head_file is not None and pointer_removal(head_file) is None
-            and index_holds_heads_agents_md()):
-        return NEVER_COMMITTED
-    # No answer is unsure; any filter attribute plans none, 'unset' included (h-33, R1).
-    attributes = agents_md_filter_attributes()
-    if attributes is None:
-        return reason_git_failed
-    if attributes:
-        return reason_filtered
-    if not (head_file == entry["content"]
-            and index_holds_heads_agents_md()
-            and agents_md_is_unmarked()):
-        return reason_other_changes
-    if not both_identities_are_set():
-        return reason_no_identity
-    return ""
-
-def parents_agents_md():
-    """HEAD^'s AGENTS.md, or None when HEAD^ holds none."""
-    shown = git_in_project("cat-file", "blob", "HEAD^:./AGENTS.md")
-    return shown.stdout if shown.returncode == 0 else None
-
-def blob_without_filters(content):
-    """The name Git gives content as it is, or None when Git failed."""
-    hashed = subprocess.run(["git", "-C", root, "hash-object", "--no-filters", "--stdin"],
-                            input=content, capture_output=True)
-    if hashed.returncode != 0 or not hashed.stdout.endswith(b"\n"):
-        return None
-    return hashed.stdout[:-1]
-
-def commit_holds_the_removal_alone():
-    """Whether HEAD's new commit changed the project's AGENTS.md alone, as meant."""
-    parent_file = parents_agents_md()
-    removed = None if parent_file is None else pointer_removal(parent_file)
-    meant = None if removed is None else blob_without_filters(removed)
-    if meant is None:
-        return False
-    # The exit code is checked first: a read that failed proves nothing (h-33, C2-1).
-    shown = git_in_project("diff-tree", "-r", "--raw", "-z", "--no-renames",
-                           "--ignore-submodules=none", "--no-commit-id", "HEAD^", "HEAD")
-    if shown.returncode != 0:
-        return False
-    fields = shown.stdout.split(b"\0")
-    if len(fields) != 3 or fields[2] != b"":
-        return False
-    prefix = git_in_project("rev-parse", "--show-prefix")
-    if prefix.returncode != 0 or not prefix.stdout.endswith(b"\n"):
-        return False
-    record = RAW_RECORD.fullmatch(fields[0])
-    return (record is not None and record.group(1) == record.group(2)
-            and record.group(4) == meant
-            and fields[1] == prefix.stdout[:-1] + b"AGENTS.md")
-
-def pointer_removal_report(reason):
-    """The last line on the pointer line: committed, or not committed, and why."""
-    if reason == NEVER_COMMITTED:
-        return "The pointer line was never committed: nothing to commit."
-    if reason == "":
-        # Git's message comes after the lines above and before the one returned here.
-        sys.stdout.flush()
-        head_file = heads_agents_md()
-        removed = None if head_file is None else pointer_removal(head_file)
-        _, current = snapshot("AGENTS.md")
-        if (removed is not None and current == removed
-                and index_holds_heads_agents_md()):
-            committed = subprocess.run(
-                ["git", "-C", root, "commit", "-m", POINTER_COMMIT_SUBJECT,
-                 "--", ":(literal)AGENTS.md"])
-            if committed.returncode == 0:
-                # Read back as a raw tree diff: a hook or a filter ran in Git (h-33).
-                if commit_holds_the_removal_alone():
-                    return f"Committed as '{POINTER_COMMIT_SUBJECT}'."
-                return (f"Committed as '{POINTER_COMMIT_SUBJECT}', but that commit holds "
-                        "more than the pointer line's removal (a Git hook or filter changed "
-                        "it): review it.")
-            reason = reason_git_failed
-        else:
-            reason = reason_other_changes
-    return ("The pointer line's removal is left uncommitted: "
-            f"{reason}; commit it yourself.")
-
-def local_config_path():
-    """The path of the repository's local config file, best effort."""
-    located = subprocess.run(
-        ["git", "-C", root, "rev-parse", "--path-format=absolute",
-         "--git-path", "config"], capture_output=True, text=True)
-    if located.returncode == 0 and located.stdout.strip():
-        return located.stdout.strip()
-    return os.path.join(root, ".git", "config")
-
-def worktree_hook_section_present():
-    return git("--get-regexp", r"^hook\.ribbon-worktree-links\.").returncode == 0
-
-def entry_state(name):
-    """(stat, bytes) of a regular file at a path under the project repo or
-    at an absolute path git resolved, by snapshot's rule: (None, b"") when
-    absent, (None, None) when it is not a regular file, no link followed at
-    any component."""
-    if not os.path.isabs(name):
-        return snapshot(name)
-    try:
-        fd = os.open(os.path.dirname(name),
-                     os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    except FileNotFoundError:
-        return None, b""
-    except OSError as error:
-        if error.errno in (errno.ELOOP, errno.ENOTDIR):
-            return None, None
-        raise
-    try:
-        return entry_state_in(fd, os.path.basename(name))
-    finally:
-        os.close(fd)
-
-def real_directory(name):
-    """Whether name is a directory by lstat, not a link to one, as rmdir
-    needs: False when anything else is there and when nothing is."""
-    try:
-        return stat.S_ISDIR(os.lstat(name).st_mode)
-    except FileNotFoundError:
-        return False
-
-def folder_unchanged(folder_path, folder_stat, allowed=None):
-    """Whether folder_path is still the real directory whose lstat the plan
-    recorded, and, when allowed names the entries a plan leaves for now,
-    holds no name but those."""
-    if not real_directory(folder_path):
-        return False
-    if not same_file(folder_stat, os.lstat(folder_path)):
-        return False
-    return allowed is None or not set(os.listdir(folder_path)) - allowed
-
-def unlink_in_its_folder(entry):
-    """Unlink an absolute-path entry through a descriptor of its folder,
-    opened without following a link. The copy's folder is the ribbon/ folder
-    the plan recorded, and its device and inode must still be that
-    directory's: nothing is removed through a link at any component
-    (revision 8, item 6, extended after A2-9 and A2-10)."""
-    folder = os.path.dirname(entry["name"])
-    leaf = os.path.basename(entry["name"])
-    try:
-        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    except OSError:
-        refuse(f"path changed since preview: {entry['label']}; nothing removed")
-    try:
-        if entry.get("folder") is not None and not same_file(
-                entry["folder"], os.fstat(fd)):
-            refuse(f"path changed since preview: {entry['label']}; nothing removed")
-        now, current = entry_state_in(fd, leaf)
-        if (now is None or not same_file(entry["original"], now)
-                or current != entry["content"]):
-            refuse(f"path changed since preview: {entry['label']}; nothing removed")
-        os.unlink(leaf, dir_fd=fd)
-    finally:
-        os.close(fd)
-
-def replace_file(fd, leaf, replacement, mode):
-    temporary = ".ribbon-uninstall-" + secrets.token_hex(12)
-    temp_fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600,
-                      dir_fd=fd)
-    try:
-        with os.fdopen(temp_fd, "wb") as stream:
-            stream.write(replacement)
-            os.fchmod(stream.fileno(), stat.S_IMODE(mode))
-        os.replace(temporary, leaf, src_dir_fd=fd, dst_dir_fd=fd)
-        temporary = None
-    finally:
-        if temporary is not None:
-            os.unlink(temporary, dir_fd=fd)
-
-def mark_lines(data, mark):
-    """The indices of the lines that are exactly mark, ending in LF, in
-    CR LF, or at the end of the file; a mark's text inside a line is no
-    mark, and a trailing CR counts only before an LF."""
-    lines = data.split(b"\n")
-    found = []
-    for index, line in enumerate(lines):
-        if line == mark or (index < len(lines) - 1 and line == mark + b"\r"):
-            found.append(index)
-    return found, lines
-
-def block_removal(content):
-    """AGENTS.local.md without the standalone block (and the blank line
-    before it), or None when the file has no block."""
-    starts, lines = mark_lines(content, start)
-    ends, _ = mark_lines(content, end)
-    if not starts and not ends:
-        return None
-    if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
-        refuse("AGENTS.local.md has unclosed, duplicated or out-of-order "
-               "Ribbon markers; nothing removed")
-    offsets = []
-    position = 0
-    for line in lines:
-        offsets.append(position)
-        position += len(line) + 1
-    line_start = offsets[starts[0]]
-    line_end = offsets[ends[0]] + len(end)
-    if content[line_end:line_end + 1] == b"\r" and content[line_end + 1:line_end + 2] == b"\n":
-        line_end += 2
-    elif content[line_end:line_end + 1] == b"\n":
-        line_end += 1
-    if line_start > 0:
-        prev_end = line_start - 1
-        prev_start = content.rfind(b"\n", 0, prev_end) + 1
-        if content[prev_start:prev_end] in (b"", b"\r"):
-            line_start = prev_start
-    return content[:line_start] + content[line_end:]
-
-def pointer_removal(content):
-    """AGENTS.md without each pointer line (and the blank line before it),
-    or None when there is no pointer line. The pointer line and the blank
-    line before it are recognized with LF or CR LF endings."""
-    out = []
-    removed = False
-    for line in content.splitlines(keepends=True):
-        body = line
-        if body.endswith(b"\n"):
-            body = body[:-1]
-            if body.endswith(b"\r"):
-                body = body[:-1]
-        if body == pointer:
-            removed = True
-            if out and out[-1] in (b"\n", b"\r\n"):
-                out.pop()
-            continue
-        out.append(line)
-    return b"".join(out) if removed else None
-
-def uninstall():
-    plan = []
-    left = []
-
-    local_stat, local_content = snapshot("AGENTS.local.md")
-    if local_stat is None and local_content is None:
-        refuse("not a regular file: AGENTS.local.md; nothing removed")
-    if local_stat is not None:
-        remaining = block_removal(local_content)
-        if remaining is not None:
-            if remaining.strip() == b"":
-                plan.append({"action": "unlink", "label": "AGENTS.local.md",
-                             "name": "AGENTS.local.md", "path": os.path.join(
-                                 root, "AGENTS.local.md"),
-                             "original": local_stat, "content": local_content})
-            else:
-                plan.append({"action": "replace",
-                             "label": "AGENTS.local.md (Ribbon block only)",
-                             "name": "AGENTS.local.md", "path": os.path.join(
-                                 root, "AGENTS.local.md"),
-                             "original": local_stat, "content": local_content,
-                             "replacement": remaining})
-
-    agents_stat, agents_content = snapshot("AGENTS.md")
-    if agents_stat is None and agents_content is None:
-        refuse("not a regular file: AGENTS.md; nothing removed")
-    if agents_stat is not None:
-        remaining = pointer_removal(agents_content)
-        if remaining is not None:
-            plan.append({"action": "replace",
-                         "label": "AGENTS.md (Ribbon pointer line only)",
-                         "name": "AGENTS.md",
-                         "path": os.path.join(root, "AGENTS.md"),
-                         "original": agents_stat, "content": agents_content,
-                         "replacement": remaining})
-
-    if os.path.lexists(os.path.join(root, "herdr-config.md")):
-        left.append("herdr-config.md (Ribbon cannot prove it wrote it)")
-
-    if copy:
-        if worktree_hook_section_present():
-            config = local_config_path()
-            plan.append({"action": "section",
-                         "label": f"{config} ({SECTION} section)",
-                         "path": config})
-        # The copy and the folder are planned only under a real folder, by
-        # lstat: anything else there, a link to a folder included, is named
-        # and left, and nothing is removed through it (revision 7, item 6).
-        # The folder's own lstat goes on both entries, so the re-check and
-        # the removals are bound to that very directory (revision 8, item 6,
-        # extended after A2-9).
-        if ribbon_dir and real_directory(ribbon_dir):
-            folder_stat = os.lstat(ribbon_dir)
-            copy_stat, copy_content = entry_state(copy)
-            if copy_stat is not None:
-                plan.append({"action": "unlink", "label": copy, "name": copy,
-                             "path": copy, "original": copy_stat,
-                             "content": copy_content, "folder": folder_stat})
-            entries = set(os.listdir(ribbon_dir))
-            if copy_stat is not None:
-                entries.discard(os.path.basename(copy))
-            if entries:
-                left.append(f"{ribbon_dir} (holds other files)")
-            else:
-                plan.append({"action": "rmdir",
-                             "label": f"{ribbon_dir} (empty folder)",
-                             "path": ribbon_dir, "original": folder_stat})
-        elif ribbon_dir and os.path.lexists(ribbon_dir):
-            left.append(f"{ribbon_dir} (not a real folder; left as is)")
-
-    if hook_path:
-        hook_stat, hook_content = entry_state(hook_path)
-        if hook_stat is not None and hashlib.sha256(hook_content).hexdigest() in (
-                digest1, digest2):
-            plan.append({"action": "unlink", "label": hook_path,
-                         "name": hook_path, "path": hook_path,
-                         "original": hook_stat, "content": hook_content})
-        elif os.path.lexists(hook_path):
-            left.append(f"{hook_path} (not Ribbon's hook)")
-
-    pointer_entry = next(
-        (entry for entry in plan if entry["name"] == "AGENTS.md"), None)
-    pointer_reason = pointer_commit_reason(pointer_entry)
-
-    print("Would remove Ribbon-owned blocks, lines and files:")
-    for entry in plan:
-        print(f"  {entry['label']}")
-    print("Left in place:")
-    print(f"  {instance} (the instance: its plans, cards and reports)")
-    for label in left:
-        print(f"  {label}")
-    if pointer_reason == "":
-        print(f"Would commit the pointer line's removal as '{POINTER_COMMIT_SUBJECT}'.")
-
-    if not apply:
-        print("Dry run only; use --uninstall --remove-ribbon to apply.")
-        return
-    if not yes:
-        if not sys.stdin.isatty():
-            refuse("non-interactive removal requires --yes; nothing removed")
-        print("Remove these Ribbon blocks and files? [y/N] ", end="",
-              file=sys.stderr, flush=True)
-        if input().strip().lower() not in ("y", "yes"):
-            print("Uninstall declined; nothing removed.")
-            return
-
-    # A held lock is refused here, before anything is removed: the section is
-    # the only item that writes the local config, and a failure at it would
-    # leave the instructions rewritten and the section in place (revision 6,
-    # item 5).
-    for entry in plan:
-        if entry["action"] == "section":
-            lock_path = entry["path"] + ".lock"
-            if os.path.lexists(lock_path):
-                refuse(f"the local Git config is locked ({lock_path} exists); "
-                       "nothing removed")
-            break
-    for entry in plan:
-        if entry["action"] == "section":
-            directory = os.path.dirname(entry["path"]) or root
-            if (not os.access(directory, os.W_OK | os.X_OK)
-                    or not os.access(entry["path"], os.W_OK)):
-                refuse(f"permission denied: {entry['label']}; nothing removed")
-            continue
-        if entry["action"] == "rmdir":
-            directory = os.path.dirname(entry["path"])
-            if (not os.access(directory, os.W_OK | os.X_OK)
-                    or not os.access(entry["path"], os.W_OK | os.X_OK)):
-                refuse(f"permission denied: {entry['label']}; nothing removed")
-            continue
-        if not os.access(os.path.dirname(entry["path"]) or root,
-                         os.W_OK | os.X_OK) or (
-                entry["action"] == "replace"
-                and not os.access(entry["path"], os.W_OK)):
-            refuse(f"permission denied: {entry['label']}; nothing removed")
-    # The ribbon/ folder the plan removes from is re-checked with its other
-    # entries: still the directory the plan saw, and, when it goes, holding
-    # nothing but the copy the plan removes (revision 8, item 6, extended
-    # after A2-9).
-    removable = ({os.path.basename(copy)}
-                 if any(entry.get("folder") is not None for entry in plan) else set())
-    for entry in plan:
-        if entry["action"] == "rmdir":
-            unchanged = folder_unchanged(entry["path"], entry["original"], removable)
-        elif entry.get("folder") is not None:
-            unchanged = folder_unchanged(os.path.dirname(entry["name"]),
-                                         entry["folder"])
-        else:
-            continue
-        if not unchanged:
-            refuse(f"path changed since preview: {entry['label']}; nothing removed")
-    for entry in plan:
-        if entry["action"] in ("section", "rmdir"):
-            continue
-        now, current = entry_state(entry["name"])
-        if (now is None or not same_file(entry["original"], now)
-                or current != entry["content"]):
-            refuse(f"path changed since preview: {entry['label']}; nothing removed")
-    # The config section goes first, before any file is rewritten or removed,
-    # so a failure there leaves every file as it was (revision 6, item 5).
-    for entry in sorted(plan, key=lambda item: item["action"] != "section"):
-        if entry["action"] == "section":
-            if not worktree_hook_section_present():
-                refuse(f"path changed since preview: {entry['label']}; nothing removed")
-            if git("--remove-section", SECTION).returncode != 0:
-                refuse(f"cannot remove {SECTION} from the local Git config; "
-                       "nothing more removed")
-            continue
-        if entry["action"] == "rmdir":
-            parent = os.path.dirname(entry["path"])
-            leaf = os.path.basename(entry["path"])
-            try:
-                parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
-            except OSError:
-                refuse(f"path changed since preview: {entry['label']}; nothing removed")
-            try:
-                now = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
-                if not stat.S_ISDIR(now.st_mode) or not same_file(
-                        entry["original"], now):
-                    refuse(f"path changed since preview: {entry['label']}; nothing removed")
-                os.rmdir(leaf, dir_fd=parent_fd)
-            except FileNotFoundError:
-                refuse(f"path changed since preview: {entry['label']}; nothing removed")
-            finally:
-                os.close(parent_fd)
-            continue
-        name = entry["name"]
-        if os.path.isabs(name):
-            unlink_in_its_folder(entry)
-            continue
-        with bound_parent(name) as (fd, leaf):
-            now, current = snapshot(name)
-            if (now is None or not same_file(entry["original"], now)
-                    or current != entry["content"]):
-                refuse(f"path changed since preview: {entry['label']}; nothing removed")
-            if entry["action"] == "unlink":
-                os.unlink(leaf, dir_fd=fd)
-            else:
-                replace_file(fd, leaf, entry["replacement"], now.st_mode)
-    print(f"Standalone removal complete. The instance stays: {instance}.")
-    if pointer_reason is not None:
-        print(pointer_removal_report(pointer_reason))
-
-try:
-    try:
-        uninstall()
-    finally:
-        os.close(root_fd)
-except (OSError, EOFError) as error:
-    refuse(f"uninstall stopped: {error}")
-PY
-  )" "${PROJECT_REPO}" "${INSTANCE}" "${hook_path}" "${ribbon_dir}" "${copy}" \
+  program="$(canonical_path "${BASH_SOURCE[0]}")" \
+    || die "cannot find the installer's own folder"
+  program="${program%/*}/ribbon-uninstall-standalone.py"
+  [[ -f "${program}" ]] \
+    || die "missing ${program}"
+  [[ -r "${program}" ]] \
+    || die "cannot read ${program}"
+  # -I: neither the program's folder nor the working directory shadows a standard module.
+  python3 -I "${program}" "${PROJECT_REPO}" "${INSTANCE}" "${hook_path}" "${ribbon_dir}" "${copy}" \
     "${OLD_WORKTREE_HOOK_DIGEST_RIBBON1}" "${OLD_WORKTREE_HOOK_DIGEST_RIBBON2}" \
     "${START_MARK}" "${END_MARK}" "${POINTER_LINE}" \
     "${REMOVE_RIBBON}" "${ASSUME_YES}" \
@@ -2641,7 +1957,7 @@ print_summary() {
   ((${#MOVING_RULE_ENTRIES[@]} > 0)) \
     && rules_line+=$'\n'"  moved rules:     ${#MOVING_RULE_ENTRIES[@]} file(s) from the project into ${INSTANCE}/rules; ${RULES_MOVE_NOTE}"
   # A rules/ the move failed to remove holds no entry, so it never meets the list below (R7.6).
-  ((${#MOVING_RULE_ENTRIES[@]} > 0 && MOVING_RULES_DIRECTORY_NOT_REMOVED == 1)) \
+  ((MOVING_RULES_DIRECTORY_NOT_REMOVED == 1)) \
     && rules_line+=$'\n'"  not removed:     rules/ (empty; remove it)"
   # Entries a failed removal left in the project, in byte order, after the moved rules (R6.8).
   local not_removed='' not_removed_separator='' entry
@@ -2670,9 +1986,22 @@ Next: fill the roster and the gate in AGENTS.local.md, between their ribbon:belt
 EOF
 }
 
+# The shared functions, from lib/ beside the real installer, once GNU realpath is found.
+load_common_library() {
+  local library
+  library="$(canonical_path "${BASH_SOURCE[0]}")" || die "cannot find the installer's own folder"
+  library="${library%/*}/lib/ribbon-common.bash"
+  [[ -f "${library}" ]] || die "missing ${library}"
+  [[ -r "${library}" ]] || die "cannot read ${library}"
+  # shellcheck source-path=SCRIPTDIR
+  # shellcheck source=lib/ribbon-common.bash
+  source "${library}" || die "cannot load ${library}"
+}
+
 main() {
   parse_args "$@"
   find_gnu_realpath
+  load_common_library
   ((UNINSTALL == 1)) || refuse_scratch_inside_a_destination
   validate_flags
   validate_canonical_path 'the template repository' "${RIBBON_HOME}"

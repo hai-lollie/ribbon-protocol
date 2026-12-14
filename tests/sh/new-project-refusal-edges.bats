@@ -379,6 +379,35 @@ PY
   assert_files_equal "${SANDBOX}/before-seat" "${instance}/.ribbon/protocol/flows/adr.md"
 }
 
+@test 'update refuses a retired seat in an unwritable folder before any write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  # A seat file the template does not name, alone in a folder the user cannot write.
+  mkdir "${instance}/.ribbon/protocol/retired"
+  printf 'a retired seat\n' > "${instance}/.ribbon/protocol/retired/seat.md"
+  printf 'edited by hand\n' > "${instance}/.ribbon/protocol/actors/architect.md"
+  chmod 0555 "${instance}/.ribbon/protocol/retired"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    install example-project --update
+  chmod u+w "${instance}/.ribbon/protocol/retired"
+
+  assert_failure 1
+  # The last whole raw stderr line names the folder; a missing or extra line feed fails the refusal.
+  printf '%s\n' "ribbon-new-project: not writable: ${instance}/.ribbon/protocol/retired" \
+    > "${SANDBOX}/refusal"
+  # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
+  # shellcheck disable=SC2016
+  run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash \
+    "${SANDBOX}/stderr" "${SANDBOX}/refusal"
+  assert_success
+  # The rewrite of every seat comes before the sweep: an edit kept proves no seat was written.
+  run --separate-stderr cat "${instance}/.ribbon/protocol/actors/architect.md"
+  assert_output 'edited by hand'
+}
+
 @test 'update refuses an unwritable instance rules directory before any write' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"

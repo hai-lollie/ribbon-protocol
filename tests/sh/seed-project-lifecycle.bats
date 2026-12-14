@@ -311,7 +311,8 @@ setup() {
   local repo="${SANDBOX}/example-project"
   run seed "${repo}" < /dev/null
   assert_success
-  sed -i '/ribbon:full-install:start/a project edit inside the installed block' "${repo}/AGENTS.md"
+  edit_in_place "${repo}/AGENTS.md" '/ribbon:full-install:start/a\
+project edit inside the installed block'
   cp "${repo}/AGENTS.md" "${SANDBOX}/before"
 
   run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
@@ -625,9 +626,9 @@ PY
   assert_success
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-seeded"
   # The roster's name and the gate's line filled, as a project does after a seed.
-  sed -i "s/TODO(belt): a person's name/Lollie/" "${repo}/AGENTS.md"
-  sed -i 's/^The gate: TODO(belt): the exact commands, in order\.$/The gate: make test/' \
-    "${repo}/AGENTS.md"
+  edit_in_place "${repo}/AGENTS.md" "s/TODO(belt): a person's name/Lollie/"
+  edit_in_place "${repo}/AGENTS.md" \
+    's/^The gate: TODO(belt): the exact commands, in order\.$/The gate: make test/'
   assert_files_not_equal "${SANDBOX}/agents-seeded" "${repo}/AGENTS.md"
   assert_file_contains "${repo}/AGENTS.md" 'Lollie'
 
@@ -705,9 +706,9 @@ PY
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
   run seed "${repo}" < /dev/null
   assert_success
-  sed -i "s/TODO(belt): a person's name/Lollie/" "${repo}/AGENTS.md"
-  sed -i 's/^The gate: TODO(belt): the exact commands, in order\.$/The gate: make test/' \
-    "${repo}/AGENTS.md"
+  edit_in_place "${repo}/AGENTS.md" "s/TODO(belt): a person's name/Lollie/"
+  edit_in_place "${repo}/AGENTS.md" \
+    's/^The gate: TODO(belt): the exact commands, in order\.$/The gate: make test/'
   git -C "${repo}" commit -qm "roster and gate" -- AGENTS.md
   extract_block "${repo}/AGENTS.md" > "${SANDBOX}/old-block"
   # A template with one sentence more in a piece of the block.
@@ -736,7 +737,8 @@ PY
   run seed "${repo}" < /dev/null
   assert_success
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-original"
-  sed -i '/ribbon:full-install:start/a a project line inside the block' "${repo}/AGENTS.md"
+  edit_in_place "${repo}/AGENTS.md" '/ribbon:full-install:start/a\
+a project line inside the block'
   git -C "${repo}" commit -qm "a line inside the block" -- AGENTS.md
 
   run --separate-stderr seed --update "${repo}" < /dev/null
@@ -752,9 +754,10 @@ PY
   run seed "${repo}" < /dev/null
   assert_success
   cp -a "${repo}" "${SANDBOX}/project-before"
-  # The installer alone in a folder's scripts/, with no program beside it.
+  # The installer and its library in a folder's scripts/, with no program beside it.
   mkdir -p "${alone}/scripts"
   cp "${SEEDER}" "${alone}/scripts/"
+  cp -R "${RIBBON_HOME}/scripts/lib" "${alone}/scripts/"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
     "${alone}/scripts/ribbon-seed-project" --uninstall --remove-ribbon --yes "${repo}" < /dev/null
@@ -793,9 +796,10 @@ PY
   run seed "${repo}" < /dev/null
   assert_success
   cp -a "${repo}" "${SANDBOX}/project-before"
-  # The installer and its program in another folder's scripts/, the program unreadable.
+  # The installer, its library and its program in another folder's scripts/, the program unreadable.
   mkdir -p "${copied}/scripts"
   cp "${SEEDER}" "${RIBBON_HOME}/scripts/ribbon-uninstall-full.py" "${copied}/scripts/"
+  cp -R "${RIBBON_HOME}/scripts/lib" "${copied}/scripts/"
   chmod 000 "${copied}/scripts/ribbon-uninstall-full.py"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
@@ -819,6 +823,7 @@ PY
   mkdir -p "${physical}"
   ln -s "${physical}" "${SANDBOX}/entry"
   cp "${SEEDER}" "${RIBBON_HOME}/scripts/ribbon-uninstall-full.py" "${physical}/"
+  cp -R "${RIBBON_HOME}/scripts/lib" "${physical}/"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
     "${SANDBOX}/entry/ribbon-seed-project" --uninstall --yes "${repo}" < /dev/null
@@ -827,4 +832,39 @@ PY
   # The preview line, a whole line of stdout's own; a merged read could match another stream.
   grep -Fxq 'Dry run only; use --uninstall --remove-ribbon to apply.' "${SANDBOX}/stdout"
   [[ ! -s "${SANDBOX}/stderr" ]]
+}
+
+# A secrets.py beside the installer would shadow a standard module: the uninstall runs isolated.
+@test 'a secrets.py beside the installer changes no uninstall' {
+  new_repo
+  local repo="${SANDBOX}/example-project" copied="${SANDBOX}/copied"
+  run seed "${repo}" < /dev/null
+  assert_success
+  # The installer, its library, its program and a secrets.py holding only a docstring, together.
+  mkdir -p "${copied}/scripts"
+  cp "${SEEDER}" "${RIBBON_HOME}/scripts/ribbon-uninstall-full.py" "${copied}/scripts/"
+  cp -R "${RIBBON_HOME}/scripts/lib" "${copied}/scripts/"
+  printf '%s\n' '"""A file that shadows the standard module."""' > "${copied}/scripts/secrets.py"
+
+  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
+    "${copied}/scripts/ribbon-seed-project" --uninstall --remove-ribbon --yes "${repo}" < /dev/null
+
+  assert_success
+  # As without the file: the block is gone from AGENTS.md.
+  run --separate-stderr grep -Fq "${START_MARK}" "${repo}/AGENTS.md"
+  assert_failure 1
+}
+
+# An argparse.py beside the renderer would shadow a standard module: the renderer runs isolated.
+@test 'an argparse.py beside the renderer changes no install' {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
+  copy_template "${template}"
+  printf '%s\n' '"""A file that shadows the standard module."""' > "${template}/scripts/argparse.py"
+
+  run --separate-stderr seed --ribbon-home "${template}" "${repo}" < /dev/null
+
+  assert_success
+  # The seat files are rendered, as from a template beside no such file.
+  assert_file_exists "${repo}/.ribbon/protocol/actors/architect.md"
 }

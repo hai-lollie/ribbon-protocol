@@ -5,6 +5,7 @@
 load 'test_helper/macos-tools'
 load 'test_helper/git-stand-in'
 load 'test_helper/streams'
+load 'test_helper/python-stand-in'
 
 SEEDER="${RIBBON_HOME}/scripts/ribbon-seed-project"
 
@@ -27,6 +28,9 @@ UNCOMMITTED_CHANGES_REFUSAL='has uncommitted changes to tracked files; commit or
 new_repo() {
   local repo
   SANDBOX="${BATS_TEST_TMPDIR}/${1:-sandbox}"
+  mkdir -p "${SANDBOX}"
+  # The physical path, so a `pwd -P` from a script compares equal.
+  SANDBOX="$(cd -P "${SANDBOX}" && pwd -P)"
   repo="${SANDBOX}/example-project"
   mkdir -p "${SANDBOX}/home" "${repo}"
   export HOME="${SANDBOX}/home"
@@ -166,6 +170,7 @@ def unlink(path, *args, **kwargs):
 os.unlink = unlink
 os.rmdir = rmdir
 PY
+  put_python_stand_in_on_path
 }
 
 # Ribbon 1 by hand: the line-oriented block, the seed record, a v1 receipt of digests.
@@ -215,4 +220,14 @@ sys.stdout.buffer.write(stderr)
 status = process.returncode
 sys.exit(128 - status if status < 0 else status)
 PY
+}
+
+# A full install from a template older than the lessons template: one guidance sentence apart.
+seed_before_the_lessons_template() {
+  local repo="$1" older="${SANDBOX}/older-template"
+  copy_template "${older}"
+  rm "${older}/docs/llm-context/_lessons.md"
+  printf '\nAn older sentence of guidance.\n' >> "${older}/protocol/guidance/memory.md"
+  run --separate-stderr seed --ribbon-home "${older}" "${repo}" < /dev/null
+  assert_success
 }

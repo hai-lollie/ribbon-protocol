@@ -447,6 +447,40 @@ setup() {
   assert_file_exists "${instance}/docs/tasks/README.md"
 }
 
+@test 'force keeps the instance rules spelled Rules on a case-insensitive volume' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}" --rule testing
+  assert_success
+  # A rename by case takes two steps: one name to another, then to the new spelling.
+  mv "${instance}/rules" "${instance}/rules-renamed"
+  mv "${instance}/rules-renamed" "${instance}/Rules"
+  [[ "${instance}/Rules" -ef "${instance}/rules" ]] || skip 'needs a case-insensitive volume'
+  printf '# edited in the instance\n' > "${instance}/Rules/testing.md"
+
+  run --separate-stderr install example-project "${repo}" --force
+  assert_success
+
+  run --separate-stderr grep -Fxq '# edited in the instance' "${instance}/rules/testing.md"
+  assert_success
+}
+
+@test 'force keeps the temporary directory spelled Tmp on a case-insensitive volume' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  mv "${instance}/tmp" "${instance}/tmp-renamed"
+  mv "${instance}/tmp-renamed" "${instance}/Tmp"
+  [[ "${instance}/Tmp" -ef "${instance}/tmp" ]] || skip 'needs a case-insensitive volume'
+  printf 'a probe in progress\n' > "${instance}/Tmp/probe.txt"
+
+  run --separate-stderr install example-project "${repo}" --force
+  assert_success
+
+  assert_file_exists "${instance}/tmp/probe.txt"
+}
+
 @test 'refuses a symlinked instance rules directory before any write' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
@@ -611,4 +645,55 @@ setup() {
   assert_files_equal "${RIBBON_HOME}/protocol/rules/README.md" "${instance}/rules/README.md"
   assert_not_exists "${repo}/rules"
   assert_line '  rules:           wrote rules/README.md; kept 1 existing'
+}
+
+@test 'a template rule fills the destination of an unreadable user rule spelled in another case' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/TESTING.md"
+  [[ -e "${HOME}/.claude/rules/testing.md" ]] || skip 'needs a case-insensitive volume'
+  chmod 000 "${HOME}/.claude/rules/TESTING.md"
+
+  run --separate-stderr install example-project "${repo}" --rule testing --import-rules TESTING.md
+  chmod 644 "${HOME}/.claude/rules/TESTING.md"
+
+  assert_success
+  assert_files_equal "${RIBBON_HOME}/protocol/rules/testing_rule.md" "${instance}/rules/testing.md"
+  assert_line '  rules:           wrote rules/README.md, rules/testing.md; kept 1 existing'
+}
+
+@test 'an unreadable user rule spelled in another case is refused on a case-sensitive volume' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/TESTING.md"
+  [[ ! -e "${HOME}/.claude/rules/testing.md" ]] || skip 'needs a case-sensitive volume'
+  chmod 000 "${HOME}/.claude/rules/TESTING.md"
+
+  run --separate-stderr install example-project "${repo}" --rule testing --import-rules TESTING.md
+  chmod 644 "${HOME}/.claude/rules/TESTING.md"
+
+  assert_failure 1
+  assert_stderr_line --partial "cannot read coding rule: ${HOME}/.claude/rules/TESTING.md"
+  assert_not_exists "${PROJECTS}/example-project"
+}
+
+@test 'two hard links one case apart do not make a case-sensitive folder fold case' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# locked\n' > "${HOME}/.claude/rules/TESTING.md"
+  [[ ! -e "${HOME}/.claude/rules/testing.md" ]] || skip 'needs a case-sensitive volume'
+  # The folder the preflight asks lists both spellings of one file: a case-sensitive folder.
+  printf 'one file\n' > "${PROJECTS}/foo"
+  ln "${PROJECTS}/foo" "${PROJECTS}/FOO"
+  chmod 000 "${HOME}/.claude/rules/TESTING.md"
+
+  run --separate-stderr install example-project "${repo}" --rule testing --import-rules TESTING.md
+  chmod 644 "${HOME}/.claude/rules/TESTING.md"
+
+  assert_failure 1
+  assert_stderr_line --partial "cannot read coding rule: ${HOME}/.claude/rules/TESTING.md"
+  assert_not_exists "${PROJECTS}/example-project"
 }

@@ -36,6 +36,26 @@ assert_git_stand_in_answers() {
   assert_output "${line}"
 }
 
+# A stand-in rmdir that fails, as a real one does, on a path that ends in /rules; prints its folder.
+make_failing_rules_rmdir() {
+  local standin="${SANDBOX}/rmdir-standin" real_rmdir
+  real_rmdir="$(command -v rmdir)" || return 1
+  mkdir -p "${standin}" || return 1
+  {
+    printf '#!/usr/bin/env bash\nreal_rmdir=%q\n' "${real_rmdir}"
+    cat << 'EOF'
+last=""
+for a in "$@"; do last="${a}"; done
+case "${last}" in
+  */rules) printf "rmdir: failed to remove '%s': Permission denied\n" "${last}" >&2; exit 1 ;;
+esac
+exec "${real_rmdir}" "$@"
+EOF
+  } > "${standin}/rmdir" || return 1
+  chmod +x "${standin}/rmdir" || return 1
+  printf '%s\n' "${standin}"
+}
+
 @test 'move refuses an unmerged rule' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
@@ -149,6 +169,60 @@ assert_git_stand_in_answers() {
   assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
 }
 
+@test 'move refuses when git cannot read a rule that head holds' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  local blob object head_before
+  run git -C "${repo}" init -q
+  assert_success
+  run git -C "${repo}" config user.email test@example.com
+  assert_success
+  run git -C "${repo}" config user.name test
+  assert_success
+  run install example-project "${repo}"
+  assert_success
+  mkdir -p "${repo}/rules"
+  printf '# house conventions\n' > "${repo}/rules/house.md"
+  cp "${repo}/rules/house.md" "${SANDBOX}/house.md"
+  run git -C "${repo}" add rules/house.md
+  assert_success
+  run git -C "${repo}" commit -q -m 'Add the house rule'
+  assert_success
+  run --separate-stderr git -C "${repo}" rev-parse HEAD:rules/house.md
+  assert_success
+  blob="${output}"
+  run --separate-stderr git -C "${repo}" rev-parse --git-path "objects/${blob:0:2}/${blob:2}"
+  assert_success
+  object="${output}"
+  # HEAD's tree still names the blob, but the object store has lost it.
+  rm "${repo}/${object}"
+  cp -R "${instance}" "${SANDBOX}/instance-before"
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  head_before="${output}"
+
+  # Stderr goes to a file as it is; the single quotes let bash -c expand "$@" and "$0".
+  # shellcheck disable=SC2016
+  run bash -c 'exec "$@" 2>"$0"' "${SANDBOX}/stderr" \
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
+
+  assert_failure 1
+  run --separate-stderr grep -Fxq \
+    "ribbon-new-project: cannot move rules/house.md: Git cannot read HEAD (its message is above)" \
+    "${SANDBOX}/stderr"
+  assert_success
+  run --separate-stderr grep -Fq 'could not get object info' "${SANDBOX}/stderr"
+  assert_success
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  assert_output "${head_before}"
+  run --separate-stderr git -C "${repo}" ls-files -- rules/house.md
+  assert_success
+  assert_output 'rules/house.md'
+  assert_files_equal "${SANDBOX}/house.md" "${repo}/rules/house.md"
+  assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+}
+
 @test 'install refuses a staged rule on an unborn branch' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project"
@@ -243,21 +317,10 @@ EOF
   assert_success
   run git -C "${repo}" commit -q -m 'Add the house rule'
   assert_success
-  local standin="${SANDBOX}/rmdir-standin"
-  mkdir -p "${standin}"
-  # The stand-in speaks as a real rmdir does: its own error line on stderr, then exit 1.
-  {
-    printf '#!/usr/bin/env bash\nreal_rmdir=%q\n' "$(command -v rmdir)"
-    cat << 'EOF'
-last=""
-for a in "$@"; do last="${a}"; done
-case "${last}" in
-  */rules) printf "rmdir: failed to remove '%s': Permission denied\n" "${last}" >&2; exit 1 ;;
-esac
-exec "${real_rmdir}" "$@"
-EOF
-  } > "${standin}/rmdir"
-  chmod +x "${standin}/rmdir"
+  local standin
+  run --separate-stderr make_failing_rules_rmdir
+  assert_success
+  standin="${output}"
 
   # The summary is compared on a file of the run's stdout, rmdir's error on a file of its stderr.
   run run_saving_streams "${SANDBOX}/summary" "${SANDBOX}/stderr" \
@@ -284,6 +347,29 @@ EOF
   run --separate-stderr grep -Fxq "rmdir: failed to remove '${repo}/rules': Permission denied" \
     "${SANDBOX}/stderr"
   assert_success
+}
+
+@test 'an empty rules directory that cannot be removed is named with nothing to move' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" standin
+  run install example-project "${repo}"
+  assert_success
+  mkdir -p "${repo}/rules"
+  run --separate-stderr make_failing_rules_rmdir
+  assert_success
+  standin="${output}"
+
+  # The summary is compared on a file of the run's stdout, rmdir's error on a file of its stderr.
+  run run_saving_streams "${SANDBOX}/summary" "${SANDBOX}/stderr" \
+    env PATH="${standin}:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" --update --yes < /dev/null
+
+  assert_success
+  run --separate-stderr grep -Fxq '  not removed:     rules/ (empty; remove it)' "${SANDBOX}/summary"
+  assert_success
+  run --separate-stderr grep -Fxq "rmdir: failed to remove '${repo}/rules': Permission denied" \
+    "${SANDBOX}/stderr"
+  assert_success
+  assert_dir_exists "${repo}/rules"
 }
 
 @test 'refuses a git older than 2.56.1 in a work tree' {

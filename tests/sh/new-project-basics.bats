@@ -621,3 +621,13 @@ setup() {
 
   assert_failure
 }
+
+@test 'new_sandbox takes the physical path under a linked temporary folder' {
+  local real="${BATS_TEST_TMPDIR}/real"
+  mkdir "${real}"
+  ln -s "${real}" "${BATS_TEST_TMPDIR}/link"
+
+  BATS_TEST_TMPDIR="${BATS_TEST_TMPDIR}/link" new_sandbox
+
+  assert_equal "${SANDBOX}" "$(cd -P "${real}" && pwd -P)/sandbox"
+}
