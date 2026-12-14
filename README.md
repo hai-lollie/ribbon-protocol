@@ -1,6 +1,5 @@
 # Ribbon Protocol 🎀
 <sub>リボン・プロトコル</sub>
-## soon: ribon.dev (official homepage for Ribbon Protocol) (easier to read and search for docs)
 
 Spec-driven development for a multi-LLM engineering belt: plan with intelligence,
 implement with constraints, verify with evidence. No code comes before its spec: a
@@ -45,14 +44,14 @@ It is probably too much for:
 
 ## The flow at a glance
 
-![Ribbon Protocol flow: you frame the problem, the architect drafts the ADR and diagrams, the security engineer challenges the design, you approve, the architect plans into cards, coders build card by card with evidence, the trusted verifier checks at the gate, an independent reviewer checks the commits against the plan, and you merge.](assets/ribbon-protocol-flow.png)
+![Ribbon Protocol flow: you frame the problem, the architect drafts the ADR and diagrams, the security engineer challenges the design, you approve the ADR, the architect plans into cards and you validate the plan, coders build card by card with evidence, the trusted verifier checks at the gate, an independent reviewer checks the commits against the plan, and you merge.](assets/ribbon-protocol-flow.png)
 
-The [overview image](assets/ribbon-protocol-flow.png) shows the nine flow steps and the recommended
-tool line: Claude, GPT, Kimi and GLM models, orchestrated by herdr in opencode. Vendor labels
-are recommendations, not claims of current availability. Resolve exact approved model
-identifiers and effort at launch; the architect and implementation reviewer must
-be different models. The security engineer is a fresh session, separate from both design
-authorship and the later implementation-review assignment.
+The [overview image](assets/ribbon-protocol-flow.png) shows the nine flow steps and the
+recommended tool line: Claude, GPT, Kimi and GLM models, orchestrated by herdr in opencode.
+Vendor labels are recommendations, not claims of current availability. Resolve exact approved
+model identifiers and effort at launch; the implementation reviewer must be a different model
+from the architect and from every coder of the plan. The security engineer is a fresh session,
+separate from both design authorship and the later implementation-review assignment.
 
 ## Spec-driven, with every decision on record 📜
 
@@ -75,8 +74,8 @@ that asked for it:
 Each card's commits start with its id, so `git log` and `git blame` lead from a line of
 code to its card, the card to its plan, and the plan to its ADR. When a plan closes, the
 architect moves its records to `docs/llm-context/history/`: they stay in the repository,
-out of the next plan's way. A standalone install keeps these documents in its instance
-instead of the project.
+out of the next plan's way. A standalone install keeps the plans, cards, reports and reviews
+in its instance instead; the ADRs and diagrams stay in the project.
 
 ## The belt in one screen
 
@@ -91,56 +90,31 @@ instead of the project.
 | Trusted verifier | runs the gate outside the coder's control | machine PASS or FAIL |
 
 The architect and the reviewer are different models, from different vendors when
-possible, and may swap roles between plans. The loop is Architect, Security review, Contract, Execute,
+possible, and the reviewer is none of the plan's coders' models either; the architect and the
+reviewer may swap roles between plans. The loop is Architect, Security review, Contract, Execute,
 Verify, and it stops by the five of "Done, and when the loop stops": a plan is done when
-the gate, the boot, the acceptance file, coverage and the absence of open semantic
-findings hold on its head; the rest is debt, and three review cycles are the most. The
+the gate, the boot, the acceptance file, coverage and the absence of open `SEMANTIC` or
+`SCOPE` findings against production code hold on its head; the rest is debt, and three review
+cycles are the most. The
 whole protocol is `AGENTS.md`, rendered from the pieces under `protocol/`; read it first. An
 install gives each seat only its own files. The optional Herdr overlay adds visible coder,
 security-engineer and reviewer orchestration, research-only helpers and exclusive file
-ownership when the architect runs inside Herdr. While the senior architect is away, every architect
-follows its AFK rules: it may push and open pull requests, and never merges or deploys.
+ownership when the architect runs inside Herdr. When the senior architect says that she is away,
+the architect may push the branches of the plans that she validated, open their pull requests and
+answer their checks and reviews for 30 minutes after each push; it never merges, deploys, closes a
+pull request or rewrites a pushed branch.
 
 ## Security before ADR approval
 
-The architect finishes the draft technical ADR and diagrams, then launches a fresh security engineer
-for each run, at most three, before committing the design for senior-architect review. Each run
-makes an equal-chance coin flip between eligible **OpenAI GPT Sol 6.1+** and **Moonshot Kimi K3.1+**
-models. Sol uses xhigh, or high when xhigh is unavailable; Kimi requires high effort. If only one
-family is available and approved, use it and record why; if neither qualifies, stop and ask. An
-alias does not establish a model version.
-
-The engineer checks trust boundaries, authentication and authorization, unnecessary exposure,
-secrets and token/key lifecycle, secure entropy, abuse and DoS/DDoS controls, software-design
-gaps, and the anti-patterns of the project's language, framework and `rules/`. Every finding is
-a question to the architect that says where to look for the answer, with one label, `critical`,
-`security incident`, `best-practice violation`, `desirable` or `nitpick`, and the fields that
-`AGENTS.md` asks for that label, such as an attack path, the smallest deployable mitigation and a
-verification condition. It stays
-practical, cites a best practice once and asks no circular question. It writes
-`docs/llm-context/<adr-id>-security-r<N>.md`, then reports back and stops. It neither edits the
-ADR nor commits it. This is design review, not permission to run attacks or load tests.
-
-The architect answers every question itself, without asking the senior architect what it means or
-where to look: it follows the pointers, searches, and tries a proposed change with its own
-experiment card in the project's temporary directory. It records a disposition for every finding
-and has the final say on what to solve: each response solves every `critical` and `security
-incident` finding that it can and at least 51 percent of the findings other than nitpicks and
-escalated ones. It
-decides whether to revise the current ADR or, when the extent of the changes justifies a separate
-design decision, create a focused ADR linked from the original, with a link back. That ADR passes
-the same security checkpoint, within the same three runs. The architect commits the reconciled
-ADRs, diagrams, reports and responses on the contract branch, then asks the senior architect to
-review the design together. A `critical` or `security incident` finding that the architect cannot
-solve is escalated: it requires her decision. Security-relevant design changes get the next run
-before another approval request; the third run is the last.
-
-Use a **new Herdr tab** for every run whenever Herdr is installed. The report-writing subagent
-fallback applies **only when Herdr is absent from the system**. Installed Herdr outside a managed
-session means stop and ask, not an invisible fallback. Both routes restrict writes to the report
-and evidence. The full checkpoint is in [AGENTS.md](AGENTS.md#security-design-review), and the
-report template is [`_security.md`](docs/llm-context/_security.md). It does not replace human
-approval or consume the plan's three implementation-review cycles.
+Before the senior architect reviews a technical ADR, a fresh security engineer questions its
+draft and diagrams: at most three runs, each a new session of an eligible model, OpenAI GPT Sol
+6.1 or newer or Moonshot Kimi K3.1 or newer, chosen by an equal-chance coin flip. Every finding is
+a labelled question that says where to look for its answer. The architect answers every question
+itself, records a disposition for each, and solves every `critical` and `security incident`
+finding that it can; one that it cannot solve goes to the senior architect. The engineer advises
+and never approves an ADR, and a design review authorizes no attack or load test. The whole
+checkpoint is in [AGENTS.md](AGENTS.md#security-design-review), and the report template is
+[`_security.md`](docs/llm-context/_security.md).
 
 ## Works best with an agent handler
 
@@ -167,45 +141,40 @@ while away.
 
 ```
 ribbon-protocol/
-├── README.md                                  this file
-├── LICENSE                                    Apache License 2.0
-├── assets/                                    the README's images
-│   ├── agent-handler.svg                      handler and agents: one pane, one mind
-│   └── ribbon-protocol-flow.png               overview image embedded above
-├── AGENTS.md                                  the whole protocol in one file, rendered from protocol/: the belt, memory, file removal,
-│                                              security, the homes, the two flows, the gate, the branches, the temporary directory
-│                                              and each seat's part
-├── protocol/                                  the protocol pieces, one file per rule: an install renders its block and seat files from
-│                                              them; README.md says what each holds and how to render it; rules/ holds the coding
-│                                              rules an install offers a project
-├── scripts/                                   the installers and the renderer
-│   ├── ribbon-link-worktree                   links the local files into a worktree that no hook reached
-│   ├── ribbon-new-project                     unpacks or updates a per-project standalone instance
-│   ├── ribbon-render-protocol                 renders a structure file of protocol/ and the pieces that it includes
-│   ├── ribbon-seed-project                    the full install into a project repository
-│   └── ribbon-worktree-links                  links the local files into a new worktree; the installer's Git hook runs it
-├── tests/                                     the suites under bats and pytest
-│   ├── python/
-│   │   └── test_ribbon_render_protocol.py     the renderer's and the pieces' test suite (pytest)
-│   └── sh/
-│       ├── bash-versions.bats                 both installers under real bash 3.2 and 4.4 (opt-in, needs podman)
-│       ├── new-project-*.bats                 the standalone installer's suites
-│       ├── seed-project-*.bats                the full installer's suites
-│       ├── test_helper/                       common.bash, a helper per suite, the shared streams.bash, git-stand-in.bash and
-│       │                                      macos-tools.bash, and the three vendored bats helpers
-│       └── worktree-links-*.bats              the worktree links' suites: the hook script, the link command, both installers' hooks
-├── .gitignore                                 the tools' caches and a virtual environment, kept out of Git
-├── VERSION                                    "ribbon N"
-├── pyproject.toml                             ruff's settings for the repository's Python
-├── requirements-dev.txt                       the pinned development checks: pytest and ruff
-└── docs/                                      copied into a full install; a standalone install copies docs/tasks/ and docs/llm-context/ into its instance
-    ├── README.md                              the homes: who writes where, who reads what
-    ├── field-guide.md                         the long-form guide, October 2026, working edition 1.0
-    ├── adrs/                                  README.md and _template.md: one ADR per design problem
-    ├── diagrams/                              README.md: <adr-id>-<name>.mmd, mermaid first
-    ├── tasks/                                 README.md, _template.plan.yaml, _template.task.yaml, _template.acceptance.yaml
-    └── llm-context/                           README.md, _security.md, _report.md, _note.md, _handoff.md, _done.md, _review.md,
-                                               _orchestration.md
+├── README.md                          this file
+├── LICENSE                            Apache License 2.0
+├── AGENTS.md                          the whole protocol in one file, rendered from protocol/
+├── protocol/                          the protocol pieces, one file per rule: an install renders its block and seat files
+│                                      from them; README.md says what each holds and how to render it; rules/ holds the
+│                                      coding rules an install offers a project
+├── scripts/
+│   ├── ribbon-seed-project            the full install into a project repository, its update and its uninstall
+│   ├── ribbon-new-project             the standalone install: a per-project instance, its update, --force and uninstall
+│   ├── ribbon-uninstall-full.py       the full uninstall's program, which ribbon-seed-project runs
+│   ├── ribbon-uninstall-standalone.py the standalone uninstall's program, which ribbon-new-project runs
+│   ├── lib/ribbon-common.bash         the code that both installers share
+│   ├── ribbon-render-protocol         renders a structure file of protocol/ and the pieces that it includes
+│   ├── ribbon-worktree-links          links the local files into a new worktree; the installers' Git hook runs it
+│   └── ribbon-link-worktree           links them into a worktree that no hook reached
+├── tests/
+│   ├── gate.sh                        the gate: every check of this repository in one command, for a person and for CI
+│   ├── sh/                            the bats suites: each installer's, the worktree links', the gate's and the helpers'
+│   ├── python/                        the pytest suites: the renderer, both uninstall programs, the CI workflow, the docs
+│   │                                  templates and the lint
+│   ├── lint/bats_traps.py             flags the known traps of the bats suites
+│   └── requirements-gate*.txt         the gate's Python tools for CI, pinned with their hashes (Python 3.15 and 3.9)
+├── .github/workflows/gate.yml         CI (see "Run the repository's checks")
+├── assets/                            the README's images
+├── docs/                              copied into a full install; a standalone install copies docs/tasks/ and
+│   │                                  docs/llm-context/ into its instance
+│   ├── README.md                      the homes: who writes where, who reads what
+│   ├── field-guide.md                 the long-form guide, October 2026, working edition 1.0
+│   ├── adrs/                          README.md and _template.md: one ADR per design problem
+│   ├── diagrams/                      README.md: <adr-id>-<name>.mmd, mermaid first
+│   ├── tasks/                         README.md and the templates of a plan, a card and an acceptance file
+│   └── llm-context/                   README.md and the templates of the records: report, note, handoff, done, review,
+│                                      security report, orchestration report and lessons index
+└── VERSION, pyproject.toml, requirements-dev.txt, .editorconfig, .gitignore
 ```
 
 ## Two ways to wear the belt 🎀
@@ -219,18 +188,19 @@ project to `~/ribbon-protocol`, unpack a per-project instance to `~/ribbon-proje
 and commit only the final artifacts — `docs/adrs/` and `docs/diagrams/` — to the project;
 the coding rules live in the instance too. See "Standalone: Ribbon for me" below.
 
-**Requirements.** Both installers need bash 4.4 or newer, GNU `realpath` and python3; in a
-Git project, both also need git 2.56.1 or newer to install or update. Start them from any shell, zsh included: their first
-line runs them under bash. On macOS, `/bin/bash` is 3.2, `realpath` is BSD's and the git of
-Xcode's Command Line Tools is older; python3 comes with those tools. Install the other three
-once:
+**Requirements.** Both installers need bash 4.4 or newer, GNU `realpath`, python3 3.9 or newer
+and git 2.56.1 or newer, git even for a project outside Git. Start them from any shell, zsh
+included: their first line runs them under bash. On macOS, `/bin/bash` is 3.2, `realpath` is
+BSD's and the git of Xcode's Command Line Tools is older; python3 comes with those tools.
+Install the other three once:
 
 ```sh
 brew install bash coreutils git
 ```
 
 Homebrew's `bin` must come before `/bin` on `PATH`, which `brew shellenv` arranges. The
-installers find Homebrew's `grealpath` on their own.
+installers find Homebrew's `grealpath` on their own. Both refuse a `TMPDIR` inside the project, its
+Git folder or the instance: set it elsewhere.
 
 **A clean Git tree.** In a Git repository, a seed, a rules amendment, an update and a standalone
 install or `--force` need a work tree with no uncommitted change to a tracked file; untracked
@@ -257,7 +227,8 @@ including when the link's target is not there yet. An existing
 `docs/README.md` is **not edited or appended to**. When the installer creates
 `docs/README.md`, it includes the seed version in that new file.
 The separate `docs/.ribbon-full-install` record identifies the full install whether
-or not the project already had a README. That record must not be ignored by Git.
+or not the project already had a README. Git must not ignore any path that the seed writes: its
+records, the seat files, `AGENTS.md`, `docs/` and `rules/`.
 
 The script also appends a marked block to the project's `AGENTS.md` (creating one when
 none exists): the rules that bind every seat, rendered from `protocol/`. It writes each
@@ -269,10 +240,12 @@ probes and notes: its own `.gitignore` keeps it out of Git, and nothing in it is
 `.gitignore` already there is kept; when it is anything but a file that holds Ribbon's `*`, the
 summary says that Git may not ignore the directory. A linked worktree gets none, since the
 directory is the main checkout's. It refuses to re-seed, a project with a standalone install,
-and an `AGENTS.md` that already holds a Ribbon block; a project
-that predates `rules/` gets a rules-only amendment instead. When a new `ribbon N`
-appears, `--update` renders the block and the seat files again (see "Versioning").
-Point `--ribbon-home` at the template when it does not live at `~/ribbon-protocol`.
+and an `AGENTS.md` that already holds a Ribbon block, is a link or has other hard links; `-h` lists
+every refusal. A project that predates `rules/` gets a rules-only amendment instead. `--update`
+renders the block and the seat files again, adds the docs templates that are new since the install
+and offers the rules that the project lacks (see "Versioning"). The template is the repository that
+holds the script: `--ribbon-home` names it when you run the script through a link from another
+folder.
 
 Each `git worktree` you add gets symlinks to this machine's untracked Ribbon files
 (`AGENTS.local.md`, `CLAUDE.md`, `CLAUDE.local.md`, each that the main checkout has and the
@@ -287,17 +260,18 @@ added with `--no-checkout` gets its links from the hook when `git checkout`, `gi
 `git restore --source=HEAD` fills it. One filled by `git reset --hard`, or added before the seed,
 gets them from `scripts/ribbon-link-worktree <path>`, run once its files are there.
 
-Neither installer creates or edits `CLAUDE.md` or `CLAUDE.local.md`. After a successful
-install or update, the installer warns when both files in a pair exist but the Claude
-file has no direct AGENTS import or symlink. See the wiring examples below to link them
-yourself. If a planned copy would populate a dangling instruction link, the installer
-stops before writing project or instance files.
+Neither installer creates or edits `CLAUDE.md` or `CLAUDE.local.md`. After a successful seed,
+rules amendment or standalone run, the installer warns when both files in a pair exist but the
+Claude file has no direct AGENTS import or symlink. See the wiring examples below to link them
+yourself. If a planned copy would populate a dangling instruction link, the installer stops
+before writing project or instance files.
 
-Then fill the belt (next section). Tell your architect to read `AGENTS.md`, the
-Ribbon `docs/README.md` if the installer supplied one, and `docs/field-guide.md`.
-When `docs/README.md` is project-owned, the protocol's "The homes" section in
-`AGENTS.md` still lists Ribbon's paths. An architect inside Herdr also reads its seat file
-`.ribbon/protocol/handlers/herdr.md` before execution, as the block says.
+Then fill the belt (next section). Tell your architect to read `AGENTS.md`: its block names
+the seat files that each seat reads, eight for the architect, and the Herdr overlay,
+`.ribbon/protocol/handlers/herdr.md`, when it runs inside Herdr. The Ribbon `docs/README.md`, when
+the installer supplied one, maps the homes; when `docs/README.md` is project-owned, "The homes" in
+`AGENTS.md` still lists Ribbon's paths. `docs/field-guide.md` is the long-form guide's historical
+edition.
 
 ## Uninstall a full installation
 
@@ -310,7 +284,8 @@ The uninstall starts with a read-only preview:
 
 The second command shows the plan and asks `[y/N]`. For a non-interactive
 removal, add `--yes`; `--yes` alone does not turn a preview into a removal.
-The full uninstall stages and commits nothing. If a permission error occurs,
+The full uninstall stages and commits nothing: commit its deletions before you seed again. If a
+permission error occurs,
 the command stops and reports the affected path and any paths already processed.
 
 It also removes the worktree hook (see "Seed a project"): its section in the repository's Git
@@ -321,8 +296,9 @@ The uninstall also removes the seat files under `.ribbon/protocol/` and the dire
 it empties. It keeps `.ribbon/tmp/` with what it holds, so `.ribbon/` stays, and a later seed
 accepts a `.ribbon/` that holds only `tmp/`. A filled roster and gate do not stop it from removing
 the block; any other edit inside the block keeps the block in place, named in the report. It
-removes an older (ribbon 1) full install as well, which is the way to ribbon 2: uninstall, then
-seed.
+removes an older (ribbon 1) full install as well when that install holds an ownership receipt
+(seeds since 2026-11-24), which is the way to ribbon 2: uninstall, commit, then seed. An install
+of the tagged `ribbon-1` release has no receipt: remove its files by hand.
 A block that the project changed, a filled ribbon 1 belt included, and a seat file that
 it edited stay in place and are named in the report: remove them by hand, then seed.
 It never elevates privileges or recursively deletes directories.
@@ -333,8 +309,10 @@ recorded, unchanged full-install files or removing an unchanged Ribbon block
 from an existing `AGENTS.md`. It preserves ADRs, diagrams, rules, live plans and
 reports, and project-owned files. Changed paths are left in place and listed at
 the end for manual review. A legacy or incomplete install without a valid
-ownership receipt is not removed automatically. This command does not uninstall
-or create a separate standalone instance.
+ownership receipt is not removed automatically. Files that the seed wrote but its receipt does
+not record stay, unnamed: `rules/README.md`, the rule themes chosen at the seed, and the
+templates under `docs/adrs/` and `docs/diagrams/`. This command does not uninstall or create a
+separate standalone instance.
 
 The receipt is project data, not a signature. Run removal only in a project
 whose contents you trust, and review the preview before confirming.
@@ -345,9 +323,9 @@ For a project where you want the guardrails but cannot (or do not want to) check
 working files into the repository. Clone this project to `~/ribbon-protocol`.
 
 One rule before you start: **create the directories yourself, then run the scripts.**
-The installer never creates the `--projects` directory, and both scripts refuse a path
-that does not exist, is not writable with your permissions, or is missing its
-`AGENTS.md` — a mistyped path fails with a clear message instead of silently installing
+The installer never creates the `--projects` directory, and it refuses a path that does not
+exist, is not writable with your permissions, or is a project without its `AGENTS.md` — a
+mistyped path fails with a clear message instead of silently installing
 into a fresh, wrong directory.
 
 ```sh
@@ -357,9 +335,10 @@ mkdir -p ~/ribbon-projects
 # unpack an instance for a project
 ~/ribbon-protocol/scripts/ribbon-new-project --projects ~/ribbon-projects my-project ~/dev/my-project
 
-# when a new "ribbon N" appears: refresh the instance's templates and seed version,
-# and render the block and the seat files again (only the roster and the gate are
-# kept); live plans, cards and reports stay. The repo path is read from the instance.
+# after you pull a newer copy of this repository: write the instance's templates again (an
+# edited or deleted one comes back as the template has it), record the seed version, and render
+# the block and the seat files again (only the roster and the gate are kept); live plans, cards
+# and reports stay. The repo path is read from the instance.
 ~/ribbon-protocol/scripts/ribbon-new-project --update my-project --projects ~/ribbon-projects
 
 # rebuild an instance from scratch (discards its working files, keeps its rules/ and tmp/)
@@ -384,7 +363,8 @@ you to commit. That commit keeps the tree clean for the next run (see "Requireme
 Each `git worktree` you add gets symlinks to this machine's untracked Ribbon files
 (`AGENTS.local.md`, `CLAUDE.md`, `CLAUDE.local.md`, each that the main checkout has and the
 worktree lacks) through a hook the installer sets in the repository's own Git config
-(`hook.ribbon-worktree-links`), when it installs from the main checkout. The hook runs even
+(`hook.ribbon-worktree-links`), when it installs, rebuilds or updates from the main checkout. The
+hook runs even
 when another tool owns `core.hooksPath`, and nothing is written into any hooks folder: an
 older install's Ribbon hook in `.git/hooks` is removed on the next run, any other file there
 is left alone, and a custom or shared hooks folder is never touched. A checkout whose Git
@@ -409,8 +389,8 @@ seat file: an `@` import loads eagerly, and each seat should read only its own. 
 installers do not make these changes for you.
 
 `--projects` has no default: pass wherever your instances should live. `--force`
-rebuilds an existing instance; when a new `ribbon N` appears, `--update` refreshes an
-instance's template and schema files and seed version. Both modes render the standalone
+rebuilds an existing instance; `--update` writes an instance's template and schema files again,
+over any edit to them, and records the seed version. Both modes render the standalone
 block and the seat files again: only the roster and the gate between their marks keep
 what you wrote, and any other edit inside the block is replaced. Text outside the block
 never changes, and an older (ribbon 1) block is refused: uninstall it, then run `--update`
@@ -441,7 +421,8 @@ reports and `tmp/`, and any `herdr-config.md`, and names them; a ribbon 1 `herdr
 longer read, since the overlay is the architect's seat file now. It removes an older (ribbon 1)
 install too, which is the way to ribbon 2: uninstall, then run
 `ribbon-new-project --update my-project --projects ~/ribbon-projects` on the instance
-that stays, which writes the new block and seat files and keeps its plans and reports.
+that stays, which writes the new block and seat files and keeps its plans and reports; fill the
+new block's roster and gate again, since they went with the old block.
 A plain install refuses the existing instance, and `--force` would discard its working files
 (it keeps the instance's `rules/` and `tmp/`).
 
@@ -542,18 +523,19 @@ removed, the install still finishes, and its summary says what is left for you t
 
 ## Versioning
 
-`VERSION` holds `ribbon N`. A full installation records its seed version in
-`docs/.ribbon-full-install` and recognizes older installations by their Ribbon
-stamp in `docs/README.md`. A standalone installation records its version in the
-standalone instance's `docs/README.md`, not the project's. When a new
-`ribbon N` appears, a standalone instance refreshes with `scripts/ribbon-new-project
---update <name> --projects DIR`, and a full install with `scripts/ribbon-seed-project
---update <project>`. Both render the block and the seat files again and keep the roster
-and the gate; neither touches live plans, cards or reports, nor text outside the block.
-A full install's `--update` commits its change. Neither switches a project between the
-two modes, and neither changes a ribbon 1 install: uninstall it, then seed the full install
-again, or run the standalone `--update` on the instance that stays. A
-full-installed project still merges later `docs/` template changes by hand.
+`VERSION` holds `ribbon N`, the protocol's major version. A full installation records its seed
+version in `docs/.ribbon-full-install` and recognizes older installations by their Ribbon stamp
+in `docs/README.md`. A standalone installation records its version in the standalone instance's
+`docs/README.md`, not the project's. After you pull a newer copy of this repository, refresh each
+install: a standalone instance with `scripts/ribbon-new-project --update <name> --projects DIR`,
+a full install with `scripts/ribbon-seed-project --update <project>`. Both render the block and
+the seat files again and keep the roster and the gate; neither touches live plans, cards or
+reports, nor text outside the block. A full install's `--update` commits its change and adds the
+docs templates that are new since the install; it never changes a template that the project
+holds or brings back one that the project deleted. A standalone `--update` writes every template
+of the instance again. Neither switches a project between the two modes, and neither changes a
+ribbon 1 install: uninstall it, then seed the full install again, or run the standalone
+`--update` on the instance that stays.
 
 ## The reference guide
 
@@ -567,42 +549,25 @@ implement routing. Organisational security policy always overrides personal work
 
 ## Run the repository's checks 🧪
 
-A change to this repository passes every check below, run from its root. The bats suites
-need what the installers need, and bats-core (`brew install bats-core`,
-`apt install bats`, or `npm install -g bats`). The shell lint needs ShellCheck (`brew install
-shellcheck` on macOS). The renderer's suite and the linter need Python 3.9 or newer and the
-pinned tools of `requirements-dev.txt`, installed once into a virtual environment:
+One command runs every check of this repository, as CI runs it:
 
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements-dev.txt
+PYTHON=.venv/bin/python RUFF=.venv/bin/ruff tests/gate.sh --exclude-suite bash-versions
 ```
 
-Then:
+The gate needs what the installers need, bats-core 1.5 or newer, ShellCheck and shfmt (on macOS:
+`brew install bats-core shellcheck shfmt`). It runs the bats suites of `tests/sh/`, each
+installer suite a second time as a Mac with Homebrew coreutils; pytest on `tests/python/`;
+ShellCheck; `shfmt -d`; ruff; the bats-trap lint; and `git diff --check`. With `--evidence DIR`
+it keeps each check's output and a summary there. `tests/sh/bash-versions.bats` runs both
+installers under bash 3.2 and 4.4 and needs podman: drop `--exclude-suite bash-versions` when you
+have it.
 
-```sh
-.venv/bin/python -m pytest tests/python/
-.venv/bin/ruff check
-.venv/bin/ruff format --check
-bats tests/sh/worktree-links-*.bats
-bats tests/sh/bash-versions.bats
-bats tests/sh/seed-project-*.bats
-RIBBON_TEST_TOOLS=macos-coreutils bats tests/sh/seed-project-*.bats
-bats tests/sh/new-project-*.bats
-RIBBON_TEST_TOOLS=macos-coreutils bats tests/sh/new-project-*.bats
-shellcheck scripts/ribbon-seed-project scripts/ribbon-new-project
-shellcheck tests/sh/*.bats tests/sh/test_helper/*.bash
-shellcheck -s sh scripts/ribbon-worktree-links scripts/ribbon-link-worktree
-git diff --check HEAD
-git diff --check main...HEAD
-```
-
-`tests/sh/bash-versions.bats` runs both installers under bash 3.2 and 4.4; it
-needs podman.
-
-Every `.bats` file that holds the line `# ribbon-test: also with
-RIBBON_TEST_TOOLS=macos-coreutils` runs both ways: as it is, and as a Mac with Homebrew
-coreutils, the second command above.
+CI (`.github/workflows/gate.yml`) runs on every pull request and every push to `main`: the gate on
+Linux, the Python suites on Python 3.9, and the installer suites on macOS with Homebrew's bash,
+coreutils and git.
 
 ## Questions, bugs, ideas ❓
 
