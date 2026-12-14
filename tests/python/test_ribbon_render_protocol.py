@@ -1595,3 +1595,63 @@ def test_a_step_without_seat_lists_fails(write_piece, expect_render_failure):
         "--step",
         "steps/ribbon-a/SKILL.md",
     )
+
+
+def repository_seat_lists():
+    """The repository's seat lists: each step id with its seats and its condition."""
+    rows = {}
+    text = (REPO / "protocol" / "steps" / "seat-lists.md").read_text(encoding="utf-8")
+    for line in text.splitlines():
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        if cells[0].startswith("`ribbon-"):
+            rows[cells[0].strip("`")] = (cells[1], cells[2])
+    return rows
+
+
+@pytest.mark.parametrize("step_id", sorted(repository_seat_lists()))
+def test_every_step_of_the_seat_lists_renders_within_its_limits(
+    step_id, render_repository
+):
+    completed = render_repository("--step", f"steps/{step_id}/SKILL.md")
+
+    assert (completed.returncode, completed.stderr) == (0, b"")
+
+
+def test_every_step_folder_is_a_step_of_the_seat_lists():
+    steps = REPO / "protocol" / "steps"
+    folders = {path.name for path in steps.iterdir() if path.is_dir()}
+
+    assert folders == set(repository_seat_lists())
+
+
+@pytest.mark.parametrize("step_id", sorted(repository_seat_lists()))
+def test_each_step_description_holds_the_condition_its_row_gives(step_id):
+    step = REPO / "protocol" / "steps" / step_id / "SKILL.md"
+    description = step.read_text(encoding="utf-8").splitlines()[2]
+    _, starts_when = repository_seat_lists()[step_id]
+
+    assert description.endswith(f"Use when this holds: {starts_when}.")
+
+
+def test_every_rule_piece_is_read_by_a_step_file_or_by_the_block(render_repository):
+    def read_by(template, *options):
+        completed = render_repository(*options, "--list", template)
+        assert completed.returncode == 0, completed.stderr
+        return set(completed.stdout.decode("utf-8").split())
+
+    whole = read_by("whole-structure.md") | read_by("handlers/herdr_template.md")
+    block = read_by("project-structure.md", "--set", "PROTOCOL_DIR=x")
+    steps = REPO / "protocol" / "steps"
+    by_steps = set()
+    for template in sorted(steps.rglob("*.md")):
+        if template.name != "seat-lists.md":
+            by_steps |= read_by(str(template.relative_to(REPO / "protocol")))
+    # A piece of includes alone, and a seat's own part, which stays in its core.
+    leaves = {
+        piece
+        for piece in whole
+        if not piece.startswith("actors/")
+        and "ribbon:include" not in (REPO / "protocol" / piece).read_text("utf-8")
+    }
+
+    assert sorted(leaves - block - by_steps) == []
