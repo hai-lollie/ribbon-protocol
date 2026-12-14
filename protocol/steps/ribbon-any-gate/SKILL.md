@@ -1,6 +1,6 @@
 ---
 name: ribbon-any-gate
-description: "Use when this holds: a plan or a card on disk with no gate line, or a brief or a card that says to run the gate."
+description: "Use when this holds: a draft card with no verification.gate, a card that names one, or a review brief that names a commit range."
 ---
 <!-- ribbon:seat-guard -->
 

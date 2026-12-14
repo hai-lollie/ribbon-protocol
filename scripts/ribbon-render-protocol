@@ -57,7 +57,7 @@ class RenderError(Exception):
 
 
 def message_path(path_as_written: str) -> str:
-    r"""Return a one-line message path; control and undecodable bytes become \xNN."""
+    r"""Return a one-line message path; control, line breaks, bad bytes are escaped."""
     parts = []
     for char in path_as_written:
         code = ord(char)
@@ -65,6 +65,8 @@ def message_path(path_as_written: str) -> str:
             parts.append(f"\\x{code - 0xDC00:02x}")
         elif code < 0x20 or code == 0x7F:
             parts.append(f"\\x{code:02x}")
+        elif code in (0x85, 0x2028, 0x2029):
+            parts.append(f"\\u{code:04x}")
         else:
             parts.append(char)
     return "".join(parts)
@@ -439,7 +441,8 @@ def seat_lists(protocol_root: str) -> dict[str, tuple[str, ...]]:
     except (OSError, UnicodeDecodeError) as error:
         raise RenderError(f"cannot read the seat lists: {SEAT_LISTS}") from error
     lists = {}
-    for number, line in enumerate(text.splitlines(), start=1):
+    for number, line in enumerate(text.split("\n"), start=1):
+        line = line.removesuffix("\r")
         if not line.startswith("| `"):
             continue
         row = SEAT_LIST_ROW.fullmatch(line)

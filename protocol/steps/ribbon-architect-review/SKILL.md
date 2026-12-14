@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-review
-description: "Use when this holds: a plan whose every card is merged, and whose branch head has no review with a disposition in the record."
+description: "Use when this holds: a plan whose every card is merged, with no review yet, or with a card merged after the disposition of its latest review, of cycle 1 or 2."
 ---
 <!-- ribbon:seat-guard -->
 

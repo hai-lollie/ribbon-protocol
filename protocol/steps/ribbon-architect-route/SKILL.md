@@ -8,4 +8,4 @@ description: "Use when this holds: inside Herdr, an assignment in the record who
 
 The overlay's rules for a seat's model are `references/herdr-routing.md`.
 
-Next step: the launch, ribbon-architect-launch.
+Next step: write the agent's brief with the model and the effort that it names, then the launch, ribbon-architect-launch.

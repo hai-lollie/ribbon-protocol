@@ -2028,3 +2028,42 @@ def test_a_step_that_names_the_guard_marker_inside_a_line_renders(
         "--step",
         "steps/ribbon-a/SKILL.md",
     )
+
+
+@pytest.mark.parametrize(
+    "separator", ["\v", "\f", "\u2028"], ids=["vertical-tab", "form-feed", "u2028"]
+)
+def test_a_row_of_the_seat_lists_cut_by_another_line_break_fails(
+    separator, write_piece, expect_render_failure
+):
+    row = f"| `ribbon-a` | architect | a fact | a file | {separator}text\n"
+    write_piece("steps/seat-lists.md", row.encode())
+    write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", "rule\n"))
+
+    expect_render_failure(
+        "ribbon-render-protocol: a malformed row in the seat lists, line 1",
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "refusal", "shown"),
+    [
+        ("bad\u0085name.md", "a reference not named by its step", "bad\\u0085name.md"),
+        ("bad\u2028name.txt", "an unsupported reference", "bad\\u2028name.txt"),
+        ("bad\u2029name.md", "a reference not named by its step", "bad\\u2029name.md"),
+    ],
+    ids=["u0085", "u2028", "u2029"],
+)
+def test_a_reference_name_with_a_unicode_line_break_fails_in_one_line(
+    name, refusal, shown, write_piece, seat_lists, expect_render_failure
+):
+    write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", "rule\n"))
+    write_piece(f"steps/ribbon-a/references/{name}", b"more\n")
+
+    expect_render_failure(
+        f"ribbon-render-protocol: {refusal}: steps/ribbon-a/references/{shown}",
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )

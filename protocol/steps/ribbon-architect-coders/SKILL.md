@@ -10,10 +10,13 @@ Work on one card at one revision. Resolve the approved generation once, `git rev
 the card and the acceptance file from that commit (`git show <commit>:<path>`), never from the working tree. The
 record's launch lines and the card's report choose the phase, and exactly one applies:
 
-- no open launch line for this card at this revision: Start;
+- no launch line for this card at this revision, open or closed: Start;
 - an open launch line, and no report whose last line is a status: Watch;
-- a report whose last line is `Status: PASS`, and the card's code commit on its branch: Check;
-- a report whose last line is `Status: BLOCKED` or `Status: ESCALATED`, or `Status: PASS` without a code commit: Stop.
+- an open launch line, a report whose last line is `Status: PASS`, and the card's code commit on its branch: Check;
+- an open launch line, and a report whose last line is `Status: BLOCKED` or `Status: ESCALATED`, or `Status: PASS`
+  without a code commit: Stop.
+
+A closed launch line for this card at this revision chooses no phase: the card waits for a new revision.
 
 ## Start
 
