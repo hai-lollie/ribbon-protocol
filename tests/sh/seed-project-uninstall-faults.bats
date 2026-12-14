@@ -256,6 +256,42 @@ setup() {
   assert_file_exists "${copy}"
 }
 
+@test 'an unsearchable ribbon folder stops the preview before any removal' {
+  new_sandbox
+  seed_install "${PROJ}"
+  local folder="${PROJ}/.git/ribbon" mode
+  mode="$(file_mode "${folder}")"
+  chmod 0300 "${folder}"
+
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    seed_uninstall "${PROJ}"
+
+  chmod "${mode}" "${folder}"
+  assert_failure 1
+  grep -Fq -- "uninstall stopped: [Errno 13] Permission denied: '${folder}'" \
+    "${BATS_TEST_TMPDIR}/stderr"
+  assert_file_exists "${PROJ}/docs/README.md"
+  assert_file_exists "${folder}/worktree-links"
+}
+
+@test 'a ribbon folder that is not empty at its rmdir stops the uninstall and names what it removed' {
+  new_sandbox
+  seed_install "${PROJ}"
+  local folder="${PROJ}/.git/ribbon"
+  removal_fault_fixture
+
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_PROJECT="${PROJ}" RIBBON_TEST_FAULT=late-file \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    seed_uninstall --remove-ribbon --yes "${PROJ}"
+
+  assert_failure 1
+  grep -Fxq 'Completed before uninstall stopped:' "${BATS_TEST_TMPDIR}/stderr"
+  grep -Fxq '  docs/field-guide.md' "${BATS_TEST_TMPDIR}/stderr"
+  grep -Fq -- "uninstall stopped at ${folder} (empty folder): [Errno 39] Directory not empty: 'ribbon'" \
+    "${BATS_TEST_TMPDIR}/stderr"
+  assert_file_exists "${folder}/arrived-after-the-checks"
+}
+
 @test 'a ribbon folder replaced by a new directory at the prompt stops the uninstall' {
   new_sandbox
   seed_install "${PROJ}"

@@ -236,6 +236,8 @@ def after(name):
     elif fault == "replace-ribbon" and name == "worktree-links":
         ribbon.rename(ribbon.with_name("ribbon-away"))
         ribbon.mkdir()
+    elif fault == "late-file" and name == "worktree-links":
+        (ribbon / "arrived-after-the-checks").write_text("late\n")
     elif fault == "edit-receipt" and name == "ribbon":
         with receipt.open("a") as stream:
             stream.write("edited after every removal\n")
