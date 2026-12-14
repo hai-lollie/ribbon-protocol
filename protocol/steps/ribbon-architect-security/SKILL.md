@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-security
-description: "Use when this holds: a draft ADR with fewer than three security runs whose latest snapshot has no report, a report with no complete response, or a complete response not committed with its ADR."
+description: "Use when this holds: a draft ADR whose latest snapshot has no report, with fewer than three security runs; a report with no complete response; or a complete response not committed with its ADR."
 ---
 <!-- ribbon:seat-guard -->
 

@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-launch
-description: "Use when this holds: inside Herdr, a brief on disk for an agent that no harness runs, with no launch line or an open one that names no session."
+description: "Use when this holds: inside Herdr, a brief on disk for an agent that no harness runs, with no launch line, an open one that names no session, or only lines closed as not started."
 ---
 <!-- ribbon:seat-guard -->
 
@@ -10,8 +10,7 @@ Its model comes first: ribbon-architect-route. What the overlay covers is `refer
 
 <!-- ribbon:include parts/handlers/herdr/08-spawn-and-briefing.md -->
 
-Every agent has a launch line before it starts: write it and start the agent in one command, `printf '%s\n' '<the
-launch line>' >> <the record> && <the start command>`, unless coder control wrote it for a coder. After the start, add
-the agent's session to the line. When the start fails, close the line as not started, with the failure.
+Every agent's launch line is written with its start in one command, as coder control's Start does (a coder's already
+is). Then add the agent's session to the line; when the start fails, close the line as not started, with the failure.
 
 Next step: watch the agent, ribbon-architect-watch.
