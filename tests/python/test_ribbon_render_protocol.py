@@ -24,7 +24,7 @@ RENDER = SCRIPTS / "ribbon-render-protocol"
 USAGE = (
     "usage: ribbon-render-protocol [-h] [--protocol DIR] "
     "[--set NAME=VALUE] [--keep-from FILE] "
-    "[--list | --seat-files] TEMPLATE"
+    "[--list | --seat-files | --step] TEMPLATE"
 )
 
 
@@ -1309,3 +1309,153 @@ def test_seat_files_skip_a_directory_and_a_fifo_named_md(
     os.mkfifo(protocol / "y.md")
 
     expect_render("c_template.md\tc.md", "--seat-files", "a.md")
+
+
+def step_file(name, description, body):
+    """A step file's bytes: its front matter, then its body."""
+    return f"---\nname: {name}\ndescription: {description}\n---\n{body}".encode()
+
+
+def words(count):
+    """A text of the given number of words, one line."""
+    return " ".join(["word"] * count) + "\n"
+
+
+def test_a_step_renders_its_step_file_and_the_pieces_it_includes(
+    write_piece, expect_render
+):
+    write_piece(
+        "steps/ribbon-architect-away/SKILL.md",
+        step_file(
+            "ribbon-architect-away", "Use when.", "<!-- ribbon:include a.md -->\n"
+        ),
+    )
+    write_piece("a.md", b"rule\n")
+
+    expect_render(
+        "---\nname: ribbon-architect-away\ndescription: Use when.\n---\nrule",
+        "--step",
+        "steps/ribbon-architect-away/SKILL.md",
+    )
+
+
+def test_a_step_outside_its_own_folder_fails(write_piece, expect_render_failure):
+    write_piece("steps/ribbon-a.md", step_file("ribbon-a", "Use when.", "rule\n"))
+
+    expect_render_failure(
+        "ribbon-render-protocol: a step file is steps/<id>/SKILL.md: steps/ribbon-a.md",
+        "--step",
+        "steps/ribbon-a.md",
+    )
+
+
+def test_a_step_without_front_matter_fails(write_piece, expect_render_failure):
+    write_piece("steps/ribbon-a/SKILL.md", b"rule\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: no front matter in steps/ribbon-a/SKILL.md",
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )
+
+
+def test_a_step_named_apart_from_its_folder_fails(write_piece, expect_render_failure):
+    write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-b", "Use when.", "rule\n"))
+
+    expect_render_failure(
+        "ribbon-render-protocol: the step's name is not its folder's: ribbon-b",
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )
+
+
+def test_a_step_without_the_protocols_prefix_fails(write_piece, expect_render_failure):
+    write_piece("steps/away/SKILL.md", step_file("away", "Use when.", "rule\n"))
+
+    expect_render_failure(
+        "ribbon-render-protocol: a step's name starts with ribbon-: away",
+        "--step",
+        "steps/away/SKILL.md",
+    )
+
+
+def test_a_step_description_over_60_words_fails(write_piece, expect_render_failure):
+    write_piece(
+        "steps/ribbon-a/SKILL.md",
+        step_file("ribbon-a", words(61).strip(), "rule\n"),
+    )
+
+    expect_render_failure(
+        "ribbon-render-protocol: description over 60 words in steps/ribbon-a/SKILL.md",
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )
+
+
+def test_a_step_description_over_1024_characters_fails(
+    write_piece, expect_render_failure
+):
+    write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "x" * 1025, "rule\n"))
+
+    expect_render_failure(
+        "ribbon-render-protocol: description over 1024 characters in "
+        "steps/ribbon-a/SKILL.md",
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )
+
+
+def test_a_step_file_of_900_words_renders(write_piece, render):
+    head = step_file("ribbon-a", "Use when.", "")
+    write_piece(
+        "steps/ribbon-a/SKILL.md", head + words(900 - len(head.split())).encode()
+    )
+
+    assert render("--step", "steps/ribbon-a/SKILL.md").returncode == 0
+
+
+def test_a_step_file_over_900_words_fails(write_piece, expect_render_failure):
+    head = step_file("ribbon-a", "Use when.", "")
+    write_piece(
+        "steps/ribbon-a/SKILL.md", head + words(901 - len(head.split())).encode()
+    )
+
+    expect_render_failure(
+        "ribbon-render-protocol: over 900 words: steps/ribbon-a/SKILL.md",
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )
+
+
+def test_a_reference_over_900_words_fails(write_piece, expect_render_failure):
+    write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", "rule\n"))
+    write_piece("steps/ribbon-a/references/more.md", words(901).encode())
+
+    expect_render_failure(
+        "ribbon-render-protocol: over 900 words: steps/ribbon-a/references/more.md",
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )
+
+
+def test_a_step_with_its_references_over_1800_words_fails(
+    write_piece, expect_render_failure
+):
+    write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", "rule\n"))
+    write_piece("steps/ribbon-a/references/one.md", words(900).encode())
+    write_piece("steps/ribbon-a/references/two.md", words(900).encode())
+
+    expect_render_failure(
+        "ribbon-render-protocol: a step with its references over 1800 words: "
+        "steps/ribbon-a/SKILL.md",
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )
+
+
+def test_seat_files_leave_out_the_steps(write_piece, expect_render):
+    write_piece("a.md", b"a\n")
+    write_piece("c.md", b"c\n")
+    write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", "rule\n"))
+
+    expect_render("c.md\tc.md", "--seat-files", "a.md")
