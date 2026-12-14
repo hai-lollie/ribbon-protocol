@@ -39,4 +39,3 @@ never asks for a repair of a finding that breaks none of the five. The architect
 repair card only for a finding that breaks one of the five, lists the rest under `debt`,
 and never opens a fourth review. The senior architect decides what the third review leaves and
 merges on debt; only recorded non-blocking debt may start a new plan on the same code.
-

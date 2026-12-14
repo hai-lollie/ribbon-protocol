@@ -6,4 +6,3 @@ execution when the LLM architect runs inside a Herdr-managed pane. It never weak
 policy, the senior architect's authority or the independent review.
 
 The architect reads it whenever the detection below succeeds.
-

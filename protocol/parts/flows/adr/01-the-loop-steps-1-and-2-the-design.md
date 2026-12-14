@@ -10,4 +10,3 @@
    records a disposition for each finding. Only then does the architect commit the ADRs, diagrams
    and reports on the contract branch and ask the senior architect to validate the design.
    The section "Security design review" defines this checkpoint and its repeat conditions.
-

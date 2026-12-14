@@ -12,4 +12,3 @@
    range against the plan and the cards; the senior architect reads verdicts, not diffs.
    The plan is done by the five of "Done, and when the loop stops" above, never by a
    round that finds nothing.
-

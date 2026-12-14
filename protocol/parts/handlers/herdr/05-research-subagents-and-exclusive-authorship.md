@@ -34,4 +34,3 @@ work that the plan does not assign. Research subagents do not write any task sys
 Only existing, connected MCP servers may be used. Remote API and MCP calls are read-only unless
 the senior architect explicitly approves the specific mutation, or AFK mode allows it ("When the
 senior architect is away").
-

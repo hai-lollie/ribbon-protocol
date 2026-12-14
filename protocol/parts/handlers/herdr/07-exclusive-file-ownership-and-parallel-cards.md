@@ -37,4 +37,3 @@ that card, the architect rewrites the handoff after each integration, from the c
 the next card's fresh session reads it current. Every other coder writes only its own card report
 and evidence and receives no shared-handoff or plan-completion requirement. Better sequential and
 correct than parallel and entangled.
-

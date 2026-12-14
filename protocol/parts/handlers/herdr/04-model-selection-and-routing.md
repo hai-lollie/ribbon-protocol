@@ -32,4 +32,3 @@ When four or more coder agents are already live, every additional entry-level as
 Haiku fallback instead of adding another concurrent GLM Flash coder. The count includes live coder
 agents, not research subagents, the architect or the reviewer. General-coder assignments keep
 their selected model; this fallback changes the entry-level model, not the card's role.
-

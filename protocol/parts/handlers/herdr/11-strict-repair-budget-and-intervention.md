@@ -19,4 +19,3 @@ fails, needs a decision or is incomplete, the coder makes no further edit: the c
 `BLOCKED` or `ESCALATED` and the senior architect decides its disposition. Respawning or changing
 coders carries the same count and zero budget. Every attempt and intervention is recorded in the
 orchestration report.
-

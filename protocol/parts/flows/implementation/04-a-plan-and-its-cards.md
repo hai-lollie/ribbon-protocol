@@ -28,4 +28,3 @@ Every card carries `size`, the architect's estimate of its inserted lines under 
 (`git diff -M -I'^\(ns ' --shortstat`, no markdown, no `docs/llm-context`); a phase is
 400 to 900 lines, 400 the target, under 400 joined, over 900 split and recut until each
 half is a story. The rules are `docs/tasks/README.md`, "The phases of a story".
-

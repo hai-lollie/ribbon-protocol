@@ -58,4 +58,3 @@ finding names the threat that the design already blocks and what the extra contr
 change. It distinguishes a supported finding from an assumption, cites its sources, states review
 limits and writes no praise. `NO_FINDINGS` means no findings in this snapshot, not proof of
 safety. The report records the actual model and effort, not only the intended assignment.
-

@@ -36,4 +36,3 @@ Outside those cases, the architect asks the senior architect through the harness
 when the answer is uncertain or concerns product policy, security, permissions, scope, remote
 state or another decision reserved for her. Permission and approval dialogs are never answered
 merely to keep an agent moving.
-

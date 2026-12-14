@@ -14,4 +14,3 @@ If it succeeds, every rule below applies. The architect uses the installed `herd
 authority for command syntax, reads its relevant `--help` output and never starts the bare Herdr
 TUI for discovery. Commands use explicit identifiers returned by Herdr, the current workspace and
 the project working directory. Background work preserves the senior architect's focus.
-

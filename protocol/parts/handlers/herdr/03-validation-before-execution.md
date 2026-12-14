@@ -18,4 +18,3 @@ report lives on that contract branch with the architect's other records. A quest
 planning is not plan validation. A later change follows the core protocol's revision rules. A
 card revision made solely to apply a timed-out senior-architect question follows the question
 timeout of "When the senior architect is away".
-

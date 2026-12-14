@@ -70,4 +70,3 @@ paths created by a spike. Use existing harness controls to prevent non-architect
 where possible. If the harness cannot prevent removal, record that gap in the orchestration
 report under `Permission enforcement`. Before a plan exists, use the security evidence folder
 for a security review and the architect's assignment journal for other work.
-

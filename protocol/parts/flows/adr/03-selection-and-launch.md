@@ -15,4 +15,3 @@ system may it use a report-writing subagent instead. This narrow fallback permit
 security report and evidence, not hidden coding or design authorship. Both routes enforce the same
 access boundaries, exact-model verification and approved-provider policy. No live attack, load test,
 credential access, configuration change or remote mutation is authorized by a design-review assignment.
-

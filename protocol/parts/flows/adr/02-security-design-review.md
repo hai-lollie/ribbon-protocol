@@ -8,4 +8,3 @@ One design, the ADRs that go to the senior architect together, gets at most thre
 one engineer's review of one snapshot, with its report revision. Until the senior architect
 accepts the design, an ADR that splits, replaces or supersedes one of them for the same problem
 stays inside the same runs; a later ADR that supersedes an accepted design is a new design.
-
