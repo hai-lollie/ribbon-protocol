@@ -28,8 +28,9 @@ architect validated, so the history of `main` reads as a list of decisions.
   the plan's branch.
 - **Work outside a story** (a protocol port, a tooling change) takes its own short branch,
   `<topic>/<slug>`, under the same rule: reviewed there, merged into `main` when accepted.
-- **Parallel and unrelated work stays apart:** two stories never share a branch, and a
-  plan's branch never carries the architect's records.
+- **Parallel and unrelated work stays apart:** two stories never share a branch, and
+  the architect never commits its records on a plan's branch: they reach it only through
+  `main`.
 
 ### Who changes a branch, and where
 

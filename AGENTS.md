@@ -109,10 +109,11 @@ when a finding is worth keeping. A generic instruction to remember something doe
 write permission. If an instruction or harness behavior would require a memory write by one
 of these roles, stop and ask the senior architect rather than writing.
 
-Before each of these assignments starts, the architect's briefing names the exact report path
-and says to put findings and learnings there and leave memory unchanged. The architect reviews
-what comes back and decides what, if anything, belongs in memory. Normal stop lines and notes
-still apply; the report does not replace them or authorize changes beyond the assignment.
+Before each of these assignments starts, the architect's brief names the exact report path in
+its Output and, in its Boundaries, says to put findings and learnings there and leave memory
+unchanged (`docs/llm-context/_brief.md`). The architect reviews what comes back and decides
+what, if anything, belongs in memory. Normal stop lines and notes still apply; the report does
+not replace them or authorize changes beyond the assignment.
 
 ## File removal
 
@@ -159,7 +160,7 @@ protocol wherever the two differ.
 | `docs/diagrams/` | the architect | `<adr-id>-<diagram-name>.mmd` (mermaid): a flow is a sequence diagram with `alt` paths and notes that carry the call or the schema; another kind only when the idea is not a flow; `.puml` only when mermaid cannot draw it |
 | `docs/tasks/` | the architect | `<plan-id>.plan.yaml` and its cards `<story-id>-NN.yaml`; a story larger than one review is phase plans, `<story-id>-pN.plan.yaml` |
 | the decision log (`CHANGELOG.md`) | the architect | one entry per decision or regroup; the newest ten in full, every older one three lines under 200 characters (`What:`, `Why:`, `Now:`), compressed by the commit that appends the eleventh |
-| `docs/llm-context/` | the architect, the security engineer, the coders, the reviewer | `<adr-id>-security-r<N>.md` by the security engineer, with the architect's appended response; `<task-id>-report.md` per card; `<task-id>-<slug>.md` on a block or a question; `<plan-id>-handoff.md`, five lines, rewritten each session; `<plan-id>-done.md`, the coder's five of "Done" at the plan's last card; `<plan-id>-review.md` by the reviewer; `<plan-id>-orchestration.md` by a Herdr architect, summarized in at most 25 lines at 300 lines or 24 KB, its entries moved whole into `<plan-id>-orchestration-compacted.md`; `lessons.md`, the architect's index of checked lessons, at most 200 lines |
+| `docs/llm-context/` | the architect, the security engineer, the coders, the reviewer | `<task-id>-brief.md`, the architect's brief to each assignment, from `_brief.md`; `<adr-id>-security-r<N>.md` by the security engineer, with the architect's appended response; `<task-id>-report.md` per card; `<task-id>-<slug>.md` on a block or a question; `<plan-id>-handoff.md`, five lines, rewritten each session; `<plan-id>-done.md`, the coder's five of "Done" at the plan's last card; `<plan-id>-review.md` by the reviewer; `<plan-id>-orchestration.md` by a Herdr architect, summarized in at most 25 lines at 300 lines or 24 KB, its entries moved whole into `<plan-id>-orchestration-compacted.md`; `lessons.md`, the architect's index of checked lessons, at most 200 lines |
 | `.ribbon/tmp/` of the main checkout | the architect, the coders | the temporary directory: spikes, proofs of concept, probes, scratch copies, temporary lists and notes, each under `<plan-id>/`, never a file that has a home here; Git ignores it through its own `.gitignore` unless another was there before, and only the architect and the senior architect remove its files ("The temporary directory") |
 | `rules/` | the project — conventions are decisions; the senior architect approves | coding conventions, one file per theme: `testing.md` is universal test-craft, `<language>.md` holds per-language idioms; a card names its themes in `context.read_first`, the coder reads them before the first edit, the reviewer checks adherence |
 
@@ -227,15 +228,15 @@ credential access, configuration change or remote mutation is authorized by a de
 The briefing names the draft ADRs, diagrams and relevant constraints; the full list of files under
 the project's `docs/adrs/` and `docs/diagrams/`; the project's language, framework and `rules/`;
 the reviewed snapshot; the run number and, from the second run, every earlier report with its
-response; the exact provider, model and effort; and the permitted report and evidence paths. It
-states facts and no opinion: no verdict on the design, no expected finding, and no area to skip or
-to favour beyond the senior architect's constraints; an area that those constraints leave out is a
-review limit in the report. The snapshot records each input's path and content hash, since the
-draft is not yet committed. The engineer reads the supplied design and references, the other ADRs
-and diagrams of the project under `docs/adrs/` and `docs/diagrams/` that bear on the design, the
-project's conventions under `rules/` and the code that the design changes or builds on, never
-unrelated repository trees or secrets. It names in its report each relevant input that the
-briefing left out.
+response; the exact provider, model and effort, in its metadata; and the permitted report and
+evidence paths, in its Output. It states facts and no opinion: no verdict on the design, no
+expected finding, and no area to skip or to favour beyond the senior architect's constraints; an
+area that those constraints leave out is a review limit in the report. The snapshot records each
+input's path and content hash, since the draft is not yet committed. The engineer reads the
+supplied design and references, the other ADRs and diagrams of the project under `docs/adrs/` and
+`docs/diagrams/` that bear on the design, the project's conventions under `rules/` and the code
+that the design changes or builds on, never unrelated repository trees or secrets. It names in its
+report each relevant input that the briefing left out.
 
 It checks, where applicable:
 
@@ -544,8 +545,9 @@ architect validated, so the history of `main` reads as a list of decisions.
   the plan's branch.
 - **Work outside a story** (a protocol port, a tooling change) takes its own short branch,
   `<topic>/<slug>`, under the same rule: reviewed there, merged into `main` when accepted.
-- **Parallel and unrelated work stays apart:** two stories never share a branch, and a
-  plan's branch never carries the architect's records.
+- **Parallel and unrelated work stays apart:** two stories never share a branch, and
+  the architect never commits its records on a plan's branch: they reach it only through
+  `main`.
 
 ### Who changes a branch, and where
 
@@ -578,7 +580,8 @@ project's instance. The installers create it at install and at update, in the ma
 only: a full install aimed at a linked worktree leaves it to the main checkout. A standalone
 `--force` and every uninstall keep it with what it holds. All the agents of the project share
 the one directory, from every worktree: a linked worktree's own `.ribbon/tmp/` is not it, and
-the architect names its absolute path in every coder's briefing.
+the architect names its absolute path in every coder's brief, under its Boundaries
+(`docs/llm-context/_brief.md`).
 
 The architect and the coders use it as they would use `/tmp`, for what they need only while the
 work goes on: spikes, proofs of concept, probes, experiment runs, scratch copies, temporary lists

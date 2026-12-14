@@ -73,6 +73,7 @@ session counts the child with it.
 
 ```yaml
 cost_measured:
+  brief: "<the brief id of the run measured>"
   window: "<YYYY-MM-DD HH:MM .. YYYY-MM-DD HH:MM>"   # the previous card's commit to this card's commit
   model: "<model#effort (messages)>"
   agents: "<agent (messages), child agent (messages, children of its sessions)>"
