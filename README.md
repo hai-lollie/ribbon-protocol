@@ -44,7 +44,7 @@ It is probably too much for:
 
 ## The flow at a glance
 
-![Ribbon Protocol flow: you frame the problem, the architect drafts the ADR and diagrams, the security engineer challenges the design, you approve the ADR, the architect plans into cards and you validate the plan, coders build card by card with evidence, the trusted verifier checks at the gate, an independent reviewer checks the commits against the plan, and you merge.](assets/ribbon-protocol-flow.png)
+![Ribbon Protocol flow: you frame the problem, the architect drafts the ADR and diagrams, the security engineer challenges the design, you sign off on the ADR and the plan, the architect plans into cards, coders build card by card with evidence, the trusted verifier checks at the gate, an independent reviewer checks the commits against the plan, and you merge.](assets/ribbon-protocol-flow.png)
 
 The [overview image](assets/ribbon-protocol-flow.png) shows the nine flow steps and the
 recommended tool line: Claude, GPT, Kimi and GLM models, orchestrated by herdr in opencode.
@@ -89,31 +89,32 @@ in its instance instead; the ADRs and diagrams stay in the project.
 | Entry-level coder | small mechanical patches inside an allowlist | small patches, reports |
 | Trusted verifier | runs the gate outside the coder's control | machine PASS or FAIL |
 
-The architect and the reviewer are different models, from different vendors when
-possible, and the reviewer is none of the plan's coders' models either; the architect and the
-reviewer may swap roles between plans. The loop is Architect, Security review, Contract, Execute,
-Verify, and it stops by the five of "Done, and when the loop stops": a plan is done when
-the gate, the boot, the acceptance file, coverage and the absence of open `SEMANTIC` or
-`SCOPE` findings against production code hold on its head; the rest is debt, and three review
-cycles are the most. The
+The architect and the reviewer are different models, from different vendors when possible, and
+the reviewer is none of the plan's coders' models either; the architect and the reviewer may
+swap roles between plans. The loop is Architect, Security review, Contract, Execute, Verify, and
+it stops by the five of "Done, and when the loop stops": a plan is done when the gate, the boot,
+the acceptance file, coverage and the absence of open `SEMANTIC` or `SCOPE` findings against
+production code hold on its head; the rest is debt, and three review cycles are the most. The
 whole protocol is `AGENTS.md`, rendered from the pieces under `protocol/`; read it first. An
 install gives each seat only its own files. The optional Herdr overlay adds visible coder,
-security-engineer and reviewer orchestration, research-only helpers and exclusive file
-ownership when the architect runs inside Herdr. When the senior architect says that she is away,
-the architect may push the branches of the plans that she validated, open their pull requests and
-answer their checks and reviews for 30 minutes after each push; it never merges, deploys, closes a
-pull request or rewrites a pushed branch.
+security-engineer and reviewer orchestration, research-only helpers and exclusive file ownership
+when the architect runs inside Herdr. When the senior architect says that she is away, the
+architect may push the branches of the plans that she validated, open their pull requests and
+answer their checks and reviews for 30 minutes after each push; it never merges, deploys or
+releases, closes or reopens an issue or a pull request, deletes a remote branch or rewrites a
+pushed branch, and any other remote change needs her word.
 
 ## Security before ADR approval
 
 Before the senior architect reviews a technical ADR, a fresh security engineer questions its
-draft and diagrams: at most three runs, each a new session of an eligible model, OpenAI GPT Sol
-6.1 or newer or Moonshot Kimi K3.1 or newer, chosen by an equal-chance coin flip. Every finding is
-a labelled question that says where to look for its answer. The architect answers every question
-itself, records a disposition for each, and solves every `critical` and `security incident`
-finding that it can; one that it cannot solve goes to the senior architect. The engineer advises
-and never approves an ADR, and a design review authorizes no attack or load test. The whole
-checkpoint is in [AGENTS.md](AGENTS.md#security-design-review), and the report template is
+draft and diagrams: at most three runs for a design, each a new session of an eligible model,
+OpenAI GPT Sol 6.1 or newer or Moonshot Kimi K3.1 or newer at high effort, chosen by an
+equal-chance coin flip when both are available. Every finding is a labelled question that says
+where to look for its answer. The architect answers every question itself, records a disposition
+for each, and solves every `critical` and `security incident` finding that it can; one that it
+cannot solve goes to the senior architect. The engineer advises and never approves an ADR, and a
+design review authorizes no attack or load test. The whole checkpoint is in
+[AGENTS.md](AGENTS.md#security-design-review), and the report template is
 [`_security.md`](docs/llm-context/_security.md).
 
 ## Works best with an agent handler
@@ -157,7 +158,7 @@ ribbon-protocol/
 │   ├── ribbon-worktree-links          links the local files into a new worktree; the installers' Git hook runs it
 │   └── ribbon-link-worktree           links them into a worktree that no hook reached
 ├── tests/
-│   ├── gate.sh                        the gate: every check of this repository in one command, for a person and for CI
+│   ├── gate.sh                        the gate: the repository's checks in one command, for a person and for CI
 │   ├── sh/                            the bats suites: each installer's, the worktree links', the gate's and the helpers'
 │   ├── python/                        the pytest suites: the renderer, both uninstall programs, the CI workflow, the docs
 │   │                                  templates and the lint
@@ -189,10 +190,10 @@ and commit only the final artifacts — `docs/adrs/` and `docs/diagrams/` — to
 the coding rules live in the instance too. See "Standalone: Ribbon for me" below.
 
 **Requirements.** Both installers need bash 4.4 or newer, GNU `realpath`, python3 3.9 or newer
-and git 2.56.1 or newer, git even for a project outside Git. Start them from any shell, zsh
-included: their first line runs them under bash. On macOS, `/bin/bash` is 3.2, `realpath` is
-BSD's and the git of Xcode's Command Line Tools is older; python3 comes with those tools.
-Install the other three once:
+and git, even for a project outside Git; in a Git project, git 2.56.1 or newer. Start them from
+any shell, zsh included: their first line runs them under bash. On macOS, `/bin/bash` is 3.2,
+`realpath` is BSD's and the git of Xcode's Command Line Tools is older; python3 comes with those
+tools. Install the other three once:
 
 ```sh
 brew install bash coreutils git
@@ -217,35 +218,33 @@ commits its own pointer line in `AGENTS.md`, so its next run finds the tree clea
 ~/ribbon-protocol/scripts/ribbon-seed-project .
 ```
 
-The script adds missing `docs/` files (homes, schemas, templates, field guide), the
-rules guide `rules/README.md`, and the coding rules you choose (see "Coding rules").
-Existing paths are kept, including symlinks with missing
-targets. Both installers refuse directory symlinks in project `docs/` or `rules/`
-instead of following them into another tree. They also refuse unsafe write parents
-and planned writes that would change or populate a linked project doc or rule,
-including when the link's target is not there yet. An existing
-`docs/README.md` is **not edited or appended to**. When the installer creates
-`docs/README.md`, it includes the seed version in that new file.
-The separate `docs/.ribbon-full-install` record identifies the full install whether
-or not the project already had a README. Git must not ignore any path that the seed writes: its
-records, the seat files, `AGENTS.md`, `docs/` and `rules/`.
+The script adds missing `docs/` files (homes, schemas, templates, field guide), the rules guide
+`rules/README.md`, and the coding rules you choose (see "Coding rules"). Existing paths are
+kept, including symlinks with missing targets. Both installers refuse directory symlinks in
+project `docs/` or `rules/` instead of following them into another tree. They also refuse unsafe
+write parents and planned writes that would change or populate a linked project doc or rule,
+including when the link's target is not there yet. An existing `docs/README.md` is **not edited
+or appended to**. When the installer creates `docs/README.md`, it includes the seed version in
+that new file. The separate `docs/.ribbon-full-install` record identifies the full install
+whether or not the project already had a README. Git must not ignore the paths that the seed
+commits: its records, the seat files, `AGENTS.md`, `docs/` and `rules/`.
 
-The script also appends a marked block to the project's `AGENTS.md` (creating one when
-none exists): the rules that bind every seat, rendered from `protocol/`. It writes each
-seat's own files under `.ribbon/protocol/` and names them in the block, so every agent
-reads only its seat's rules. In a Git repository it commits the installer-written files
-as one `Seed the Ribbon Protocol, ribbon N` commit. In the main checkout, it also creates
-`.ribbon/tmp/`, the temporary directory that the architect and the coders share for spikes,
-probes and notes: its own `.gitignore` keeps it out of Git, and nothing in it is committed. A
-`.gitignore` already there is kept; when it is anything but a file that holds Ribbon's `*`, the
-summary says that Git may not ignore the directory. A linked worktree gets none, since the
-directory is the main checkout's. It refuses to re-seed, a project with a standalone install,
-and an `AGENTS.md` that already holds a Ribbon block, is a link or has other hard links; `-h` lists
-every refusal. A project that predates `rules/` gets a rules-only amendment instead. `--update`
-renders the block and the seat files again, adds the docs templates that are new since the install
-and offers the rules that the project lacks (see "Versioning"). The template is the repository that
-holds the script: `--ribbon-home` names it when you run the script through a link from another
-folder.
+The script also appends a marked block to the project's `AGENTS.md` (creating one when none
+exists): the rules that bind every seat, rendered from `protocol/`. It writes each seat's own
+files under `.ribbon/protocol/` and names them in the block, so every agent reads only its
+seat's rules. In a Git repository it commits the installer-written files as one `Seed the Ribbon
+Protocol, ribbon N` commit. In the main checkout, it also creates `.ribbon/tmp/`, the temporary
+directory that the architect and the coders share for spikes, probes and notes: its own
+`.gitignore` keeps it out of Git, and nothing in it is committed. A `.gitignore` already there
+is kept; when it is anything but a file that holds Ribbon's `*`, the summary says that Git may
+not ignore the directory. A linked worktree gets none, since the directory is the main
+checkout's. It refuses to re-seed, a project with a standalone install, and an `AGENTS.md` that
+already holds a Ribbon block, is a link or has other hard links; each refusal names its reason
+when it stops. A project that predates `rules/` gets a rules-only amendment instead. `--update`
+renders the block and the seat files again, adds the docs templates that are new since the
+install and offers the rules that the project lacks (see "Versioning"). The
+template is the repository that holds the script: `--ribbon-home` names it when you run the
+script through a link from another folder.
 
 Each `git worktree` you add gets symlinks to this machine's untracked Ribbon files
 (`AGENTS.local.md`, `CLAUDE.md`, `CLAUDE.local.md`, each that the main checkout has and the
@@ -388,22 +387,20 @@ or as imports: add `@AGENTS.md` to `CLAUDE.md` and, if you use a local file,
 seat file: an `@` import loads eagerly, and each seat should read only its own. The
 installers do not make these changes for you.
 
-`--projects` has no default: pass wherever your instances should live. `--force`
-rebuilds an existing instance; `--update` writes an instance's template and schema files again,
-over any edit to them, and records the seed version. Both modes render the standalone
-block and the seat files again: only the roster and the gate between their marks keep
-what you wrote, and any other edit inside the block is replaced. Text outside the block
-never changes, and an older (ribbon 1) block is refused: uninstall it, then run `--update`
-(see below). If
-you relocate an instance or the template checkout, run `--update` from the new place. Before writing, an update refuses
-linked instance directories or refresh targets, and planned writes that would
-also change project docs, rules, or instruction files through links. Before
-`--force` rebuilds the old instance, it rejects symlinks in project docs, rules or
-instructions that depend on the instance; the rebuild keeps the instance's `rules/` and `tmp/`.
-`--update` never touches live plans, cards or reports. These operations affect the
-separate managed instance; they never replace or delete existing project `docs/`
-entries, and a project's `rules/` only moves into the instance (see "Coding rules").
-Instances are personal and unversioned.
+`--projects` has no default: pass wherever your instances should live. `--force` rebuilds an
+existing instance; `--update` writes an instance's template and schema files again, over any
+edit to them, and records the seed version. Both modes render the standalone block and the seat
+files again: only the roster and the gate between their marks keep what you wrote, and any other
+edit inside the block is replaced. Text outside the block never changes, and an older (ribbon 1)
+block is refused: uninstall it, then run `--update` (see below). If you relocate an instance or
+the template checkout, run `--update` from the new place. Before writing, an update refuses
+linked instance directories or refresh targets, and planned writes that would also change
+project docs, rules, or instruction files through links. Before `--force` rebuilds the old
+instance, it rejects symlinks in project docs, rules or instructions that depend on the
+instance; the rebuild keeps the instance's `rules/` and `tmp/`. `--update` never touches live
+plans, cards or reports. These operations affect the separate managed instance; they never
+replace or delete existing project `docs/` entries, and a project's `rules/` only moves into the
+instance (see "Coding rules"). Instances are personal and unversioned.
 
 To take a standalone install out of a project, preview first:
 
@@ -448,7 +445,8 @@ keeps the roster and the gate exactly as written and replaces the rest of the bl
 - **Security engineer:** retain the Sol 6.1+/Kimi K3.1+ eligibility and effort rules; the architect
   selects a fresh agent for each run, at most three per design, and records the actual
   provider/model/effort. A run shows its selected model's nickname when the roster gives one.
-- Keep the rule that the architect and the reviewer are different models.
+- Keep the rule that the architect and the reviewer are different models, and that the reviewer
+  is none of the coders' models.
 
 Two example rosters, one with nicknames and one without:
 
@@ -526,16 +524,18 @@ removed, the install still finishes, and its summary says what is left for you t
 `VERSION` holds `ribbon N`, the protocol's major version. A full installation records its seed
 version in `docs/.ribbon-full-install` and recognizes older installations by their Ribbon stamp
 in `docs/README.md`. A standalone installation records its version in the standalone instance's
-`docs/README.md`, not the project's. After you pull a newer copy of this repository, refresh each
-install: a standalone instance with `scripts/ribbon-new-project --update <name> --projects DIR`,
-a full install with `scripts/ribbon-seed-project --update <project>`. Both render the block and
-the seat files again and keep the roster and the gate; neither touches live plans, cards or
-reports, nor text outside the block. A full install's `--update` commits its change and adds the
-docs templates that are new since the install; it never changes a template that the project
-holds or brings back one that the project deleted. A standalone `--update` writes every template
-of the instance again. Neither switches a project between the two modes, and neither changes a
-ribbon 1 install: uninstall it, then seed the full install again, or run the standalone
-`--update` on the instance that stays.
+`docs/README.md`, not the project's. After you pull a newer copy of this repository, refresh
+each install: a standalone instance with `scripts/ribbon-new-project --update <name> --projects
+DIR`, a full install with `scripts/ribbon-seed-project --update <project>`. Both render the
+block and the seat files again and keep the roster and the gate; neither touches live plans,
+cards or reports, nor text outside the block. A full install's `--update` commits its change and
+adds the templates that are new since the install: `docs/README.md`, the field guide and those
+of `docs/tasks/` and `docs/llm-context/`, never one under `docs/adrs/` or `docs/diagrams/`. It
+never changes a file that the project holds, and never brings back a template that it installed
+and the project deleted. A standalone `--update` writes every template of the instance again.
+Neither switches a project between the two modes, and neither changes a ribbon 1 install:
+uninstall it (see "Uninstall a full installation"), commit, then seed the full install again, or
+run the standalone `--update` on the instance that stays.
 
 ## The reference guide
 
@@ -549,25 +549,27 @@ implement routing. Organisational security policy always overrides personal work
 
 ## Run the repository's checks 🧪
 
-One command runs every check of this repository, as CI runs it:
+One command runs the gate, as CI's Linux job runs it; the range check follows it:
 
 ```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements-dev.txt
 PYTHON=.venv/bin/python RUFF=.venv/bin/ruff tests/gate.sh --exclude-suite bash-versions
+git diff --check main...HEAD
 ```
 
 The gate needs what the installers need, bats-core 1.5 or newer, ShellCheck and shfmt (on macOS:
 `brew install bats-core shellcheck shfmt`). It runs the bats suites of `tests/sh/`, each
 installer suite a second time as a Mac with Homebrew coreutils; pytest on `tests/python/`;
-ShellCheck; `shfmt -d`; ruff; the bats-trap lint; and `git diff --check`. With `--evidence DIR`
-it keeps each check's output and a summary there. `tests/sh/bash-versions.bats` runs both
+a compile check of the Python scripts; ShellCheck; `shfmt -d`; ruff; the bats-trap lint; and
+`git diff --check HEAD`. It prints one line per check and the overall result, and with
+`--evidence DIR` it keeps each check's output there. `tests/sh/bash-versions.bats` runs both
 installers under bash 3.2 and 4.4 and needs podman: drop `--exclude-suite bash-versions` when you
 have it.
 
-CI (`.github/workflows/gate.yml`) runs on every pull request and every push to `main`: the gate on
-Linux, the Python suites on Python 3.9, and the installer suites on macOS with Homebrew's bash,
-coreutils and git.
+CI (`.github/workflows/gate.yml`) runs on every pull request and every push to `main`: the gate
+and the range check on Linux, the Python suites on Python 3.9, and every bats suite but
+`bash-versions.bats` on macOS with Homebrew's bash, coreutils and git.
 
 ## Questions, bugs, ideas ❓
 
