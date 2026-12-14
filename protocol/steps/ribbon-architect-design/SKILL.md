@@ -1,12 +1,12 @@
 ---
 name: ribbon-architect-design
-description: "Use when this holds: the senior architect states a problem that no accepted ADR holds."
+description: "Use when this holds: the record names a problem from the senior architect that no ADR answers."
 ---
 <!-- ribbon:seat-guard -->
 
 # The design (the architect's step)
 
-Inside Herdr, a research helper follows `references/research.md`.
+A question for a research helper follows ribbon-any-research.
 
 <!-- ribbon:include parts/flows/adr/01-the-loop-steps-1-and-2-the-design.md -->
 

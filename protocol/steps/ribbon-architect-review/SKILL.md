@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-review
-description: "Use when this holds: every card of a plan merged, and no terminal review."
+description: "Use when this holds: a plan whose every card is merged, and no review of its last cycle."
 ---
 <!-- ribbon:seat-guard -->
 

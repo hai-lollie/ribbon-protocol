@@ -1,12 +1,12 @@
 ---
 name: ribbon-architect-plan
-description: "Use when this holds: an accepted ADR with no validated plan."
+description: "Use when this holds: an ADR that the senior architect accepted, with no plan that she validated."
 ---
 <!-- ribbon:seat-guard -->
 
 # The plan (the architect's step)
 
-The gate that each card names is in `references/gate.md`; inside Herdr, the choice of each card's model is in `references/herdr-routing.md`.
+The gate that each card names is ribbon-any-gate; inside Herdr, each card's model is ribbon-architect-route.
 
 <!-- ribbon:include parts/flows/implementation/02-the-loop-steps-3-to-5-the-build.md -->
 

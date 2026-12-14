@@ -1,44 +1,53 @@
 ---
 name: ribbon-architect-coders
-description: "Use when this holds: a validated plan with a card whose code commit is not merged."
+description: "Use when this holds: a validated plan with a card whose code commit is not merged into the plan's branch."
 ---
 <!-- ribbon:seat-guard -->
 
 # Coder control (the architect's step)
 
-Work on one card at one revision. Read the plan, the card, the acceptance file and the plan's `branch` from the commit
-that this step resolved, once (`git rev-parse main`), never from the working tree. The record's launch lines and the
-card's report choose the phase:
+Work on one card at one revision. Resolve the approved generation once, `git rev-parse main`, and read the plan,
+the card and the acceptance file from that commit (`git show <commit>:<path>`), never from the working tree. The
+record's launch lines and the card's report choose the phase, and exactly one applies:
 
 - no open launch line for this card at this revision: Start;
 - an open launch line, and no report whose last line is a status: Watch;
-- a report whose last line is `Status: PASS`, and the card's code commit on its branch: Check.
+- a report whose last line is `Status: PASS`, and the card's code commit on its branch: Check;
+- a report whose last line is `Status: BLOCKED` or `Status: ESCALATED`, or `Status: PASS` without a code commit: Stop.
 
 ## Start
 
 1. At the resolved commit: the plan's `status` is `validated` or `in-progress`; its `validated_by` is not empty and its
-   `tasks` list the card; the card names the plan at its revision; the acceptance file exists. When one fails, take no
-   action: name it and stop.
-2. Write the launch line and start the agent in one command, so that nothing starts when the line was not written:
+   `tasks` list the card; the card names the plan at its revision; the acceptance file exists; the plan's `branch` is
+   named and exists (`git rev-parse --verify refs/heads/<branch>`). When one fails, take no action: name it and stop.
+2. The brief names the card, its revision and the resolved commit, so that the coder reads its card at that commit.
+3. Write the launch line and start the agent in one command, so that nothing starts when the line was not written:
    `printf '%s\n' '<the launch line>' >> <the record> && <the start command>`. The line names the card, its revision,
-   its branch and the agent. Inside Herdr, the start is ribbon-architect-launch's.
+   its branch, the resolved commit and the agent. Inside Herdr, the start is ribbon-architect-launch's.
 
 ## Watch
 
-Find the agent, by its harness state and its session record, and watch it; never start the card again. When the agent
-cannot be found, take no other action: tell the senior architect, and stop.
+Find the agent, by its harness state and its session record, and watch it; never start the card again. Inside Herdr,
+the watch is ribbon-architect-watch's. When the agent cannot be found, take no other action: tell the senior architect,
+and stop.
 
 ## Check
 
 1. Pin the card branch's commit and the plan branch's head with `git rev-parse`.
-2. Compare every path that the commit changed with the card's `scope.writable`, its report and its evidence folder; a
-   path outside them stops the card, and nothing is merged.
-3. Merge that commit, not the branch's name: in a detached worktree at the plan's head, merge it (a fast-forward when
-   the head is its parent, otherwise `--no-ff`), then move the branch with `git update-ref refs/heads/<plan branch>
-   <result> <plan head>`. A refusal means that the branch moved: check again from fresh refs.
+2. Compare every path of the whole incoming change, `git diff --name-only <plan head>...<card commit>`, and every
+   uncommitted or untracked path of the coder's worktree, with the card's `scope.writable`, its report and its
+   evidence folder; a path outside them stops the card, and nothing is merged.
+3. Only then merge that commit, not the branch's name: in a detached worktree at the plan's head, merge it (a
+   fast-forward when the head is its base, otherwise `--no-ff`), then move the branch with `git update-ref
+   refs/heads/<plan branch> <result> <plan head>`. A refusal means that the branch moved: check again from fresh refs.
 4. Close the launch line: merged, or superseded by a new revision.
 
+## Stop
+
+Merge nothing and start no second coder. Close the launch line as stopped, with the report's status, and bring the
+report to the senior architect, or answer its note by a revision of the card, a new assignment.
+
 Inside Herdr, the overlay's rules for this step are `references/herdr-validation.md` (validation before execution and
-the repair budget) and `references/herdr-monitor.md` (exclusive ownership and the monitor).
+the repair budget) and `references/ownership.md` (exclusive ownership of files and parallel cards).
 
 Next step: when every card of the plan is merged, the review, ribbon-architect-review.

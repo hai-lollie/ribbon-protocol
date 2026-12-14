@@ -1,0 +1,11 @@
+---
+name: ribbon-architect-watch
+description: "Use when this holds: inside Herdr, a launch line that is open."
+---
+<!-- ribbon:seat-guard -->
+
+# Watching an agent (the architect's step, inside Herdr)
+
+The overlay's rules for watching are `references/monitor.md`.
+
+Next step: a coder's report goes to coder control's Check, ribbon-architect-coders; a review to ribbon-architect-review; a security report to ribbon-architect-security.

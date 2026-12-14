@@ -1612,6 +1612,29 @@ def test_a_step_without_seat_lists_fails(write_piece, expect_render_failure):
     )
 
 
+# The validated step files: the map and the folders are compared with this list.
+STEP_FILES = (
+    "ribbon-architect-design",
+    "ribbon-architect-security",
+    "ribbon-architect-plan",
+    "ribbon-architect-route",
+    "ribbon-architect-launch",
+    "ribbon-architect-watch",
+    "ribbon-architect-coders",
+    "ribbon-architect-review",
+    "ribbon-architect-branches",
+    "ribbon-architect-away",
+    "ribbon-coder-card",
+    "ribbon-reviewer-review",
+    "ribbon-security-review",
+    "ribbon-any-done",
+    "ribbon-any-gate",
+    "ribbon-any-research",
+    "ribbon-any-removal",
+    "ribbon-any-tmpdir",
+)
+
+
 def repository_seat_lists():
     """The repository's seat lists: each step id with its seats and its condition."""
     rows = {}
@@ -1632,11 +1655,15 @@ def test_every_step_of_the_seat_lists_renders_within_its_limits(
     assert (completed.returncode, completed.stderr) == (0, b"")
 
 
-def test_every_step_folder_is_a_step_of_the_seat_lists():
+def test_the_seat_lists_name_the_validated_step_files():
+    assert sorted(repository_seat_lists()) == sorted(STEP_FILES)
+
+
+def test_the_step_folders_are_the_validated_step_files():
     steps = REPO / "protocol" / "steps"
     folders = {path.name for path in steps.iterdir() if path.is_dir()}
 
-    assert folders == set(repository_seat_lists())
+    assert sorted(folders) == sorted(STEP_FILES)
 
 
 @pytest.mark.parametrize("step_id", sorted(repository_seat_lists()))
@@ -1659,18 +1686,24 @@ def test_every_rule_piece_is_read_by_a_step_file_or_by_the_block(render_reposito
 
     whole = read_by("whole-structure.md") | read_by("handlers/herdr_template.md")
     block = read_by("project-structure.md", "--set", "PROTOCOL_DIR=x")
-    steps = REPO / "protocol" / "steps"
     by_steps = set()
-    for template in sorted(steps.rglob("*.md")):
-        if template.name != "seat-lists.md":
+    for step_id in STEP_FILES:
+        folder = REPO / "protocol" / "steps" / step_id
+        for template in [folder / "SKILL.md"] + sorted(folder.glob("references/*.md")):
             by_steps |= read_by(str(template.relative_to(REPO / "protocol")))
-    # A piece of includes alone, and a seat's own part, which stays in its core.
-    leaves = {
-        piece
-        for piece in whole
-        if not piece.startswith("actors/")
-        and "ribbon:include" not in (REPO / "protocol" / piece).read_text("utf-8")
-    }
+    # A rule piece has a line that is no include; seats' parts and structures aside.
+    leaves = set()
+    for piece in whole:
+        lines = (REPO / "protocol" / piece).read_text("utf-8").splitlines()
+        if (
+            not piece.startswith("actors/")
+            and not piece.endswith("-structure.md")
+            and any(
+                line.strip() and not line.startswith("<!-- ribbon:include ")
+                for line in lines
+            )
+        ):
+            leaves.add(piece)
 
     assert sorted(leaves - block - by_steps) == []
 
