@@ -831,7 +831,7 @@ EOF
   # The target is read below, so it must be there: a vanished file would satisfy the assertion.
   assert_file_exists "${target}"
   run --separate-stderr git config --file "${target}" --get-regexp '^hook\.ribbon-worktree-links\.'
-  assert_failure
+  assert_failure 1
 }
 
 @test 'uninstall removes the section of a linked config whose name ends in a carriage return' {
@@ -846,5 +846,5 @@ EOF
   # The target is read below, so it must be there: a vanished file would satisfy the assertion.
   assert_file_exists "${target}"
   run --separate-stderr git config --file "${target}" --get-regexp '^hook\.ribbon-worktree-links\.'
-  assert_failure
+  assert_failure 1
 }
