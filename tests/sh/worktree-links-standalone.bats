@@ -833,3 +833,18 @@ EOF
   run --separate-stderr git config --file "${target}" --get-regexp '^hook\.ribbon-worktree-links\.'
   assert_failure
 }
+
+@test 'uninstall removes the section of a linked config whose name ends in a carriage return' {
+  new_sandbox
+  install example-project "${PROJ}"
+  local target="${SANDBOX}/external-config"$'\r'
+  mv "${PROJ}/.git/config" "${target}"
+  ln -s "${target}" "${PROJ}/.git/config"
+  run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    uninstall example-project --remove-ribbon --yes
+  assert_success
+  # The target is read below, so it must be there: a vanished file would satisfy the assertion.
+  assert_file_exists "${target}"
+  run --separate-stderr git config --file "${target}" --get-regexp '^hook\.ribbon-worktree-links\.'
+  assert_failure
+}

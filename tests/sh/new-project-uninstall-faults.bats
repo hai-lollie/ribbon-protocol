@@ -404,3 +404,39 @@ setup() {
   run --separate-stderr tail -n 1 "${BATS_TEST_TMPDIR}/stdout"
   assert_output "Committed as 'Remove the Ribbon pointer from AGENTS.md', but 'git hash-object' failed, so whether it holds the pointer line's removal alone is not checked: review it."
 }
+
+@test 'uninstall names the read-back that failed when Git prints a 41-character name' {
+  new_sandbox
+  install example-project "${PROJ}"
+  gitc add AGENTS.md
+  gitc commit -q -m 'Point AGENTS.md at the Ribbon block'
+  gitc config --local user.name 'Ribbon Test'
+  gitc config --local user.email 'ribbon@test.invalid'
+  removal_fault_fixture
+
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_FAULT=hash-41 RIBBON_TEST_PROJECT="${PROJ}" \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    uninstall example-project --remove-ribbon --yes
+
+  assert_success
+  run --separate-stderr tail -n 1 "${BATS_TEST_TMPDIR}/stdout"
+  assert_output "Committed as 'Remove the Ribbon pointer from AGENTS.md', but 'git hash-object' failed, so whether it holds the pointer line's removal alone is not checked: review it."
+}
+
+@test 'uninstall removes no section from a config Git selects after its last presence read' {
+  new_sandbox
+  install example-project "${PROJ}"
+  local first="${SANDBOX}/config-first" second="${SANDBOX}/config-second"
+  mv "${PROJ}/.git/config" "${first}"
+  ln -s "${first}" "${PROJ}/.git/config"
+  removal_fault_fixture
+
+  PYTHONPATH="${SANDBOX}/python" RIBBON_TEST_FAULT=retarget-at-apply-read \
+    RIBBON_TEST_PROJECT="${PROJ}" RIBBON_TEST_AWAY="${second}" \
+    run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
+    uninstall example-project --remove-ribbon --yes
+
+  assert_failure 1
+  run --separate-stderr git config --file "${second}" --get hook.ribbon-worktree-links.event
+  assert_success
+}
