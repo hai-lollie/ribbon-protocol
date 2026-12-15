@@ -217,9 +217,15 @@ STAND_IN
   chmod +x "${bin}/git" || return 1
 }
 
-# Tree against tree with diff -r: nothing added, removed or rewritten.
+# Each symbolic link under a tree, with its target.
+links_of() {
+  (cd "$1" && find . -type l -exec sh -c \
+    'for link; do printf "%s -> %s\n" "$link" "$(readlink "$link")"; done' _ {} + | LC_ALL=C sort)
+}
+
+# Tree against tree: nothing added, removed or rewritten; diff -r follows links, so they go apart.
 assert_project_unchanged_since() {
-  if ! diff -r "$1" "$2" > /dev/null 2>&1; then
+  if ! diff -r "$1" "$2" > /dev/null 2>&1 || [[ "$(links_of "$1")" != "$(links_of "$2")" ]]; then
     fail "$2 is not as it was since $1"
   fi
 }
