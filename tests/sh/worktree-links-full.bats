@@ -816,7 +816,7 @@ PY
   # The target is read below, so it must be there: a vanished file would satisfy the assertion.
   assert_file_exists "${target}"
   run --separate-stderr git config --file "${target}" --get-regexp '^hook\.ribbon-worktree-links\.'
-  assert_failure
+  assert_failure 1
 }
 
 @test 'full seed refuses a change made at the prompt' {
