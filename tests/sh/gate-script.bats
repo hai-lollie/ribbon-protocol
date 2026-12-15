@@ -418,6 +418,32 @@ STAND_IN
   assert_not_exists "${evidence}/own-coverage"
 }
 
+@test 'a bare PYTHON found only on a relative PATH entry runs the python checks of the gate' {
+  make_gate_tools "${TOOLS}"
+  local evidence="${BATS_TEST_TMPDIR}/evidence"
+  mkdir relative-bin
+  cat > relative-bin/caller-python << 'STAND_IN'
+#!/usr/bin/env bash
+echo "caller-python $*"
+STAND_IN
+  chmod +x relative-bin/caller-python
+  run --separate-stderr env PATH="relative-bin:${PATH}" BATS="${TOOLS}/bats" \
+    SHELLCHECK="${TOOLS}/shellcheck" SHFMT="${TOOLS}/shfmt" RUFF="${TOOLS}/ruff" \
+    PYTHON=caller-python "${REPOSITORY}/tests/gate.sh" --label own --evidence "${evidence}"
+  assert_equal "$(head -c 22 "${evidence}/own-coverage.txt")" 'caller-python -I tests'
+}
+
+@test 'a PYTHON that names a shell builtin is refused before any check' {
+  make_gate_tools "${TOOLS}"
+  local evidence="${BATS_TEST_TMPDIR}/evidence"
+  run --separate-stderr env BATS="${TOOLS}/bats" SHELLCHECK="${TOOLS}/shellcheck" \
+    SHFMT="${TOOLS}/shfmt" RUFF="${TOOLS}/ruff" PYTHON=: \
+    "${REPOSITORY}/tests/gate.sh" --label own --evidence "${evidence}"
+  assert_equal "${status}" 2
+  assert_output ''
+  assert_stderr 'tests/gate.sh: no such program: :'
+}
+
 @test 'a PYTHON that names no program is refused before any check' {
   make_gate_tools "${TOOLS}"
   run --separate-stderr env BATS="${TOOLS}/bats" SHELLCHECK="${TOOLS}/shellcheck" \

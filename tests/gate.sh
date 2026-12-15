@@ -136,10 +136,11 @@ else
 fi
 readonly OUTPUT_FOLDER
 
-# anchored <program>: its file, absolute: a suite that changes folder still runs it.
+# anchored <program>: its executable file, absolute: a builtin or a function is none.
 anchored() {
-  local found
-  found="$(command -v -- "$1")" || return 1
+  local found="$1"
+  [[ "${found}" == */* ]] || found="$(type -P -- "$1")" || return 1
+  [[ -f "${found}" && -x "${found}" ]] || return 1
   [[ "${found}" == /* ]] || found="${PWD}/${found}"
   printf '%s\n' "${found}"
 }
@@ -163,15 +164,6 @@ if [[ -z "${COVERAGE_PYTHON}" ]]; then
   exit 2
 fi
 
-# Each run's data goes to a new folder of its own: an earlier run's would count for this one.
-coverage_folder="${OUTPUT_FOLDER}/${LABEL}-coverage"
-if [[ -e "${coverage_folder}" || -L "${coverage_folder}" ]]; then
-  printf 'tests/gate.sh: the coverage data of an earlier run is in the way: %s\n' "${coverage_folder}" >&2
-  exit 2
-fi
-mkdir -- "${coverage_folder}" || exit 2
-COVERAGE_FOLDER="${coverage_folder}"
-
 # Before any check runs: a suite name of another shape, or one ending in -macos, is refused.
 for suite_file in tests/sh/*.bats; do
   [[ -f "${suite_file}" ]] || continue
@@ -183,6 +175,15 @@ for suite_file in tests/sh/*.bats; do
     exit 2
   fi
 done
+
+# Each run's data goes to a new folder of its own: an earlier run's would count for this one.
+coverage_folder="${OUTPUT_FOLDER}/${LABEL}-coverage"
+if [[ -e "${coverage_folder}" || -L "${coverage_folder}" ]]; then
+  printf 'tests/gate.sh: the coverage data of an earlier run is in the way: %s\n' "${coverage_folder}" >&2
+  exit 2
+fi
+mkdir -- "${coverage_folder}" || exit 2
+COVERAGE_FOLDER="${coverage_folder}"
 
 # For shellcheck, a script goes by its first line; the libraries, suites and helpers are bash.
 BASH_FILES=(tests/gate.sh)
@@ -258,15 +259,15 @@ if [[ -f .editorconfig ]]; then
 else
   check shfmt refuse_shfmt_defaults
 fi
-check py-compile "${PYTHON}" -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' \
+check py-compile "${COVERAGE_PYTHON}" -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' \
   scripts/ribbon-render-protocol
 # The gate's own settings file: a caller's coverage configuration would send the data elsewhere.
-check pytest env PYTHONDONTWRITEBYTECODE=1 "${PYTHON}" -m coverage run \
+check pytest env PYTHONDONTWRITEBYTECODE=1 "${COVERAGE_PYTHON}" -m coverage run \
   --rcfile=tests/coverage/coveragerc --data-file="${COVERAGE_FOLDER}/unit" --source=scripts \
   -m pytest -p no:cacheprovider -rA tests/python
 # Each uninstall program at 95 percent of its lines or more, from the unit tests and the suites.
-check coverage "${PYTHON}" -I tests/coverage/report.py "${COVERAGE_FOLDER}"
-check test-lint env PYTHONDONTWRITEBYTECODE=1 "${PYTHON}" -I tests/lint/bats_traps.py tests/sh
+check coverage "${COVERAGE_PYTHON}" -I tests/coverage/report.py "${COVERAGE_FOLDER}"
+check test-lint env PYTHONDONTWRITEBYTECODE=1 "${COVERAGE_PYTHON}" -I tests/lint/bats_traps.py tests/sh
 check ruff-check "${RUFF}" check --no-cache
 check ruff-format "${RUFF}" format --no-cache --check
 check diff-check git diff --check HEAD
