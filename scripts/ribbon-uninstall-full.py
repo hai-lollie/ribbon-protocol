@@ -190,8 +190,8 @@ def report_changed(changed: list[str]) -> None:
             print(f"  {display(name)}")
 
 
-def remove_empty_directories(removed: list[str]) -> None:
-    """Remove the now-empty directories on a removed seat file's path, deepest first."""
+def remove_empty_directories(removed: list[str], completed: list[str]) -> None:
+    """Remove the empty directories on removed seat files' paths; record each one."""
     directories = set()
     for name in removed:
         parts = PurePosixPath(name).parts
@@ -209,6 +209,7 @@ def remove_empty_directories(removed: list[str]) -> None:
                 if not stat.S_ISDIR(info.st_mode):
                     continue
                 os.rmdir(leaf, dir_fd=fd)
+                completed.append(name)
         except FileNotFoundError:
             continue
         except OSError as error:
@@ -322,8 +323,16 @@ def config_unchanged(entry: dict[str, object]) -> bool:
         return False
 
 
-def unlink_in_its_folder(entry: dict[str, object]) -> None:
-    """Unlink the hook's copy through a descriptor of the folder it was planned in."""
+def unchanged_since_preview(path: object, original: os.stat_result) -> bool:
+    """Return whether the path is, by lstat, the object the preview saw."""
+    try:
+        return same_inode(original, os.lstat(path))
+    except OSError:
+        return False
+
+
+def unlink_in_its_folder(entry: dict[str, object], completed: list[str]) -> None:
+    """Unlink the hook's copy in its planned folder's descriptor; record it done."""
     folder = os.path.dirname(entry["name"])
     leaf = os.path.basename(entry["name"])
     try:
@@ -341,6 +350,7 @@ def unlink_in_its_folder(entry: dict[str, object]) -> None:
         ):
             raise OSError("path changed since preview")
         os.unlink(leaf, dir_fd=fd)
+        completed.append(entry["label"])
     finally:
         os.close(fd)
 
@@ -503,8 +513,11 @@ def uninstall() -> None:  # noqa: C901
                         "nothing removed"
                     )
                 break
-        for name, _, _, replacement in preview:
+        for name, original, _, replacement in preview:
             path = root / name
+            if not unchanged_since_preview(path, original):
+                report_changed(changed)
+                refuse(f"path changed since preview: {name}; nothing removed")
             if not os.access(path.parent, os.W_OK | os.X_OK) or (
                 replacement is not None and not os.access(path, os.W_OK)
             ):
@@ -518,6 +531,13 @@ def uninstall() -> None:  # noqa: C901
         # so that parent must be readable too (B5); the section's and the
         # copy's checks are unchanged.
         for entry in hook_plan:
+            if not (
+                config_unchanged(entry)
+                if entry["action"] == "section"
+                else unchanged_since_preview(entry["path"], entry["original"])
+            ):
+                report_changed(changed)
+                refuse(f"path changed since preview: {entry['label']}; nothing removed")
             directory = os.path.dirname(entry["path"])
             needs = os.W_OK | os.X_OK
             if entry["action"] == "rmdir":
@@ -610,7 +630,7 @@ def uninstall() -> None:  # noqa: C901
                         os.unlink(leaf, dir_fd=fd)
                     else:
                         replace_block(fd, leaf, replacement, now.st_mode)
-                completed.append(name)
+                    completed.append(name)
             except OSError as error:
                 stopped(name, error)
         # Then the hook's copy, through a descriptor of the ribbon/ folder it
@@ -622,8 +642,7 @@ def uninstall() -> None:  # noqa: C901
             if entry["action"] != "unlink":
                 continue
             try:
-                unlink_in_its_folder(entry)
-                completed.append(entry["label"])
+                unlink_in_its_folder(entry, completed)
             except OSError as error:
                 stopped(entry["label"], error)
         for entry in hook_plan:
@@ -638,21 +657,22 @@ def uninstall() -> None:  # noqa: C901
             except OSError:
                 stopped(entry["label"], OSError("path changed since preview"))
             try:
-                now = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
-                if not stat.S_ISDIR(now.st_mode) or not same_inode(
-                    entry["original"], now
-                ):
-                    raise OSError("path changed since preview")
-                os.rmdir(leaf, dir_fd=parent_fd)
-                completed.append(entry["label"])
+                try:
+                    now = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
+                    if not stat.S_ISDIR(now.st_mode) or not same_inode(
+                        entry["original"], now
+                    ):
+                        raise OSError("path changed since preview")
+                    os.rmdir(leaf, dir_fd=parent_fd)
+                    completed.append(entry["label"])
+                finally:
+                    os.close(parent_fd)
             except FileNotFoundError:
                 stopped(entry["label"], OSError("path changed since preview"))
             except OSError as error:
                 stopped(entry["label"], error)
-            finally:
-                os.close(parent_fd)
         try:
-            remove_empty_directories(seats)
+            remove_empty_directories(seats, completed)
         except OSError as error:
             stopped(error.filename or ".ribbon/protocol", error)
         try:
@@ -661,7 +681,7 @@ def uninstall() -> None:  # noqa: C901
                 if now is None or not same_inode(receipt_stat, now) or current != proof:
                     raise OSError("path changed since preview")
                 os.unlink(leaf, dir_fd=fd)
-            completed.append(receipt)
+                completed.append(receipt)
         except OSError as error:
             stopped(receipt, error)
         print("Full-install removal complete. No Git changes were staged.")

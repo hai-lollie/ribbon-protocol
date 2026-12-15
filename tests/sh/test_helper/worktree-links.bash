@@ -267,6 +267,20 @@ def answer_yes(prompt=""):
         away = Path(os.environ["RIBBON_TEST_AWAY"])
         config.rename(away)
         config.symlink_to(away)
+    elif answer == "config-gone":
+        config = Path(os.environ["RIBBON_TEST_COMMON"]) / "config"
+        config.rename(Path(os.environ["RIBBON_TEST_AWAY"]))
+    elif answer == "retarget":
+        link = Path(os.environ["RIBBON_TEST_TARGET"])
+        other = Path(os.environ["RIBBON_TEST_AWAY"])
+        other.write_bytes(link.read_bytes())
+        link.unlink()
+        link.symlink_to(other)
+    elif answer in ("gone", "dangle"):
+        target = Path(os.environ["RIBBON_TEST_TARGET"])
+        target.rename(Path(os.environ["RIBBON_TEST_AWAY"]))
+        if answer == "dangle":
+            target.symlink_to("nothing-here")
     else:
         folder = Path(os.environ["RIBBON_TEST_COMMON"]) / "ribbon"
         folder.rename(folder.with_name("ribbon-away"))
@@ -276,6 +290,65 @@ def answer_yes(prompt=""):
 
 sys.stdin = Terminal()
 builtins.input = answer_yes
+PY
+  put_python_stand_in_on_path
+}
+
+# RIBBON_TEST_FAULT names a change made right after a removal; the removal itself runs.
+removal_fault_fixture() {
+  mkdir "${SANDBOX}/python"
+  cat > "${SANDBOX}/python/sitecustomize.py" << 'PY'
+import os
+from pathlib import Path
+
+project = Path(os.environ["RIBBON_TEST_PROJECT"])
+fault = os.environ["RIBBON_TEST_FAULT"]
+real_unlink, real_replace, real_close = os.unlink, os.replace, os.close
+real_rmdir = os.rmdir
+close_fails = False
+
+
+def after(name):
+    """Change the project as the fault says, once the named file is removed."""
+    if fault == "edit-agents" and name == "AGENTS.local.md":
+        with (project / "AGENTS.md").open("a") as stream:
+            stream.write("edited while the removal ran\n")
+    elif fault == "link-git" and name == "worktree-links":
+        (project / ".git").rename(project / ".git-away")
+        (project / ".git").symlink_to(".git-away")
+    elif (fault, name) in (("close-after-copy", "worktree-links"), ("close-after-folder", "ribbon")):
+        global close_fails
+        close_fails = True
+
+
+def close(fd):
+    """Close the descriptor; the first close after the fault's removal then fails."""
+    global close_fails
+    real_close(fd)
+    if close_fails:
+        close_fails = False
+        raise OSError(5, "Input/output error")
+
+
+def unlink(path, *args, **kwargs):
+    name = os.path.basename(os.fsdecode(path))
+    if fault == "unlink-receipt" and name == ".ribbon-full-install-receipt":
+        raise OSError(5, "Input/output error")
+    real_unlink(path, *args, **kwargs)
+    after(name)
+
+
+def rmdir(path, *args, **kwargs):
+    real_rmdir(path, *args, **kwargs)
+    after(os.path.basename(os.fsdecode(path)))
+
+
+def replace(source, destination, *args, **kwargs):
+    real_replace(source, destination, *args, **kwargs)
+    after(os.path.basename(os.fsdecode(destination)))
+
+
+os.unlink, os.replace, os.close, os.rmdir = unlink, replace, close, rmdir
 PY
   put_python_stand_in_on_path
 }

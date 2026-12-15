@@ -19,12 +19,27 @@ POINTER_COMMIT_SUBJECT = "Remove the Ribbon pointer from AGENTS.md"
 # The reason of a pointer line HEAD never holds: nothing to commit for it (h-32, R3).
 NEVER_COMMITTED = "never committed"
 # A raw diff record of one modified path: two modes, two blobs, the status (h-33, R2).
+OBJECT_NAME = re.compile(rb"(?:[0-9a-f]{40}|[0-9a-f]{64})\n")
 RAW_RECORD = re.compile(rb":([0-7]{6}) ([0-7]{6}) ([0-9a-f]+) ([0-9a-f]+) M")
 
 
 def refuse(message: str) -> None:
     """Raise SystemExit with the message, as ribbon-new-project's refusal."""
     raise SystemExit(f"ribbon-new-project: {message}")
+
+
+# The labels of what this run removed, in order: a stop after one names them.
+completed: list[str] = []
+
+
+def stop(label: str, reason: str) -> None:
+    """Refuse at a path: with what was removed before it, or saying nothing was."""
+    if not completed:
+        refuse(f"{reason}: {label}; nothing removed")
+    print("Completed before uninstall stopped:", file=sys.stderr)
+    for done in completed:
+        print(f"  {done}", file=sys.stderr)
+    refuse(f"uninstall stopped at {label}: {reason}")
 
 
 @contextmanager
@@ -90,6 +105,21 @@ def git(*arguments: str) -> subprocess.CompletedProcess[bytes]:
         capture_output=True,
         check=False,
     )
+
+
+def git_read(
+    *arguments: str, given: bytes | None = None
+) -> subprocess.CompletedProcess[bytes] | None:
+    """Run a Git read in the project repo; None when Git could not start."""
+    try:
+        return subprocess.run(
+            ["git", "-C", root, *arguments],
+            input=given,
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return None
 
 
 def git_in_project(*arguments: str) -> subprocess.CompletedProcess[bytes]:
@@ -187,32 +217,33 @@ def pointer_commit_reason(entry: dict[str, object] | None) -> str | None:
 
 def parents_agents_md() -> bytes | None:
     """HEAD^'s AGENTS.md, or None when HEAD^ holds none."""
-    shown = git_in_project("cat-file", "blob", "HEAD^:./AGENTS.md")
-    return shown.stdout if shown.returncode == 0 else None
+    shown = git_read("cat-file", "blob", "HEAD^:./AGENTS.md")
+    return shown.stdout if shown is not None and shown.returncode == 0 else None
 
 
 def blob_without_filters(content: bytes) -> bytes | None:
     """Return the name Git gives content as it is, or None when Git failed."""
-    hashed = subprocess.run(
-        ["git", "-C", root, "hash-object", "--no-filters", "--stdin"],
-        input=content,
-        capture_output=True,
-        check=False,
-    )
-    if hashed.returncode != 0 or not hashed.stdout.endswith(b"\n"):
+    hashed = git_read("hash-object", "--no-filters", "--stdin", given=content)
+    if hashed is None or hashed.returncode != 0:
+        return None
+    if OBJECT_NAME.fullmatch(hashed.stdout) is None:
         return None
     return hashed.stdout[:-1]
 
 
-def commit_holds_the_removal_alone() -> bool:
-    """Whether HEAD's new commit changed the project's AGENTS.md alone, as meant."""
+def commit_reading() -> str:
+    """Return alone or more for HEAD's new commit, or the Git command that failed."""
     parent_file = parents_agents_md()
-    removed = None if parent_file is None else pointer_removal(parent_file)
-    meant = None if removed is None else blob_without_filters(removed)
+    if parent_file is None:
+        return "git cat-file"
+    removed = pointer_removal(parent_file)
+    if removed is None:
+        return "more"
+    meant = blob_without_filters(removed)
     if meant is None:
-        return False
+        return "git hash-object"
     # The exit code is checked first: a read that failed proves nothing (h-33, C2-1).
-    shown = git_in_project(
+    shown = git_read(
         "diff-tree",
         "-r",
         "--raw",
@@ -223,21 +254,22 @@ def commit_holds_the_removal_alone() -> bool:
         "HEAD^",
         "HEAD",
     )
-    if shown.returncode != 0:
-        return False
+    if shown is None or shown.returncode != 0:
+        return "git diff-tree"
     fields = shown.stdout.split(b"\0")
     if len(fields) != 3 or fields[2] != b"":
-        return False
-    prefix = git_in_project("rev-parse", "--show-prefix")
-    if prefix.returncode != 0 or not prefix.stdout.endswith(b"\n"):
-        return False
+        return "more"
+    prefix = git_read("rev-parse", "--show-prefix")
+    if prefix is None or prefix.returncode != 0 or not prefix.stdout.endswith(b"\n"):
+        return "git rev-parse --show-prefix"
     record = RAW_RECORD.fullmatch(fields[0])
-    return (
+    alone = (
         record is not None
         and record.group(1) == record.group(2)
         and record.group(4) == meant
         and fields[1] == prefix.stdout[:-1] + b"AGENTS.md"
     )
+    return "alone" if alone else "more"
 
 
 def pointer_removal_report(reason: str) -> str:
@@ -266,12 +298,19 @@ def pointer_removal_report(reason: str) -> str:
             )
             if committed.returncode == 0:
                 # Read back as a raw tree diff: a hook or a filter ran in Git (h-33).
-                if commit_holds_the_removal_alone():
+                reading = commit_reading()
+                if reading == "alone":
                     return f"Committed as '{POINTER_COMMIT_SUBJECT}'."
+                if reading == "more":
+                    return (
+                        f"Committed as '{POINTER_COMMIT_SUBJECT}', but that "
+                        "commit holds more than the pointer line's removal (a Git "
+                        "hook or filter changed it): review it."
+                    )
                 return (
-                    f"Committed as '{POINTER_COMMIT_SUBJECT}', but that commit holds "
-                    "more than the pointer line's removal (a Git hook or filter "
-                    "changed it): review it."
+                    f"Committed as '{POINTER_COMMIT_SUBJECT}', but '{reading}' failed, "
+                    "so whether it holds the pointer line's removal alone is not "
+                    "checked: review it."
                 )
             reason = reason_git_failed
         else:
@@ -294,11 +333,11 @@ def local_config_path() -> str:
             "config",
         ],
         capture_output=True,
-        text=True,
         check=False,
     )
-    if located.returncode == 0 and located.stdout.strip():
-        return located.stdout.strip()
+    path = os.fsdecode(located.stdout.removesuffix(b"\n"))
+    if located.returncode == 0 and path.strip():
+        return path
     return os.path.join(root, ".git", "config")
 
 
@@ -346,6 +385,19 @@ def folder_unchanged(
     return allowed is None or not set(os.listdir(folder_path)) - allowed
 
 
+def section_still_planned(entry: dict[str, object]) -> bool:
+    """Return whether Git still selects the config the preview saw, as it was."""
+    return local_config_path() == entry["path"] and still_planned(entry)
+
+
+def still_planned(entry: dict[str, object]) -> bool:
+    """Return whether the entry's path is, by lstat, the object the preview saw."""
+    try:
+        return same_file(entry["original"], os.lstat(entry["path"]))
+    except OSError:
+        return False
+
+
 def unlink_in_its_folder(entry: dict[str, object]) -> None:
     """Unlink the copy through a descriptor of the folder the plan recorded it in."""
     folder = os.path.dirname(entry["name"])
@@ -353,20 +405,21 @@ def unlink_in_its_folder(entry: dict[str, object]) -> None:
     try:
         fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except OSError:
-        refuse(f"path changed since preview: {entry['label']}; nothing removed")
+        stop(entry["label"], "path changed since preview")
     try:
         if entry.get("folder") is not None and not same_file(
             entry["folder"], os.fstat(fd)
         ):
-            refuse(f"path changed since preview: {entry['label']}; nothing removed")
+            stop(entry["label"], "path changed since preview")
         now, current = entry_state_in(fd, leaf)
         if (
             now is None
             or not same_file(entry["original"], now)
             or current != entry["content"]
         ):
-            refuse(f"path changed since preview: {entry['label']}; nothing removed")
+            stop(entry["label"], "path changed since preview")
         os.unlink(leaf, dir_fd=fd)
+        completed.append(entry["label"])
     finally:
         os.close(fd)
 
@@ -448,6 +501,60 @@ def pointer_removal(content: bytes) -> bytes | None:
     return b"".join(out) if removed else None
 
 
+def remove_folder(entry: dict[str, object]) -> None:
+    """Remove the emptied ribbon folder, never through a link, or stop."""
+    parent = os.path.dirname(entry["path"])
+    leaf = os.path.basename(entry["path"])
+    try:
+        parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        stop(entry["label"], "path changed since preview")
+    try:
+        now = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
+        if not stat.S_ISDIR(now.st_mode) or not same_file(entry["original"], now):
+            stop(entry["label"], "path changed since preview")
+        os.rmdir(leaf, dir_fd=parent_fd)
+        completed.append(entry["label"])
+    except FileNotFoundError:
+        stop(entry["label"], "path changed since preview")
+    finally:
+        os.close(parent_fd)
+
+
+def remove_entry(entry: dict[str, object]) -> None:
+    """Remove one entry of the plan, or stop when it is not as the preview saw it."""
+    if entry["action"] == "section":
+        if not worktree_hook_section_present() or not section_still_planned(entry):
+            stop(entry["label"], "path changed since preview")
+        if git("--remove-section", SECTION).returncode != 0:
+            refuse(
+                f"cannot remove {SECTION} from the local Git config; "
+                "nothing more removed"
+            )
+        completed.append(entry["label"])
+        return
+    if entry["action"] == "rmdir":
+        remove_folder(entry)
+        return
+    name = entry["name"]
+    if os.path.isabs(name):
+        unlink_in_its_folder(entry)
+        return
+    with bound_parent(name) as (fd, leaf):
+        now, current = snapshot(name)
+        if (
+            now is None
+            or not same_file(entry["original"], now)
+            or current != entry["content"]
+        ):
+            stop(entry["label"], "path changed since preview")
+        if entry["action"] == "unlink":
+            os.unlink(leaf, dir_fd=fd)
+        else:
+            replace_file(fd, leaf, entry["replacement"], now.st_mode)
+        completed.append(entry["label"])
+
+
 # The complexity stays: a plan/apply split of uninstall is a later card's.
 def uninstall() -> None:  # noqa: C901
     """Preview a standalone install's removal, and apply it when asked and confirmed."""
@@ -513,6 +620,7 @@ def uninstall() -> None:  # noqa: C901
                     "action": "section",
                     "label": f"{config} ({SECTION} section)",
                     "path": config,
+                    "original": os.lstat(config),
                 }
             )
         # The copy and the folder are planned only under a real folder, by
@@ -617,6 +725,11 @@ def uninstall() -> None:  # noqa: C901
                 )
             break
     for entry in plan:
+        planned = (
+            section_still_planned if entry["action"] == "section" else still_planned
+        )
+        if not planned(entry):
+            refuse(f"path changed since preview: {entry['label']}; nothing removed")
         if entry["action"] == "section":
             directory = os.path.dirname(entry["path"]) or root
             if not os.access(directory, os.W_OK | os.X_OK) or not os.access(
@@ -667,53 +780,12 @@ def uninstall() -> None:  # noqa: C901
             refuse(f"path changed since preview: {entry['label']}; nothing removed")
     # The config section goes first, before any file is rewritten or removed,
     # so a failure there leaves every file as it was (revision 6, item 5).
+    completed.clear()
     for entry in sorted(plan, key=lambda item: item["action"] != "section"):
-        if entry["action"] == "section":
-            if not worktree_hook_section_present():
-                refuse(f"path changed since preview: {entry['label']}; nothing removed")
-            if git("--remove-section", SECTION).returncode != 0:
-                refuse(
-                    f"cannot remove {SECTION} from the local Git config; "
-                    "nothing more removed"
-                )
-            continue
-        if entry["action"] == "rmdir":
-            parent = os.path.dirname(entry["path"])
-            leaf = os.path.basename(entry["path"])
-            try:
-                parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
-            except OSError:
-                refuse(f"path changed since preview: {entry['label']}; nothing removed")
-            try:
-                now = os.stat(leaf, dir_fd=parent_fd, follow_symlinks=False)
-                if not stat.S_ISDIR(now.st_mode) or not same_file(
-                    entry["original"], now
-                ):
-                    refuse(
-                        f"path changed since preview: {entry['label']}; nothing removed"
-                    )
-                os.rmdir(leaf, dir_fd=parent_fd)
-            except FileNotFoundError:
-                refuse(f"path changed since preview: {entry['label']}; nothing removed")
-            finally:
-                os.close(parent_fd)
-            continue
-        name = entry["name"]
-        if os.path.isabs(name):
-            unlink_in_its_folder(entry)
-            continue
-        with bound_parent(name) as (fd, leaf):
-            now, current = snapshot(name)
-            if (
-                now is None
-                or not same_file(entry["original"], now)
-                or current != entry["content"]
-            ):
-                refuse(f"path changed since preview: {entry['label']}; nothing removed")
-            if entry["action"] == "unlink":
-                os.unlink(leaf, dir_fd=fd)
-            else:
-                replace_file(fd, leaf, entry["replacement"], now.st_mode)
+        try:
+            remove_entry(entry)
+        except OSError as error:
+            stop(entry["label"], str(error))
     print(f"Standalone removal complete. The instance stays: {instance}.")
     if pointer_reason is not None:
         print(pointer_removal_report(pointer_reason))
