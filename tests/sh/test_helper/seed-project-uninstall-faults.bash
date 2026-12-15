@@ -5,6 +5,10 @@
 
 load 'test_helper/macos-tools'
 
+# Pinned, so no user or system config leaks into the sandboxes.
+export GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_NOSYSTEM=1
+
 SEEDER="${RIBBON_HOME}/scripts/ribbon-seed-project"
 # The receipt, as the installer words it (scripts/ribbon-seed-project 29).
 RECEIPT='docs/.ribbon-full-install-receipt'

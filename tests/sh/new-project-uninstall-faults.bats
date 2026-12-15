@@ -226,7 +226,8 @@ setup() {
     "${BATS_TEST_TMPDIR}/stdout"
   git -C "${PROJ}" show HEAD:AGENTS.md > "${SANDBOX}/at-head"
   grep -Fq 'Ribbon Protocol (standalone)' "${SANDBOX}/at-head"
-  run ! grep -Fq 'Ribbon Protocol (standalone)' "${PROJ}/AGENTS.md"
+  printf '# example-project AGENTS\n' > "${SANDBOX}/agents-expected"
+  assert_files_equal "${SANDBOX}/agents-expected" "${PROJ}/AGENTS.md"
 }
 
 @test 'uninstall names the read-back that failed when Git cannot hash the blob' {
@@ -439,4 +440,17 @@ setup() {
   assert_failure 1
   run --separate-stderr git config --file "${second}" --get hook.ribbon-worktree-links.event
   assert_success
+}
+
+@test 'the comparison of two projects refuses a link moved to another file with the same bytes' {
+  new_sandbox
+  cp "${PROJ}/AGENTS.md" "${PROJ}/CLAUDE.md"
+  ln -s AGENTS.md "${PROJ}/notes.md"
+  cp -a "${PROJ}" "${SANDBOX}/project-before"
+  assert_project_unchanged_since "${SANDBOX}/project-before" "${PROJ}"
+
+  ln -sfn CLAUDE.md "${PROJ}/notes.md"
+  run assert_project_unchanged_since "${SANDBOX}/project-before" "${PROJ}"
+  assert_failure
+  assert_output --partial "${PROJ} is not as it was since ${SANDBOX}/project-before"
 }
