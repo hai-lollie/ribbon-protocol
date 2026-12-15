@@ -136,6 +136,7 @@ project = Path(os.environ["RIBBON_TEST_PROJECT"])
 fault = os.environ["RIBBON_TEST_FAULT"]
 real_unlink, real_run = os.unlink, subprocess.run
 fired = False
+presence_reads = 0
 
 
 def swap_the_ribbon_folder():
@@ -152,6 +153,18 @@ def run(arguments, *args, **kwargs):
         raise OSError(11, "Resource temporarily unavailable")
     if fault == "empty-hash" and "hash-object" in arguments:
         return subprocess.CompletedProcess(arguments, 0, b"\n", b"")
+    if fault == "hash-41" and "hash-object" in arguments:
+        return subprocess.CompletedProcess(arguments, 0, b"a" * 41 + b"\n", b"")
+    if fault == "retarget-at-apply-read" and "--get-regexp" in arguments:
+        global presence_reads
+        presence_reads += 1
+        result = real_run(arguments, *args, **kwargs)
+        if presence_reads == 2:
+            link, other = project / ".git" / "config", Path(os.environ["RIBBON_TEST_AWAY"])
+            other.write_bytes(link.read_bytes())
+            link.unlink()
+            link.symlink_to(other)
+        return result
     result = real_run(arguments, *args, **kwargs)
     if not fired and fault == "swap-folder-after-section":
         if "--remove-section" in arguments:
