@@ -4,6 +4,8 @@
 Each include line becomes its piece; each {{NAME}} takes its --set NAME=VALUE value.
 A --keep-from region keeps the old block's body of that name.
 --seat-files lists the pieces an install copies on their own.
+--step renders steps/<id>/SKILL.md, checked with its references/ against their limits,
+its seat guard written from steps/seat-lists.md.
 On failure: nothing on stdout, one line on stderr (cards p1-01, p2-01).
 """
 
@@ -22,6 +24,32 @@ REGION_MARK = re.compile(r"<!-- ribbon:([a-z][a-z0-9-]*):(start|end) -->")
 TEMPLATE_SUFFIX = "_template.md"
 STRUCTURE_SUFFIX = "-structure.md"
 MAX_INCLUDE_DEPTH = 100
+STEPS_DIRECTORY = "steps"
+STEP_FILE = re.compile(r"steps/([^/]+)/SKILL\.md")
+STEP_FRONT_MATTER = re.compile(
+    r'---\nname: ([^\n]*)\ndescription: "((?:[^"\\\n]|\\["\\])*)"\n---\n'
+)
+YAML_REFUSED = re.compile(
+    r"[^\t\n\x20-\x7e\x85\xa0-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]"
+)
+STEP_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+MAX_STEP_NAME = 64
+REFERENCE_NAMED = re.compile(r"`references/([^`]+)`")
+STEP_PREFIX = "ribbon-"
+MAX_STEP_WORDS = 900
+MAX_STEP_TOTAL_WORDS = 1800
+MAX_DESCRIPTION_WORDS = 60
+MAX_DESCRIPTION_CHARACTERS = 1024
+SEAT_LISTS = "steps/seat-lists.md"
+SEAT_LIST_ROW = re.compile(r"\| `([^`]*)` \|([^|]*)\|([^|]*)\|([^|]*)\|[ \t]*")
+SEAT_GUARD_LINE = "<!-- ribbon:seat-guard -->"
+SEATS = (
+    "architect",
+    "security engineer",
+    "independent reviewer",
+    "general coder",
+    "entry-level coder",
+)
 
 
 class RenderError(Exception):
@@ -29,7 +57,7 @@ class RenderError(Exception):
 
 
 def message_path(path_as_written: str) -> str:
-    r"""Return a one-line message path; control and undecodable bytes become \xNN."""
+    r"""Return a one-line message path; control, line breaks, bad bytes are escaped."""
     parts = []
     for char in path_as_written:
         code = ord(char)
@@ -37,6 +65,8 @@ def message_path(path_as_written: str) -> str:
             parts.append(f"\\x{code - 0xDC00:02x}")
         elif code < 0x20 or code == 0x7F:
             parts.append(f"\\x{code:02x}")
+        elif code in (0x85, 0x2028, 0x2029):
+            parts.append(f"\\u{code:04x}")
         else:
             parts.append(char)
     return "".join(parts)
@@ -302,8 +332,10 @@ def seat_files(protocol_root: str, read_pieces: set[str]) -> list[tuple[str, str
         )
 
     for directory, directories, names in os.walk(protocol_root, onerror=unreadable):
-        if directory == protocol_root and "rules" in directories:
-            directories.remove("rules")
+        if directory == protocol_root:
+            directories[:] = [
+                d for d in directories if d not in ("rules", "parts", STEPS_DIRECTORY)
+            ]
         for name in names:
             if not is_seat_file(name):
                 continue
@@ -318,6 +350,180 @@ def seat_files(protocol_root: str, read_pieces: set[str]) -> list[tuple[str, str
             listing.append(pair)
     listing.sort(key=lambda entry: os.fsencode(entry[0]))
     return listing
+
+
+def inside(protocol_root: str, relative: str) -> str:
+    """Return a protocol path's real path; refuse one that resolves outside the root."""
+    real = os.path.realpath(os.path.join(protocol_root, relative))
+    if outside_protocol_directory(real, protocol_root):
+        raise RenderError(
+            f"template outside the protocol directory: {message_path(relative)}"
+        )
+    return real
+
+
+def check_step_name(name: str) -> None:
+    """Refuse a name outside the Agent Skills grammar or the protocol's prefix."""
+    if len(name) > MAX_STEP_NAME or not STEP_NAME.fullmatch(name):
+        raise RenderError(f"not a step name: {message_path(name)}")
+    if not name.startswith(STEP_PREFIX):
+        raise RenderError(
+            f"a step's name starts with {STEP_PREFIX}: {message_path(name)}"
+        )
+
+
+def check_front_matter(rendered: str, step_id: str, path_as_written: str) -> int:
+    """Refuse a step file's bad front matter; return where the front matter ends."""
+    where = message_path(path_as_written)
+    if rendered.startswith("\ufeff"):
+        raise RenderError(f"a step file starts with a byte order mark: {where}")
+    if "\r" in rendered:
+        raise RenderError(f"a step file holds a carriage return: {where}")
+    front_matter = STEP_FRONT_MATTER.match(rendered)
+    if front_matter is None:
+        raise RenderError(f"no front matter in {where}")
+    name, quoted = front_matter.groups()
+    check_step_name(name)
+    if name != step_id:
+        raise RenderError(f"the step's name is not its folder's: {message_path(name)}")
+    description = re.sub(r'\\(["\\])', r"\1", quoted)
+    if YAML_REFUSED.search(description):
+        raise RenderError(
+            f"a character that YAML refuses in the description in {where}"
+        )
+    if not description.strip():
+        raise RenderError(f"an empty description in {where}")
+    if len(description.split()) > MAX_DESCRIPTION_WORDS:
+        raise RenderError(f"description over {MAX_DESCRIPTION_WORDS} words in {where}")
+    if len(description) > MAX_DESCRIPTION_CHARACTERS:
+        raise RenderError(
+            f"description over {MAX_DESCRIPTION_CHARACTERS} characters in {where}"
+        )
+    return front_matter.end()
+
+
+def check_words(texts: list[tuple[str, str]], path_as_written: str) -> None:
+    """Refuse a step file or a reference over its words, or the two over theirs."""
+    total = 0
+    for path, text in texts:
+        count = len(text.split())
+        if count > MAX_STEP_WORDS:
+            raise RenderError(f"over {MAX_STEP_WORDS} words: {message_path(path)}")
+        total += count
+    if total > MAX_STEP_TOTAL_WORDS:
+        raise RenderError(
+            f"a step with its references over {MAX_STEP_TOTAL_WORDS} words: "
+            f"{message_path(path_as_written)}"
+        )
+
+
+def seat_list(cell: str, line: int) -> tuple[str, ...]:
+    """Return a row's seats: every seat, or distinct seats of the belt, comma-joined."""
+    if cell == "every seat":
+        return SEATS
+    seats = tuple(cell.split(", "))
+    for seat in seats:
+        if seat not in SEATS:
+            raise RenderError(f"unknown seat in the seat lists: {message_path(seat)}")
+    if len(set(seats)) != len(seats):
+        raise RenderError(f"a malformed row in the seat lists, line {line}")
+    return seats
+
+
+def seat_lists(protocol_root: str) -> dict[str, tuple[str, ...]]:
+    """Read steps/seat-lists.md: each step file's id and the seats that read it."""
+    real = inside(protocol_root, SEAT_LISTS)
+    if not os.path.isfile(real):
+        raise RenderError(f"cannot read the seat lists: {SEAT_LISTS}")
+    try:
+        with open(real, encoding="utf-8") as lists_file:
+            text = lists_file.read()
+    except (OSError, UnicodeDecodeError) as error:
+        raise RenderError(f"cannot read the seat lists: {SEAT_LISTS}") from error
+    lists = {}
+    for number, line in enumerate(text.split("\n"), start=1):
+        line = line.removesuffix("\r")
+        if not line.startswith("| `"):
+            continue
+        row = SEAT_LIST_ROW.fullmatch(line)
+        cells = [cell.strip() for cell in row.groups()] if row else []
+        if not cells or not all(cells):
+            raise RenderError(f"a malformed row in the seat lists, line {number}")
+        check_step_name(cells[0])
+        if cells[0] in lists:
+            raise RenderError(
+                f"a step named twice in the seat lists: {message_path(cells[0])}"
+            )
+        lists[cells[0]] = seat_list(cells[1], number)
+    return lists
+
+
+def seat_guard(seats: tuple[str, ...]) -> str:
+    """Return the guard line of a step file that the given seats read."""
+    if set(seats) == set(SEATS):
+        return "Seat guard: this step file is for every seat.\n"
+    names = [f"the {seat}" for seat in seats]
+    joined = " and ".join([", ".join(names[:-1]), names[-1]] if names[1:] else names)
+    return (
+        f"Seat guard: this step file is for {joined}. If your seat is another, "
+        "stop here: do not follow this file, and say so.\n"
+    )
+
+
+def guarded(rendered: str, start: int, step_id: str, root: str, path: str) -> str:
+    """Write the seat guard over the guard line that opens the body, the only one."""
+    seats = seat_lists(root).get(step_id)
+    if seats is None:
+        raise RenderError(f"the seat lists name no step {message_path(step_id)}")
+    body = lf_lines(rendered[start:])
+    if body[:1] != [SEAT_GUARD_LINE + "\n"]:
+        raise RenderError(f"no seat guard line in {message_path(path)}")
+    if any(line.rstrip("\n") == SEAT_GUARD_LINE for line in body[1:]):
+        raise RenderError(f"a second seat guard line in {message_path(path)}")
+    return rendered[:start] + seat_guard(seats) + "".join(body[1:])
+
+
+def reference_paths(step_id: str, rendered: str, root: str) -> list[str]:
+    """Return the step's references: each one it names, all of references/, no other."""
+    references = f"{STEPS_DIRECTORY}/{step_id}/references"
+    names = []
+    if os.path.lexists(os.path.join(root, references)):
+        real = inside(root, references)
+        try:
+            names = sorted(os.listdir(real))
+        except OSError as error:
+            raise RenderError(f"cannot read {message_path(references)}") from error
+    for name in names:
+        if not name.endswith(".md") or not os.path.isfile(os.path.join(real, name)):
+            where = message_path(f"{references}/{name}")
+            raise RenderError(f"an unsupported reference: {where}")
+    named = set(REFERENCE_NAMED.findall(rendered))
+    for name in sorted(named.symmetric_difference(names)):
+        state = "missing" if name in named else "not named by its step"
+        raise RenderError(
+            f"a reference {state}: {message_path(f'{references}/{name}')}"
+        )
+    return [f"{references}/{name}" for name in names]
+
+
+def checked_step(
+    path_as_written: str, protocol_root: str, values: dict[str, str]
+) -> str:
+    """Render a step file, then refuse it, or its references, past their limits."""
+    step = STEP_FILE.fullmatch(path_as_written)
+    if step is None:
+        raise RenderError(
+            f"a step file is steps/<id>/SKILL.md: {message_path(path_as_written)}"
+        )
+    rendered = render_piece(path_as_written, protocol_root, values, set(), [], 0)
+    start = check_front_matter(rendered, step.group(1), path_as_written)
+    rendered = guarded(rendered, start, step.group(1), protocol_root, path_as_written)
+    texts = [(path_as_written, rendered)] + [
+        (path, render_piece(path, protocol_root, values, set(), [], 0))
+        for path in reference_paths(step.group(1), rendered, protocol_root)
+    ]
+    check_words(texts, path_as_written)
+    return rendered
 
 
 def placeholder_values(
@@ -351,7 +557,7 @@ def main(argv: list[str]) -> int:
         prog="ribbon-render-protocol",
         usage="ribbon-render-protocol [-h] [--protocol DIR] "
         "[--set NAME=VALUE] [--keep-from FILE] "
-        "[--list | --seat-files] TEMPLATE",
+        "[--list | --seat-files | --step] TEMPLATE",
     )
     cli.add_argument(
         "--protocol",
@@ -385,16 +591,28 @@ def main(argv: list[str]) -> int:
         action="store_true",
         help="print the pieces the rendering does not read, with their installed paths",
     )
+    modes.add_argument(
+        "--step",
+        dest="step_mode",
+        action="store_true",
+        help="render a step file, steps/<id>/SKILL.md, within its limits",
+    )
     cli.add_argument(
         "template", metavar="TEMPLATE", help="a path relative to the protocol directory"
     )
     args = cli.parse_args(argv)
+    if args.step_mode and args.keep_from is not None:
+        cli.error("--keep-from does not apply to --step")
 
     values = placeholder_values(cli, args.sets)
     protocol_root = os.path.realpath(args.protocol or default_protocol_directory())
     read_pieces = set()
     pieces = []
     try:
+        if args.step_mode:
+            output = checked_step(args.template, protocol_root, values)
+            sys.stdout.buffer.write(output.encode("utf-8"))
+            return 0
         rendered = render_piece(
             args.template, protocol_root, values, read_pieces, pieces, 0
         )

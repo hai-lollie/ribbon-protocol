@@ -1,11 +1,14 @@
 """The entry shape of the llm-context records: where it is defined, and who holds it."""
 
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
+RENDER = REPO / "scripts" / "ribbon-render-protocol"
 LLM_CONTEXT = REPO / "docs" / "llm-context"
 ENTRY_KEYS = ("attempt", "prompt", "desired", "real", "known_by", "status", "lesson")
 INTERVENTION_KEYS = ("card", "repairs", "budget_left", "solution")
@@ -242,9 +245,18 @@ def paragraph_holding(text, locator):
     return holders[0]
 
 
+def rendered(piece):
+    """A protocol piece's text with the parts it includes, as an install renders it."""
+    return subprocess.run(
+        [sys.executable, str(RENDER), str(piece.relative_to(REPO / "protocol"))],
+        capture_output=True,
+        check=True,
+    ).stdout.decode("utf-8")
+
+
 def overlay_text():
     """The text of protocol/handlers/herdr_template.md, the Herdr overlay."""
-    return OVERLAY.read_text(encoding="utf-8")
+    return rendered(OVERLAY)
 
 
 def lessons_row_of(text):
@@ -1138,7 +1150,7 @@ def test_the_memory_guidance_places_the_report_path_in_the_briefs_output():
 
 
 def test_the_adr_flow_places_the_model_and_the_evidence_paths_in_the_brief():
-    flow = ADR_FLOW.read_text(encoding="utf-8")
+    flow = rendered(ADR_FLOW)
     paragraph = paragraph_holding(flow, ADR_BRIEF_LOCATOR)
 
     assert ADR_BRIEF_METADATA in flattened(paragraph.splitlines()), (
