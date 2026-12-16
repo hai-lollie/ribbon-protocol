@@ -263,15 +263,12 @@ def test_the_workflow_never_runs_on_pull_request_target():
     assert not any("pull_request_target" in line for line in lines)
 
 
-@pytest.mark.parametrize("job", ["gate", "macos"])
-def test_the_gate_and_macos_jobs_stop_after_45_minutes(job):
+@pytest.mark.parametrize(
+    ("job", "minutes"), [("gate", 75), ("python-39", 30), ("macos", 45)]
+)
+def test_each_job_stops_after_its_own_limit(job, minutes):
     lines = block(workflow_lines(), f"  {job}:")
-    assert "    timeout-minutes: 45" in lines
-
-
-def test_the_python_39_job_stops_after_30_minutes():
-    lines = block(workflow_lines(), "  python-39:")
-    assert "    timeout-minutes: 30" in lines
+    assert f"    timeout-minutes: {minutes}" in lines
 
 
 @pytest.mark.parametrize("job", JOBS)

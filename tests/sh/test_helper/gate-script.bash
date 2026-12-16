@@ -7,6 +7,8 @@ make_gate_repository() {
   mkdir -p "${repository}/scripts" "${repository}/tests/sh" "${repository}/tests/python" \
     "${repository}/tests/lint" || return 1
   cp "${gate}" "${repository}/tests/gate.sh" || return 1
+  # The suites' python3 launcher, which the gate puts first on PATH for them.
+  cp -R "${RIBBON_HOME}/tests/coverage" "${repository}/tests/coverage" || return 1
   # The gate's shfmt check reads the style file of the root: the repository holds a copy of it too.
   cp "${RIBBON_HOME}/.editorconfig" "${repository}/.editorconfig" || return 1
   printf '#!/usr/bin/env bats\n@test "suite a" {\n  true\n}\n' > "${repository}/tests/sh/a.bats" \

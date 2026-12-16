@@ -28,6 +28,8 @@ STATUS=0
 WRITTEN=()
 # The folder of the gate's files: DIR, or the temporary folder it made and removes at its exit.
 OUTPUT_FOLDER=''
+# The coverage data of the uninstall programs' runs, a folder in the one above.
+COVERAGE_FOLDER=''
 
 # At exit, the gate removes the files it wrote into the temporary folder it made, then that folder.
 # shellcheck disable=SC2329
@@ -38,6 +40,10 @@ remove_own_files() {
   for written in "${WRITTEN[@]}"; do
     rm -f -- "${written}"
   done
+  if [[ -n "${COVERAGE_FOLDER}" && -d "${COVERAGE_FOLDER}" ]]; then
+    rm -f -- "${COVERAGE_FOLDER}"/.coverage.* "${COVERAGE_FOLDER}/unit" "${COVERAGE_FOLDER}/combined"
+    rmdir -- "${COVERAGE_FOLDER}"
+  fi
   if [[ -d "${OUTPUT_FOLDER}" ]]; then
     rmdir -- "${OUTPUT_FOLDER}"
   fi
@@ -130,8 +136,33 @@ else
 fi
 readonly OUTPUT_FOLDER
 
+# anchored <program>: its executable file, absolute: a builtin or a function is none.
+anchored() {
+  local found="$1"
+  [[ "${found}" == */* ]] || found="$(type -P -- "$1")" || return 1
+  [[ -f "${found}" && -x "${found}" ]] || return 1
+  [[ "${found}" == /* ]] || found="${PWD}/${found}"
+  printf '%s\n' "${found}"
+}
+
+# A name is found on the caller's PATH from the caller's folder; a path is the repository's.
+REAL_PYTHON3="$(anchored python3)" || REAL_PYTHON3=''
+COVERAGE_PYTHON=''
+if [[ "${PYTHON}" != */* ]]; then
+  COVERAGE_PYTHON="$(anchored "${PYTHON}")" || COVERAGE_PYTHON=''
+fi
+
 # The gate runs from the repository that holds it, whatever the caller's folder.
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." || exit 2
+
+# The launcher hands the uninstall programs to PYTHON, and any other call to the caller's python3.
+if [[ "${PYTHON}" == */* ]]; then
+  COVERAGE_PYTHON="$(anchored "${PYTHON}")" || COVERAGE_PYTHON=''
+fi
+if [[ -z "${COVERAGE_PYTHON}" ]]; then
+  printf 'tests/gate.sh: no such program: %s\n' "${PYTHON}" >&2
+  exit 2
+fi
 
 # Before any check runs: a suite name of another shape, or one ending in -macos, is refused.
 for suite_file in tests/sh/*.bats; do
@@ -145,8 +176,18 @@ for suite_file in tests/sh/*.bats; do
   fi
 done
 
+# Each run's data goes to a new folder of its own: an earlier run's would count for this one.
+coverage_folder="${OUTPUT_FOLDER}/${LABEL}-coverage"
+if [[ -e "${coverage_folder}" || -L "${coverage_folder}" ]]; then
+  printf 'tests/gate.sh: the coverage data of an earlier run is in the way: %s\n' "${coverage_folder}" >&2
+  exit 2
+fi
+mkdir -- "${coverage_folder}" || exit 2
+COVERAGE_FOLDER="${coverage_folder}"
+
 # For shellcheck, a script goes by its first line; the libraries, suites and helpers are bash.
 BASH_FILES=(tests/gate.sh)
+[[ -f tests/coverage/python3 ]] && BASH_FILES+=(tests/coverage/python3)
 SH_FILES=()
 for file in scripts/* scripts/lib/*.bash tests/sh/*.bats tests/sh/test_helper/*.bash; do
   # A glob that matches nothing names no file: -f, never -e, keeps a folder out.
@@ -182,6 +223,14 @@ refuse_shfmt_defaults() {
   return 1
 }
 
+# measured <command...>: the command with the launcher first on PATH, to measure the programs.
+# shellcheck disable=SC2329
+measured() {
+  env PATH="${PWD}/tests/coverage:${PATH}" RIBBON_COVERAGE_DATA="${COVERAGE_FOLDER}" \
+    RIBBON_COVERAGE_ROOT="${PWD}" RIBBON_COVERAGE_PYTHON="${COVERAGE_PYTHON}" \
+    RIBBON_COVERAGE_REAL_PYTHON3="${REAL_PYTHON3}" "$@"
+}
+
 # Each suite runs under bats --tap, and one with the exact line again as a Mac with Homebrew tools.
 # An excluded suite is not run: in its place its line says excluded, and no exit code changes.
 for suite_file in tests/sh/*.bats; do
@@ -195,9 +244,10 @@ for suite_file in tests/sh/*.bats; do
     fi
     continue
   fi
-  check "bats-${suite}" "${BATS}" --tap "${suite_file}"
+  check "bats-${suite}" measured "${BATS}" --tap "${suite_file}"
   if holds_macos_line "${suite_file}"; then
-    check "bats-${suite}-macos" env RIBBON_TEST_TOOLS=macos-coreutils "${BATS}" --tap "${suite_file}"
+    check "bats-${suite}-macos" measured env RIBBON_TEST_TOOLS=macos-coreutils "${BATS}" --tap \
+      "${suite_file}"
   fi
 done
 
@@ -209,10 +259,15 @@ if [[ -f .editorconfig ]]; then
 else
   check shfmt refuse_shfmt_defaults
 fi
-check py-compile "${PYTHON}" -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' \
+check py-compile "${COVERAGE_PYTHON}" -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' \
   scripts/ribbon-render-protocol
-check pytest env PYTHONDONTWRITEBYTECODE=1 "${PYTHON}" -m pytest -p no:cacheprovider -rA tests/python
-check test-lint env PYTHONDONTWRITEBYTECODE=1 "${PYTHON}" -I tests/lint/bats_traps.py tests/sh
+# The gate's own settings file: a caller's coverage configuration would send the data elsewhere.
+check pytest env PYTHONDONTWRITEBYTECODE=1 "${COVERAGE_PYTHON}" -m coverage run \
+  --rcfile=tests/coverage/coveragerc --data-file="${COVERAGE_FOLDER}/unit" --source=scripts \
+  -m pytest -p no:cacheprovider -rA tests/python
+# Each uninstall program at 95 percent of its lines or more, from the unit tests and the suites.
+check coverage "${COVERAGE_PYTHON}" -I tests/coverage/report.py "${COVERAGE_FOLDER}"
+check test-lint env PYTHONDONTWRITEBYTECODE=1 "${COVERAGE_PYTHON}" -I tests/lint/bats_traps.py tests/sh
 check ruff-check "${RUFF}" check --no-cache
 check ruff-format "${RUFF}" format --no-cache --check
 check diff-check git diff --check HEAD
