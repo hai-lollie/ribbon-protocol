@@ -25,7 +25,7 @@ RENDER = SCRIPTS / "ribbon-render-protocol"
 USAGE = (
     "usage: ribbon-render-protocol [-h] [--protocol DIR] "
     "[--set NAME=VALUE] [--keep-from FILE] "
-    "[--list | --seat-files | --step] TEMPLATE"
+    "[--list | --seat-files | --step | --reference | --core | --steps] TEMPLATE"
 )
 
 
@@ -1319,6 +1319,7 @@ ARCHITECT_GUARD = (
     "Seat guard: this step file is for the architect. If your seat is another, stop "
     "here: do not follow this file, and say so."
 )
+LEAVES = "This step leaves: a file."
 
 
 def step_file(name, description, body):
@@ -1342,7 +1343,10 @@ def words(count):
 
 def rendered_head(name):
     """The words a rendered step of the architect holds before its body."""
-    head = f'---\nname: {name}\ndescription: "Use when."\n---\n{ARCHITECT_GUARD}\n'
+    head = (
+        f'---\nname: {name}\ndescription: "Use when."\n---\n'
+        f"{ARCHITECT_GUARD}\n{LEAVES}\n"
+    )
     return len(head.split())
 
 
@@ -1370,7 +1374,7 @@ def test_a_step_renders_its_step_file_and_the_pieces_it_includes(
 
     expect_render(
         '---\nname: ribbon-architect-away\ndescription: "Use when."\n---\n'
-        f"{ARCHITECT_GUARD}\nrule",
+        f"{ARCHITECT_GUARD}\n{LEAVES}\nrule",
         "--step",
         "steps/ribbon-architect-away/SKILL.md",
     )
@@ -1530,7 +1534,7 @@ def test_a_step_of_two_seats_names_both_in_its_guard(write_piece, expect_render)
         '---\nname: ribbon-coder-card\ndescription: "Use when."\n---\n'
         "Seat guard: this step file is for the general coder and the entry-level "
         "coder. If your seat is another, stop here: do not follow this file, and say "
-        "so.\nrule",
+        f"so.\n{LEAVES}\nrule",
         "--step",
         "steps/ribbon-coder-card/SKILL.md",
     )
@@ -1545,7 +1549,7 @@ def test_a_step_of_every_seat_says_so_in_its_guard(write_piece, expect_render):
 
     expect_render(
         '---\nname: ribbon-any-done\ndescription: "Use when."\n---\n'
-        "Seat guard: this step file is for every seat.\nrule",
+        f"Seat guard: this step file is for every seat.\n{LEAVES}\nrule",
         "--step",
         "steps/ribbon-any-done/SKILL.md",
     )
@@ -1689,9 +1693,11 @@ def test_every_rule_piece_is_read_by_a_step_file_or_by_the_block(render_reposito
     block = read_by("project-structure.md", "--set", "PROTOCOL_DIR=x")
     by_steps = set()
     for step_id in STEP_FILES:
-        folder = REPO / "protocol" / "steps" / step_id
-        for template in [folder / "SKILL.md"] + sorted(folder.glob("references/*.md")):
-            by_steps |= read_by(str(template.relative_to(REPO / "protocol")))
+        step = f"steps/{step_id}/SKILL.md"
+        rendered = render_repository("--step", step).stdout.decode("utf-8")
+        named = re.findall(r"`references/([^`]+)`", rendered)
+        for template in [step] + [f"steps/{step_id}/references/{n}" for n in named]:
+            by_steps |= read_by(template)
     # A rule piece has a line that is no include; seats' parts and structures aside.
     leaves = set()
     for piece in whole:
@@ -1954,7 +1960,8 @@ def test_a_row_of_the_seat_lists_with_spaces_after_it_renders(
     write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", "rule\n"))
 
     expect_render(
-        f'---\nname: ribbon-a\ndescription: "Use when."\n---\n{ARCHITECT_GUARD}\nrule',
+        '---\nname: ribbon-a\ndescription: "Use when."\n---\n'
+        f"{ARCHITECT_GUARD}\n{LEAVES}\nrule",
         "--step",
         "steps/ribbon-a/SKILL.md",
     )
@@ -2024,8 +2031,8 @@ def test_a_step_that_names_the_guard_marker_inside_a_line_renders(
     write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", body))
 
     expect_render(
-        f'---\nname: ribbon-a\ndescription: "Use when."\n---\n{ARCHITECT_GUARD}\n'
-        + body.rstrip("\n"),
+        '---\nname: ribbon-a\ndescription: "Use when."\n---\n'
+        f"{ARCHITECT_GUARD}\n{LEAVES}\n" + body.rstrip("\n"),
         "--step",
         "steps/ribbon-a/SKILL.md",
     )
@@ -2080,7 +2087,259 @@ def test_a_description_in_raw_non_ascii_text_renders(
 
     expect_render(
         '---\nname: ribbon-a\ndescription: "Use when a café opens."\n---\n'
-        f"{ARCHITECT_GUARD}\nrule",
+        f"{ARCHITECT_GUARD}\n{LEAVES}\nrule",
         "--step",
         "steps/ribbon-a/SKILL.md",
     )
+
+
+SANDBOX_STEP_TABLE = (
+    "| Step file | Seats | Starts when |\n|---|---|---|\n"
+    "| `ribbon-a` | architect | a fact |\n"
+    "| `ribbon-architect-away` | architect | a fact |\n"
+)
+STEP_TABLE = b"<!-- ribbon:step-table -->\n"
+
+
+def core_of(count):
+    """A core's bytes: the sandbox's step table, then one line of count words."""
+    return STEP_TABLE + words(count - len(SANDBOX_STEP_TABLE.split())).encode()
+
+
+def seat_lists_of_a_table_of(count):
+    """Seat lists of one row, whose rendered step table holds count words."""
+    others = SANDBOX_STEP_TABLE.split("\n")[:2] + ["| `ribbon-a` | architect | |"]
+    condition = words(count - len(" ".join(others).split())).strip()
+    return f"| `ribbon-a` | architect | {condition} | a file |\n".encode()
+
+
+def test_the_step_table_renders_each_step_with_its_seats_and_condition(
+    write_piece, seat_lists, expect_render
+):
+    write_piece("core.md", b"# Core\n" + STEP_TABLE)
+
+    expect_render("# Core\n" + SANDBOX_STEP_TABLE.rstrip("\n"), "core.md")
+
+
+def test_list_names_the_seat_lists_that_a_step_table_reads(
+    write_piece, seat_lists, expect_render
+):
+    write_piece("core.md", STEP_TABLE)
+
+    expect_render("core.md\nsteps/seat-lists.md", "--list", "core.md")
+
+
+def test_a_second_step_table_in_one_rendering_fails(
+    write_piece, seat_lists, expect_render_failure
+):
+    write_piece("core.md", STEP_TABLE + STEP_TABLE)
+
+    expect_render_failure(
+        "ribbon-render-protocol: included twice: steps/seat-lists.md", "core.md"
+    )
+
+
+def test_a_core_of_2000_words_renders(write_piece, seat_lists, render):
+    write_piece("core.md", core_of(2000))
+
+    assert render("--core", "core.md").returncode == 0
+
+
+def test_a_core_over_2000_words_fails(write_piece, seat_lists, expect_render_failure):
+    write_piece("core.md", core_of(2001))
+
+    expect_render_failure(
+        "ribbon-render-protocol: a core over 2000 words: core.md", "--core", "core.md"
+    )
+
+
+def test_a_step_table_of_800_words_renders(write_piece, render):
+    write_piece("steps/seat-lists.md", seat_lists_of_a_table_of(800))
+    write_piece("core.md", STEP_TABLE)
+
+    assert render("--core", "core.md").returncode == 0
+
+
+def test_a_step_table_over_800_words_fails(write_piece, expect_render_failure):
+    write_piece("steps/seat-lists.md", seat_lists_of_a_table_of(801))
+    write_piece("core.md", STEP_TABLE)
+
+    expect_render_failure(
+        "ribbon-render-protocol: a step table over 800 words: steps/seat-lists.md",
+        "--core",
+        "core.md",
+    )
+
+
+def test_a_core_without_a_step_table_fails(
+    write_piece, seat_lists, expect_render_failure
+):
+    write_piece("core.md", b"rule\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: no step table in the core: core.md",
+        "--core",
+        "core.md",
+    )
+
+
+def test_a_core_counts_its_words_before_the_project_keeps_its_regions(
+    write_piece, seat_lists, tmp_path, expect_render
+):
+    region = "<!-- ribbon:belt:start -->\n{}<!-- ribbon:belt:end -->\n"
+    write_piece("core.md", STEP_TABLE + region.format("x\n").encode())
+    (tmp_path / "OLD").write_text(region.format(words(2001)), encoding="utf-8")
+
+    expect_render(
+        SANDBOX_STEP_TABLE + region.format(words(2001)).rstrip("\n"),
+        "--keep-from",
+        str(tmp_path / "OLD"),
+        "--core",
+        "core.md",
+    )
+
+
+def test_a_step_file_states_what_it_leaves(write_piece, expect_render):
+    write_piece(
+        "steps/seat-lists.md", b"| `ribbon-a` | architect | a fact | a draft |\n"
+    )
+    write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", "rule\n"))
+
+    expect_render(
+        '---\nname: ribbon-a\ndescription: "Use when."\n---\n'
+        f"{ARCHITECT_GUARD}\nThis step leaves: a draft.\nrule",
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )
+
+
+def test_a_reference_renders_with_its_includes(write_piece, seat_lists, expect_render):
+    write_piece(
+        "steps/ribbon-a/SKILL.md",
+        step_file("ribbon-a", "Use when.", "See `references/r.md`.\n"),
+    )
+    write_piece("steps/ribbon-a/references/r.md", b"<!-- ribbon:include a.md -->\n")
+    write_piece("a.md", b"rule\n")
+
+    expect_render("rule", "--reference", "steps/ribbon-a/references/r.md")
+
+
+def test_a_reference_of_a_step_past_its_limits_fails(
+    write_piece, seat_lists, expect_render_failure
+):
+    write_piece(
+        "steps/ribbon-a/SKILL.md",
+        step_file("ribbon-a", "Use when.", "See `references/r.md`.\n"),
+    )
+    write_piece("steps/ribbon-a/references/r.md", words(901).encode())
+
+    expect_render_failure(
+        "ribbon-render-protocol: over 900 words: steps/ribbon-a/references/r.md",
+        "--reference",
+        "steps/ribbon-a/references/r.md",
+    )
+
+
+def test_a_reference_that_its_step_does_not_name_fails(
+    write_piece, seat_lists, expect_render_failure
+):
+    write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", "rule\n"))
+
+    expect_render_failure(
+        "ribbon-render-protocol: a reference not named by its step: "
+        "steps/ribbon-a/references/r.md",
+        "--reference",
+        "steps/ribbon-a/references/r.md",
+    )
+
+
+def test_a_reference_outside_a_references_folder_fails(
+    write_piece, expect_render_failure
+):
+    write_piece("a.md", b"rule\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: a reference is steps/<id>/references/<name>: a.md",
+        "--reference",
+        "a.md",
+    )
+
+
+def test_steps_lists_each_step_file_and_its_named_references(
+    write_piece, seat_lists, expect_render
+):
+    write_piece("core.md", STEP_TABLE)
+    write_piece(
+        "steps/ribbon-a/SKILL.md",
+        step_file("ribbon-a", "Use when.", "See `references/r.md`.\n"),
+    )
+    write_piece("steps/ribbon-a/references/r.md", b"more\n")
+    write_piece(
+        "steps/ribbon-architect-away/SKILL.md",
+        step_file("ribbon-architect-away", "Use when.", "rule\n"),
+    )
+
+    expect_render(
+        "steps/ribbon-a/SKILL.md\tribbon-a/SKILL.md\n"
+        "steps/ribbon-a/references/r.md\tribbon-a/references/r.md\n"
+        "steps/ribbon-architect-away/SKILL.md\tribbon-architect-away/SKILL.md",
+        "--steps",
+        "core.md",
+    )
+
+
+def test_steps_fails_when_a_step_is_past_its_limits(
+    write_piece, seat_lists, expect_render_failure
+):
+    write_piece("core.md", STEP_TABLE)
+    write_piece(
+        "steps/ribbon-a/SKILL.md",
+        step_file("ribbon-a", "Use when.", words(901)),
+    )
+    write_piece(
+        "steps/ribbon-architect-away/SKILL.md",
+        step_file("ribbon-architect-away", "Use when.", "rule\n"),
+    )
+
+    expect_render_failure(
+        "ribbon-render-protocol: over 900 words: steps/ribbon-a/SKILL.md",
+        "--steps",
+        "core.md",
+    )
+
+
+def test_steps_fails_for_a_template_without_a_step_table(
+    write_piece, seat_lists, expect_render_failure
+):
+    write_piece("core.md", b"rule\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: no step table in the core: core.md",
+        "--steps",
+        "core.md",
+    )
+
+
+@pytest.mark.parametrize("mode", ["--reference", "--steps"])
+def test_keep_from_with_reference_or_steps_is_a_usage_error(mode, render):
+    completed = render("--keep-from", "old.md", mode, "core.md")
+
+    assert (completed.returncode, completed.stdout) == (2, b"")
+    assert completed.stderr.endswith(
+        b"ribbon-render-protocol: error: --keep-from does not apply to "
+        + mode.encode()
+        + b"\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "reference",
+    sorted(
+        str(path.relative_to(REPO / "protocol"))
+        for path in (REPO / "protocol" / "steps").glob("*/references/*.md")
+    ),
+)
+def test_every_reference_of_the_repository_renders_alone(reference, render_repository):
+    completed = render_repository("--reference", reference)
+
+    assert (completed.returncode, completed.stderr) == (0, b"")
