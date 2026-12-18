@@ -12,7 +12,7 @@ other change of a branch.
 
 <!-- ribbon:include guidance/branches.md -->
 
-<!-- ribbon:include parts/homes/07-history-and-lessons.md -->
+<!-- ribbon:include parts/homes/08-history-and-lessons.md -->
 
 Next step: the step that the merged work leads to: coder control for the next card, or the review; after a push or a
 pull request that merged nothing, the request recorded, and stop.

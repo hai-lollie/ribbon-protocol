@@ -51,6 +51,8 @@ STEP_TABLE_LINE = "<!-- ribbon:step-table -->"
 STEP_TABLE_HEAD = "| Step file | Seats | Starts when |\n|---|---|---|\n"
 MAX_STEP_TABLE_WORDS = 800
 MAX_CORE_WORDS = 2000
+FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+CELL_REFUSED = re.compile("[\x00-\x1f\x7f\x85\u2028\u2029]")
 SEATS = (
     "architect",
     "security engineer",
@@ -178,6 +180,8 @@ def render_piece(
             f"{message_path(path_as_written)}"
         )
     real = resolve_piece(path_as_written, protocol_root, read_pieces)
+    if os.path.relpath(real, protocol_root) == SEAT_LISTS:
+        raise RenderError(f"the seat lists render only as a step table: {SEAT_LISTS}")
     pieces.append(os.path.relpath(real, protocol_root))
     try:
         with open(real, encoding="utf-8", newline="") as piece_file:
@@ -460,7 +464,7 @@ def seat_lists(protocol_root: str) -> dict[str, SeatRow]:
             continue
         row = SEAT_LIST_ROW.fullmatch(line)
         cells = [cell.strip() for cell in row.groups()] if row else []
-        if not cells or not all(cells):
+        if not cells or not all(cells) or any(map(CELL_REFUSED.search, cells)):
             raise RenderError(f"a malformed row in the seat lists, line {number}")
         check_step_name(cells[0])
         if cells[0] in lists:
@@ -479,10 +483,53 @@ def step_table(protocol_root: str) -> str:
     )
 
 
+def closes(line: str, fence: str) -> bool:
+    """Tell whether a line closes a code block that the given fence opened."""
+    closing = FENCE.fullmatch(line)
+    return bool(
+        closing
+        and closing.group(1)[0] == fence[0]
+        and len(closing.group(1)) >= len(fence)
+        and not closing.group(2).strip()
+    )
+
+
+def operative_text(text: str) -> str:
+    """Return the text without its fenced code blocks and its HTML comments."""
+    kept = []
+    fence = None
+    in_comment = False
+    for line in lf_lines(text):
+        body = line.rstrip("\n")
+        if fence is not None:
+            fence = None if closes(body, fence) else fence
+            continue
+        opening = None if in_comment else FENCE.fullmatch(body)
+        if opening and not (opening.group(1)[0] == "`" and "`" in opening.group(2)):
+            fence = opening.group(1)
+            continue
+        while body:
+            if in_comment:
+                end = body.find("-->")
+                in_comment = end < 0
+                body = "" if in_comment else body[end + 3 :]
+            else:
+                start = body.find("<!--")
+                kept.append(body if start < 0 else body[:start])
+                in_comment = start >= 0
+                body = "" if start < 0 else body[start + 4 :]
+        kept.append("\n")
+    return "".join(kept)
+
+
 def check_core(rendered: str, pieces: list[str], root: str, path: str) -> None:
     """Refuse a core without its step table, or a core or a table past its limit."""
     if SEAT_LISTS not in pieces:
         raise RenderError(f"no step table in the core: {message_path(path)}")
+    if "\n" + step_table(root) not in "\n" + operative_text(rendered):
+        raise RenderError(
+            f"a step table inside a code block or a comment: {message_path(path)}"
+        )
     if len(step_table(root).split()) > MAX_STEP_TABLE_WORDS:
         raise RenderError(
             f"a step table over {MAX_STEP_TABLE_WORDS} words: {SEAT_LISTS}"
@@ -531,7 +578,7 @@ def reference_paths(step_id: str, rendered: str, root: str) -> list[str]:
         if not name.endswith(".md") or not os.path.isfile(os.path.join(real, name)):
             where = message_path(f"{references}/{name}")
             raise RenderError(f"an unsupported reference: {where}")
-    named = set(REFERENCE_NAMED.findall(rendered))
+    named = set(REFERENCE_NAMED.findall(operative_text(rendered)))
     for name in sorted(named.symmetric_difference(names)):
         state = "missing" if name in named else "not named by its step"
         raise RenderError(
@@ -549,12 +596,12 @@ def checked_step(
         raise RenderError(
             f"a step file is steps/<id>/SKILL.md: {message_path(path_as_written)}"
         )
-    rendered = render_piece(path_as_written, protocol_root, values, set(), [], 0)
-    start = check_front_matter(rendered, step.group(1), path_as_written)
-    rendered = guarded(rendered, start, step.group(1), protocol_root, path_as_written)
+    body = render_piece(path_as_written, protocol_root, values, set(), [], 0)
+    start = check_front_matter(body, step.group(1), path_as_written)
+    rendered = guarded(body, start, step.group(1), protocol_root, path_as_written)
     texts = [(path_as_written, rendered)] + [
         (path, render_piece(path, protocol_root, values, set(), [], 0))
-        for path in reference_paths(step.group(1), rendered, protocol_root)
+        for path in reference_paths(step.group(1), body, protocol_root)
     ]
     check_words(texts, path_as_written)
     return texts
@@ -585,6 +632,9 @@ def step_files(protocol_root: str, values: dict[str, str]) -> str:
     for step_id in seat_lists(protocol_root):
         step = f"{STEPS_DIRECTORY}/{step_id}/SKILL.md"
         for path, _ in checked_step(step, protocol_root, values):
+            refusal = list_refusal(path)
+            if refusal is not None:
+                raise RenderError(refusal)
             lines.append(f"{path}\t{path.removeprefix(STEPS_DIRECTORY + '/')}\n")
     return "".join(lines)
 
