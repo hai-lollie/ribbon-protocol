@@ -55,6 +55,10 @@ and stop.
 Merge nothing and start no second coder. Close the launch line as stopped, with the report's status, and bring the
 report to the senior architect, or answer its note by a revision of the card, a new assignment.
 
+<!-- ribbon:include parts/homes/08-the-measured-cost.md -->
+
+The repair budgets and the hand-over are `references/hand-over.md`.
+
 Inside Herdr, the overlay's rules for this step are `references/herdr-validation.md` (validation before execution and
 the repair budget) and `references/ownership.md` (exclusive ownership of files and parallel cards).
 

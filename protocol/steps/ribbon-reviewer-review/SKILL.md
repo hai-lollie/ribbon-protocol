@@ -6,7 +6,7 @@ description: "Use when this holds: a brief that names a plan's commit range."
 
 # The review (the reviewer's step)
 
-The five of Done are ribbon-any-done; the gate is ribbon-any-gate.
+The boot, the five of Done and what a `CHANGES` verdict means are ribbon-any-done; the gate is ribbon-any-gate.
 
 <!-- ribbon:include parts/actors/independent-reviewer/01-the-independent-reviewers-seat.md -->
 

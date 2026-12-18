@@ -156,30 +156,54 @@ protocol wherever the two differ.
 | Path | Who writes | What |
 |---|---|---|
 | `docs/` | the architects | most of the project's prose |
-| `docs/adrs/` | the architect | one ADR per design problem: markdown of 1000 to 4500 words in Simplified Technical English, the ten sections of `docs/adrs/README.md` in order and none empty, its diagrams embedded, no plan while an open question is pending; the senior architect validates, and again after every edit |
-| `docs/diagrams/` | the architect | `<adr-id>-<diagram-name>.mmd` (mermaid): a flow is a sequence diagram with `alt` paths and notes that carry the call or the schema; another kind only when the idea is not a flow; `.puml` only when mermaid cannot draw it |
-| `docs/tasks/` | the architect | `<plan-id>.plan.yaml` and its cards `<story-id>-NN.yaml`; a story larger than one review is phase plans, `<story-id>-pN.plan.yaml` |
-| the decision log (`CHANGELOG.md`) | the architect | one entry per decision or regroup; the newest ten in full, every older one three lines under 200 characters (`What:`, `Why:`, `Now:`), compressed by the commit that appends the eleventh |
-| `docs/llm-context/` | the architect, the security engineer, the coders, the reviewer | `<task-id>-brief.md`, the architect's brief to each assignment, from `_brief.md`; `<adr-id>-security-r<N>.md` by the security engineer, with the architect's appended response; `<task-id>-report.md` per card; `<task-id>-<slug>.md` on a block or a question; `<plan-id>-handoff.md`, five lines, rewritten each session; `<plan-id>-done.md`, the coder's five of "Done" at the plan's last card; `<plan-id>-review.md` by the reviewer; `<plan-id>-orchestration.md` by a Herdr architect, summarized in at most 25 lines at 300 lines or 24 KB, its entries moved whole into `<plan-id>-orchestration-compacted.md`; `lessons.md`, the architect's index of checked lessons, at most 200 lines |
-| `.ribbon/tmp/` of the main checkout | the architect, the coders | the temporary directory: spikes, proofs of concept, probes, scratch copies, temporary lists and notes, each under `<plan-id>/`, never a file that has a home here; Git ignores it through its own `.gitignore` unless another was there before, and only the architect and the senior architect remove its files ("The temporary directory") |
+| `docs/adrs/` | the architect | one ADR per design problem |
+| `docs/diagrams/` | the architect | the diagrams of the ADRs |
+| `docs/tasks/` | the architect | the plans, their acceptance files and their cards |
+| the decision log (`CHANGELOG.md`) | the architect | one entry per decision or regroup |
+| `docs/llm-context/` | the architect, the security engineer, the coders, the reviewer | the briefs, the security reports, the card reports, the notes, the handoffs, the five of Done, the reviews, the architect's records and the evidence; `history/` holds what no live plan reads |
+| `.ribbon/tmp/` of the main checkout | the architect, the coders | the temporary directory: work in progress, never a file that has a home here |
 | `rules/` | the project — conventions are decisions; the senior architect approves | coding conventions, one file per theme: `testing.md` is universal test-craft, `<language>.md` holds per-language idioms; a card names its themes in `context.read_first`, the coder reads them before the first edit, the reviewer checks adherence |
 
-Ids are lowercase everywhere; a YAML line is at most 150 characters, folded with `>-`. A
-coder never edits `docs/adrs/`, `docs/diagrams/` or `docs/tasks/`. Only the architect
-revises a card and bumps its `revision`, on the story's contract branch, and merges it
-into the main branch before the coder is told: a coder whose branch has diverged reads it
-there (`git show main:docs/tasks/<task-id>.yaml`) and rebases only when the architect says
-so, after a gate. Proof is a command, its exit code and its output, on disk under
-`docs/llm-context/`, committed with the work; nothing an LLM decided lives only in its
-context window. After the commit, the architect appends the card's measured cost to its
-report from the harness's own records, the model, the effort and the tokens as they ran,
-never retyped. `docs/llm-context/history/` holds what no live plan reads: the journals of
-closed work, outside reviews, comparisons, and the reports, notes, handoff and review of a
-plan once it merges or is abandoned. The architect moves them there with `git mv` at every
-clean-up, in one commit with the references that name them, so the listing a coder sees
-holds the templates, the README and the live plan's files. A Herdr orchestration report
-with an unacknowledged timed-out decision remains live until the senior architect's
-disposition.
+A coder never edits `docs/adrs/`, `docs/diagrams/` or `docs/tasks/`. Proof is a command, its exit
+code and its output, on disk under `docs/llm-context/`, committed with the work; nothing an LLM
+decided lives only in its context window.
+
+An ADR is markdown of 1000 to 4500 words in Simplified Technical English, with the ten sections of
+`docs/adrs/README.md` in order and none empty, and its diagrams embedded; no plan starts while one
+of its open questions is pending. A diagram is `docs/diagrams/<adr-id>-<diagram-name>.mmd`
+(mermaid): a flow is a sequence diagram with `alt` paths and notes that carry the call or the
+schema; another kind only when the idea is not a flow; `.puml` only when mermaid cannot draw it.
+
+A plan is `docs/tasks/<plan-id>.plan.yaml`, with its cards `docs/tasks/<story-id>-NN.yaml`; a
+story larger than one review is phase plans, `<story-id>-pN.plan.yaml`. The decision log holds its
+newest ten entries in full and every older one in three lines under 200 characters (`What:`,
+`Why:`, `Now:`), compressed by the commit that appends the eleventh. Ids are lowercase
+everywhere; a YAML line is at most 150 characters, folded with `>-`. Only the architect revises a
+card and bumps its `revision`, on the story's contract branch, and merges it into the main branch
+before the coder is told: a coder whose branch has diverged reads it there (`git show
+main:docs/tasks/<task-id>.yaml`) and rebases only when the architect says so, after a gate.
+
+In `docs/llm-context/`, `<task-id>-brief.md`, the architect's brief to each assignment, is written
+from `_brief.md`.
+
+A card's report is `docs/llm-context/<task-id>-report.md`, and a note on a block or a question is
+`<task-id>-<slug>.md`; the plan's handoff, `<plan-id>-handoff.md`, is five lines, rewritten each
+session.
+
+A Herdr architect's record is `docs/llm-context/<plan-id>-orchestration.md`, summarized in at most
+25 lines at 300 lines or 24 KB, its entries moved whole into `<plan-id>-orchestration-compacted.md`.
+A Herdr orchestration report with an unacknowledged timed-out decision remains live until the senior
+architect's disposition.
+
+`docs/llm-context/history/` holds what no live plan reads: the journals of closed work, outside
+reviews, comparisons, and the reports, notes, handoff and review of a plan once it merges or is
+abandoned. The architect moves them there with `git mv` at every clean-up, in one commit with the
+references that name them, so the listing a coder sees holds the templates, the README and the
+live plan's files. In `docs/llm-context/`, `lessons.md` is the architect's index of checked
+lessons, at most 200 lines.
+
+After the code commit, the architect appends the card's measured cost to its report from the
+harness's own records, the model, the effort and the tokens as they ran, never retyped.
 
 ## The loop, steps 1 and 2: the design
 
@@ -379,10 +403,11 @@ is not ready for review; a coder who can is done, and asks for nothing more.
 
 The limits, by seat. The coder claims the five with evidence and stops. The reviewer
 verifies the coder's five, reports every finding it can prove, classifies each, runs the
-boot itself and writes the five under "Done" in the review, each with its evidence; it
-never asks for a repair of a finding that breaks none of the five. The architect cuts a
-repair card only for a finding that breaks one of the five, lists the rest under `debt`,
-and never opens a fourth review. The senior architect decides what the third review leaves and
+boot itself and writes the five under "Done" in the review, each with its evidence and
+whose run or judgment it is: its own, the coder's, the architect's or the trusted
+verifier's; it never asks for a repair of a finding that breaks none of the five. The
+architect cuts a repair card, with the next number, only for a finding that breaks one of
+the five, lists the rest under `debt`, and never opens a fourth review. The senior architect decides what the third review leaves and
 merges on debt; only recorded non-blocking debt may start a new plan on the same code.
 
 ## The loop, steps 3 to 5: the build
@@ -473,7 +498,7 @@ report.
    names; the coder reads its last lines and greps the words the gate forbids. Output is
    evidence on disk, never context.
 5. **Repair, or stop the line.** A mechanical failure gets a focused repair, at most
-   `repair_budget` times, its seat's budget (the belt's routing rules). The coder stops,
+   `repair_budget` times, its seat's budget, which the card gives. The coder stops,
    writes a note, and makes no edit when: a
    precondition cannot be verified; correctness needs an edit outside `scope.writable`,
    a protected path or a forbidden change; the contract is silent on a shape, a policy
@@ -735,13 +760,8 @@ percent of lines and the project total not lower, with what the measure excludes
 in the plan at validation (a process entry, a socket bind, a line no test may reach under
 the plan's own invariants); an exclusion found later is a regroup by the architect, never
 a lowered number. The reviewer never edits code, never regenerates a fixture, never
-reviews a plan it architected. The reviewer runs the boot itself and writes the five of
-"Done, and when the loop stops" in the review, each with its evidence and whose run or
-judgment it is: its own, the coder's, the architect's or the trusted verifier's. `CHANGES` means
-the architect cuts repair cards with the next numbers for the findings that break one of
-the five, and lists the rest under `debt`; a `CHANGES` whose findings are all debt reads
-as `APPROVE` with debt. The review names its cycle, the previous review and the repair range;
-cycle 3 is terminal.
+reviews a plan it architected. The review names its cycle, the previous review and the
+repair range; cycle 3 is terminal.
 
 ## The general coder's seat
 

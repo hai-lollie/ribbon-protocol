@@ -1,11 +1,13 @@
 ---
 name: ribbon-architect-route
-description: "Use when this holds: inside Herdr, an assignment in the record with no brief on disk."
+description: "Use when this holds: an assignment in the record with no brief on disk."
 ---
 <!-- ribbon:seat-guard -->
 
-# A seat's model (the architect's step, inside Herdr)
+# An assignment's seat and model (the architect's step)
 
-The overlay's rules for a seat's model are `references/herdr-routing.md`.
+Fresh sessions, the agent's name and the brief's file are `references/assignment.md`; inside Herdr, the
+overlay's rules for a seat's model are `references/herdr-routing.md`.
 
-Next step: write the agent's brief with the model and the effort that it names, then the launch, ribbon-architect-launch.
+Next step: write the agent's brief with the seat, the model and the effort that it names; inside Herdr, then the
+launch, ribbon-architect-launch.

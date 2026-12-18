@@ -883,9 +883,9 @@ def test_whole_rendering_reads_every_piece_but_the_install_ones(render_repositor
             continue
         if path.name.endswith("-structure.md") or path.name == "seats.md":
             continue
-        if relative.parts[0] in ("handlers", "steps") or relative.parts[:2] == (
-            "parts",
-            "handlers",
+        if relative.parts[0] in ("handlers", "steps") or relative.parts[:2] in (
+            ("parts", "handlers"),
+            ("parts", "core"),
         ):
             continue
         expected.append(str(relative))
@@ -1683,14 +1683,14 @@ def test_each_step_description_holds_the_condition_its_row_gives(step_id):
     )
 
 
-def test_every_rule_piece_is_read_by_a_step_file_or_by_the_block(render_repository):
+def test_every_rule_piece_is_in_the_core_or_in_a_step_file(render_repository):
     def read_by(template, *options):
         completed = render_repository(*options, "--list", template)
         assert completed.returncode == 0, completed.stderr
         return set(completed.stdout.decode("utf-8").split())
 
     whole = read_by("whole-structure.md") | read_by("handlers/herdr_template.md")
-    block = read_by("project-structure.md", "--set", "PROTOCOL_DIR=x")
+    core = read_by("core-structure.md")
     by_steps = set()
     for step_id in STEP_FILES:
         step = f"steps/{step_id}/SKILL.md"
@@ -1712,7 +1712,7 @@ def test_every_rule_piece_is_read_by_a_step_file_or_by_the_block(render_reposito
         ):
             leaves.add(piece)
 
-    assert sorted(leaves - block - by_steps) == []
+    assert sorted(leaves - core - by_steps) == []
 
 
 def test_a_description_that_is_no_quoted_string_fails(
@@ -2343,3 +2343,61 @@ def test_every_reference_of_the_repository_renders_alone(reference, render_repos
     completed = render_repository("--reference", reference)
 
     assert (completed.returncode, completed.stderr) == (0, b"")
+
+
+def test_the_core_renders_within_its_limits(render_repository):
+    completed = render_repository("--core", "core-structure.md")
+
+    assert (completed.returncode, completed.stderr) == (0, b"")
+
+
+def test_steps_lists_every_step_of_the_seat_lists(render_repository):
+    completed = render_repository("--steps", "core-structure.md")
+
+    skills = [
+        line.split("\t")[1]
+        for line in completed.stdout.decode("utf-8").splitlines()
+        if line.endswith("/SKILL.md")
+    ]
+    assert sorted(skills) == sorted(f"{step_id}/SKILL.md" for step_id in STEP_FILES)
+
+
+def test_no_piece_is_in_the_core_and_in_a_step_file(render_repository):
+    def read_by(*arguments):
+        completed = render_repository(*arguments)
+        assert completed.returncode == 0, completed.stderr
+        return set(completed.stdout.decode("utf-8").split())
+
+    core = read_by("--list", "core-structure.md")
+    by_steps = set()
+    for line in sorted(read_by("--steps", "core-structure.md")):
+        if line.startswith("steps/"):
+            by_steps |= read_by("--list", line)
+
+    assert sorted(core & by_steps) == []
+
+
+def test_the_removal_condition_of_another_seat_names_the_temporary_directory():
+    _, starts_when = repository_seat_lists()["ribbon-any-removal"]
+
+    assert "for another seat, a file of its own under the temporary directory" in (
+        starts_when
+    )
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "runs the boot itself",
+        "whose run or judgment it is",
+        "reads as `APPROVE` with debt",
+    ],
+)
+def test_the_reviewer_step_leaves_a_rule_of_done_to_done(phrase, render_repository):
+    def flat_step(step_id):
+        completed = render_repository("--step", f"steps/{step_id}/SKILL.md")
+        return " ".join(completed.stdout.decode("utf-8").split())
+
+    in_reviewer = phrase in flat_step("ribbon-reviewer-review")
+    in_done = phrase in flat_step("ribbon-any-done")
+    assert (in_reviewer, in_done) == (False, True)

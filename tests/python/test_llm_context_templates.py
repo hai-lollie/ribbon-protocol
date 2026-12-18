@@ -177,7 +177,7 @@ SECURITY_BRIEF_HOMES = (
 BRANCHES_ARCHITECT_RECORDS = (
     "the architect never commits its records on a plan's branch"
 )
-HOMES = REPO / "protocol" / "homes.md"
+HOMES = REPO / "protocol" / "parts" / "homes"
 OVERLAY = REPO / "protocol" / "handlers" / "herdr_template.md"
 HOMES_COMPACTED_FILE = "`<plan-id>-orchestration-compacted.md`"
 HOMES_SUMMARY_CAP = "summarized in at most 25 lines at 300 lines or 24 KB"
@@ -230,12 +230,12 @@ def intro_of(text):
     return intro
 
 
-def homes_row(text, path):
-    """The row of protocol/homes.md whose first cell reads path."""
-    for line in text.splitlines():
-        if line.startswith(f"| `{path}`"):
-            return line
-    raise AssertionError(f"protocol/homes.md holds no row for {path}")
+def homes_text():
+    """The homes' pieces, protocol/parts/homes/*.md, as one flattened text."""
+    parts = sorted(HOMES.glob("*.md"))
+    return flattened(
+        line for part in parts for line in part.read_text(encoding="utf-8").splitlines()
+    )
 
 
 def paragraph_holding(text, locator):
@@ -620,19 +620,15 @@ def test_the_summary_section_names_the_path_of_its_full_entries():
     )
 
 
-def test_the_homes_row_of_the_orchestration_report_names_the_summary_cap():
-    row = homes_row(HOMES.read_text(encoding="utf-8"), "docs/llm-context/")
-
-    assert HOMES_SUMMARY_CAP in row, (
-        f"the llm-context row of protocol/homes.md lacks {HOMES_SUMMARY_CAP!r}"
+def test_the_homes_of_the_orchestration_report_name_the_summary_cap():
+    assert HOMES_SUMMARY_CAP in homes_text(), (
+        f"protocol/parts/homes/ lacks {HOMES_SUMMARY_CAP!r}"
     )
 
 
-def test_the_homes_row_of_the_orchestration_report_names_its_compacted_file():
-    row = homes_row(HOMES.read_text(encoding="utf-8"), "docs/llm-context/")
-
-    assert HOMES_COMPACTED_FILE in row, (
-        f"the llm-context row of protocol/homes.md lacks {HOMES_COMPACTED_FILE!r}"
+def test_the_homes_of_the_orchestration_report_name_its_compacted_file():
+    assert HOMES_COMPACTED_FILE in homes_text(), (
+        f"protocol/parts/homes/ lacks {HOMES_COMPACTED_FILE!r}"
     )
 
 
@@ -717,12 +713,8 @@ def test_the_readme_lessons_row_names_the_history_file_of_the_oldest_lines():
     )
 
 
-def test_the_homes_row_of_llm_context_names_the_lessons_index():
-    row = homes_row(HOMES.read_text(encoding="utf-8"), "docs/llm-context/")
-
-    assert "`lessons.md`" in row, (
-        "the llm-context row of protocol/homes.md lacks '`lessons.md`'"
-    )
+def test_the_homes_of_llm_context_name_the_lessons_index():
+    assert "`lessons.md`" in homes_text(), "protocol/parts/homes/ lacks '`lessons.md`'"
 
 
 def test_the_brief_template_starts_with_a_metadata_fence():
@@ -1001,11 +993,9 @@ def test_the_report_cost_block_names_the_brief_it_measures():
     )
 
 
-def test_the_homes_row_of_llm_context_names_the_architects_brief():
-    row = homes_row(HOMES.read_text(encoding="utf-8"), "docs/llm-context/")
-
-    assert BRIEF_HOMES_PHRASE in row, (
-        f"the llm-context row of protocol/homes.md lacks {BRIEF_HOMES_PHRASE!r}"
+def test_the_homes_of_llm_context_name_the_architects_brief():
+    assert BRIEF_HOMES_PHRASE in homes_text(), (
+        f"protocol/parts/homes/ lacks {BRIEF_HOMES_PHRASE!r}"
     )
 
 

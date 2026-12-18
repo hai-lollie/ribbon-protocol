@@ -1,11 +1,11 @@
 ---
 name: ribbon-any-removal
-description: "Use when this holds: for the architect, a path still there under Cleanup requests in a report, or named for removal by a card or the record; for another seat, a file of its own left in place and not yet under Cleanup requests in its report."
+description: "Use when this holds: for the architect, a path still there under Cleanup requests in a report, or named for removal by a card or the record; for another seat, a file of its own under the temporary directory that its report does not list under Cleanup requests."
 ---
 <!-- ribbon:seat-guard -->
 
 # File removal (every seat's step)
 
-<!-- ribbon:include guidance/file-removal.md -->
+<!-- ribbon:include parts/guidance/file-removal/02-named-commands-and-requests.md -->
 
 Next step: back to the step that the removal came from.

@@ -334,6 +334,9 @@ mkdir -p ~/ribbon-projects
 # unpack an instance for a project
 ~/ribbon-protocol/scripts/ribbon-new-project --projects ~/ribbon-projects my-project ~/dev/my-project
 
+# before an update, pull the newer copy of this repository
+git -C ~/ribbon-protocol pull
+
 # after you pull a newer copy of this repository: write the instance's templates again (an
 # edited or deleted one comes back as the template has it), record the seed version, and render
 # the block and the seat files again (only the roster and the gate are kept); live plans, cards
@@ -524,8 +527,8 @@ removed, the install still finishes, and its summary says what is left for you t
 `VERSION` holds `ribbon N`, the protocol's major version. A full installation records its seed
 version in `docs/.ribbon-full-install` and recognizes older installations by their Ribbon stamp
 in `docs/README.md`. A standalone installation records its version in the standalone instance's
-`docs/README.md`, not the project's. After you pull a newer copy of this repository, refresh
-each install: a standalone instance with `scripts/ribbon-new-project --update <name> --projects
+`docs/README.md`, not the project's. After you pull a newer copy of this repository (`git -C
+~/ribbon-protocol pull`), refresh each install: a standalone instance with `scripts/ribbon-new-project --update <name> --projects
 DIR`, a full install with `scripts/ribbon-seed-project --update <project>`. Both render the
 block and the seat files again and keep the roster and the gate; neither touches live plans,
 cards or reports, nor text outside the block. A full install's `--update` commits its change and

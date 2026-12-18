@@ -12,4 +12,6 @@ A question for a research helper follows ribbon-any-research.
 
 <!-- ribbon:include parts/flows/adr/02-security-design-review.md -->
 
+<!-- ribbon:include parts/homes/02-adrs-and-diagrams.md -->
+
 Next step: the security review of the draft, ribbon-architect-security.
