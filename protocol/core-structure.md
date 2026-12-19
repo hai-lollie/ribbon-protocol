@@ -17,6 +17,8 @@ block is the core, the rules that bind every seat at every step; "The steps" say
 
 <!-- ribbon:include parts/homes/01-the-homes.md -->
 
+<!-- ribbon:include parts/homes/06-the-architects-record.md -->
+
 <!-- ribbon:include parts/core/01-the-steps.md -->
 
 <!-- ribbon:step-table -->

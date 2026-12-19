@@ -2024,20 +2024,6 @@ def test_a_description_with_a_character_yaml_refuses_fails(
     )
 
 
-def test_a_step_that_names_the_guard_marker_inside_a_line_renders(
-    write_piece, seat_lists, expect_render
-):
-    body = "The marker <!-- ribbon:seat-guard --> is reserved.\n"
-    write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", body))
-
-    expect_render(
-        '---\nname: ribbon-a\ndescription: "Use when."\n---\n'
-        f"{ARCHITECT_GUARD}\n{LEAVES}\n" + body.rstrip("\n"),
-        "--step",
-        "steps/ribbon-a/SKILL.md",
-    )
-
-
 @pytest.mark.parametrize(
     "separator", ["\v", "\f", "\u2028"], ids=["vertical-tab", "form-feed", "u2028"]
 )
@@ -2388,7 +2374,19 @@ def test_the_removal_condition_of_another_seat_names_the_temporary_directory():
 def flat_step(render_repository, step_id):
     """A repository step file's rendering, its whitespace runs made single spaces."""
     completed = render_repository("--step", f"steps/{step_id}/SKILL.md")
+    assert completed.returncode == 0, completed.stderr
     return " ".join(completed.stdout.decode("utf-8").split())
+
+
+def leaves_line(render_repository, step_id):
+    """The line of a repository step file that says what the step leaves."""
+    completed = render_repository("--step", f"steps/{step_id}/SKILL.md")
+    (leaves,) = [
+        line
+        for line in completed.stdout.decode("utf-8").splitlines()
+        if line.startswith("This step leaves: ")
+    ]
+    return leaves
 
 
 @pytest.mark.parametrize(
@@ -2427,52 +2425,81 @@ def test_an_ordinary_include_of_the_seat_lists_fails(
     [
         b"```md\n" + STEP_TABLE + b"```\n",
         b"~~~\n" + STEP_TABLE + b"~~~\n",
-        b"   ````\ncode\n```\n" + STEP_TABLE,
-        b"~~~\ncode\n```\n" + STEP_TABLE,
-        b"```\ncode\n``` text\n" + STEP_TABLE,
-        b"~~~ a`b\n" + STEP_TABLE + b"~~~\n",
+        b"```\ncode\n```\n" + STEP_TABLE,
+        b"   ````\ncode\n````\n" + STEP_TABLE,
+        b"```\n" + STEP_TABLE + b"```\n" + SANDBOX_STEP_TABLE.encode(),
         b"<!--\n" + STEP_TABLE + b"-->\n",
+        b"<!-- a note -->\n" + STEP_TABLE,
+        b"A note <!-- inside a line -->.\n" + STEP_TABLE,
+        b"<pre>\n" + STEP_TABLE + b"</pre>\n",
+        b"<details>\n" + STEP_TABLE,
     ],
     ids=[
-        "backticks",
-        "tildes",
-        "a-shorter-closing-fence",
-        "a-closing-fence-of-the-other-character",
-        "a-closing-fence-with-text",
-        "tildes-with-a-backtick-in-the-info",
-        "a-comment",
+        "a-fence-around-the-table",
+        "tildes-around-the-table",
+        "a-closed-fence",
+        "an-indented-fence",
+        "a-hidden-table-and-a-copy",
+        "a-comment-around-the-table",
+        "a-closed-comment",
+        "a-comment-inside-a-line",
+        "a-pre-block",
+        "an-html-block",
     ],
 )
 @pytest.mark.parametrize("mode", ["--core", "--steps"])
-def test_a_step_table_in_a_code_block_or_a_comment_fails(
+def test_a_code_block_or_raw_html_in_the_core_fails(
     core, mode, write_piece, seat_lists, expect_render_failure
 ):
     write_piece("core.md", core)
 
     expect_render_failure(
-        "ribbon-render-protocol: a step table inside a code block or a comment: "
-        "core.md",
+        "ribbon-render-protocol: a code block or raw HTML in core.md, line 1",
         mode,
         "core.md",
     )
 
 
-@pytest.mark.parametrize(
-    "before",
-    [
-        b"```\ncode\n```\n",
-        b"~~~\ncode\n~~~~~\n",
-        b"``` a`b\n",
-        b"<!-- a note -->\n",
-    ],
-    ids=["a-closed-fence", "a-longer-closing-fence", "no-fence", "a-closed-comment"],
-)
-def test_a_step_table_after_a_closed_code_block_or_comment_renders(
-    before, write_piece, seat_lists, render
+def test_a_core_with_region_marks_and_inline_html_renders(
+    write_piece, seat_lists, expect_render
 ):
-    write_piece("core.md", before + STEP_TABLE)
+    region = "<!-- ribbon:belt:start -->\nx\n<!-- ribbon:belt:end -->\n"
+    write_piece("core.md", (region + "A <b>bold</b> word.\n").encode() + STEP_TABLE)
 
-    assert render("--core", "core.md").returncode == 0
+    expect_render(
+        region + "A <b>bold</b> word.\n" + SANDBOX_STEP_TABLE.rstrip("\n"),
+        "--core",
+        "core.md",
+    )
+
+
+def test_a_step_table_from_seat_lists_that_link_to_a_map_renders(
+    protocol, write_piece, expect_render
+):
+    write_piece("steps/map.md", seat_row("ribbon-a", "architect"))
+    (protocol / "steps" / "seat-lists.md").symlink_to("map.md")
+    write_piece("core.md", STEP_TABLE)
+
+    expect_render(
+        SANDBOX_STEP_TABLE.split("| `ribbon-architect-away`")[0].rstrip("\n"),
+        "--core",
+        "core.md",
+    )
+
+
+def test_an_ordinary_include_of_the_map_that_the_seat_lists_link_to_fails(
+    protocol, write_piece, expect_render_failure
+):
+    write_piece("steps/map.md", seat_row("ribbon-a", "architect"))
+    (protocol / "steps" / "seat-lists.md").symlink_to("map.md")
+    write_piece("core.md", b"<!-- ribbon:include steps/map.md -->\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: the seat lists render only as a step table: "
+        "steps/seat-lists.md",
+        "--list",
+        "core.md",
+    )
 
 
 @pytest.mark.parametrize(
@@ -2507,12 +2534,66 @@ ONE_REFERENCE = [
     "body",
     [
         "<!-- See `references/r.md`. -->\nrule\n",
-        "```\nSee `references/r.md`.\n```\nrule\n",
+        "See `references/r.md`. <!-- a note -->\n",
+        "Write `<!--` to open one. See `references/r.md`.\n",
+        "The marker <!-- ribbon:seat-guard --> is reserved.\n",
     ],
-    ids=["a-comment", "a-code-block"],
+    ids=[
+        "a-comment",
+        "a-comment-beside-the-name",
+        "a-comment-opener-in-code",
+        "the-guard-marker-inside-a-line",
+    ],
+)
+def test_an_html_comment_in_a_step_file_fails(
+    body, write_piece, seat_lists, expect_render_failure
+):
+    write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", body))
+    write_piece("steps/ribbon-a/references/r.md", b"more\n")
+
+    expect_render_failure(
+        "ribbon-render-protocol: an HTML comment in a step file: "
+        "steps/ribbon-a/SKILL.md",
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )
+
+
+def test_a_comment_opener_inside_a_code_block_renders(
+    write_piece, seat_lists, expect_render
+):
+    body = "```\n<!-- an example -->\n```\nrule\n"
+    write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", body))
+
+    expect_render(
+        '---\nname: ribbon-a\ndescription: "Use when."\n---\n'
+        f"{ARCHITECT_GUARD}\n{LEAVES}\n{body.rstrip()}",
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "```\nSee `references/r.md`.\n```\nrule\n",
+        "~~~\n```\nSee `references/r.md`.\n",
+        "````\n```\nSee `references/r.md`.\n",
+        "```\n``` text\nSee `references/r.md`.\n",
+        "```\n```\u00a0\nSee `references/r.md`.\n",
+        "~~~ a`b\nSee `references/r.md`.\n~~~\n",
+    ],
+    ids=[
+        "a-code-block",
+        "a-close-by-the-other-character",
+        "a-shorter-close",
+        "a-close-with-text",
+        "a-close-with-a-no-break-space",
+        "tildes-with-a-backtick-in-the-info",
+    ],
 )
 @pytest.mark.parametrize(("mode", "target"), ONE_REFERENCE)
-def test_a_reference_named_only_in_a_comment_or_a_code_block_fails(
+def test_a_reference_named_only_in_a_code_block_fails(
     body, mode, target, write_piece, seat_lists, expect_render_failure
 ):
     write_piece("core.md", STEP_TABLE)
@@ -2531,18 +2612,45 @@ def test_a_reference_named_only_in_a_comment_or_a_code_block_fails(
 @pytest.mark.parametrize(
     "body",
     [
-        "See `references/r.md`. <!-- a note -->\n",
-        "<!-- a note --> See `references/r.md`.\n",
+        "```\ncode\n```\nSee `references/r.md`.\n",
+        "~~~\ncode\n~~~~~\nSee `references/r.md`.\n",
+        "```\ncode\n``` \t\nSee `references/r.md`.\n",
+        "``` a`b\nSee `references/r.md`.\n",
     ],
-    ids=["before-a-comment", "after-a-comment"],
+    ids=[
+        "a-closed-fence",
+        "a-longer-close",
+        "a-close-with-spaces-and-a-tab",
+        "no-fence",
+    ],
 )
-def test_a_reference_named_beside_a_comment_on_its_line_renders(
+def test_a_reference_named_after_a_closed_code_block_renders(
     body, write_piece, seat_lists, expect_render
 ):
     write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", body))
     write_piece("steps/ribbon-a/references/r.md", b"more\n")
 
     expect_render("more", "--reference", "steps/ribbon-a/references/r.md")
+
+
+@pytest.mark.parametrize(("mode", "target"), ONE_REFERENCE)
+def test_a_reference_named_only_in_the_front_matter_fails(
+    mode, target, write_piece, seat_lists, expect_render_failure
+):
+    write_piece("core.md", STEP_TABLE)
+    write_piece(
+        "steps/ribbon-a/SKILL.md",
+        step_file("ribbon-a", "Use when `references/r.md` holds.", "rule\n"),
+    )
+    write_piece("steps/ribbon-a/references/r.md", b"more\n")
+    write_piece("steps/ribbon-architect-away/SKILL.md", AWAY_STEP)
+
+    expect_render_failure(
+        "ribbon-render-protocol: a reference not named by its step: "
+        "steps/ribbon-a/references/r.md",
+        mode,
+        target,
+    )
 
 
 @pytest.mark.parametrize(("mode", "target"), ONE_REFERENCE)
@@ -2567,16 +2675,27 @@ def test_a_reference_named_only_by_what_the_step_leaves_fails(
 
 @pytest.mark.parametrize(
     "character",
-    ["\t", "\x85", "\u2028", "\u2029"],
-    ids=["a-tab", "u0085", "u2028", "u2029"],
+    ["\t", "\x85", "\x9b", "\u2028", "\u2029"],
+    ids=["a-tab", "u0085", "u009b", "u2028", "u2029"],
 )
 @pytest.mark.parametrize(
     "row",
     [
+        "| `ribbon-a{}` | architect | a fact | a file |\n",
+        "| `ribbon-a` | architect{} | a fact | a file |\n",
+        "| `ribbon-a` | architect | {}a fact | a file |\n",
         "| `ribbon-a` | architect | first{}second | a file |\n",
+        "| `ribbon-a` | architect | a fact | a file{} |\n",
         "| `ribbon-a` | architect | a fact | first{}second |\n",
     ],
-    ids=["its-condition", "what-it-leaves"],
+    ids=[
+        "the-step-id",
+        "its-seats",
+        "the-edge-of-its-condition",
+        "its-condition",
+        "the-edge-of-what-it-leaves",
+        "what-it-leaves",
+    ],
 )
 def test_a_control_character_or_a_line_break_inside_a_seat_list_cell_fails(
     character, row, write_piece, expect_render_failure
@@ -2594,28 +2713,48 @@ def test_a_control_character_or_a_line_break_inside_a_seat_list_cell_fails(
 def test_the_route_step_leaves_the_brief_and_claims_no_other_record(
     render_repository,
 ):
-    completed = render_repository("--step", "steps/ribbon-architect-route/SKILL.md")
+    leaves = leaves_line(render_repository, "ribbon-architect-route")
 
-    (leaves,) = [
-        line
-        for line in completed.stdout.decode("utf-8").splitlines()
-        if line.startswith("This step leaves: ")
-    ]
-    named = tuple(word in leaves for word in ("brief", "model", "effort", "recorded"))
-    assert named == (True, True, True, False)
+    named = ("brief", "seat", "model", "effort", "recorded")
+    assert tuple(word in leaves for word in named) == (True, True, True, True, False)
 
 
 @pytest.mark.parametrize(
-    ("phrase", "in_watch_and_away"),
+    ("step_id", "other_end"),
     [
-        ("docs/llm-context/<plan-id>-orchestration.md", (True, False)),
-        ("remains live until the senior architect's disposition", (False, True)),
+        ("ribbon-architect-away", "AFK start"),
+        ("ribbon-architect-launch", "or a stop"),
+        ("ribbon-architect-coders", "handed over"),
+        ("ribbon-architect-security", "a blocked run"),
+        ("ribbon-coder-card", "`BLOCKED`"),
+        ("ribbon-any-done", "the reviewer's"),
+    ],
+)
+def test_a_step_leaves_what_its_other_end_makes(step_id, other_end, render_repository):
+    assert other_end in leaves_line(render_repository, step_id)
+
+
+def test_the_core_keeps_an_assignment_on_its_briefings_commit(render_repository):
+    completed = render_repository("--core", "core-structure.md")
+
+    core = " ".join(completed.stdout.decode("utf-8").split())
+    assert "an assignment keeps the commit that its briefing names" in core
+
+
+@pytest.mark.parametrize(
+    ("phrase", "in_core_watch_and_away"),
+    [
+        ("docs/llm-context/<plan-id>-orchestration.md", (True, False, False)),
+        ("remains live until the senior architect's disposition", (False, False, True)),
     ],
     ids=["the-record", "a-live-record"],
 )
-def test_watch_holds_the_records_home_and_away_its_live_rule(
-    phrase, in_watch_and_away, render_repository
+def test_the_core_holds_the_records_home_and_away_its_live_rule(
+    phrase, in_core_watch_and_away, render_repository
 ):
+    completed = render_repository("--core", "core-structure.md")
+
+    in_core = phrase in " ".join(completed.stdout.decode("utf-8").split())
     in_watch = phrase in flat_step(render_repository, "ribbon-architect-watch")
     in_away = phrase in flat_step(render_repository, "ribbon-architect-away")
-    assert (in_watch, in_away) == in_watch_and_away
+    assert (in_core, in_watch, in_away) == in_core_watch_and_away
