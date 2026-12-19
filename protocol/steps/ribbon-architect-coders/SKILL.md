@@ -50,12 +50,13 @@ and stop.
    refs/heads/<plan branch> <result> <plan head>`. A refusal means that the branch moved: check again from fresh refs.
 4. Close the launch line: merged, or superseded by a new revision.
 
+<!-- ribbon:include parts/homes/09-the-measured-cost.md -->
+
 ## Stop
 
 Merge nothing and start no second coder. Close the launch line as stopped, with the report's status, and bring the
-report to the senior architect, or answer its note by a revision of the card, a new assignment.
-
-<!-- ribbon:include parts/homes/09-the-measured-cost.md -->
+report to the senior architect, or answer its note by a revision of the card, a new assignment that the record names
+for ribbon-architect-plan.
 
 The repair budgets and the hand-over are `references/hand-over.md`.
 

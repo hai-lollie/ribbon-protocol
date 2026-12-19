@@ -56,7 +56,10 @@ MAX_CORE_WORDS = 2000
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 FENCE_TAIL = re.compile(r"[ \t]*")
 CELL_REFUSED = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
-CORE_REFUSED = re.compile(r" {0,3}(```|~~~|<)|(\t| {4})[ \t]*\S")
+QUOTE_MARK = r">(?:[ \t]|(?![ \t]))"
+LIST_MARK = r"(?:[-+*]|\d{1,9}[.)])[ \t]"
+CONTAINER_MARKS = r"(?: {0,3}(?:" + QUOTE_MARK + "|" + LIST_MARK + "))*"
+CORE_REFUSED = re.compile(CONTAINER_MARKS + r"(?: {0,3}(```|~~~|<)|(\t| {4})[ \t]*\S)")
 SEATS = (
     "architect",
     "security engineer",
@@ -569,6 +572,8 @@ def guarded(rendered: str, start: int, step_id: str, root: str, path: str) -> st
     if any(line.rstrip("\n") == SEAT_GUARD_LINE for line in body[1:]):
         raise RenderError(f"a second seat guard line in {message_path(path)}")
     leaves = f"This step leaves: {row[3]}.\n"
+    if "<!--" in leaves:
+        raise RenderError(f"an HTML comment in a step file: {message_path(path)}")
     return rendered[:start] + seat_guard(row[0]) + leaves + "".join(body[1:])
 
 
@@ -716,6 +721,9 @@ def template_output(
         kept = kept_bodies(lines, regions, old_text, args.keep_from)
         if args.core_mode:
             check_core_markup(kept, args.template)
+            if step_table(protocol_root) not in kept:
+                where = message_path(args.template)
+                raise RenderError(f"no step table in the core: {where}")
         return kept
     return rendered
 

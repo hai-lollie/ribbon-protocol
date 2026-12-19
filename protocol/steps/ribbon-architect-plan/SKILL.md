@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-plan
-description: "Use when this holds: an ADR that the senior architect accepted, with no plan, or with a phase of its plan that she has not validated."
+description: "Use when this holds: an ADR that the senior architect accepted, with no plan, or with a phase of its plan that she has not validated; or a card revision that the record names and that `main` does not hold."
 ---
 <!-- ribbon:seat-guard -->
 
@@ -15,4 +15,5 @@ card's seat comes from its size, and the plan's files have their names and limit
 
 <!-- ribbon:include parts/flows/implementation/04-a-plan-and-its-cards.md -->
 
-Next step: when the senior architect validates the plan, coder control, ribbon-architect-coders.
+Next step: when the senior architect validates the plan, or when a card's revision reaches `main`, coder control,
+ribbon-architect-coders.

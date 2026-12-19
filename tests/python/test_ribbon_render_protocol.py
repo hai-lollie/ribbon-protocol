@@ -2436,6 +2436,12 @@ def test_an_ordinary_include_of_the_seat_lists_fails(
         b"    <pre>\n" + STEP_TABLE,
         b"    ```\n" + STEP_TABLE,
         b"\t~~~\n" + STEP_TABLE,
+        b"> ```\n" + STEP_TABLE,
+        b"> > ~~~\n" + STEP_TABLE,
+        b"><pre>\n" + STEP_TABLE,
+        b">     code\n" + STEP_TABLE,
+        b"- ```\n" + STEP_TABLE,
+        b"1. <pre>\n" + STEP_TABLE,
     ],
     ids=[
         "a-fence-around-the-table",
@@ -2451,6 +2457,12 @@ def test_an_ordinary_include_of_the_seat_lists_fails(
         "four-spaces-before-raw-html",
         "four-spaces-before-a-fence",
         "a-tab-before-a-fence",
+        "a-fence-in-a-quote",
+        "a-fence-in-a-nested-quote",
+        "raw-html-in-a-quote",
+        "indented-code-in-a-quote",
+        "a-fence-in-a-list-item",
+        "raw-html-in-an-ordered-item",
     ],
 )
 @pytest.mark.parametrize("mode", ["--core", "--steps"])
@@ -2478,6 +2490,14 @@ def test_a_core_with_region_marks_and_inline_html_renders(
         "--core",
         "core.md",
     )
+
+
+def test_a_core_with_quotes_and_lists_renders(write_piece, seat_lists, expect_render):
+    prose = "> A quote.\n>    Three spaces.\n- An item, `code`.\n-    Four spaces.\n"
+    prose += "1. A step.\n* * *\n"
+    write_piece("core.md", prose.encode() + STEP_TABLE)
+
+    expect_render(prose + SANDBOX_STEP_TABLE.rstrip("\n"), "--core", "core.md")
 
 
 def test_a_step_table_from_seat_lists_that_link_to_a_map_renders(
@@ -2737,6 +2757,7 @@ def test_the_route_step_leaves_the_brief_and_claims_no_other_record(
         ("ribbon-any-done", "the reviewer's"),
         ("ribbon-architect-review", "the senior architect's disposition"),
         ("ribbon-any-done", "the senior architect's disposition"),
+        ("ribbon-architect-plan", "revision on `main`"),
     ],
 )
 def test_a_step_leaves_what_its_other_end_makes(step_id, other_end, render_repository):
@@ -2819,3 +2840,86 @@ def test_an_html_comment_in_a_step_files_front_matter_fails(
         "--step",
         "steps/ribbon-a/SKILL.md",
     )
+
+
+def test_an_html_comment_in_what_a_step_leaves_fails(
+    write_piece, expect_render_failure
+):
+    write_piece(
+        "steps/seat-lists.md",
+        b"| `ribbon-a` | architect | a fact | a draft <!-- and more |\n",
+    )
+    write_piece("steps/ribbon-a/SKILL.md", step_file("ribbon-a", "Use when.", "rule\n"))
+
+    expect_render_failure(
+        "ribbon-render-protocol: an HTML comment in a step file: "
+        "steps/ribbon-a/SKILL.md",
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )
+
+
+def test_a_step_table_inside_a_kept_region_fails(
+    write_piece, seat_lists, tmp_path, expect_render_failure
+):
+    region = "<!-- ribbon:belt:start -->\n{}<!-- ribbon:belt:end -->\n"
+    write_piece("core.md", region.format(STEP_TABLE.decode()).encode())
+    (tmp_path / "OLD").write_text(region.format("prose\n"), encoding="utf-8")
+
+    expect_render_failure(
+        "ribbon-render-protocol: no step table in the core: core.md",
+        "--keep-from",
+        str(tmp_path / "OLD"),
+        "--core",
+        "core.md",
+    )
+
+
+@pytest.mark.parametrize(
+    ("phrase", "in_gate_and_removal"),
+    [
+        (
+            "Running a command as the plan or the card names it is not file removal",
+            (True, False),
+        ),
+        ("Under `Cleanup requests` in the assigned report", (False, True)),
+    ],
+    ids=["what-a-named-command-may-delete", "a-cleanup-request"],
+)
+def test_the_gate_step_holds_what_a_named_command_may_delete(
+    phrase, in_gate_and_removal, render_repository
+):
+    in_gate = phrase in flat_step(render_repository, "ribbon-any-gate")
+    in_removal = phrase in flat_step(render_repository, "ribbon-any-removal")
+    assert (in_gate, in_removal) == in_gate_and_removal
+
+
+def test_a_card_revision_that_the_record_names_starts_the_plan_step():
+    _, starts_when = repository_seat_lists()["ribbon-architect-plan"]
+
+    revision = "a card revision that the record names and that `main` does not hold"
+    assert revision in starts_when
+
+
+def test_coder_control_names_the_plan_step_for_a_card_revision(render_repository):
+    step = flat_step(render_repository, "ribbon-architect-coders")
+
+    assert "a new assignment that the record names for ribbon-architect-plan" in step
+
+
+def test_a_card_revision_with_an_older_brief_starts_the_route_step():
+    _, starts_when = repository_seat_lists()["ribbon-architect-route"]
+
+    assert "a card's new revision included, that no brief on disk names" in starts_when
+
+
+def test_the_reviewer_step_goes_on_to_done_before_its_verdict(render_repository):
+    step = flat_step(render_repository, "ribbon-reviewer-review")
+
+    assert "Next step: ribbon-any-done, for the boot and the five" in step
+
+
+def test_coder_control_states_the_measured_cost_before_stop(render_repository):
+    step = flat_step(render_repository, "ribbon-architect-coders")
+
+    assert step.index("measured cost") < step.index("## Stop")

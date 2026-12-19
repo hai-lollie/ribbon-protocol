@@ -12,4 +12,5 @@ The boot, the five of Done and what a `CHANGES` verdict means are ribbon-any-don
 
 <!-- ribbon:include parts/actors/independent-reviewer/02-the-reviewers-brief.md -->
 
-Next step: none: the session ends with the review's verdict.
+Next step: ribbon-any-done, for the boot and the five that the review holds before its verdict; the session ends
+with the review.

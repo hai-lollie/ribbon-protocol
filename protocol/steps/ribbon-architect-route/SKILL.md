@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-route
-description: "Use when this holds: an assignment in the record with no brief on disk."
+description: "Use when this holds: an assignment in the record, a card's new revision included, that no brief on disk names."
 ---
 <!-- ribbon:seat-guard -->
 
