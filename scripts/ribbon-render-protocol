@@ -9,7 +9,8 @@ its seat guard and what it leaves written from steps/seat-lists.md.
 --reference renders one reference that its step names, after the step's checks.
 --core renders a full install's core, its step table from steps/seat-lists.md,
 within its limits; --steps lists the step files that a core's install writes.
-A core holds no code block or raw HTML but its region marks; a step file, no comment.
+A core holds no code block, raw HTML line or comment but its region marks;
+a step file holds no comment outside a fenced code block, its front matter included.
 On failure: nothing on stdout, one line on stderr (cards p1-01, p2-01).
 """
 
@@ -55,7 +56,7 @@ MAX_CORE_WORDS = 2000
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 FENCE_TAIL = re.compile(r"[ \t]*")
 CELL_REFUSED = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
-CORE_REFUSED = re.compile(r" {0,3}(```|~~~|<)")
+CORE_REFUSED = re.compile(r" {0,3}(```|~~~|<)|(\t| {4})[ \t]*\S")
 SEATS = (
     "architect",
     "security engineer",
@@ -183,7 +184,7 @@ def render_piece(
             f"{message_path(path_as_written)}"
         )
     real = resolve_piece(path_as_written, protocol_root, read_pieces)
-    if real == seat_lists_file(protocol_root):
+    if is_seat_lists(real, protocol_root):
         raise RenderError(f"the seat lists render only as a step table: {SEAT_LISTS}")
     pieces.append(os.path.relpath(real, protocol_root))
     try:
@@ -492,6 +493,14 @@ def seat_lists_file(protocol_root: str) -> str:
     return os.path.realpath(os.path.join(protocol_root, SEAT_LISTS))
 
 
+def is_seat_lists(real: str, protocol_root: str) -> bool:
+    """Tell whether a file is the seat lists, by its name, a link or a hard link."""
+    try:
+        return os.path.samefile(real, os.path.join(protocol_root, SEAT_LISTS))
+    except OSError:
+        return False
+
+
 def in_code_blocks(lines: list[str]) -> list[bool]:
     """Mark each line inside a fenced code block, its fence lines included."""
     marks = []
@@ -514,16 +523,21 @@ def in_code_blocks(lines: list[str]) -> list[bool]:
     return marks
 
 
-def check_core(rendered: str, pieces: list[str], root: str, path: str) -> None:
-    """Refuse a core without its step table, with code or raw HTML, or past a limit."""
-    if os.path.relpath(seat_lists_file(root), root) not in pieces:
-        raise RenderError(f"no step table in the core: {message_path(path)}")
+def check_core_markup(rendered: str, path: str) -> None:
+    """Refuse a core line of code, raw HTML or a comment, its region marks aside."""
     for number, line in enumerate(rendered.split("\n"), start=1):
         refused = CORE_REFUSED.match(line) or "<!--" in line
         if refused and not REGION_MARK.fullmatch(line.removesuffix("\r")):
             raise RenderError(
                 f"a code block or raw HTML in {message_path(path)}, line {number}"
             )
+
+
+def check_core(rendered: str, pieces: list[str], root: str, path: str) -> None:
+    """Refuse a core without its step table, with code or raw HTML, or past a limit."""
+    if os.path.relpath(seat_lists_file(root), root) not in pieces:
+        raise RenderError(f"no step table in the core: {message_path(path)}")
+    check_core_markup(rendered, path)
     if len(step_table(root).split()) > MAX_STEP_TABLE_WORDS:
         raise RenderError(
             f"a step table over {MAX_STEP_TABLE_WORDS} words: {SEAT_LISTS}"
@@ -597,7 +611,7 @@ def checked_step(
     authored = "".join(
         line for line, coded in zip(lines, in_code_blocks(lines)) if not coded
     )
-    if "<!--" in authored:
+    if "<!--" in body[:start] + authored:
         raise RenderError(
             f"an HTML comment in a step file: {message_path(path_as_written)}"
         )
@@ -699,7 +713,10 @@ def template_output(
         return step_files(protocol_root, values)
     if args.keep_from is not None:
         old_text = read_old_block(args.keep_from)
-        return kept_bodies(lines, regions, old_text, args.keep_from)
+        kept = kept_bodies(lines, regions, old_text, args.keep_from)
+        if args.core_mode:
+            check_core_markup(kept, args.template)
+        return kept
     return rendered
 
 

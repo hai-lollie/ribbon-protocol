@@ -2433,6 +2433,9 @@ def test_an_ordinary_include_of_the_seat_lists_fails(
         b"A note <!-- inside a line -->.\n" + STEP_TABLE,
         b"<pre>\n" + STEP_TABLE + b"</pre>\n",
         b"<details>\n" + STEP_TABLE,
+        b"    <pre>\n" + STEP_TABLE,
+        b"    ```\n" + STEP_TABLE,
+        b"\t~~~\n" + STEP_TABLE,
     ],
     ids=[
         "a-fence-around-the-table",
@@ -2445,6 +2448,9 @@ def test_an_ordinary_include_of_the_seat_lists_fails(
         "a-comment-inside-a-line",
         "a-pre-block",
         "an-html-block",
+        "four-spaces-before-raw-html",
+        "four-spaces-before-a-fence",
+        "a-tab-before-a-fence",
     ],
 )
 @pytest.mark.parametrize("mode", ["--core", "--steps"])
@@ -2464,10 +2470,11 @@ def test_a_core_with_region_marks_and_inline_html_renders(
     write_piece, seat_lists, expect_render
 ):
     region = "<!-- ribbon:belt:start -->\nx\n<!-- ribbon:belt:end -->\n"
-    write_piece("core.md", (region + "A <b>bold</b> word.\n").encode() + STEP_TABLE)
+    prose = "A <b>bold</b> word.\n  Two spaces.\n    \n"
+    write_piece("core.md", (region + prose).encode() + STEP_TABLE)
 
     expect_render(
-        region + "A <b>bold</b> word.\n" + SANDBOX_STEP_TABLE.rstrip("\n"),
+        region + prose + SANDBOX_STEP_TABLE.rstrip("\n"),
         "--core",
         "core.md",
     )
@@ -2728,6 +2735,8 @@ def test_the_route_step_leaves_the_brief_and_claims_no_other_record(
         ("ribbon-architect-security", "a blocked run"),
         ("ribbon-coder-card", "`BLOCKED`"),
         ("ribbon-any-done", "the reviewer's"),
+        ("ribbon-architect-review", "the senior architect's disposition"),
+        ("ribbon-any-done", "the senior architect's disposition"),
     ],
 )
 def test_a_step_leaves_what_its_other_end_makes(step_id, other_end, render_repository):
@@ -2758,3 +2767,55 @@ def test_the_core_holds_the_records_home_and_away_its_live_rule(
     in_watch = phrase in flat_step(render_repository, "ribbon-architect-watch")
     in_away = phrase in flat_step(render_repository, "ribbon-architect-away")
     assert (in_core, in_watch, in_away) == in_core_watch_and_away
+
+
+@pytest.mark.parametrize(
+    "kept",
+    ["```\nhidden\n```\n", "<pre>\n", "    code\n", "A <!-- kept --> note.\n"],
+    ids=["a-fence", "raw-html", "an-indented-line", "a-comment"],
+)
+def test_a_kept_region_with_a_code_block_or_raw_html_in_the_core_fails(
+    kept, write_piece, seat_lists, tmp_path, expect_render_failure
+):
+    region = "<!-- ribbon:belt:start -->\n{}<!-- ribbon:belt:end -->\n"
+    write_piece("core.md", region.format("safe\n").encode() + STEP_TABLE)
+    (tmp_path / "OLD").write_text(region.format(kept), encoding="utf-8")
+
+    expect_render_failure(
+        "ribbon-render-protocol: a code block or raw HTML in core.md, line 2",
+        "--keep-from",
+        str(tmp_path / "OLD"),
+        "--core",
+        "core.md",
+    )
+
+
+@pytest.mark.parametrize("mode", ["--core", "--steps"])
+def test_an_ordinary_include_of_a_hard_link_to_the_seat_lists_fails(
+    mode, protocol, write_piece, seat_lists, expect_render_failure
+):
+    os.link(protocol / "steps" / "seat-lists.md", protocol / "steps" / "map.md")
+    write_piece("core.md", b"<!-- ribbon:include steps/map.md -->\n" + STEP_TABLE)
+
+    expect_render_failure(
+        "ribbon-render-protocol: the seat lists render only as a step table: "
+        "steps/seat-lists.md",
+        mode,
+        "core.md",
+    )
+
+
+def test_an_html_comment_in_a_step_files_front_matter_fails(
+    write_piece, seat_lists, expect_render_failure
+):
+    write_piece(
+        "steps/ribbon-a/SKILL.md",
+        step_file("ribbon-a", "Use <!-- literally.", "rule\n"),
+    )
+
+    expect_render_failure(
+        "ribbon-render-protocol: an HTML comment in a step file: "
+        "steps/ribbon-a/SKILL.md",
+        "--step",
+        "steps/ribbon-a/SKILL.md",
+    )
