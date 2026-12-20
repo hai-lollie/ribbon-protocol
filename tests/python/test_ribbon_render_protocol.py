@@ -2382,12 +2382,12 @@ def test_no_piece_is_read_by_two_step_files(render_repository):
     assert {piece: files for piece, files in readers.items() if len(files) > 1} == {}
 
 
-def test_the_removal_condition_of_another_seat_names_its_worktree_and_tmpdir():
+def test_the_removal_condition_of_another_seat_leaves_out_its_writable_paths():
     _, starts_when = repository_seat_lists()["ribbon-any-removal"]
 
     own_file = (
-        "for another seat, a file of its own, under the temporary directory or in its "
-        "worktree, that its report's cleanup requests omit"
+        "for another seat, a file of its own under the temporary directory, or in its "
+        "worktree outside its writable paths, that its report's cleanup requests omit"
     )
     assert own_file in starts_when
 
@@ -2959,11 +2959,19 @@ def test_coder_control_states_the_measured_cost_before_stop(render_repository):
     "phrase",
     [
         "the card names the plan at its revision and has a `size`",
-        "for a missing `size`, ribbon-architect-plan revises the card",
+        "for a missing `size`, record the card's next revision",
     ],
 )
 def test_coder_control_starts_no_card_without_a_size(phrase, render_repository):
     assert phrase in flat_step(render_repository, "ribbon-architect-coders")
+
+
+def test_a_card_without_a_size_reaches_the_plan_step(render_repository):
+    _, plan_starts_when = repository_seat_lists()["ribbon-architect-plan"]
+    step = flat_step(render_repository, "ribbon-architect-coders")
+
+    assert "record the card's next revision" in step
+    assert "a card revision that the record names" in plan_starts_when
 
 
 def test_coder_control_reads_its_entry_artifacts_at_the_resolved_commit(
