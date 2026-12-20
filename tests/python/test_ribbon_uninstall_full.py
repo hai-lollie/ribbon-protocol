@@ -50,6 +50,9 @@ def program():
             2,
             id="a-reference-at-version-2",
         ),
+        pytest.param(
+            ".ribbon/skills/ribbon-" + "a" * 57 + "/SKILL.md", 2, id="an-id-of-64"
+        ),
     ],
 )
 def test_permitted_accepts_a_path_the_receipt_may_own(program, name, version):
@@ -86,6 +89,23 @@ def test_permitted_accepts_a_path_the_receipt_may_own(program, name, version):
             ".ribbon/skills/ribbon-Any-gate/SKILL.md", 2, id="a-step-id-with-a-capital"
         ),
         pytest.param(".ribbon/skills/SKILL.md", 2, id="a-step-file-outside-its-folder"),
+        pytest.param(
+            ".ribbon/skills/ribbon-" + "a" * 58 + "/SKILL.md", 2, id="an-id-of-65"
+        ),
+        pytest.param(
+            ".ribbon/skills/ribbon-any-gate/references/a\tb.md", 2, id="a-tab"
+        ),
+        pytest.param(
+            ".ribbon/skills/ribbon-any-gate/references/a\nb.md", 2, id="a-line-feed"
+        ),
+        pytest.param(
+            ".ribbon/skills/ribbon-any-gate/references/a\x7fb.md", 2, id="a-delete"
+        ),
+        pytest.param(
+            ".ribbon/skills/ribbon-any-gate/references/a\udcffb.md",
+            2,
+            id="a-byte-that-is-not-utf-8",
+        ),
     ],
 )
 def test_permitted_refuses_a_path_the_receipt_may_not_own(program, name, version):

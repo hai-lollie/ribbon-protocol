@@ -457,6 +457,9 @@ PY
   done < "${SANDBOX}/step-plan"
   assert_not_equal 0 "${count}"
   assert_not_exists "${repo}/.ribbon/protocol"
+  cut -f2 "${SANDBOX}/step-plan" | LC_ALL=C sort > "${SANDBOX}/planned"
+  (cd "${repo}/.ribbon/skills" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) > "${SANDBOX}/written"
+  assert_files_equal "${SANDBOX}/planned" "${SANDBOX}/written"
 }
 
 @test 'writes no herdr config' {
@@ -681,12 +684,10 @@ PY
   assert_not_exists "${repo}/.ribbon/skills/ribbon-any-gate/SKILL.md"
   assert_not_exists "${repo}/.ribbon/skills/ribbon-coder-card"
   assert_not_exists "${repo}/.ribbon/skills/ribbon-architect-launch"
+  awk -F '\t' -v edited="${edited}" '$2 != edited' "${SANDBOX}/step-plan" > "${SANDBOX}/removed"
   while IFS=$'\t' read -r _ installed; do
-    if [[ "${installed}" == "${edited}" ]]; then
-      continue
-    fi
     assert_not_exists "${repo}/.ribbon/skills/${installed}"
-  done < "${SANDBOX}/step-plan"
+  done < "${SANDBOX}/removed"
 }
 
 @test 'uninstall still removes an older full install' {

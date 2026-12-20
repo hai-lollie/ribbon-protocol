@@ -2352,7 +2352,8 @@ def test_no_piece_is_in_the_core_and_in_a_step_file(render_repository):
     def read_by(*arguments):
         completed = render_repository(*arguments)
         assert completed.returncode == 0, completed.stderr
-        return set(completed.stdout.decode("utf-8").split())
+        lines = completed.stdout.decode("utf-8").splitlines()
+        return {line.split("\t")[0] for line in lines}
 
     core = read_by("--list", "core-structure.md")
     by_steps = set()
@@ -2367,7 +2368,8 @@ def test_no_piece_is_read_by_two_step_files(render_repository):
     def read_by(*arguments):
         completed = render_repository(*arguments)
         assert completed.returncode == 0, completed.stderr
-        return completed.stdout.decode("utf-8").split()
+        lines = completed.stdout.decode("utf-8").splitlines()
+        return [line.split("\t")[0] for line in lines]
 
     readers = {}
     for line in read_by("--steps", "core-structure.md"):
@@ -2383,7 +2385,7 @@ def test_the_removal_condition_of_another_seat_names_its_worktree_and_tmpdir():
 
     own_file = (
         "for another seat, a file of its own, under the temporary directory or in its "
-        "worktree, that its report does not list"
+        "worktree, that its report's cleanup requests omit"
     )
     assert own_file in starts_when
 
@@ -2775,8 +2777,11 @@ def test_the_route_step_leaves_the_brief_and_claims_no_other_record(
         ("ribbon-architect-review", "the senior architect's disposition"),
         ("ribbon-any-done", "the senior architect's disposition"),
         ("ribbon-architect-plan", "revision on `main`"),
-        ("ribbon-architect-branches", "the plan's records moved into `history/`"),
-        ("ribbon-any-gate", "the results of every command that the card or the brief"),
+        (
+            "ribbon-architect-branches",
+            "each record that is not live moved into `history/`",
+        ),
+        ("ribbon-any-gate", "the last line of the report or the review"),
     ],
 )
 def test_a_step_leaves_what_its_other_end_makes(step_id, other_end, render_repository):
@@ -2806,11 +2811,7 @@ def test_the_core_keeps_an_assignment_on_its_briefings_commit(render_repository)
 def test_each_rule_of_the_record_is_in_one_home(phrase, home, render_repository):
     completed = render_repository("--core", "core-structure.md")
     texts = {"the core": " ".join(completed.stdout.decode("utf-8").split())}
-    for step_id in (
-        "ribbon-architect-watch",
-        "ribbon-architect-away",
-        "ribbon-architect-branches",
-    ):
+    for step_id in repository_seat_lists():
         texts[step_id] = flat_step(render_repository, step_id)
 
     assert [name for name, text in texts.items() if phrase in text] == [home]
@@ -2829,7 +2830,8 @@ def test_a_kept_region_with_a_code_block_or_raw_html_in_the_core_fails(
     (tmp_path / "OLD").write_text(region.format(kept), encoding="utf-8")
 
     expect_render_failure(
-        "ribbon-render-protocol: a code block or raw HTML in core.md, line 2",
+        "ribbon-render-protocol: a code block or raw HTML in the kept region belt of "
+        f"{tmp_path / 'OLD'}, line 2",
         "--keep-from",
         str(tmp_path / "OLD"),
         "--core",
@@ -2967,7 +2969,11 @@ def test_coder_control_reads_its_entry_artifacts_at_the_resolved_commit(
 ):
     step = flat_step(render_repository, "ribbon-architect-coders")
 
-    assert "It reads its entry artifacts, the plan, the card and the acceptance" in step
+    entry = (
+        "It reads its entry artifacts, the plan, the card and the acceptance file, "
+        "at the resolved commit."
+    )
+    assert entry in step
 
 
 def test_the_core_reads_the_entry_artifacts_of_a_check(render_repository):
@@ -2987,12 +2993,24 @@ def test_the_core_shows_each_agent_by_its_roster_name(render_repository):
 def test_the_branches_step_starts_for_a_merged_or_abandoned_plan():
     _, starts_when = repository_seat_lists()["ribbon-architect-branches"]
 
-    plan = "a plan that the record shows merged or abandoned, with records not in"
+    plan = (
+        "a plan that the record shows merged or abandoned, with a record outside "
+        "`history/` and not live"
+    )
     assert plan in starts_when
 
 
-def test_the_gate_step_holds_while_a_named_command_has_no_results():
+def test_the_branches_step_leaves_a_live_record_in_place(render_repository):
+    step = flat_step(render_repository, "ribbon-architect-branches")
+
+    assert "or each record that is not live moved into `history/`." in step
+
+
+def test_the_gate_step_holds_until_the_report_or_the_review_has_its_last_line():
     _, starts_when = repository_seat_lists()["ribbon-any-gate"]
 
-    named = "a card or a review brief that names a command with no results on disk yet"
+    named = (
+        "a card or a review brief that names a command, until its report or review has "
+        "its last line"
+    )
     assert named in starts_when

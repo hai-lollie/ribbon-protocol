@@ -232,9 +232,10 @@ commits: its records, the step files, `AGENTS.md`, `docs/` and `rules/`.
 The script also appends a marked block to the project's `AGENTS.md` (creating one when none
 exists): the core, the rules that bind every seat at every step, with the step table, rendered
 from `protocol/`. It writes the rules of each step as a step file under `.ribbon/skills/<id>/`,
-which the step table names: an agent reads a step file from `main` when its step starts, so it
-reads only the rules of the step it is on. In a Git repository it commits the installer-written files as one `Seed the Ribbon
-Protocol, ribbon N` commit. In the main checkout, it also creates `.ribbon/tmp/`, the temporary
+which the step table names. When a step starts, the architect reads its step file at the `main`
+commit that it resolves, and an assignment at the commit that its briefing names, so each agent
+reads only the rules of the step it is on. In a Git repository it commits the installer-written
+files as one `Seed the Ribbon Protocol, ribbon N` commit. In the main checkout, it also creates `.ribbon/tmp/`, the temporary
 directory that the architect and the coders share for spikes, probes and notes: its own
 `.gitignore` keeps it out of Git, and nothing in it is committed. A `.gitignore` already there
 is kept; when it is anything but a file that holds Ribbon's `*`, the summary says that Git may
@@ -448,8 +449,9 @@ keeps the roster and the gate exactly as written and replaces the rest of the bl
   model has at most one nickname. Few people give cute names to their partners in crime, and
   the protocol does not need them.
 - **Trusted verifier:** the exact command or commands your gate runs, in order, between the
-  `ribbon:gate` marks. Write them inline or as a list, never as a code block or raw HTML: the
-  core holds neither, so a full install's `--update` refuses such a gate and changes nothing.
+  `ribbon:gate` marks. Write them inline or as a list, never as a code block, an HTML block or a
+  comment: the core holds none, so a full install's `--update` refuses such a gate, names its line
+  in `AGENTS.md` and changes nothing.
 - **Security engineer:** retain the Sol 6.1+/Kimi K3.1+ eligibility and effort rules; the architect
   selects a fresh agent for each run, at most three per design, and records the actual
   provider/model/effort. A run shows its selected model's nickname when the roster gives one.

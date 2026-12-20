@@ -376,10 +376,11 @@ setup() {
   assert_success
   # An extra stderr line after the flush would sit inside this block and fail it.
   sed -n '/^Would remove Ribbon-owned paths or blocks:$/,$p' \
-    "${BATS_TEST_TMPDIR}/preview" | tail -n 5 > "${BATS_TEST_TMPDIR}/planned"
+    "${BATS_TEST_TMPDIR}/preview" | tail -n 6 > "${BATS_TEST_TMPDIR}/planned"
   printf '%s\n' "  ${PROJ}/.git/config (hook.ribbon-worktree-links section)" \
     '  docs/.ribbon-full-install-receipt' 'Left in place:' \
     "  ${folder} (not a real folder; left as is)" \
+    "Live assignments keep the rules of their briefing's commit until they end; the architect's record names them." \
     'Dry run only; use --uninstall --remove-ribbon to apply.' \
     > "${BATS_TEST_TMPDIR}/expected"
   assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/planned"
@@ -549,6 +550,8 @@ print("Would remove Ribbon-owned paths or blocks:")
 for entry in entries:
     print(entry)
 print("  docs/.ribbon-full-install-receipt")
+print("Live assignments keep the rules of their briefing's commit until they end;"
+      " the architect's record names them.")
 print("Dry run only; use --uninstall --remove-ribbon to apply.")
 PY
   run run_saving_report "${BATS_TEST_TMPDIR}/preview" seed_uninstall "${PROJ}"

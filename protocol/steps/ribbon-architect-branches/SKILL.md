@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-branches
-description: "Use when this holds: a merge, a push or a pull request not done yet, which the record shows the senior architect approved, or her AFK word allows; or a plan that the record shows merged or abandoned, with records not in `history/` yet."
+description: "Use when this holds: a merge, a push or a pull request not done yet, which the record shows the senior architect approved, or her AFK word allows; or a plan that the record shows merged or abandoned, with a record outside `history/` and not live."
 ---
 <!-- ribbon:seat-guard -->
 

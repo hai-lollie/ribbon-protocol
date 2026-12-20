@@ -379,6 +379,8 @@ PY
   run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
 
+  render_with_template "${template}" --step steps/ribbon-any-gate/SKILL.md > "${SANDBOX}/step-expected"
+  assert_files_equal "${SANDBOX}/step-expected" "${repo}/.ribbon/skills/ribbon-any-gate/SKILL.md"
   run --separate-stderr file_mode "${repo}/.ribbon/skills/ribbon-any-gate/SKILL.md"
   assert_success
   assert_output '600'

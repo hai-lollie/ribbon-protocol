@@ -1164,3 +1164,24 @@ def test_the_herdr_overlay_first_compensating_control_names_the_briefs_boundarie
         "the first compensating control of the Herdr overlay lacks "
         f"{OVERLAY_BRIEF_MARGIN!r}"
     )
+
+
+def flat_text(relative):
+    """A repository file's text, its whitespace runs made single spaces."""
+    return " ".join((REPO / relative).read_text(encoding="utf-8").split())
+
+
+def test_the_docs_readme_reads_a_step_file_only_when_its_step_starts():
+    step_files = (
+        "In a full install it reads a step file only when the block's step table says "
+        "that its step starts"
+    )
+    assert step_files in flat_text("docs/README.md")
+
+
+def test_the_readme_reads_a_step_file_at_the_commit_of_its_step_or_briefing():
+    commits = (
+        "the architect reads its step file at the `main` commit that it resolves, "
+        "and an assignment at the commit that its briefing names"
+    )
+    assert commits in flat_text("README.md")

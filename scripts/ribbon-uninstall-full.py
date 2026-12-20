@@ -28,11 +28,22 @@ def step_file(path: PurePosixPath) -> bool:
     if (
         len(parts) < 4
         or parts[:2] != (".ribbon", "skills")
+        or len(parts[2]) > 64
         or not re.fullmatch(r"ribbon-[a-z0-9]+(?:-[a-z0-9]+)*", parts[2])
     ):
         return False
-    return (len(parts) == 4 and parts[3] == "SKILL.md") or (
-        len(parts) == 5 and parts[3] == "references" and parts[4].endswith(".md")
+    if len(parts) == 4:
+        return parts[3] == "SKILL.md"
+    reference = parts[4]
+    try:
+        reference.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return (
+        len(parts) == 5
+        and parts[3] == "references"
+        and reference.endswith(".md")
+        and not any(ord(char) < 0x20 or ord(char) == 0x7F for char in reference)
     )
 
 
@@ -512,6 +523,10 @@ def uninstall() -> None:  # noqa: C901
         print("Left in place:")
         for label in left:
             print(f"  {label}")
+    print(
+        "Live assignments keep the rules of their briefing's commit until they end;"
+        " the architect's record names them."
+    )
     if not apply:
         print("Dry run only; use --uninstall --remove-ribbon to apply.")
     elif not yes:

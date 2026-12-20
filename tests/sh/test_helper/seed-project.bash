@@ -63,7 +63,7 @@ step_plan() {
 # One step file or reference, as the installer renders it from its piece.
 render_step_file() {
   local mode=--reference
-  [[ "$1" == */SKILL.md ]] && mode=--step
+  [[ "$1" =~ ^steps/[^/]+/SKILL\.md$ ]] && mode=--step
   render_protocol "${mode}" "$1"
 }
 

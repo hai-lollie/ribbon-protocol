@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# The full installer's step files under .ribbon/skills/: the move from seat files, the receipt, the removal.
+# The full installer's step files under .ribbon/skills/: the move, the receipt, the removal.
 # The seeder runs with </dev/null on stdin: it asks its questions of a terminal, and waits.
 # A fact is read where it is written: a refusal on stderr, a report on stdout, bytes through cmp.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
@@ -29,6 +29,7 @@ record_step_files() {
   shift
   python3 - "${repo}" "$@" << 'PY'
 import hashlib
+import os
 import pathlib
 import sys
 
@@ -37,9 +38,9 @@ entries = b""
 for name in sys.argv[2:]:
     path = repo / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = ("A step file of an older template: %s\n" % name).encode()
+    text = b"A step file of an older template: " + os.fsencode(name) + b"\n"
     path.write_bytes(text)
-    entries += b"file\0" + name.encode() + b"\0" + hashlib.sha256(text).hexdigest().encode() + b"\0"
+    entries += b"file\0" + os.fsencode(name) + b"\0" + hashlib.sha256(text).hexdigest().encode() + b"\0"
 with open(repo / "docs/.ribbon-full-install-receipt", "ab") as stream:
     stream.write(entries)
 PY
@@ -227,7 +228,7 @@ PY
   assert_file_contains "${repo}/AGENTS.md" 'The gate: make lint, then make test\.'
 }
 
-@test 'update refuses a gate written as a code block and changes nothing' {
+@test 'update refuses a gate written as a code block, names its line, and changes nothing' {
   new_repo
   local repo="${SANDBOX}/example-project"
   run --separate-stderr seed "${repo}" < /dev/null
@@ -247,7 +248,73 @@ PY
   run --separate-stderr seed --update "${repo}" < /dev/null
 
   assert_failure 1
-  assert_stderr --partial 'a code block or raw HTML'
+  local fence
+  fence="$(grep -n -F -x -- "$(printf '\140\140\140sh')" "${repo}/AGENTS.md" | cut -d: -f1)"
+  assert_stderr --partial "AGENTS.md, line ${fence}: the kept region gate holds a code block"
   assert_stderr --partial "write the gate's commands inline or as a list"
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
+@test 'update refuses a receipt that names a step id longer than the renderer takes' {
+  new_repo
+  local repo="${SANDBOX}/example-project" long
+  long=".ribbon/skills/ribbon-$(printf 'a%.0s' {1..58})/SKILL.md"
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  record_step_files "${repo}" "${long}"
+  cp -a "${repo}" "${SANDBOX}/project-before"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'invalid full-install ownership receipt; nothing changed'
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
+@test 'update refuses a receipt that names a reference one UTF-8 line cannot carry' {
+  # One sandbox per name, named by its number, so a failure's paths name the case.
+  local number=0 name repo
+  for name in $'a\x7fb.md' $'a\xffb.md'; do
+    number=$((number + 1))
+    new_repo "name-${number}"
+    repo="${SANDBOX}/example-project"
+    run --separate-stderr seed "${repo}" < /dev/null
+    assert_success
+    record_step_files "${repo}" ".ribbon/skills/ribbon-any-gate/references/${name}"
+
+    run --separate-stderr seed --update "${repo}" < /dev/null
+
+    assert_failure 1
+    assert_stderr --partial 'invalid full-install ownership receipt; nothing changed'
+  done
+}
+
+@test 'install writes a reference named SKILL.md as a reference' {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
+  local reference='steps/ribbon-any-gate/references/SKILL.md'
+  copy_template "${template}"
+  printf 'Extra gate notes.\n' > "${template}/protocol/${reference}"
+  cat >> "${template}/protocol/steps/ribbon-any-gate/SKILL.md" << 'EOF'
+
+The extra notes are `references/SKILL.md`.
+EOF
+
+  run --separate-stderr seed --ribbon-home "${template}" "${repo}" < /dev/null
+
+  assert_success
+  render_with_template "${template}" --reference "${reference}" > "${SANDBOX}/reference-expected"
+  assert_files_equal "${SANDBOX}/reference-expected" "${repo}/.ribbon/skills/${reference#steps/}"
+}
+
+@test 'uninstall says where the live assignments are' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+
+  run --separate-stderr seed --uninstall "${repo}" < /dev/null
+
+  assert_success
+  assert_line "Live assignments keep the rules of their briefing's commit until they end; the architect's record names them."
 }
