@@ -1365,6 +1365,15 @@ fields = data.split(b"\0")
 if fields[-1] != b"" or len(fields[1:-1]) % 3:
     refuse("invalid full-install ownership receipt; nothing removed")
 
+# A step file or a reference that it names, as the renderer's --steps lists them.
+def step_file(path):
+    parts = path.parts
+    if (len(parts) < 4 or parts[:2] != (".ribbon", "skills")
+            or not re.fullmatch(r"ribbon-[a-z0-9]+(?:-[a-z0-9]+)*", parts[2])):
+        return False
+    return (len(parts) == 4 and parts[3] == "SKILL.md") or (
+        len(parts) == 5 and parts[3] == "references" and parts[4].endswith(".md"))
+
 def permitted(name):
     path = PurePosixPath(name)
     if path.as_posix() != name or path.is_absolute() or ".." in path.parts:
@@ -1377,8 +1386,8 @@ def permitted(name):
             str(path.parent) == "docs/llm-context" and path.name.startswith("_")
             and path.suffix == ".md"):
         return True
-    return (len(path.parts) >= 3 and path.parts[0] == ".ribbon"
-            and path.parts[1] == "protocol" and name.endswith(".md"))
+    return step_file(path) or (len(path.parts) >= 3 and path.parts[0] == ".ribbon"
+                               and path.parts[1] == "protocol" and name.endswith(".md"))
 
 docs, seats, kinds, seen = [], [], [], set()
 record_seen = False
@@ -1388,7 +1397,8 @@ for index in range(1, len(fields) - 1, 3):
     path = PurePosixPath(name)
     seat = (path.as_posix() == name and len(path.parts) >= 3
             and path.parts[0] == ".ribbon" and path.parts[1] == "protocol"
-            and ".." not in path.parts and name.endswith(".md"))
+            and ".." not in path.parts and name.endswith(".md")) or (
+                path.as_posix() == name and step_file(path))
     if not permitted(name):
         refuse("invalid full-install ownership receipt; nothing changed")
     if (path.as_posix() != name or path.is_absolute() or ".." in path.parts
@@ -1712,7 +1722,7 @@ root = sys.argv[1]
 directories = set()
 for name in sys.argv[2:]:
     parts = PurePosixPath(name).parts
-    if len(parts) < 3 or parts[0] != ".ribbon" or parts[1] != "protocol":
+    if len(parts) < 3 or parts[0] != ".ribbon" or parts[1] not in ("protocol", "skills"):
         continue
     for depth in range(len(parts) - 1, 0, -1):
         directories.add(PurePosixPath(*parts[:depth]).as_posix())

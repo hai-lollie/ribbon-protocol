@@ -22,6 +22,20 @@ def refuse(message: str) -> None:
     raise SystemExit(f"ribbon-seed-project: {message}")
 
 
+def step_file(path: PurePosixPath) -> bool:
+    """Return whether the path is a step file or a reference, as --steps lists them."""
+    parts = path.parts
+    if (
+        len(parts) < 4
+        or parts[:2] != (".ribbon", "skills")
+        or not re.fullmatch(r"ribbon-[a-z0-9]+(?:-[a-z0-9]+)*", parts[2])
+    ):
+        return False
+    return (len(parts) == 4 and parts[3] == "SKILL.md") or (
+        len(parts) == 5 and parts[3] == "references" and parts[4].endswith(".md")
+    )
+
+
 def permitted(name: str, version: int) -> bool:
     """Return whether a full-install receipt of this version may own this path."""
     path = PurePosixPath(name)
@@ -43,12 +57,14 @@ def permitted(name: str, version: int) -> bool:
         and path.suffix == ".md"
     ):
         return True
-    return (
-        version >= 2
-        and len(path.parts) >= 3
-        and path.parts[0] == ".ribbon"
-        and path.parts[1] == "protocol"
-        and name.endswith(".md")
+    return version >= 2 and (
+        step_file(path)
+        or (
+            len(path.parts) >= 3
+            and path.parts[0] == ".ribbon"
+            and path.parts[1] == "protocol"
+            and name.endswith(".md")
+        )
     )
 
 
@@ -191,11 +207,15 @@ def report_changed(changed: list[str]) -> None:
 
 
 def remove_empty_directories(removed: list[str], completed: list[str]) -> None:
-    """Remove the empty directories on removed seat files' paths; record each one."""
+    """Remove the emptied folders of removed seat and step files; record each one."""
     directories = set()
     for name in removed:
         parts = PurePosixPath(name).parts
-        if len(parts) < 3 or parts[0] != ".ribbon" or parts[1] != "protocol":
+        if (
+            len(parts) < 3
+            or parts[0] != ".ribbon"
+            or parts[1] not in ("protocol", "skills")
+        ):
             continue
         for depth in range(len(parts) - 1, 0, -1):
             directories.add(PurePosixPath(*parts[:depth]).as_posix())
@@ -386,7 +406,9 @@ def uninstall() -> None:  # noqa: C901
         ):
             refuse("invalid ownership entry in full-install receipt; nothing removed")
         seen.add(name)
-        if kind == b"file" and name.startswith(".ribbon/protocol/"):
+        if kind == b"file" and (
+            name.startswith(".ribbon/protocol/") or step_file(PurePosixPath(name))
+        ):
             seats.append(name)
         info, content = snapshot(name)
         if info is None:
