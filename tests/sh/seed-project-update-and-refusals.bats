@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# The full installer's suite, scripts/ribbon-seed-project: its third slice, twenty-eight tests.
+# The full installer's suite, scripts/ribbon-seed-project: its third slice, twenty-seven tests.
 # One test per old test function, named by its name without test_ and with underscores as spaces.
 # Every old assertion is kept, as strict or stricter; each command's status is asserted as measured.
 # The seeder runs with </dev/null on stdin: it asks its questions of a terminal, and waits.
@@ -44,37 +44,37 @@ setup() {
   assert_files_equal "${SANDBOX}/agents-before" "${SANDBOX}/agents-prefix"
 }
 
-@test 'update rewrites an edited seat file' {
+@test 'update rewrites an edited step file' {
   new_repo
-  local repo="${SANDBOX}/example-project"
+  local repo="${SANDBOX}/example-project" edited='.ribbon/skills/ribbon-any-gate/references/gate.md'
 
   run --separate-stderr seed "${repo}" < /dev/null
   assert_success
-  printf '\nUser edit.\n' >> "${repo}/.ribbon/protocol/flows/adr.md"
-  git -C "${repo}" commit -qm "user edit" -- .ribbon/protocol/flows/adr.md
+  printf '\nUser edit.\n' >> "${repo}/${edited}"
+  git -C "${repo}" commit -qm "user edit" -- "${edited}"
 
   run --separate-stderr seed --update "${repo}" < /dev/null
   assert_success
 
-  render_protocol flows/adr.md > "${SANDBOX}/seat-expected"
-  assert_files_equal "${SANDBOX}/seat-expected" "${repo}/.ribbon/protocol/flows/adr.md"
+  render_step_file steps/ribbon-any-gate/references/gate.md > "${SANDBOX}/step-expected"
+  assert_files_equal "${SANDBOX}/step-expected" "${repo}/${edited}"
 }
 
-@test 'update removes a seat file the template dropped' {
+@test 'update removes a step file the template dropped' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
-  local dropped='.ribbon/protocol/actors/entry-level-coder.md'
+  local dropped='.ribbon/skills/ribbon-any-research/SKILL.md'
 
   run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   copy_template "${template}"
-  rm "${template}/protocol/actors/entry-level-coder_template.md"
-  edit_in_place "${template}/protocol/seats.md" '/entry-level-coder/d'
+  rm -r "${template}/protocol/steps/ribbon-any-research"
+  edit_in_place "${template}/protocol/steps/seat-lists.md" '/ribbon-any-research/d'
 
   run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
 
-  assert_not_exists "${repo}/${dropped}"
+  assert_not_exists "${repo}/.ribbon/skills/ribbon-any-research"
   run --separate-stderr git -C "${repo}" show --name-only --format= HEAD
   assert_success
   assert_line "${dropped}"
@@ -83,17 +83,17 @@ setup() {
 import sys
 
 fields = open(sys.argv[1], "rb").read().split(b"\0")
-print("receipt names the dropped seat:",
-      b".ribbon/protocol/actors/entry-level-coder.md" in fields)
+print("receipt names the dropped step file:",
+      b".ribbon/skills/ribbon-any-research/SKILL.md" in fields)
 PY
   assert_success
-  assert_line 'receipt names the dropped seat: False'
+  assert_line 'receipt names the dropped step file: False'
 }
 
 @test 'update leaves a file of the users alone' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
-  local notes='.ribbon/protocol/notes.md'
+  local notes='.ribbon/skills/notes.md'
 
   run --separate-stderr seed "${repo}" < /dev/null
   assert_success
@@ -113,25 +113,30 @@ PY
   refute_line "${notes}"
 }
 
-@test 'update refuses a file of the users at a seat path' {
+@test 'update refuses a file of the users at a step path' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
-  local seat='.ribbon/protocol/flows/extra.md'
+  local step='.ribbon/skills/ribbon-any-gate/references/extra.md'
 
   run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   copy_template "${template}"
-  printf 'extra\n' > "${template}/protocol/flows/extra.md"
-  printf 'mine\n' > "${repo}/${seat}"
+  # A new reference, which its step names, as a template adds one.
+  printf 'extra\n' > "${template}/protocol/steps/ribbon-any-gate/references/extra.md"
+  cat >> "${template}/protocol/steps/ribbon-any-gate/SKILL.md" << 'EOF'
+
+The extra rules are `references/extra.md`.
+EOF
+  printf 'mine\n' > "${repo}/${step}"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
   head="$(git -C "${repo}" rev-parse HEAD)"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update --ribbon-home "${template}" "${repo}" < /dev/null
 
   assert_failure 1
-  grep -Fq "seat file exists and is not Ribbon's: ${seat}" "${SANDBOX}/stderr"
+  grep -Fq "step file exists and is not Ribbon's: ${step}" "${SANDBOX}/stderr"
   assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
-  run --separate-stderr cat "${repo}/${seat}"
+  run --separate-stderr cat "${repo}/${step}"
   assert_success
   assert_output 'mine'
   run --separate-stderr git -C "${repo}" rev-parse HEAD
@@ -442,27 +447,6 @@ PY
   only_the_temporary_directory_remains "${repo}"
 }
 
-@test 'refuses a block that names a missing seat file' {
-  new_repo
-  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
-
-  copy_template "${template}"
-  rm "${template}/protocol/actors/architect_template.md"
-  head="$(git -C "${repo}" rev-parse HEAD)"
-
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --ribbon-home "${template}" "${repo}" < /dev/null
-
-  assert_failure 1
-  grep -Fq 'the block names a seat file that the template does not have: .ribbon/protocol/actors/architect.md' \
-    "${SANDBOX}/stderr"
-  assert_not_exists "${repo}/docs"
-  assert_not_exists "${repo}/.ribbon"
-  run --separate-stderr git -C "${repo}" rev-parse HEAD
-  assert_success
-  assert_output "${head}"
-}
-
 @test 'amendment refuses a standalone install' {
   new_repo
   local repo="${SANDBOX}/example-project"
@@ -500,38 +484,15 @@ PY
   only_the_temporary_directory_remains "${repo}"
 }
 
-@test 'update refuses a block that names a dropped seat' {
-  new_repo
-  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
-
-  run --separate-stderr seed "${repo}" < /dev/null
-  assert_success
-  copy_template "${template}"
-  rm "${template}/protocol/actors/entry-level-coder_template.md"
-  cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
-  head="$(git -C "${repo}" rev-parse HEAD)"
-
-  run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
-    seed --update --ribbon-home "${template}" "${repo}" < /dev/null
-
-  assert_failure 1
-  grep -Fq 'the block names a seat file that the template does not have: .ribbon/protocol/actors/entry-level-coder.md' \
-    "${SANDBOX}/stderr"
-  assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
-  run --separate-stderr git -C "${repo}" rev-parse HEAD
-  assert_success
-  assert_output "${head}"
-}
-
-@test 'update refuses a seat that is a symlink' {
+@test 'update refuses a step file that is a symlink' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
 
   run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   printf 'witness\n' > "${SANDBOX}/witness.md"
-  rm "${repo}/.ribbon/protocol/flows/adr.md"
-  ln -s "${SANDBOX}/witness.md" "${repo}/.ribbon/protocol/flows/adr.md"
+  rm "${repo}/.ribbon/skills/ribbon-any-gate/references/gate.md"
+  ln -s "${SANDBOX}/witness.md" "${repo}/.ribbon/skills/ribbon-any-gate/references/gate.md"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
   copy_template "${template}"
   printf '\nAn edited sentence of guidance.\n' >> "${template}/protocol/guidance/memory.md"
@@ -540,7 +501,7 @@ PY
     seed --update --ribbon-home "${template}" "${repo}" < /dev/null
 
   assert_failure 1
-  grep -Fq 'unsafe destination: .ribbon/protocol/flows/adr.md' "${SANDBOX}/stderr"
+  grep -Fq 'unsafe destination: .ribbon/skills/ribbon-any-gate/references/gate.md' "${SANDBOX}/stderr"
   run --separate-stderr grep -Fx 'witness' "${SANDBOX}/witness.md"
   assert_success
   assert_output 'witness'
@@ -572,19 +533,19 @@ PY
   assert_output "${head}"
 }
 
-@test 'update commits the retirement of an already missing seat' {
+@test 'update commits the retirement of an already missing step file' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
-  local dropped='.ribbon/protocol/actors/entry-level-coder.md'
+  local dropped='.ribbon/skills/ribbon-any-research/SKILL.md'
 
   run --separate-stderr seed "${repo}" < /dev/null
   assert_success
-  # The seat is gone from the tree and the index before the update runs.
+  # The step file is gone from the tree and the index before the update runs.
   git -C "${repo}" rm -q -- "${dropped}"
-  git -C "${repo}" commit -qm "seat dropped" -- "${dropped}"
+  git -C "${repo}" commit -qm "step file dropped" -- "${dropped}"
   copy_template "${template}"
-  rm "${template}/protocol/actors/entry-level-coder_template.md"
-  edit_in_place "${template}/protocol/seats.md" '/entry-level-coder/d'
+  rm -r "${template}/protocol/steps/ribbon-any-research"
+  edit_in_place "${template}/protocol/steps/seat-lists.md" '/ribbon-any-research/d'
 
   run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
@@ -595,11 +556,11 @@ PY
 import sys
 
 fields = open(sys.argv[1], "rb").read().split(b"\0")
-print("receipt names the dropped seat:",
-      b".ribbon/protocol/actors/entry-level-coder.md" in fields)
+print("receipt names the dropped step file:",
+      b".ribbon/skills/ribbon-any-research/SKILL.md" in fields)
 PY
   assert_success
-  assert_line 'receipt names the dropped seat: False'
+  assert_line 'receipt names the dropped step file: False'
 }
 
 @test 'update refuses a crlf standalone mark' {

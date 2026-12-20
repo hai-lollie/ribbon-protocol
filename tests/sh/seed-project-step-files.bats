@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# The full installer's step files under .ribbon/skills/: what its receipt may own, retire and remove.
+# The full installer's step files under .ribbon/skills/: the move from seat files, the receipt, the removal.
 # The seeder runs with </dev/null on stdin: it asks its questions of a terminal, and waits.
 # A fact is read where it is written: a refusal on stderr, a report on stdout, bytes through cmp.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
@@ -77,7 +77,7 @@ PY
   assert_success
   assert_not_exists "${repo}/${STEP_FILE}"
   assert_not_exists "${repo}/${REFERENCE}"
-  assert_not_exists "${repo}/.ribbon/skills"
+  assert_not_exists "${repo}/.ribbon/skills/ribbon-old-step"
   run --separate-stderr git -C "${repo}" show --name-only --format= HEAD
   assert_success
   assert_line "${STEP_FILE}"
@@ -174,4 +174,80 @@ PY
   run --separate-stderr cat "${repo}/${PROJECT_SKILL}"
   assert_success
   assert_output 'A skill of the project.'
+}
+
+@test 'update moves a seat file install to the step files' {
+  new_repo
+  local repo="${SANDBOX}/example-project" path installed count=0
+  seed_with_seat_files "${repo}"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+
+  assert_success
+  assert_line "  .ribbon/        $(($(step_plan | wc -l))) step files written, $(($(wc -l < "${SANDBOX}/seat-plan"))) removed"
+  while IFS=$'\t' read -r path installed; do
+    render_step_file "${path}" > "${SANDBOX}/step-expected"
+    assert_files_equal "${SANDBOX}/step-expected" "${repo}/.ribbon/skills/${installed}"
+    count=$((count + 1))
+  done < <(step_plan)
+  ((count > 0))
+  assert_not_exists "${repo}/.ribbon/protocol"
+  run --separate-stderr git -C "${repo}" show --name-status --format= HEAD -- .ribbon/protocol
+  assert_success
+  assert_line $'D\t.ribbon/protocol/actors/architect.md'
+  run --separate-stderr receipt_names "${repo}" .ribbon/protocol/actors/architect.md
+  assert_success
+  assert_output 'receipt names it: False'
+  run --separate-stderr git -C "${repo}" status --porcelain
+  assert_success
+  refute_output
+}
+
+@test 'update moves the block of a seat file install to the core and keeps the roster and the gate' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  seed_with_seat_files "${repo}"
+  edit_in_place "${repo}/AGENTS.md" "s/TODO(belt): a person's name/Lollie/"
+  edit_in_place "${repo}/AGENTS.md" \
+    's/^The gate: TODO(belt): the exact commands, in order\.$/The gate: make lint, then make test./'
+  git -C "${repo}" commit -qm "roster and gate" -- AGENTS.md
+  extract_block "${repo}/AGENTS.md" > "${SANDBOX}/old-block"
+  {
+    printf '%s\n' "${START_MARK}"
+    render_protocol --core --keep-from "${SANDBOX}/old-block" core-structure.md
+    printf '%s\n' "${END_MARK}"
+  } > "${SANDBOX}/block-expected"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+
+  assert_success
+  extract_block "${repo}/AGENTS.md" > "${SANDBOX}/block-after"
+  assert_files_equal "${SANDBOX}/block-expected" "${SANDBOX}/block-after"
+  assert_file_contains "${repo}/AGENTS.md" 'Lollie'
+  assert_file_contains "${repo}/AGENTS.md" 'The gate: make lint, then make test\.'
+}
+
+@test 'update refuses a gate written as a code block and changes nothing' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  python3 - "${repo}/AGENTS.md" << 'PY'
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+old = "The gate: TODO(belt): the exact commands, in order.\n"
+path.write_text(text.replace(old, "The gate:\n\n```sh\nmake test\n```\n", 1))
+PY
+  git -C "${repo}" commit -qm "a gate in a code block" -- AGENTS.md
+  cp -a "${repo}" "${SANDBOX}/project-before"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'a code block or raw HTML'
+  assert_stderr --partial "write the gate's commands inline or as a list"
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
 }

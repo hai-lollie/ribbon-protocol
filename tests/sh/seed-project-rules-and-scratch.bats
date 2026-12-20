@@ -318,8 +318,8 @@ setup() {
 
   assert_success
   assert_files_equal "${SANDBOX}/note-expected" "${repo}/.ribbon/tmp/plan-x/note"
-  assert_not_exists "${repo}/.ribbon/protocol"
-  assert_link_not_exists "${repo}/.ribbon/protocol"
+  assert_not_exists "${repo}/.ribbon/skills"
+  assert_link_not_exists "${repo}/.ribbon/skills"
 }
 
 @test 'seed accepts a ribbon folder that holds only tmp' {
@@ -342,11 +342,11 @@ setup() {
   assert_files_equal "${BATS_TEST_TMPDIR}/gitignore-expected" "${repo}/.ribbon/tmp/.gitignore"
   while IFS=$'\t' read -r path installed; do
     [[ -n "${path}" ]] || continue
-    render_protocol "${path}" > "${BATS_TEST_TMPDIR}/seat-expected"
-    run --separate-stderr cmp -s "${BATS_TEST_TMPDIR}/seat-expected" "${repo}/.ribbon/protocol/${installed}"
+    render_step_file "${path}" > "${BATS_TEST_TMPDIR}/step-expected"
+    run --separate-stderr cmp -s "${BATS_TEST_TMPDIR}/step-expected" "${repo}/.ribbon/skills/${installed}"
     assert_success
     count=$((count + 1))
-  done < <(seat_plan)
+  done < <(step_plan)
   ((count > 0))
 }
 
