@@ -2,7 +2,7 @@
 
 One architecture decision record per design problem. The architect writes it from what
 was understood of the assignment, on the story's contract branch ("The
-branches", the architect's seat file). Before committing the draft for senior-architect review, the architect launches a
+branches", among the architect's rules). Before committing the draft for senior-architect review, the architect launches a
 security engineer under "Security design review" (the ADR flow). The engineer questions the draft and
 diagrams, writes `docs/llm-context/<adr-id>-security-r<N>.md` and returns to the architect.
 The architect answers the questions and appends a disposition for every finding. It then

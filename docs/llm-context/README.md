@@ -9,7 +9,7 @@ lessons index. What a card needs from one, the architect copies into the card.
 
 | File | Who writes | When | Template |
 |---|---|---|---|
-| `<task-id>-brief.md` | the architect | before each assignment: what the agent is told, sent as its prompt; a review's is `<plan-id>-review-<N>-brief.md`, a security run's `<adr-id>-security-r<N>-brief.md` | `_brief.md` |
+| `<brief id>-brief.md` | the architect | before each attempt of an assignment: what the agent is told, sent as its prompt; a review's is `<plan-id>-review-<N>-brief.md`, a security run's `<adr-id>-security-r<N>-brief.md` | `_brief.md` |
 | `<adr-id>-security-r<N>.md` | the security engineer; the architect appends its response | before the reconciled ADR's commit and senior review; a new revision, the next run, after security-relevant design changes; at most three runs for one design | `_security.md` |
 | `<task-id>-report.md` | the coder | every card: the preflight block before any edit, the completion block before the commit | `_report.md` |
 | `<task-id>-<slug>.md` | the coder | only on a block, a misleading card or a question | `_note.md` |

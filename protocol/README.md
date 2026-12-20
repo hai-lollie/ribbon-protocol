@@ -4,8 +4,9 @@ Each rule of the Ribbon Protocol lives in one file here. `scripts/ribbon-render-
 structure file and the pieces that it includes into one text:
 
 - `whole-structure.md` renders the root `AGENTS.md`, the whole protocol in one file;
-- `project-structure.md` renders the block of a full install, with
-  `--set PROTOCOL_DIR=.ribbon/protocol`; `--seat-files` names the seat files that it installs;
+- `project-structure.md` renders the block that a full install wrote before its step files, with
+  `--set PROTOCOL_DIR=.ribbon/protocol`; `--seat-files` names its seat files; the tests build an
+  older install from it;
 - `core-structure.md` renders the core of a full install, the rules that bind every seat at
   every step and the step table, with `--core`; `--steps` names the step files that its install writes;
 - `standalone-structure.md` renders the block of a standalone install in `AGENTS.local.md`,

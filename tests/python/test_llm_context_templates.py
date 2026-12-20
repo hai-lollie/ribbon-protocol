@@ -87,7 +87,7 @@ BRIEF_HEADINGS = [
     "## Lessons",
     "## Notes",
 ]
-BRIEF_ROW_START = "| `<task-id>-brief.md` | the architect |"
+BRIEF_ROW_START = "| `<brief id>-brief.md` | the architect |"
 BRIEF_RULE_LEAD = "- **A brief follows `_brief.md`.**"
 BRIEF_RULE_NEVER_REWRITTEN = "never rewritten once sent"
 # A metadata value may escape only \" , \\ , \n and \r; no other escape passes.
