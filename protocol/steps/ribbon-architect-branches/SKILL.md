@@ -1,6 +1,6 @@
 ---
 name: ribbon-architect-branches
-description: "Use when this holds: a merge, a push or a pull request not done yet, which the record shows the senior architect approved, or her AFK word allows."
+description: "Use when this holds: a merge, a push or a pull request not done yet, which the record shows the senior architect approved, or her AFK word allows; or a plan that the record shows merged or abandoned, with records not in `history/` yet."
 ---
 <!-- ribbon:seat-guard -->
 
@@ -13,6 +13,8 @@ other change of a branch.
 <!-- ribbon:include guidance/branches.md -->
 
 <!-- ribbon:include parts/homes/08-history-and-lessons.md -->
+
+<!-- ribbon:include parts/homes/07-a-live-record.md -->
 
 Next step: the step that the merged work leads to: coder control for the next card, or the review; after a push or a
 pull request that merged nothing, the request recorded, and stop.

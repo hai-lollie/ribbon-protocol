@@ -183,8 +183,9 @@ card and bumps its `revision`, on the story's contract branch, and merges it int
 before the coder is told: a coder whose branch has diverged reads it there (`git show
 main:docs/tasks/<task-id>.yaml`) and rebases only when the architect says so, after a gate.
 
-In `docs/llm-context/`, `<task-id>-brief.md`, the architect's brief to each assignment, is written
-from `_brief.md`.
+In `docs/llm-context/`, `<brief id>-brief.md`, the architect's brief to each attempt of an
+assignment, is written from `_brief.md`, whose first line names the rule for the brief id; a brief
+is never rewritten once sent.
 
 A card's report is `docs/llm-context/<task-id>-report.md`, and a note on a block or a question is
 `<task-id>-<slug>.md`; the plan's handoff, `<plan-id>-handoff.md`, is five lines, rewritten each
