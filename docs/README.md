@@ -2,8 +2,8 @@ Seeded from the Ribbon Protocol, <ribbon-version>.
 
 # docs
 
-The homes of the belt. The protocol itself is the Ribbon block of the project's `AGENTS.md`
-(or `AGENTS.local.md`) and the seat files that it names; this file says who writes where and
+The homes of the belt. The protocol itself is the Ribbon block of the project's `AGENTS.md` with
+the step files that it names, or the block of `AGENTS.local.md` with its seat files; this file says who writes where and
 who reads what. The senior architect is
 a person and never an LLM; "the architect" alone is the LLM seat.
 
@@ -31,6 +31,7 @@ has a home above. Git ignores it through its own `.gitignore`, unless another wa
 and only the architect and the senior architect remove its files.
 
 `field-guide.md` is the long-form guide. An architect new to
-the protocol reads the Ribbon block, its seat files, this file, and then the field guide. An
-architect inside Herdr also reads its seat file, the Herdr overlay, before execution. That is
-the full context.
+the protocol reads the Ribbon block, this file, and then the field guide. In a full install it
+reads a step file only when the block's step table says that its step starts; in a standalone
+install it reads the seat files that the block names. An architect inside Herdr also reads the
+Herdr rules before execution. That is the full context.

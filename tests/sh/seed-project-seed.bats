@@ -251,8 +251,8 @@ setup() {
   local number=0 row mode name destination repo head
   local -a flags
   for row in \
-    'seed CLAUDE.md .ribbon/protocol/actors/architect.md' \
-    'seed AGENTS.local.md .ribbon/protocol/flows/adr.md' \
+    'seed CLAUDE.md .ribbon/skills/ribbon-architect-design/SKILL.md' \
+    'seed AGENTS.local.md .ribbon/skills/ribbon-any-gate/references/gate.md' \
     'seed CLAUDE.md docs/.ribbon-full-install' \
     'seed CLAUDE.local.md docs/tasks/_template.task.yaml' \
     'amend CLAUDE.md rules/testing.md' \

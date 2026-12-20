@@ -1,0 +1,362 @@
+#!/usr/bin/env bats
+# The full installer's step files under .ribbon/skills/: the move, the receipt, the removal.
+# The seeder runs with </dev/null on stdin: it asks its questions of a terminal, and waits.
+# A fact is read where it is written: a refusal on stderr, a report on stdout, bytes through cmp.
+# ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
+
+setup_file() {
+  bats_require_minimum_version 1.5.0
+  load 'test_helper/common'
+  load 'test_helper/seed-project'
+  find_host_gnu_realpath
+  make_stock_macos
+  make_homebrew_coreutils
+  apply_the_tool_set
+}
+
+setup() {
+  load 'test_helper/common'
+  load 'test_helper/seed-project'
+}
+
+STEP_FILE='.ribbon/skills/ribbon-old-step/SKILL.md'
+REFERENCE='.ribbon/skills/ribbon-old-step/references/notes.md'
+PROJECT_SKILL='.ribbon/skills/our-skill/SKILL.md'
+
+# Writes each file and names it in the receipt with its digest, as an install of step files does.
+record_step_files() {
+  local repo="$1"
+  shift
+  python3 - "${repo}" "$@" << 'PY'
+import hashlib
+import os
+import pathlib
+import sys
+
+repo = pathlib.Path(sys.argv[1])
+entries = b""
+for name in sys.argv[2:]:
+    path = repo / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = b"A step file of an older template: " + os.fsencode(name) + b"\n"
+    path.write_bytes(text)
+    entries += b"file\0" + os.fsencode(name) + b"\0" + hashlib.sha256(text).hexdigest().encode() + b"\0"
+with open(repo / "docs/.ribbon-full-install-receipt", "ab") as stream:
+    stream.write(entries)
+PY
+  git -C "${repo}" add -- docs/.ribbon-full-install-receipt "$@"
+  git -C "${repo}" commit -qm "step files recorded"
+}
+
+# Names a path in the receipt and writes no file: a file system may refuse a name that is not UTF-8.
+name_in_receipt() {
+  python3 - "$1" "$2" << 'PY'
+import os
+import pathlib
+import sys
+
+entry = b"file\0" + os.fsencode(sys.argv[2]) + b"\0" + b"0" * 64 + b"\0"
+with open(pathlib.Path(sys.argv[1]) / "docs/.ribbon-full-install-receipt", "ab") as stream:
+    stream.write(entry)
+PY
+  git -C "$1" add -- docs/.ribbon-full-install-receipt
+  git -C "$1" commit -qm "a path named in the receipt"
+}
+
+# A skill of the project's own, committed beside the protocol's step files.
+add_project_skill() {
+  mkdir -p "$1/${PROJECT_SKILL%/*}"
+  printf 'A skill of the project.\n' > "$1/${PROJECT_SKILL}"
+  git -C "$1" add -- "${PROJECT_SKILL}"
+  git -C "$1" commit -qm "a skill of the project"
+}
+
+# Prints whether the receipt names the path; the receipt is NUL-separated raw bytes.
+receipt_names() {
+  python3 - "$1/docs/.ribbon-full-install-receipt" "$2" << 'PY'
+import sys
+
+fields = open(sys.argv[1], "rb").read().split(b"\0")
+print("receipt names it:", sys.argv[2].encode() in fields)
+PY
+}
+
+@test 'update retires a recorded step file the template does not name' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  record_step_files "${repo}" "${STEP_FILE}" "${REFERENCE}"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+
+  assert_success
+  assert_not_exists "${repo}/${STEP_FILE}"
+  assert_not_exists "${repo}/${REFERENCE}"
+  assert_not_exists "${repo}/.ribbon/skills/ribbon-old-step"
+  run --separate-stderr git -C "${repo}" show --name-only --format= HEAD
+  assert_success
+  assert_line "${STEP_FILE}"
+  assert_line "${REFERENCE}"
+  run --separate-stderr receipt_names "${repo}" "${STEP_FILE}"
+  assert_success
+  assert_output 'receipt names it: False'
+}
+
+@test 'update leaves a skill of the project beside a retired step file' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  add_project_skill "${repo}"
+  record_step_files "${repo}" "${STEP_FILE}"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+
+  assert_success
+  assert_not_exists "${repo}/.ribbon/skills/ribbon-old-step"
+  run --separate-stderr cat "${repo}/${PROJECT_SKILL}"
+  assert_success
+  assert_output 'A skill of the project.'
+}
+
+@test 'update refuses a receipt that names another file under ribbon skills' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  record_step_files "${repo}" "${PROJECT_SKILL}"
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  local head="${output}"
+  cp -R "${repo}" "${SANDBOX}/before"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'invalid full-install ownership receipt; nothing changed'
+  project_unchanged_since "${SANDBOX}/before" "${repo}"
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
+  assert_success
+  assert_output "${head}"
+}
+
+@test 'uninstall removes a recorded step file and the folders it empties' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  record_step_files "${repo}" "${STEP_FILE}" "${REFERENCE}"
+
+  run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
+
+  assert_success
+  assert_not_exists "${repo}/${STEP_FILE}"
+  assert_not_exists "${repo}/${REFERENCE}"
+  only_the_temporary_directory_remains "${repo}"
+}
+
+@test 'uninstall keeps an edited step file' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  record_step_files "${repo}" "${STEP_FILE}" "${REFERENCE}"
+  printf 'A project edit.\n' >> "${repo}/${STEP_FILE}"
+
+  run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
+
+  assert_success
+  grep -Fxq "  ${STEP_FILE}" "${SANDBOX}/output"
+  run --separate-stderr tail -n 1 "${repo}/${STEP_FILE}"
+  assert_success
+  assert_output 'A project edit.'
+  assert_not_exists "${repo}/${REFERENCE}"
+  assert_not_exists "${repo}/.ribbon/skills/ribbon-old-step/references"
+}
+
+@test 'uninstall leaves a skill of the project' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  add_project_skill "${repo}"
+  record_step_files "${repo}" "${STEP_FILE}"
+
+  run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
+
+  assert_success
+  assert_not_exists "${repo}/.ribbon/skills/ribbon-old-step"
+  run --separate-stderr cat "${repo}/${PROJECT_SKILL}"
+  assert_success
+  assert_output 'A skill of the project.'
+}
+
+@test 'update moves a seat file install to the step files' {
+  new_repo
+  local repo="${SANDBOX}/example-project" path installed count=0
+  seed_with_seat_files "${repo}"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+
+  assert_success
+  assert_line "  .ribbon/        $(($(step_plan | wc -l))) step files written, $(($(wc -l < "${SANDBOX}/seat-plan"))) removed"
+  while IFS=$'\t' read -r path installed; do
+    render_step_file "${path}" > "${SANDBOX}/step-expected"
+    assert_files_equal "${SANDBOX}/step-expected" "${repo}/.ribbon/skills/${installed}"
+    count=$((count + 1))
+  done < <(step_plan)
+  ((count > 0))
+  assert_not_exists "${repo}/.ribbon/protocol"
+  run --separate-stderr git -C "${repo}" show --name-status --format= HEAD -- .ribbon/protocol
+  assert_success
+  assert_line $'D\t.ribbon/protocol/actors/architect.md'
+  run --separate-stderr receipt_names "${repo}" .ribbon/protocol/actors/architect.md
+  assert_success
+  assert_output 'receipt names it: False'
+  run --separate-stderr git -C "${repo}" status --porcelain
+  assert_success
+  refute_output
+}
+
+@test 'update moves the block of a seat file install to the core and keeps the roster and the gate' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  seed_with_seat_files "${repo}"
+  edit_in_place "${repo}/AGENTS.md" "s/TODO(belt): a person's name/Lollie/"
+  edit_in_place "${repo}/AGENTS.md" \
+    's/^The gate: TODO(belt): the exact commands, in order\.$/The gate: make lint, then make test./'
+  git -C "${repo}" commit -qm "roster and gate" -- AGENTS.md
+  extract_block "${repo}/AGENTS.md" > "${SANDBOX}/old-block"
+  {
+    printf '%s\n' "${START_MARK}"
+    render_protocol --core --keep-from "${SANDBOX}/old-block" core-structure.md
+    printf '%s\n' "${END_MARK}"
+  } > "${SANDBOX}/block-expected"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+
+  assert_success
+  extract_block "${repo}/AGENTS.md" > "${SANDBOX}/block-after"
+  assert_files_equal "${SANDBOX}/block-expected" "${SANDBOX}/block-after"
+  assert_file_contains "${repo}/AGENTS.md" 'Lollie'
+  assert_file_contains "${repo}/AGENTS.md" 'The gate: make lint, then make test\.'
+}
+
+@test 'update refuses a gate written as a code block, names its line, and changes nothing' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  python3 - "${repo}/AGENTS.md" << 'PY'
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+old = "The gate: TODO(belt): the exact commands, in order.\n"
+path.write_text(text.replace(old, "The gate:\n\n```sh\nmake test\n```\n", 1))
+PY
+  git -C "${repo}" commit -qm "a gate in a code block" -- AGENTS.md
+  cp -a "${repo}" "${SANDBOX}/project-before"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+
+  assert_failure 1
+  local fence
+  fence="$(grep -n -F -x -- "$(printf '\140\140\140sh')" "${repo}/AGENTS.md" | cut -d: -f1)"
+  assert_stderr --partial "AGENTS.md, line ${fence}: the kept region gate holds a code block"
+  assert_stderr --partial "write the gate's commands inline or as a list"
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
+@test 'update names the line of the real block, past a start mark with two carriage returns' {
+  new_repo
+  local repo="${SANDBOX}/example-project" fence
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  # The extraction takes the bare mark or one CR; a mark with two CRs before the block is text.
+  python3 - "${repo}/AGENTS.md" "${START_MARK}" << 'PY'
+import pathlib
+import sys
+
+path, mark = pathlib.Path(sys.argv[1]), sys.argv[2]
+text = path.read_bytes().decode()
+old = "The gate: TODO(belt): the exact commands, in order.\n"
+text = text.replace(old, "The gate:\n\n```sh\nmake test\n```\n", 1)
+path.write_bytes(("A preface.\n" + mark + "\r\r\nMore preface.\n").encode() + text.encode())
+PY
+  git -C "${repo}" commit -qm "a preface and a gate in a code block" -- AGENTS.md
+  cp -a "${repo}" "${SANDBOX}/project-before"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+
+  assert_failure 1
+  fence="$(grep -n -F -x -- "$(printf '\140\140\140sh')" "${repo}/AGENTS.md" | cut -d: -f1)"
+  assert_stderr --partial "AGENTS.md, line ${fence}: the kept region gate holds a code block"
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
+@test 'update refuses a receipt that names a step id longer than the renderer takes' {
+  new_repo
+  local repo="${SANDBOX}/example-project" long
+  long=".ribbon/skills/ribbon-$(printf 'a%.0s' {1..58})/SKILL.md"
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  record_step_files "${repo}" "${long}"
+  cp -a "${repo}" "${SANDBOX}/project-before"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'invalid full-install ownership receipt; nothing changed'
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
+@test 'update refuses a receipt that names a reference the renderer cannot write' {
+  # One sandbox per name, named by its number, so a failure's paths name the case.
+  local number=0 name repo
+  for name in $'a\x7fb.md' $'a\xffb.md' $'a\x60b.md'; do
+    number=$((number + 1))
+    new_repo "name-${number}"
+    repo="${SANDBOX}/example-project"
+    run --separate-stderr seed "${repo}" < /dev/null
+    assert_success
+    name_in_receipt "${repo}" ".ribbon/skills/ribbon-any-gate/references/${name}"
+
+    run --separate-stderr seed --update "${repo}" < /dev/null
+
+    assert_failure 1
+    assert_stderr --partial 'invalid full-install ownership receipt; nothing changed'
+  done
+}
+
+@test 'install writes a reference named SKILL.md as a reference' {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
+  local reference='steps/ribbon-any-gate/references/SKILL.md'
+  copy_template "${template}"
+  printf 'Extra gate notes.\n' > "${template}/protocol/${reference}"
+  cat >> "${template}/protocol/steps/ribbon-any-gate/SKILL.md" << 'EOF'
+
+The extra notes are `references/SKILL.md`.
+EOF
+
+  run --separate-stderr seed --ribbon-home "${template}" "${repo}" < /dev/null
+
+  assert_success
+  render_with_template "${template}" --reference "${reference}" > "${SANDBOX}/reference-expected"
+  assert_files_equal "${SANDBOX}/reference-expected" "${repo}/.ribbon/skills/${reference#steps/}"
+}
+
+@test 'uninstall says where the live assignments are' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+
+  run --separate-stderr seed --uninstall "${repo}" < /dev/null
+
+  assert_success
+  assert_line "Live assignments keep the rules of their briefing's commit until they end; the architect's record names them."
+}

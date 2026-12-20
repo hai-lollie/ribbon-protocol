@@ -3,12 +3,13 @@
 # Ribbon Protocol, ribbon 2
 
 This file is the whole protocol in one file, rendered from the pieces under `protocol/`. A full
-install renders its own block into the project's `AGENTS.md` and each seat's files under
-`.ribbon/protocol/`, and a standalone install into `AGENTS.local.md` and its instance. The
-long-form guide is `docs/field-guide.md`; the schemas and the templates live
-under `docs/`. The optional Herdr overlay is `protocol/handlers/herdr_template.md`, which an
-install writes as the architect's seat file. An architect inside Herdr reads it before any Herdr
-execution; its rules govern orchestration only.
+install renders its core into the project's `AGENTS.md` and each step file under
+`.ribbon/skills/`, and a standalone install its block into `AGENTS.local.md` and its seat files
+into its instance. The long-form guide is `docs/field-guide.md`; the schemas and the templates
+live under `docs/`. The optional Herdr overlay is `protocol/handlers/herdr_template.md`: a
+standalone install writes it as the architect's seat file, and a full install's step files hold
+its rules. An architect inside Herdr reads them before any Herdr execution; they govern
+orchestration only.
 
 Guardrails for a multi-LLM engineering belt. Plan with intelligence. Implement with
 constraints. Verify with evidence. The architect defines what must be true, the coder
@@ -183,8 +184,9 @@ card and bumps its `revision`, on the story's contract branch, and merges it int
 before the coder is told: a coder whose branch has diverged reads it there (`git show
 main:docs/tasks/<task-id>.yaml`) and rebases only when the architect says so, after a gate.
 
-In `docs/llm-context/`, `<task-id>-brief.md`, the architect's brief to each assignment, is written
-from `_brief.md`.
+In `docs/llm-context/`, `<brief id>-brief.md`, the architect's brief to each attempt of an
+assignment, is written from `_brief.md`, whose first line names the rule for the brief id; a brief
+is never rewritten once sent.
 
 A card's report is `docs/llm-context/<task-id>-report.md`, and a note on a block or a question is
 `<task-id>-<slug>.md`; the plan's handoff, `<plan-id>-handoff.md`, is five lines, rewritten each

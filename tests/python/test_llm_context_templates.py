@@ -87,7 +87,7 @@ BRIEF_HEADINGS = [
     "## Lessons",
     "## Notes",
 ]
-BRIEF_ROW_START = "| `<task-id>-brief.md` | the architect |"
+BRIEF_ROW_START = "| `<brief id>-brief.md` | the architect |"
 BRIEF_RULE_LEAD = "- **A brief follows `_brief.md`.**"
 BRIEF_RULE_NEVER_REWRITTEN = "never rewritten once sent"
 # A metadata value may escape only \" , \\ , \n and \r; no other escape passes.
@@ -134,7 +134,7 @@ README_BRIEF_STANDALONE = (
 )
 README_BRIEF_NOTE_SLUG = "A note's slug never ends in `brief`"
 COST_MAPPING = "cost_measured:"
-BRIEF_HOMES_PHRASE = "`<task-id>-brief.md`, the architect's brief to each assignment"
+BRIEF_HOMES_PHRASE = "`<brief id>-brief.md`, the architect's brief to each attempt"
 FIRST_BRIEFING_PARAGRAPH = "first briefing"
 FIRST_BRIEFING_TEMPLATE = (
     "A coder's first briefing follows `docs/llm-context/_brief.md`"
@@ -178,6 +178,7 @@ BRANCHES_ARCHITECT_RECORDS = (
     "the architect never commits its records on a plan's branch"
 )
 HOMES = REPO / "protocol" / "parts" / "homes"
+LLM_CONTEXT_HOME = "`docs/llm-context/"
 OVERLAY = REPO / "protocol" / "handlers" / "herdr_template.md"
 HOMES_COMPACTED_FILE = "`<plan-id>-orchestration-compacted.md`"
 HOMES_SUMMARY_CAP = "summarized in at most 25 lines at 300 lines or 24 KB"
@@ -230,12 +231,17 @@ def intro_of(text):
     return intro
 
 
-def homes_text():
-    """The homes' pieces, protocol/parts/homes/*.md, as one flattened text."""
-    parts = sorted(HOMES.glob("*.md"))
-    return flattened(
-        line for part in parts for line in part.read_text(encoding="utf-8").splitlines()
-    )
+def homes_sentence(locator):
+    """The flattened sentence of protocol/parts/homes/*.md that holds locator."""
+    sentences = [
+        sentence
+        for part in sorted(HOMES.glob("*.md"))
+        for block in part.read_text(encoding="utf-8").split("\n\n")
+        for sentence in flattened(block.splitlines()).split(". ")
+    ]
+    holders = [sentence for sentence in sentences if locator in sentence]
+    assert holders, f"no sentence of protocol/parts/homes/ holds {locator!r}"
+    return holders[0]
 
 
 def paragraph_holding(text, locator):
@@ -621,14 +627,14 @@ def test_the_summary_section_names_the_path_of_its_full_entries():
 
 
 def test_the_homes_of_the_orchestration_report_name_the_summary_cap():
-    assert HOMES_SUMMARY_CAP in homes_text(), (
-        f"protocol/parts/homes/ lacks {HOMES_SUMMARY_CAP!r}"
+    assert LLM_CONTEXT_HOME in homes_sentence(HOMES_SUMMARY_CAP), (
+        f"the homes' sentence of {HOMES_SUMMARY_CAP!r} lacks {LLM_CONTEXT_HOME!r}"
     )
 
 
 def test_the_homes_of_the_orchestration_report_name_its_compacted_file():
-    assert HOMES_COMPACTED_FILE in homes_text(), (
-        f"protocol/parts/homes/ lacks {HOMES_COMPACTED_FILE!r}"
+    assert LLM_CONTEXT_HOME in homes_sentence(HOMES_COMPACTED_FILE), (
+        f"the homes' sentence of {HOMES_COMPACTED_FILE!r} lacks {LLM_CONTEXT_HOME!r}"
     )
 
 
@@ -714,7 +720,9 @@ def test_the_readme_lessons_row_names_the_history_file_of_the_oldest_lines():
 
 
 def test_the_homes_of_llm_context_name_the_lessons_index():
-    assert "`lessons.md`" in homes_text(), "protocol/parts/homes/ lacks '`lessons.md`'"
+    assert LLM_CONTEXT_HOME in homes_sentence("`lessons.md`"), (
+        f"the homes' sentence of '`lessons.md`' lacks {LLM_CONTEXT_HOME!r}"
+    )
 
 
 def test_the_brief_template_starts_with_a_metadata_fence():
@@ -994,8 +1002,8 @@ def test_the_report_cost_block_names_the_brief_it_measures():
 
 
 def test_the_homes_of_llm_context_name_the_architects_brief():
-    assert BRIEF_HOMES_PHRASE in homes_text(), (
-        f"protocol/parts/homes/ lacks {BRIEF_HOMES_PHRASE!r}"
+    assert LLM_CONTEXT_HOME in homes_sentence(BRIEF_HOMES_PHRASE), (
+        f"the homes' sentence of {BRIEF_HOMES_PHRASE!r} lacks {LLM_CONTEXT_HOME!r}"
     )
 
 
@@ -1156,3 +1164,24 @@ def test_the_herdr_overlay_first_compensating_control_names_the_briefs_boundarie
         "the first compensating control of the Herdr overlay lacks "
         f"{OVERLAY_BRIEF_MARGIN!r}"
     )
+
+
+def flat_text(relative):
+    """A repository file's text, its whitespace runs made single spaces."""
+    return " ".join((REPO / relative).read_text(encoding="utf-8").split())
+
+
+def test_the_docs_readme_reads_a_step_file_only_when_its_step_starts():
+    step_files = (
+        "In a full install it reads a step file only when the block's step table says "
+        "that its step starts"
+    )
+    assert step_files in flat_text("docs/README.md")
+
+
+def test_the_readme_reads_a_step_file_at_the_commit_of_its_step_or_briefing():
+    commits = (
+        "the architect reads its step file at the `main` commit that it resolves, "
+        "and an assignment at the commit that its briefing names"
+    )
+    assert commits in flat_text("README.md")

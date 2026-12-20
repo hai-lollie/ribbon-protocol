@@ -250,7 +250,7 @@ setup() {
   # The template lacks the script the seed installs as the hook's copy.
   assert_not_exists "${template}/scripts/ribbon-worktree-links"
   cp "${PROJ}/docs/.ribbon-full-install-receipt" "${SANDBOX}/receipt.before"
-  cp -R "${PROJ}/.ribbon/protocol" "${SANDBOX}/seats.before"
+  cp -R "${PROJ}/.ribbon/skills" "${SANDBOX}/steps.before"
   cp "${PROJ}/.git/config" "${SANDBOX}/config.before"
   head="$(gitc rev-parse HEAD)"
   run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
@@ -260,7 +260,7 @@ setup() {
   grep -Fxq "ribbon-seed-project: template not found: ${template}/scripts/ribbon-worktree-links (point --ribbon-home at the template repo)" \
     "${BATS_TEST_TMPDIR}/stderr"
   assert_files_equal "${PROJ}/docs/.ribbon-full-install-receipt" "${SANDBOX}/receipt.before"
-  assert_project_unchanged_since "${SANDBOX}/seats.before" "${PROJ}/.ribbon/protocol"
+  assert_project_unchanged_since "${SANDBOX}/steps.before" "${PROJ}/.ribbon/skills"
   assert_files_equal "${PROJ}/.git/config" "${SANDBOX}/config.before"
   [[ "$(gitc rev-parse HEAD)" = "${head}" ]]
 }
@@ -298,7 +298,7 @@ setup() {
   assert_failure
   assert_not_exists "${PROJ}/.git/ribbon"
   assert_not_exists "${PROJ}/docs/README.md"
-  assert_not_exists "${PROJ}/.ribbon/protocol"
+  assert_not_exists "${PROJ}/.ribbon/skills"
   run ! grep -qF '<!-- ribbon:full-install:start -->' "${PROJ}/AGENTS.md"
 }
 
@@ -376,10 +376,11 @@ setup() {
   assert_success
   # An extra stderr line after the flush would sit inside this block and fail it.
   sed -n '/^Would remove Ribbon-owned paths or blocks:$/,$p' \
-    "${BATS_TEST_TMPDIR}/preview" | tail -n 5 > "${BATS_TEST_TMPDIR}/planned"
+    "${BATS_TEST_TMPDIR}/preview" | tail -n 6 > "${BATS_TEST_TMPDIR}/planned"
   printf '%s\n' "  ${PROJ}/.git/config (hook.ribbon-worktree-links section)" \
     '  docs/.ribbon-full-install-receipt' 'Left in place:' \
     "  ${folder} (not a real folder; left as is)" \
+    "Live assignments keep the rules of their briefing's commit until they end; the architect's record names them." \
     'Dry run only; use --uninstall --remove-ribbon to apply.' \
     > "${BATS_TEST_TMPDIR}/expected"
   assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/planned"
@@ -549,6 +550,8 @@ print("Would remove Ribbon-owned paths or blocks:")
 for entry in entries:
     print(entry)
 print("  docs/.ribbon-full-install-receipt")
+print("Live assignments keep the rules of their briefing's commit until they end;"
+      " the architect's record names them.")
 print("Dry run only; use --uninstall --remove-ribbon to apply.")
 PY
   run run_saving_report "${BATS_TEST_TMPDIR}/preview" seed_uninstall "${PROJ}"
@@ -741,18 +744,18 @@ PY
   SANDBOX="$(mktemp -d "${BATS_TEST_TMPDIR}/sandbox.XXXXXX")"
   SANDBOX="$(cd -P "${SANDBOX}" && pwd -P)"
   PROJ="${SANDBOX}/bare"
-  local seat="${PROJ}/.ribbon/protocol/flows/adr.md"
+  local step="${PROJ}/.ribbon/skills/ribbon-any-gate/SKILL.md"
   mkdir -p "${PROJ}"
   printf '# bare AGENTS\n' > "${PROJ}/AGENTS.md"
   seed_install "${PROJ}"
-  printf 'edited by hand\n' >> "${seat}"
+  printf 'edited by hand\n' >> "${step}"
   git -C "${PROJ}" init -q --bare -b main
   cp -a "${PROJ}" "${SANDBOX}/bare.before"
   run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     seed_update "${PROJ}"
   assert_failure 1
   [[ "$(tail -n 1 "${BATS_TEST_TMPDIR}/stderr")" = "ribbon-seed-project: ${PROJ} ${NO_WORK_TREE_REFUSAL}" ]]
-  [[ "$(tail -n 1 "${seat}")" = 'edited by hand' ]]
+  [[ "$(tail -n 1 "${step}")" = 'edited by hand' ]]
   assert_project_unchanged_since "${SANDBOX}/bare.before" "${PROJ}"
 }
 
@@ -914,8 +917,8 @@ PY
     run run_saving_streams "${BATS_TEST_TMPDIR}/stdout" "${BATS_TEST_TMPDIR}/stderr" \
     "${FULL_INSTALLER}" --uninstall --remove-ribbon --yes "${PROJ}"
   assert_failure 1
-  assert_not_exists "${PROJ}/.ribbon/protocol"
-  grep -Fxq '  .ribbon/protocol' "${BATS_TEST_TMPDIR}/stderr"
+  assert_not_exists "${PROJ}/.ribbon/skills"
+  grep -Fxq '  .ribbon/skills' "${BATS_TEST_TMPDIR}/stderr"
   grep -Fxq 'ribbon-seed-project: uninstall stopped at docs/.ribbon-full-install-receipt: [Errno 5] Input/output error' \
     "${BATS_TEST_TMPDIR}/stderr"
 }

@@ -50,23 +50,74 @@ template_version() {
   head -1 "${RIBBON_HOME}/VERSION"
 }
 
-# The template's renderer, the oracle for the block and the seat files.
+# The template's renderer, the oracle for the block and the step files.
 render_protocol() {
-  "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
-    --protocol "${RIBBON_HOME}/protocol" \
-    --set PROTOCOL_DIR=.ribbon/protocol "$@"
+  "${RIBBON_HOME}/scripts/ribbon-render-protocol" --protocol "${RIBBON_HOME}/protocol" "$@"
 }
 
-# A full install's seat plan: '<piece><TAB><installed path>' lines.
-seat_plan() {
-  render_protocol --seat-files project-structure.md
+# A full install's step plan: '<piece><TAB><installed path under .ribbon/skills/>' lines.
+step_plan() {
+  render_protocol --steps core-structure.md
 }
 
-# The full-install block of I6, byte for byte.
+# One step file or reference, as the installer renders it from its piece.
+render_step_file() {
+  local mode=--reference
+  [[ "$1" =~ ^steps/[^/]+/SKILL\.md$ ]] && mode=--step
+  render_protocol "${mode}" "$1"
+}
+
+# The full-install block of I6, byte for byte: the core.
 expected_block() {
   printf '\n%s\n' "${START_MARK}"
-  render_protocol project-structure.md
+  render_protocol --core core-structure.md
   printf '%s\n' "${END_MARK}"
+}
+
+# A full install as the template before the step files wrote it: the block of
+# project-structure.md and its seat files under .ribbon/protocol/, in the receipt; no step file.
+seed_with_seat_files() {
+  local repo="$1" seats="${SANDBOX}/seat-plan" block="${SANDBOX}/seat-block" piece installed
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  render_protocol --set PROTOCOL_DIR=.ribbon/protocol project-structure.md > "${block}"
+  render_protocol --set PROTOCOL_DIR=.ribbon/protocol --seat-files project-structure.md > "${seats}"
+  while IFS=$'\t' read -r piece installed; do
+    mkdir -p "${SANDBOX}/seat-renders/${installed%/*}"
+    render_protocol --set PROTOCOL_DIR=.ribbon/protocol "${piece}" \
+      > "${SANDBOX}/seat-renders/${installed}"
+  done < "${seats}"
+  python3 - "${repo}" "${block}" "${seats}" "${SANDBOX}/seat-renders" \
+    "${START_MARK}" "${END_MARK}" << 'PY'
+import hashlib
+import pathlib
+import shutil
+import sys
+
+repo, block, seats, renders = (pathlib.Path(arg) for arg in sys.argv[1:5])
+start, end = sys.argv[5], sys.argv[6]
+head, rest = (repo / "AGENTS.md").read_text().split(start + "\n", 1)
+tail = rest.split(end + "\n", 1)[1]
+(repo / "AGENTS.md").write_text(head + start + "\n" + block.read_text() + end + "\n" + tail)
+shutil.rmtree(repo / ".ribbon" / "skills")
+receipt = repo / "docs" / ".ribbon-full-install-receipt"
+fields = receipt.read_bytes().split(b"\0")
+kept = [fields[0]]
+for index in range(1, len(fields) - 1, 3):
+    if not fields[index + 1].startswith(b".ribbon/skills/"):
+        kept += fields[index:index + 3]
+for line in seats.read_text().splitlines():
+    installed = line.split("\t")[1]
+    text = (renders / installed).read_bytes()
+    target = repo / ".ribbon" / "protocol" / installed
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(text)
+    kept += [b"file", (".ribbon/protocol/" + installed).encode(),
+             hashlib.sha256(text).hexdigest().encode()]
+receipt.write_bytes(b"\0".join(kept) + b"\0")
+PY
+  git -C "${repo}" add -A -- AGENTS.md docs .ribbon/protocol .ribbon/skills
+  git -C "${repo}" commit -qm "a full install with seat files"
 }
 
 copy_template() {
@@ -82,8 +133,7 @@ copy_template() {
 render_with_template() {
   local template="$1"
   shift
-  "${template}/scripts/ribbon-render-protocol" --protocol "${template}/protocol" \
-    --set PROTOCOL_DIR=.ribbon/protocol "$@"
+  "${template}/scripts/ribbon-render-protocol" --protocol "${template}/protocol" "$@"
 }
 
 extract_block() {
@@ -149,7 +199,7 @@ first = True
 
 def rmdir(path, *args, **kwargs):
     name = os.path.basename(os.fsdecode(path))
-    if os.environ.get("RIBBON_FAULT_MODE") == "rmdir-permission" and name == "protocol":
+    if os.environ.get("RIBBON_FAULT_MODE") == "rmdir-permission" and name == "skills":
         raise PermissionError(errno.EACCES, "Permission denied", path)
     return real_rmdir(path, *args, **kwargs)
 
@@ -157,7 +207,7 @@ def unlink(path, *args, **kwargs):
     global first
     name = os.path.basename(os.fsdecode(path))
     mode = os.environ["RIBBON_FAULT_MODE"]
-    if mode == "permission" and name == "architect.md":
+    if mode == "permission" and name == "SKILL.md":
         raise PermissionError(errno.EACCES, "Permission denied", path)
     result = real_unlink(path, *args, **kwargs)
     if mode == "swap" and first and name == "README.md":

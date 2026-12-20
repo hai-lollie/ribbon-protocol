@@ -23,6 +23,9 @@ setup() {
   load 'test_helper/seed-project'
 }
 
+# The step that a test's template drops; its folder holds SKILL.md and one reference.
+RETIRED_STEP='.ribbon/skills/ribbon-any-research'
+
 @test 'update keeps the crlf bytes around the block' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
@@ -98,7 +101,7 @@ elif data[finish:finish + 1] == b"\n":
 sys.stdout.buffer.write(data[begin:finish])
 PY
   printf '%s\n' "${START_MARK}" > "${SANDBOX}/block-expected"
-  render_with_template "${template}" --keep-from "${SANDBOX}/old-block" project-structure.md \
+  render_with_template "${template}" --core --keep-from "${SANDBOX}/old-block" core-structure.md \
     >> "${SANDBOX}/block-expected"
   printf '%s\n' "${END_MARK}" >> "${SANDBOX}/block-expected"
   extract_block "${repo}/AGENTS.md" > "${SANDBOX}/block-after"
@@ -164,13 +167,13 @@ PY
   assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
 }
 
-@test 'update refuses an edited seat file' {
+@test 'update refuses an edited step file' {
   new_repo
   local repo="${SANDBOX}/example-project"
 
   run --separate-stderr seed "${repo}" < /dev/null
   assert_success
-  printf '\nUser edit.\n' >> "${repo}/.ribbon/protocol/flows/adr.md"
+  printf '\nUser edit.\n' >> "${repo}/.ribbon/skills/ribbon-any-gate/SKILL.md"
   cp -a "${repo}" "${SANDBOX}/project-before"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" seed --update "${repo}" < /dev/null
@@ -178,7 +181,7 @@ PY
   assert_failure 1
   # The refusal is stderr's last line, raw in the file; as text, a final newline or NUL is lost.
   [[ "$(tail -n 1 "${SANDBOX}/stderr")" == "ribbon-seed-project: ${repo} ${UNCOMMITTED_CHANGES_REFUSAL}" ]]
-  run --separate-stderr tail -n 1 "${repo}/.ribbon/protocol/flows/adr.md"
+  run --separate-stderr tail -n 1 "${repo}/.ribbon/skills/ribbon-any-gate/SKILL.md"
   assert_success
   assert_output 'User edit.'
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"
@@ -207,78 +210,78 @@ PY
 @test 'update never writes through a staging name' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
-  local seat='.ribbon/protocol/flows/adr.md'
+  local step='.ribbon/skills/ribbon-any-gate/SKILL.md'
 
   run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   printf 'witness\n' > "${SANDBOX}/witness.md"
-  ln -s "${SANDBOX}/witness.md" "${repo}/${seat}.ribbon-new"
+  ln -s "${SANDBOX}/witness.md" "${repo}/${step}.ribbon-new"
   copy_template "${template}"
-  printf '\nAn edited sentence of the adr flow.\n' >> "${template}/protocol/flows/adr.md"
+  printf '\nAn edited sentence of the gate.\n' >> "${template}/protocol/steps/ribbon-any-gate/SKILL.md"
 
   run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
 
   run --separate-stderr grep -Fxq 'witness' "${SANDBOX}/witness.md"
   assert_success
-  assert_file_exists "${repo}/${seat}"
-  [[ ! -L "${repo}/${seat}" ]]
-  render_with_template "${template}" flows/adr.md > "${SANDBOX}/seat-expected"
-  assert_files_equal "${SANDBOX}/seat-expected" "${repo}/${seat}"
-  [[ -L "${repo}/${seat}.ribbon-new" ]]
-  run --separate-stderr readlink "${repo}/${seat}.ribbon-new"
+  assert_file_exists "${repo}/${step}"
+  [[ ! -L "${repo}/${step}" ]]
+  render_with_template "${template}" --step steps/ribbon-any-gate/SKILL.md > "${SANDBOX}/step-expected"
+  assert_files_equal "${SANDBOX}/step-expected" "${repo}/${step}"
+  [[ -L "${repo}/${step}.ribbon-new" ]]
+  run --separate-stderr readlink "${repo}/${step}.ribbon-new"
   assert_success
   assert_output "${SANDBOX}/witness.md"
 }
 
-@test 'update refuses to retire a seat through a linked parent' {
+@test 'update refuses to retire a step file through a linked parent' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
-  local retired='.ribbon/protocol/handlers/herdr.md'
+  local retired="${RETIRED_STEP}/SKILL.md"
 
   run --separate-stderr seed "${repo}" < /dev/null
   assert_success
-  mv "${repo}/.ribbon/protocol/handlers" "${SANDBOX}/outside-handlers"
-  ln -s "${SANDBOX}/outside-handlers" "${repo}/.ribbon/protocol/handlers"
-  cp "${SANDBOX}/outside-handlers/herdr.md" "${SANDBOX}/herdr.before"
+  mv "${repo}/${RETIRED_STEP}" "${SANDBOX}/outside-step"
+  ln -s "${SANDBOX}/outside-step" "${repo}/${RETIRED_STEP}"
+  cp "${SANDBOX}/outside-step/SKILL.md" "${SANDBOX}/step.before"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
   head="$(git -C "${repo}" rev-parse HEAD)"
   copy_template "${template}"
-  rm "${template}/protocol/handlers/herdr_template.md"
-  edit_in_place "${template}/protocol/seats.md" '/handlers\/herdr.md/d'
+  rm -r "${template}/protocol/steps/ribbon-any-research"
+  edit_in_place "${template}/protocol/steps/seat-lists.md" '/ribbon-any-research/d'
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
     seed --update --ribbon-home "${template}" "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq "unsafe destination: ${retired}" "${SANDBOX}/stderr"
-  assert_files_equal "${SANDBOX}/herdr.before" "${SANDBOX}/outside-handlers/herdr.md"
+  assert_files_equal "${SANDBOX}/step.before" "${SANDBOX}/outside-step/SKILL.md"
   assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
   run --separate-stderr git -C "${repo}" rev-parse HEAD
   assert_success
   assert_output "${head}"
 }
 
-@test 'update refuses a retired seat in an unwritable folder before any write' {
+@test 'update refuses a retired step file in an unwritable folder before any write' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
   run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
   head="$(git -C "${repo}" rev-parse HEAD)"
-  # The template retires herdr.md, and the run would change a seat: the flow's new sentence.
+  # The template retires a step, and the run would change a step file: the gate's new sentence.
   copy_template "${template}"
-  rm "${template}/protocol/handlers/herdr_template.md"
-  edit_in_place "${template}/protocol/seats.md" '/handlers\/herdr.md/d'
-  printf '\nAn edited sentence of the adr flow.\n' >> "${template}/protocol/flows/adr.md"
-  chmod 0555 "${repo}/.ribbon/protocol/handlers"
+  rm -r "${template}/protocol/steps/ribbon-any-research"
+  edit_in_place "${template}/protocol/steps/seat-lists.md" '/ribbon-any-research/d'
+  printf '\nAn edited sentence of the gate.\n' >> "${template}/protocol/steps/ribbon-any-gate/SKILL.md"
+  chmod 0555 "${repo}/${RETIRED_STEP}"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
     seed --update --ribbon-home "${template}" "${repo}" < /dev/null
-  chmod u+w "${repo}/.ribbon/protocol/handlers"
+  chmod u+w "${repo}/${RETIRED_STEP}"
 
   assert_failure 1
-  printf '%s\n' "ribbon-seed-project: not writable: ${repo}/.ribbon/protocol/handlers" \
+  printf '%s\n' "ribbon-seed-project: not writable: ${repo}/${RETIRED_STEP}" \
     > "${SANDBOX}/refusal"
   # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
   # shellcheck disable=SC2016
@@ -291,39 +294,39 @@ PY
   assert_output "${head}"
 }
 
-@test 'update leaves a retired seat folder that it cannot remove, and commits the update' {
+@test 'update leaves a retired step folder that it cannot remove, and commits the update' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
   run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   head="$(git -C "${repo}" rev-parse HEAD)"
   copy_template "${template}"
-  rm "${template}/protocol/handlers/herdr_template.md"
-  edit_in_place "${template}/protocol/seats.md" '/handlers\/herdr.md/d'
-  # The retired seat's folder is writable and its parent is not: the file goes, the folder stays.
-  chmod 0555 "${repo}/.ribbon/protocol"
+  rm -r "${template}/protocol/steps/ribbon-any-research"
+  edit_in_place "${template}/protocol/steps/seat-lists.md" '/ribbon-any-research/d'
+  # The retired step's folder is writable and its parent is not: the files go, the folder stays.
+  chmod 0555 "${repo}/.ribbon/skills"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
     seed --update --ribbon-home "${template}" "${repo}" < /dev/null
-  chmod u+w "${repo}/.ribbon/protocol"
+  chmod u+w "${repo}/.ribbon/skills"
 
   assert_success
-  grep -Fq "note: left the folder ${repo}/.ribbon/protocol/handlers in place:" "${SANDBOX}/stderr"
-  assert_dir_exists "${repo}/.ribbon/protocol/handlers"
-  run --separate-stderr git -C "${repo}" diff --name-status "${head}" HEAD -- .ribbon/protocol/handlers
+  grep -Fq "note: left the folder ${repo}/${RETIRED_STEP} in place:" "${SANDBOX}/stderr"
+  assert_dir_exists "${repo}/${RETIRED_STEP}"
+  run --separate-stderr git -C "${repo}" diff --name-status "${head}" HEAD -- "${RETIRED_STEP}"
   assert_success
-  assert_output $'D\t.ribbon/protocol/handlers/herdr.md'
+  assert_output $'D\t.ribbon/skills/ribbon-any-research/SKILL.md\nD\t.ribbon/skills/ribbon-any-research/references/research.md'
 }
 
-@test 'update leaves the retired seat folders when it cannot read the project, and commits' {
+@test 'update leaves the retired step folders when it cannot read the project, and commits' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
   run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   head="$(git -C "${repo}" rev-parse HEAD)"
   copy_template "${template}"
-  rm "${template}/protocol/handlers/herdr_template.md"
-  edit_in_place "${template}/protocol/seats.md" '/handlers\/herdr.md/d'
+  rm -r "${template}/protocol/steps/ribbon-any-research"
+  edit_in_place "${template}/protocol/steps/seat-lists.md" '/ribbon-any-research/d'
   # The project's root is writable and searchable, not readable: the folder sweep cannot open it.
   chmod 0333 "${repo}"
 
@@ -333,9 +336,9 @@ PY
 
   assert_success
   grep -Fq "note: left the folders under ${repo}/.ribbon in place:" "${SANDBOX}/stderr"
-  run --separate-stderr git -C "${repo}" diff --name-status "${head}" HEAD -- .ribbon/protocol/handlers
+  run --separate-stderr git -C "${repo}" diff --name-status "${head}" HEAD -- "${RETIRED_STEP}"
   assert_success
-  assert_output $'D\t.ribbon/protocol/handlers/herdr.md'
+  assert_output $'D\t.ribbon/skills/ribbon-any-research/SKILL.md\nD\t.ribbon/skills/ribbon-any-research/references/research.md'
 }
 
 @test 'update commits when its stderr refuses the note of a folder it leaves' {
@@ -347,36 +350,38 @@ PY
   assert_success
   head="$(git -C "${repo}" rev-parse HEAD)"
   copy_template "${template}"
-  rm "${template}/protocol/handlers/herdr_template.md"
-  edit_in_place "${template}/protocol/seats.md" '/handlers\/herdr.md/d'
-  chmod 0555 "${repo}/.ribbon/protocol"
+  rm -r "${template}/protocol/steps/ribbon-any-research"
+  edit_in_place "${template}/protocol/steps/seat-lists.md" '/ribbon-any-research/d'
+  chmod 0555 "${repo}/.ribbon/skills"
 
   # Every write to /dev/full fails: the note of the folder left cannot be written.
   run run_saving_streams "${SANDBOX}/stdout" /dev/full \
     seed --update --ribbon-home "${template}" --rule testing --rule xunit-patterns "${repo}" < /dev/null
-  chmod u+w "${repo}/.ribbon/protocol"
+  chmod u+w "${repo}/.ribbon/skills"
 
   assert_success
-  assert_dir_exists "${repo}/.ribbon/protocol/handlers"
-  run --separate-stderr git -C "${repo}" diff --name-status "${head}" HEAD -- .ribbon/protocol/handlers
+  assert_dir_exists "${repo}/${RETIRED_STEP}"
+  run --separate-stderr git -C "${repo}" diff --name-status "${head}" HEAD -- "${RETIRED_STEP}"
   assert_success
-  assert_output $'D\t.ribbon/protocol/handlers/herdr.md'
+  assert_output $'D\t.ribbon/skills/ribbon-any-research/SKILL.md\nD\t.ribbon/skills/ribbon-any-research/references/research.md'
 }
 
-@test 'update keeps the mode of a rewritten seat' {
+@test 'update keeps the mode of a rewritten step file' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
 
   run --separate-stderr seed "${repo}" < /dev/null
   assert_success
-  chmod 0600 "${repo}/.ribbon/protocol/flows/adr.md"
+  chmod 0600 "${repo}/.ribbon/skills/ribbon-any-gate/SKILL.md"
   copy_template "${template}"
-  printf '\nAn edited sentence of the adr flow.\n' >> "${template}/protocol/flows/adr.md"
+  printf '\nAn edited sentence of the gate.\n' >> "${template}/protocol/steps/ribbon-any-gate/SKILL.md"
 
   run --separate-stderr seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
 
-  run --separate-stderr file_mode "${repo}/.ribbon/protocol/flows/adr.md"
+  render_with_template "${template}" --step steps/ribbon-any-gate/SKILL.md > "${SANDBOX}/step-expected"
+  assert_files_equal "${SANDBOX}/step-expected" "${repo}/.ribbon/skills/ribbon-any-gate/SKILL.md"
+  run --separate-stderr file_mode "${repo}/.ribbon/skills/ribbon-any-gate/SKILL.md"
   assert_success
   assert_output '600'
 }
@@ -435,27 +440,27 @@ PY
   assert_files_equal "${SANDBOX}/record-before" "${SANDBOX}/proj/docs/.ribbon-full-install"
 }
 
-@test 'update refuses to retire a seat a claude file links to' {
+@test 'update refuses to retire a step file a claude file links to' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
-  local retired='.ribbon/protocol/handlers/herdr.md'
+  local retired="${RETIRED_STEP}/SKILL.md"
 
   run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   ln -s "${retired}" "${repo}/CLAUDE.local.md"
-  cp "${repo}/${retired}" "${SANDBOX}/herdr-before"
+  cp "${repo}/${retired}" "${SANDBOX}/step-before"
   cp "${repo}/AGENTS.md" "${SANDBOX}/agents-before"
   head="$(git -C "${repo}" rev-parse HEAD)"
   copy_template "${template}"
-  rm "${template}/protocol/handlers/herdr_template.md"
-  edit_in_place "${template}/protocol/seats.md" '/handlers\/herdr.md/d'
+  rm -r "${template}/protocol/steps/ribbon-any-research"
+  edit_in_place "${template}/protocol/steps/seat-lists.md" '/ribbon-any-research/d'
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
     seed --update --ribbon-home "${template}" "${repo}" < /dev/null
 
   assert_failure 1
   grep -Fq "${retired} aliases CLAUDE.local.md; refusing to write it" "${SANDBOX}/stderr"
-  assert_files_equal "${SANDBOX}/herdr-before" "${repo}/${retired}"
+  assert_files_equal "${SANDBOX}/step-before" "${repo}/${retired}"
   assert_files_equal "${SANDBOX}/agents-before" "${repo}/AGENTS.md"
   run --separate-stderr git -C "${repo}" rev-parse HEAD
   assert_success
@@ -486,31 +491,34 @@ PY
   assert_output "${head}"
 }
 
-@test 'uninstall compares a seat with a region byte for byte' {
+@test 'uninstall compares a step file with a region byte for byte' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
-  local seat='.ribbon/protocol/flows/adr.md'
+  local step='.ribbon/skills/ribbon-any-gate/SKILL.md'
 
   copy_template "${template}"
-  cat >> "${template}/protocol/flows/adr.md" << 'EOF'
+  # A step file shows a comment only in a fenced block, so the region's marks stand in one.
+  cat >> "${template}/protocol/steps/ribbon-any-gate/SKILL.md" << 'EOF'
 
+```text
 <!-- ribbon:belt:start -->
 | Role | Agent | Model |
 |---|---|---|
 | Trusted verifier | the project's gate | tools |
 <!-- ribbon:belt:end -->
+```
 EOF
   run --separate-stderr seed --ribbon-home "${template}" "${repo}" < /dev/null
   assert_success
-  run --separate-stderr grep -Fq '<!-- ribbon:belt:start -->' "${repo}/${seat}"
+  run --separate-stderr grep -Fq '<!-- ribbon:belt:start -->' "${repo}/${step}"
   assert_success
 
   run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
   assert_success
 
   # The preview and the report are the run's own bytes, both streams in one file.
-  grep -Fxq "  ${seat}" "${SANDBOX}/output"
-  assert_not_exists "${repo}/${seat}"
+  grep -Fxq "  ${step}" "${SANDBOX}/output"
+  assert_not_exists "${repo}/${step}"
   run grep -Fq 'Review changed files manually' "${SANDBOX}/output"
   assert_failure
   grep -Fq 'Full-install removal complete' "${SANDBOX}/output"

@@ -42,6 +42,17 @@ def program():
         pytest.param("docs/README.md", 1, id="docs/README.md"),
         pytest.param("docs/llm-context/_x.md", 1, id="an-llm-context-template"),
         pytest.param(".ribbon/protocol/x/y.md", 2, id="a-seat-file-at-version-2"),
+        pytest.param(
+            ".ribbon/skills/ribbon-any-gate/SKILL.md", 2, id="a-step-file-at-version-2"
+        ),
+        pytest.param(
+            ".ribbon/skills/ribbon-any-gate/references/gate.md",
+            2,
+            id="a-reference-at-version-2",
+        ),
+        pytest.param(
+            ".ribbon/skills/ribbon-" + "a" * 57 + "/SKILL.md", 2, id="an-id-of-64"
+        ),
     ],
 )
 def test_permitted_accepts_a_path_the_receipt_may_own(program, name, version):
@@ -55,6 +66,49 @@ def test_permitted_accepts_a_path_the_receipt_may_own(program, name, version):
         pytest.param(".ribbon/protocol/../x/y.md", 2, id="a-dot-dot-path"),
         pytest.param(".ribbon/protocol/x/y.md", 1, id="a-seat-file-at-version-1"),
         pytest.param("docs/unlisted.md", 2, id="an-unlisted-file"),
+        pytest.param(
+            ".ribbon/skills/ribbon-any-gate/SKILL.md", 1, id="a-step-file-at-version-1"
+        ),
+        pytest.param(
+            ".ribbon/skills/our-skill/SKILL.md", 2, id="a-skill-of-the-project"
+        ),
+        pytest.param(
+            ".ribbon/skills/ribbon-any-gate/notes.md", 2, id="another-file-of-a-step"
+        ),
+        pytest.param(
+            ".ribbon/skills/ribbon-any-gate/references/deep/x.md",
+            2,
+            id="a-reference-in-a-folder",
+        ),
+        pytest.param(
+            ".ribbon/skills/ribbon-any-gate/references/gate.txt",
+            2,
+            id="a-reference-not-in-markdown",
+        ),
+        pytest.param(
+            ".ribbon/skills/ribbon-Any-gate/SKILL.md", 2, id="a-step-id-with-a-capital"
+        ),
+        pytest.param(".ribbon/skills/SKILL.md", 2, id="a-step-file-outside-its-folder"),
+        pytest.param(
+            ".ribbon/skills/ribbon-" + "a" * 58 + "/SKILL.md", 2, id="an-id-of-65"
+        ),
+        pytest.param(
+            ".ribbon/skills/ribbon-any-gate/references/a\tb.md", 2, id="a-tab"
+        ),
+        pytest.param(
+            ".ribbon/skills/ribbon-any-gate/references/a\nb.md", 2, id="a-line-feed"
+        ),
+        pytest.param(
+            ".ribbon/skills/ribbon-any-gate/references/a\x7fb.md", 2, id="a-delete"
+        ),
+        pytest.param(
+            ".ribbon/skills/ribbon-any-gate/references/a\udcffb.md",
+            2,
+            id="a-byte-that-is-not-utf-8",
+        ),
+        pytest.param(
+            ".ribbon/skills/ribbon-any-gate/references/a`b.md", 2, id="a-backtick"
+        ),
     ],
 )
 def test_permitted_refuses_a_path_the_receipt_may_not_own(program, name, version):

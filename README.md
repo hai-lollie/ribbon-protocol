@@ -129,9 +129,9 @@ no shared window, no pre-loaded conversation leaking from one mind into another.
 ![herdr drives one pane per agent: architect, security engineer, coder and reviewer each keep their own context and model, so no conversation leaks between them; away from the machine, Tailscale reaches the handler and Moshi follows from a phone (third parties, not affiliated).](assets/agent-handler.svg)
 
 Any handler that isolates sessions works (herdr, orca, and similar). We recommend
-**herdr** for its simplicity, and this repository ships its overlay ready: every install
-writes it as the architect's seat file, `handlers/herdr.md`, which the architect reads
-only inside Herdr.
+**herdr** for its simplicity, and this repository ships its overlay ready: a full install
+writes its rules into the architect's step files, and a standalone install writes it as the
+architect's seat file, `handlers/herdr.md`; the architect reads them only inside Herdr.
 
 Away from the machine, two third-party tools improve the flow. They are not
 affiliated with this project. **Tailscale** reaches the handler from anywhere, and
@@ -145,7 +145,7 @@ ribbon-protocol/
 ├── README.md                          this file
 ├── LICENSE                            Apache License 2.0
 ├── AGENTS.md                          the whole protocol in one file, rendered from protocol/
-├── protocol/                          the protocol pieces, one file per rule: an install renders its block and seat files
+├── protocol/                          the protocol pieces, one file per rule: an install renders its block and other files
 │                                      from them; README.md says what each holds and how to render it; rules/ holds the
 │                                      coding rules an install offers a project
 ├── scripts/
@@ -227,13 +227,15 @@ including when the link's target is not there yet. An existing `docs/README.md` 
 or appended to**. When the installer creates `docs/README.md`, it includes the seed version in
 that new file. The separate `docs/.ribbon-full-install` record identifies the full install
 whether or not the project already had a README. Git must not ignore the paths that the seed
-commits: its records, the seat files, `AGENTS.md`, `docs/` and `rules/`.
+commits: its records, the step files, `AGENTS.md`, `docs/` and `rules/`.
 
 The script also appends a marked block to the project's `AGENTS.md` (creating one when none
-exists): the rules that bind every seat, rendered from `protocol/`. It writes each seat's own
-files under `.ribbon/protocol/` and names them in the block, so every agent reads only its
-seat's rules. In a Git repository it commits the installer-written files as one `Seed the Ribbon
-Protocol, ribbon N` commit. In the main checkout, it also creates `.ribbon/tmp/`, the temporary
+exists): the core, the rules that bind every seat at every step, with the step table, rendered
+from `protocol/`. It writes the rules of each step as a step file under `.ribbon/skills/<id>/`,
+which the step table names. When a step starts, the architect reads its step file at the `main`
+commit that it resolves, and an assignment at the commit that its briefing names, so each agent
+reads only the rules of the step it is on. In a Git repository it commits the installer-written
+files as one `Seed the Ribbon Protocol, ribbon N` commit. In the main checkout, it also creates `.ribbon/tmp/`, the temporary
 directory that the architect and the coders share for spikes, probes and notes: its own
 `.gitignore` keeps it out of Git, and nothing in it is committed. A `.gitignore` already there
 is kept; when it is anything but a file that holds Ribbon's `*`, the summary says that Git may
@@ -241,7 +243,8 @@ not ignore the directory. A linked worktree gets none, since the directory is th
 checkout's. It refuses to re-seed, a project with a standalone install, and an `AGENTS.md` that
 already holds a Ribbon block, is a link or has other hard links; each refusal names its reason
 when it stops. A project that predates `rules/` gets a rules-only amendment instead. `--update`
-renders the block and the seat files again, adds the docs templates that are new since the
+renders the block and the step files again, moves an install with seat files under
+`.ribbon/protocol/` to the step files, adds the docs templates that are new since the
 install and offers the rules that the project lacks (see "Versioning"). The
 template is the repository that holds the script: `--ribbon-home` names it when you run the
 script through a link from another folder.
@@ -265,9 +268,9 @@ Claude file has no direct AGENTS import or symlink. See the wiring examples belo
 yourself. If a planned copy would populate a dangling instruction link, the installer stops
 before writing project or instance files.
 
-Then fill the belt (next section). Tell your architect to read `AGENTS.md`: its block names
-the seat files that each seat reads, eight for the architect, and the Herdr overlay,
-`.ribbon/protocol/handlers/herdr.md`, when it runs inside Herdr. The Ribbon `docs/README.md`, when
+Then fill the belt (next section). Tell your architect to read `AGENTS.md`: its block is the
+core, and its step table names the step file that each seat reads at each step, the Herdr rules
+included, which the architect reads only inside Herdr. The Ribbon `docs/README.md`, when
 the installer supplied one, maps the homes; when `docs/README.md` is project-owned, "The homes" in
 `AGENTS.md` still lists Ribbon's paths. `docs/field-guide.md` is the long-form guide's historical
 edition.
@@ -291,14 +294,15 @@ It also removes the worktree hook (see "Seed a project"): its section in the rep
 config, its script copy, and the Git folder's `ribbon/` when that folder holds nothing else. A
 `ribbon/` folder that holds other files, or that is a link or not a folder, stays and is named.
 
-The uninstall also removes the seat files under `.ribbon/protocol/` and the directories
-it empties. It keeps `.ribbon/tmp/` with what it holds, so `.ribbon/` stays, and a later seed
-accepts a `.ribbon/` that holds only `tmp/`. A filled roster and gate do not stop it from removing
+The uninstall also removes the step files under `.ribbon/skills/` (or the seat files of an
+older install, under `.ribbon/protocol/`) and the directories it empties. It keeps
+`.ribbon/tmp/` with what it holds, so `.ribbon/` stays, and a later seed accepts a `.ribbon/`
+that holds only `tmp/`. A filled roster and gate do not stop it from removing
 the block; any other edit inside the block keeps the block in place, named in the report. It
 removes an older (ribbon 1) full install as well when that install holds an ownership receipt
 (seeds since 2026-11-24), which is the way to ribbon 2: uninstall, commit, then seed. An install
 of the tagged `ribbon-1` release has no receipt: remove its files by hand.
-A block that the project changed, a filled ribbon 1 belt included, and a seat file that
+A block that the project changed, a filled ribbon 1 belt included, and a step file that
 it edited stay in place and are named in the report: remove them by hand, then seed.
 It never elevates privileges or recursively deletes directories.
 
@@ -387,7 +391,8 @@ files yourself once per project — either as symlinks in this direction:
 
 or as imports: add `@AGENTS.md` to `CLAUDE.md` and, if you use a local file,
 `@AGENTS.local.md` to `CLAUDE.local.md`. Put each import on its own line. Never import a
-seat file: an `@` import loads eagerly, and each seat should read only its own. The
+step file or a seat file: an `@` import loads eagerly, and each seat should read only its own,
+when it needs them. The
 installers do not make these changes for you.
 
 `--projects` has no default: pass wherever your instances should live. `--force` rebuilds an
@@ -444,7 +449,9 @@ keeps the roster and the gate exactly as written and replaces the rest of the bl
   model has at most one nickname. Few people give cute names to their partners in crime, and
   the protocol does not need them.
 - **Trusted verifier:** the exact command or commands your gate runs, in order, between the
-  `ribbon:gate` marks.
+  `ribbon:gate` marks. Write them inline or as a list, never as a code block, an HTML block or a
+  comment: the core holds none, so a full install's `--update` refuses such a gate, names its line
+  in `AGENTS.md` and changes nothing.
 - **Security engineer:** retain the Sol 6.1+/Kimi K3.1+ eligibility and effort rules; the architect
   selects a fresh agent for each run, at most three per design, and records the actual
   provider/model/effort. A run shows its selected model's nickname when the roster gives one.
@@ -530,7 +537,8 @@ in `docs/README.md`. A standalone installation records its version in the standa
 `docs/README.md`, not the project's. After you pull a newer copy of this repository (`git -C
 ~/ribbon-protocol pull`), refresh each install: a standalone instance with `scripts/ribbon-new-project --update <name> --projects
 DIR`, a full install with `scripts/ribbon-seed-project --update <project>`. Both render the
-block and the seat files again and keep the roster and the gate; neither touches live plans,
+block again, with the step files of a full install or the seat files of a standalone one, and
+keep the roster and the gate; neither touches live plans,
 cards or reports, nor text outside the block. A full install's `--update` commits its change and
 adds the templates that are new since the install: `docs/README.md`, the field guide and those
 of `docs/tasks/` and `docs/llm-context/`, never one under `docs/adrs/` or `docs/diagrams/`. It

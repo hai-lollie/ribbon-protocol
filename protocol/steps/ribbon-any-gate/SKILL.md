@@ -1,6 +1,6 @@
 ---
 name: ribbon-any-gate
-description: "Use when this holds: a draft card with no verification.gate, or a card or a review brief whose gate has no results on disk."
+description: "Use when this holds: a draft card with no verification.gate, or a card or a review brief that names a command, until its report or review has its last line."
 ---
 <!-- ribbon:seat-guard -->
 

@@ -526,14 +526,32 @@ def in_code_blocks(lines: list[str]) -> list[bool]:
     return marks
 
 
+def core_refuses(line: str) -> bool:
+    """Whether the core refuses a line: code, raw HTML or a comment, its marks aside."""
+    refused = CORE_REFUSED.match(line) or "<!--" in line
+    return bool(refused) and not REGION_MARK.fullmatch(line.removesuffix("\r"))
+
+
 def check_core_markup(rendered: str, path: str) -> None:
     """Refuse a core line of code, raw HTML or a comment, its region marks aside."""
     for number, line in enumerate(rendered.split("\n"), start=1):
-        refused = CORE_REFUSED.match(line) or "<!--" in line
-        if refused and not REGION_MARK.fullmatch(line.removesuffix("\r")):
+        if core_refuses(line):
             raise RenderError(
                 f"a code block or raw HTML in {message_path(path)}, line {number}"
             )
+
+
+def check_kept_markup(old_text: str, names: set[str], path_as_written: str) -> None:
+    """Refuse a kept region's line that the core refuses, by its old file's line."""
+    old_lines = lf_lines(old_text)
+    where = message_path(path_as_written)
+    for name, start, end in scan_regions(old_lines, where, names):
+        for index in range(start + 1, end):
+            if core_refuses(old_lines[index].removesuffix("\n")):
+                raise RenderError(
+                    f"a code block or raw HTML in the kept region {name} of {where}, "
+                    f"line {index + 1}"
+                )
 
 
 def check_core(rendered: str, pieces: list[str], root: str, path: str) -> None:
@@ -720,6 +738,8 @@ def template_output(
         old_text = read_old_block(args.keep_from)
         kept = kept_bodies(lines, regions, old_text, args.keep_from)
         if args.core_mode:
+            names = {name for name, _, _ in regions}
+            check_kept_markup(old_text, names, args.keep_from)
             check_core_markup(kept, args.template)
             if step_table(protocol_root) not in kept:
                 where = message_path(args.template)
