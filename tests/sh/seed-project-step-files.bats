@@ -48,6 +48,21 @@ PY
   git -C "${repo}" commit -qm "step files recorded"
 }
 
+# Names a path in the receipt and writes no file: a file system may refuse a name that is not UTF-8.
+name_in_receipt() {
+  python3 - "$1" "$2" << 'PY'
+import os
+import pathlib
+import sys
+
+entry = b"file\0" + os.fsencode(sys.argv[2]) + b"\0" + b"0" * 64 + b"\0"
+with open(pathlib.Path(sys.argv[1]) / "docs/.ribbon-full-install-receipt", "ab") as stream:
+    stream.write(entry)
+PY
+  git -C "$1" add -- docs/.ribbon-full-install-receipt
+  git -C "$1" commit -qm "a path named in the receipt"
+}
+
 # A skill of the project's own, committed beside the protocol's step files.
 add_project_skill() {
   mkdir -p "$1/${PROJECT_SKILL%/*}"
@@ -307,7 +322,7 @@ PY
     repo="${SANDBOX}/example-project"
     run --separate-stderr seed "${repo}" < /dev/null
     assert_success
-    record_step_files "${repo}" ".ribbon/skills/ribbon-any-gate/references/${name}"
+    name_in_receipt "${repo}" ".ribbon/skills/ribbon-any-gate/references/${name}"
 
     run --separate-stderr seed --update "${repo}" < /dev/null
 
