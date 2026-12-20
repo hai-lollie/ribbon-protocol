@@ -255,6 +255,33 @@ PY
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"
 }
 
+@test 'update names the line of the real block, past a start mark with two carriage returns' {
+  new_repo
+  local repo="${SANDBOX}/example-project" fence
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  # The extraction takes the bare mark or one CR; a mark with two CRs before the block is text.
+  python3 - "${repo}/AGENTS.md" "${START_MARK}" << 'PY'
+import pathlib
+import sys
+
+path, mark = pathlib.Path(sys.argv[1]), sys.argv[2]
+text = path.read_bytes().decode()
+old = "The gate: TODO(belt): the exact commands, in order.\n"
+text = text.replace(old, "The gate:\n\n```sh\nmake test\n```\n", 1)
+path.write_bytes(("A preface.\n" + mark + "\r\r\nMore preface.\n").encode() + text.encode())
+PY
+  git -C "${repo}" commit -qm "a preface and a gate in a code block" -- AGENTS.md
+  cp -a "${repo}" "${SANDBOX}/project-before"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+
+  assert_failure 1
+  fence="$(grep -n -F -x -- "$(printf '\140\140\140sh')" "${repo}/AGENTS.md" | cut -d: -f1)"
+  assert_stderr --partial "AGENTS.md, line ${fence}: the kept region gate holds a code block"
+  project_unchanged_since "${SANDBOX}/project-before" "${repo}"
+}
+
 @test 'update refuses a receipt that names a step id longer than the renderer takes' {
   new_repo
   local repo="${SANDBOX}/example-project" long

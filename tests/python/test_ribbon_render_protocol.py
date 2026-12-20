@@ -2340,10 +2340,11 @@ def test_the_core_renders_within_its_limits(render_repository):
 def test_steps_lists_every_step_of_the_seat_lists(render_repository):
     completed = render_repository("--steps", "core-structure.md")
 
+    rows = [line.split("\t") for line in completed.stdout.decode("utf-8").splitlines()]
     skills = [
-        line.split("\t")[1]
-        for line in completed.stdout.decode("utf-8").splitlines()
-        if line.endswith("/SKILL.md")
+        installed
+        for piece, installed in rows
+        if re.fullmatch(r"steps/[^/]+/SKILL\.md", piece)
     ]
     assert sorted(skills) == sorted(f"{step_id}/SKILL.md" for step_id in STEP_FILES)
 

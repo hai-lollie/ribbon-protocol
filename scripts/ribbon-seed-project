@@ -776,7 +776,7 @@ match = re.search(r"in the kept region ([a-z][a-z0-9-]*) of .*, line ([0-9]+)$",
 
 def mark_line(path):
     for number, line in enumerate(open(path, "rb").read().split(b"\n"), start=1):
-        if line.rstrip(b"\r") == start.encode():
+        if line in (start.encode(), start.encode() + b"\r"):
             return number
     return None
 
