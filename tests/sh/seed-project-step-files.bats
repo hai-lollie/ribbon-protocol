@@ -298,10 +298,10 @@ PY
   project_unchanged_since "${SANDBOX}/project-before" "${repo}"
 }
 
-@test 'update refuses a receipt that names a reference one UTF-8 line cannot carry' {
+@test 'update refuses a receipt that names a reference the renderer cannot write' {
   # One sandbox per name, named by its number, so a failure's paths name the case.
   local number=0 name repo
-  for name in $'a\x7fb.md' $'a\xffb.md'; do
+  for name in $'a\x7fb.md' $'a\xffb.md' $'a\x60b.md'; do
     number=$((number + 1))
     new_repo "name-${number}"
     repo="${SANDBOX}/example-project"

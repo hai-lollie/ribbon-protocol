@@ -43,6 +43,7 @@ def step_file(path: PurePosixPath) -> bool:
         len(parts) == 5
         and parts[3] == "references"
         and reference.endswith(".md")
+        and "`" not in reference
         and not any(ord(char) < 0x20 or ord(char) == 0x7F for char in reference)
     )
 

@@ -2340,7 +2340,8 @@ def test_the_core_renders_within_its_limits(render_repository):
 def test_steps_lists_every_step_of_the_seat_lists(render_repository):
     completed = render_repository("--steps", "core-structure.md")
 
-    rows = [line.split("\t") for line in completed.stdout.decode("utf-8").splitlines()]
+    listing = completed.stdout.decode("utf-8")
+    rows = [line.split("\t") for line in listing.split("\n") if line]
     skills = [
         installed
         for piece, installed in rows
@@ -2782,7 +2783,7 @@ def test_the_route_step_leaves_the_brief_and_claims_no_other_record(
             "ribbon-architect-branches",
             "each record that is not live moved into `history/`",
         ),
-        ("ribbon-any-gate", "the last line of the report or the review"),
+        ("ribbon-any-gate", "the result on disk of each command that the visit ran"),
     ],
 )
 def test_a_step_leaves_what_its_other_end_makes(step_id, other_end, render_repository):

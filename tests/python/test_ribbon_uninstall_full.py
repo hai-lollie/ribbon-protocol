@@ -106,6 +106,9 @@ def test_permitted_accepts_a_path_the_receipt_may_own(program, name, version):
             2,
             id="a-byte-that-is-not-utf-8",
         ),
+        pytest.param(
+            ".ribbon/skills/ribbon-any-gate/references/a`b.md", 2, id="a-backtick"
+        ),
     ],
 )
 def test_permitted_refuses_a_path_the_receipt_may_not_own(program, name, version):
