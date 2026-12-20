@@ -1,4 +1,4 @@
-"""Run an uninstall program as __main__; its lines count on the repository's file.
+"""Run a measured program as __main__; its lines count on the repository's file.
 
 Only a run of the repository's bytes is measured: its data names the repository's
 program, whatever the copy's path or the link's target is.

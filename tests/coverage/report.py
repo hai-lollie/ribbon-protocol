@@ -1,4 +1,4 @@
-"""report.py <data folder>: each uninstall program's lines covered, 95 percent or fail.
+"""report.py <data folder>: each measured program's lines covered, 95 percent or fail.
 
 The folder holds unit, the unit tests' data, and .coverage.*, the suites' runs, whose
 data run.py names by the repository's program. Only a program's own file counts.
@@ -10,6 +10,7 @@ import sys
 from coverage import Coverage, CoverageData
 
 PROGRAMS = (
+    "scripts/ribbon-bound-writes.py",
     "scripts/ribbon-uninstall-full.py",
     "scripts/ribbon-uninstall-standalone.py",
 )

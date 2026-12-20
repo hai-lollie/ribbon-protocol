@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# The gate's python3 for the suites: the uninstall programs run under coverage, the rest as before.
+# The gate's python3 for the suites: the measured programs run under coverage, the rest as before.
 # The gate sets RIBBON_COVERAGE_PYTHON (a python with coverage) and RIBBON_COVERAGE_REAL_PYTHON3.
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || exit 1
 program="${1-}"
 [[ "${program}" == -I ]] && program="${2-}"
 case "${program}" in
-  */ribbon-uninstall-full.py | */ribbon-uninstall-standalone.py)
+  */ribbon-bound-writes.py | */ribbon-uninstall-full.py | */ribbon-uninstall-standalone.py)
     if [[ "$1" == -I ]]; then
       shift
       exec "${RIBBON_COVERAGE_PYTHON}" -I "${here}/run.py" "$@"

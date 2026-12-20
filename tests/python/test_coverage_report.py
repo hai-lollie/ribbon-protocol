@@ -12,6 +12,7 @@ from coverage import Coverage, CoverageData
 REPO = Path(__file__).resolve().parents[2]
 REPORT = REPO / "tests" / "coverage" / "report.py"
 RUN = REPO / "tests" / "coverage" / "run.py"
+BOUND = REPO / "scripts" / "ribbon-bound-writes.py"
 FULL = REPO / "scripts" / "ribbon-uninstall-full.py"
 STANDALONE = REPO / "scripts" / "ribbon-uninstall-standalone.py"
 
@@ -39,18 +40,18 @@ def report(folder):
     )
 
 
-def test_every_line_run_reports_both_programs_ok(tmp_path):
-    write_data(tmp_path / "unit", {FULL: statements(FULL)})
+def test_every_line_run_reports_each_program_ok(tmp_path):
+    write_data(tmp_path / "unit", {BOUND: statements(BOUND), FULL: statements(FULL)})
     write_data(tmp_path / ".coverage.a", {STANDALONE: statements(STANDALONE)})
 
     completed = report(tmp_path)
 
     assert completed.returncode == 0
-    assert [line.split()[0] for line in completed.stdout.splitlines()] == ["ok", "ok"]
+    assert [line.split()[0] for line in completed.stdout.splitlines()] == ["ok"] * 3
 
 
 def test_a_program_under_95_percent_fails_the_check(tmp_path):
-    write_data(tmp_path / "unit", {FULL: statements(FULL)})
+    write_data(tmp_path / "unit", {BOUND: statements(BOUND), FULL: statements(FULL)})
     half = statements(STANDALONE)[: len(statements(STANDALONE)) // 2]
     write_data(tmp_path / ".coverage.a", {STANDALONE: half})
 
@@ -62,7 +63,10 @@ def test_a_program_under_95_percent_fails_the_check(tmp_path):
 
 def test_a_file_that_only_shares_a_programs_name_does_not_count(tmp_path):
     other = tmp_path / "sandbox" / "scripts" / FULL.name
-    write_data(tmp_path / "unit", {STANDALONE: statements(STANDALONE)})
+    write_data(
+        tmp_path / "unit",
+        {BOUND: statements(BOUND), STANDALONE: statements(STANDALONE)},
+    )
     write_data(tmp_path / ".coverage.a", {other: statements(FULL)})
 
     completed = report(tmp_path)
@@ -74,7 +78,7 @@ def test_a_file_that_only_shares_a_programs_name_does_not_count(tmp_path):
 def test_the_report_finds_the_data_in_a_folder_whose_name_holds_brackets(tmp_path):
     folder = tmp_path / "evidence [1]"
     folder.mkdir()
-    write_data(folder / "unit", {FULL: statements(FULL)})
+    write_data(folder / "unit", {BOUND: statements(BOUND), FULL: statements(FULL)})
     write_data(folder / ".coverage.a", {STANDALONE: statements(STANDALONE)})
 
     completed = report(folder)
@@ -83,7 +87,7 @@ def test_the_report_finds_the_data_in_a_folder_whose_name_holds_brackets(tmp_pat
 
 
 def test_the_report_fails_without_the_unit_tests_data(tmp_path):
-    for program in (FULL, STANDALONE):
+    for program in (BOUND, FULL, STANDALONE):
         write_data(
             tmp_path / f".coverage.{program.stem}", {program: statements(program)}
         )
