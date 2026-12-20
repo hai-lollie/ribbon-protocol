@@ -5,7 +5,12 @@ Each include line becomes its piece; each {{NAME}} takes its --set NAME=VALUE va
 A --keep-from region keeps the old block's body of that name.
 --seat-files lists the pieces an install copies on their own.
 --step renders steps/<id>/SKILL.md, checked with its references/ against their limits,
-its seat guard written from steps/seat-lists.md.
+its seat guard and what it leaves written from steps/seat-lists.md.
+--reference renders one reference that its step names, after the step's checks.
+--core renders a full install's core, its step table from steps/seat-lists.md,
+within its limits; --steps lists the step files that a core's install writes.
+A core holds no code block, raw HTML line or comment but its region marks;
+a step file holds no comment outside a fenced code block, its front matter included.
 On failure: nothing on stdout, one line on stderr (cards p1-01, p2-01).
 """
 
@@ -26,6 +31,7 @@ STRUCTURE_SUFFIX = "-structure.md"
 MAX_INCLUDE_DEPTH = 100
 STEPS_DIRECTORY = "steps"
 STEP_FILE = re.compile(r"steps/([^/]+)/SKILL\.md")
+REFERENCE_FILE = re.compile(r"steps/([^/]+)/references/[^/]+")
 STEP_FRONT_MATTER = re.compile(
     r'---\nname: ([^\n]*)\ndescription: "((?:[^"\\\n]|\\["\\])*)"\n---\n'
 )
@@ -43,6 +49,17 @@ MAX_DESCRIPTION_CHARACTERS = 1024
 SEAT_LISTS = "steps/seat-lists.md"
 SEAT_LIST_ROW = re.compile(r"\| `([^`]*)` \|([^|]*)\|([^|]*)\|([^|]*)\|[ \t]*")
 SEAT_GUARD_LINE = "<!-- ribbon:seat-guard -->"
+STEP_TABLE_LINE = "<!-- ribbon:step-table -->"
+STEP_TABLE_HEAD = "| Step file | Seats | Starts when |\n|---|---|---|\n"
+MAX_STEP_TABLE_WORDS = 800
+MAX_CORE_WORDS = 2000
+FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+FENCE_TAIL = re.compile(r"[ \t]*")
+CELL_REFUSED = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+QUOTE_MARK = r">(?:[ \t]|(?![ \t]))"
+LIST_MARK = r"(?:[-+*]|\d{1,9}[.)])[ \t]"
+CONTAINER_MARKS = r"(?: {0,3}(?:" + QUOTE_MARK + "|" + LIST_MARK + "))*"
+CORE_REFUSED = re.compile(CONTAINER_MARKS + r"(?: {0,3}(```|~~~|<)|(\t| {4})[ \t]*\S)")
 SEATS = (
     "architect",
     "security engineer",
@@ -50,6 +67,7 @@ SEATS = (
     "general coder",
     "entry-level coder",
 )
+SeatRow = tuple[tuple[str, ...], str, str, str]
 
 
 class RenderError(Exception):
@@ -169,6 +187,8 @@ def render_piece(
             f"{message_path(path_as_written)}"
         )
     real = resolve_piece(path_as_written, protocol_root, read_pieces)
+    if is_seat_lists(real, protocol_root):
+        raise RenderError(f"the seat lists render only as a step table: {SEAT_LISTS}")
     pieces.append(os.path.relpath(real, protocol_root))
     try:
         with open(real, encoding="utf-8", newline="") as piece_file:
@@ -182,7 +202,11 @@ def render_piece(
         body = line.removesuffix("\n")
         include_body = body[:-1] if line.endswith("\r\n") else body
         include = INCLUDE_LINE.fullmatch(include_body)
-        if include is not None:
+        if include_body == STEP_TABLE_LINE:
+            real_lists = resolve_piece(SEAT_LISTS, protocol_root, read_pieces)
+            pieces.append(os.path.relpath(real_lists, protocol_root))
+            rendered.append(step_table(protocol_root))
+        elif include is not None:
             piece_text = render_piece(
                 include.group(1),
                 protocol_root,
@@ -430,8 +454,8 @@ def seat_list(cell: str, line: int) -> tuple[str, ...]:
     return seats
 
 
-def seat_lists(protocol_root: str) -> dict[str, tuple[str, ...]]:
-    """Read steps/seat-lists.md: each step file's id and the seats that read it."""
+def seat_lists(protocol_root: str) -> dict[str, SeatRow]:
+    """Read steps/seat-lists.md: by step id, its seats and its row's three cells."""
     real = inside(protocol_root, SEAT_LISTS)
     if not os.path.isfile(real):
         raise RenderError(f"cannot read the seat lists: {SEAT_LISTS}")
@@ -446,16 +470,83 @@ def seat_lists(protocol_root: str) -> dict[str, tuple[str, ...]]:
         if not line.startswith("| `"):
             continue
         row = SEAT_LIST_ROW.fullmatch(line)
-        cells = [cell.strip() for cell in row.groups()] if row else []
-        if not cells or not all(cells):
+        raw = row.groups() if row else ()
+        cells = [cell.strip() for cell in raw]
+        if not cells or not all(cells) or any(map(CELL_REFUSED.search, raw)):
             raise RenderError(f"a malformed row in the seat lists, line {number}")
         check_step_name(cells[0])
         if cells[0] in lists:
             raise RenderError(
                 f"a step named twice in the seat lists: {message_path(cells[0])}"
             )
-        lists[cells[0]] = seat_list(cells[1], number)
+        lists[cells[0]] = (seat_list(cells[1], number), cells[1], cells[2], cells[3])
     return lists
+
+
+def step_table(protocol_root: str) -> str:
+    """Return the core's step table: each step file, its seats and its condition."""
+    return STEP_TABLE_HEAD + "".join(
+        f"| `{step_id}` | {seats} | {condition} |\n"
+        for step_id, (_, seats, condition, _) in seat_lists(protocol_root).items()
+    )
+
+
+def seat_lists_file(protocol_root: str) -> str:
+    """Return the real path of the seat lists, through any link."""
+    return os.path.realpath(os.path.join(protocol_root, SEAT_LISTS))
+
+
+def is_seat_lists(real: str, protocol_root: str) -> bool:
+    """Tell whether a file is the seat lists, by its name, a link or a hard link."""
+    try:
+        return os.path.samefile(real, os.path.join(protocol_root, SEAT_LISTS))
+    except OSError:
+        return False
+
+
+def in_code_blocks(lines: list[str]) -> list[bool]:
+    """Mark each line inside a fenced code block, its fence lines included."""
+    marks = []
+    fence = None
+    for line in lines:
+        found = FENCE.fullmatch(line.rstrip("\r\n"))
+        if fence is None:
+            opens = found and not (found.group(1)[0] == "`" and "`" in found.group(2))
+            fence = found.group(1) if opens else None
+            marks.append(fence is not None)
+        else:
+            marks.append(True)
+            if (
+                found
+                and found.group(1)[0] == fence[0]
+                and len(found.group(1)) >= len(fence)
+                and FENCE_TAIL.fullmatch(found.group(2))
+            ):
+                fence = None
+    return marks
+
+
+def check_core_markup(rendered: str, path: str) -> None:
+    """Refuse a core line of code, raw HTML or a comment, its region marks aside."""
+    for number, line in enumerate(rendered.split("\n"), start=1):
+        refused = CORE_REFUSED.match(line) or "<!--" in line
+        if refused and not REGION_MARK.fullmatch(line.removesuffix("\r")):
+            raise RenderError(
+                f"a code block or raw HTML in {message_path(path)}, line {number}"
+            )
+
+
+def check_core(rendered: str, pieces: list[str], root: str, path: str) -> None:
+    """Refuse a core without its step table, with code or raw HTML, or past a limit."""
+    if os.path.relpath(seat_lists_file(root), root) not in pieces:
+        raise RenderError(f"no step table in the core: {message_path(path)}")
+    check_core_markup(rendered, path)
+    if len(step_table(root).split()) > MAX_STEP_TABLE_WORDS:
+        raise RenderError(
+            f"a step table over {MAX_STEP_TABLE_WORDS} words: {SEAT_LISTS}"
+        )
+    if len(rendered.split()) > MAX_CORE_WORDS:
+        raise RenderError(f"a core over {MAX_CORE_WORDS} words: {message_path(path)}")
 
 
 def seat_guard(seats: tuple[str, ...]) -> str:
@@ -471,16 +562,19 @@ def seat_guard(seats: tuple[str, ...]) -> str:
 
 
 def guarded(rendered: str, start: int, step_id: str, root: str, path: str) -> str:
-    """Write the seat guard over the guard line that opens the body, the only one."""
-    seats = seat_lists(root).get(step_id)
-    if seats is None:
+    """Write the seat guard and what the step leaves over the body's one guard line."""
+    row = seat_lists(root).get(step_id)
+    if row is None:
         raise RenderError(f"the seat lists name no step {message_path(step_id)}")
     body = lf_lines(rendered[start:])
     if body[:1] != [SEAT_GUARD_LINE + "\n"]:
         raise RenderError(f"no seat guard line in {message_path(path)}")
     if any(line.rstrip("\n") == SEAT_GUARD_LINE for line in body[1:]):
         raise RenderError(f"a second seat guard line in {message_path(path)}")
-    return rendered[:start] + seat_guard(seats) + "".join(body[1:])
+    leaves = f"This step leaves: {row[3]}.\n"
+    if "<!--" in leaves:
+        raise RenderError(f"an HTML comment in a step file: {message_path(path)}")
+    return rendered[:start] + seat_guard(row[0]) + leaves + "".join(body[1:])
 
 
 def reference_paths(step_id: str, rendered: str, root: str) -> list[str]:
@@ -508,22 +602,62 @@ def reference_paths(step_id: str, rendered: str, root: str) -> list[str]:
 
 def checked_step(
     path_as_written: str, protocol_root: str, values: dict[str, str]
-) -> str:
-    """Render a step file, then refuse it, or its references, past their limits."""
+) -> list[tuple[str, str]]:
+    """Render a step file and its references; refuse any of them past its limits."""
     step = STEP_FILE.fullmatch(path_as_written)
     if step is None:
         raise RenderError(
             f"a step file is steps/<id>/SKILL.md: {message_path(path_as_written)}"
         )
-    rendered = render_piece(path_as_written, protocol_root, values, set(), [], 0)
-    start = check_front_matter(rendered, step.group(1), path_as_written)
-    rendered = guarded(rendered, start, step.group(1), protocol_root, path_as_written)
+    body = render_piece(path_as_written, protocol_root, values, set(), [], 0)
+    start = check_front_matter(body, step.group(1), path_as_written)
+    rendered = guarded(body, start, step.group(1), protocol_root, path_as_written)
+    lines = lf_lines(body[start:])[1:]
+    authored = "".join(
+        line for line, coded in zip(lines, in_code_blocks(lines)) if not coded
+    )
+    if "<!--" in body[:start] + authored:
+        raise RenderError(
+            f"an HTML comment in a step file: {message_path(path_as_written)}"
+        )
     texts = [(path_as_written, rendered)] + [
         (path, render_piece(path, protocol_root, values, set(), [], 0))
-        for path in reference_paths(step.group(1), rendered, protocol_root)
+        for path in reference_paths(step.group(1), authored, protocol_root)
     ]
     check_words(texts, path_as_written)
-    return rendered
+    return texts
+
+
+def checked_reference(
+    path_as_written: str, protocol_root: str, values: dict[str, str]
+) -> str:
+    """Render a reference that its step names, after the checks of that step."""
+    reference = REFERENCE_FILE.fullmatch(path_as_written)
+    if reference is None:
+        raise RenderError(
+            "a reference is steps/<id>/references/<name>: "
+            f"{message_path(path_as_written)}"
+        )
+    step = f"{STEPS_DIRECTORY}/{reference.group(1)}/SKILL.md"
+    texts = dict(checked_step(step, protocol_root, values))
+    if path_as_written not in texts:
+        raise RenderError(
+            f"a reference not named by its step: {message_path(path_as_written)}"
+        )
+    return texts[path_as_written]
+
+
+def step_files(protocol_root: str, values: dict[str, str]) -> str:
+    """List each step file and named reference, with its path in the install."""
+    lines = []
+    for step_id in seat_lists(protocol_root):
+        step = f"{STEPS_DIRECTORY}/{step_id}/SKILL.md"
+        for path, _ in checked_step(step, protocol_root, values):
+            refusal = list_refusal(path)
+            if refusal is not None:
+                raise RenderError(refusal)
+            lines.append(f"{path}\t{path.removeprefix(STEPS_DIRECTORY + '/')}\n")
+    return "".join(lines)
 
 
 def placeholder_values(
@@ -551,13 +685,56 @@ def default_protocol_directory() -> str:
     return os.path.join(os.path.dirname(command_path), os.pardir, "protocol")
 
 
+def listed(pieces: list[str]) -> str:
+    """Return each file read, one a line; refuse a path that one line cannot carry."""
+    for path in pieces:
+        refusal = list_refusal(path)
+        if refusal is not None:
+            raise RenderError(refusal)
+    return "".join(path + "\n" for path in pieces)
+
+
+def template_output(
+    args: argparse.Namespace, protocol_root: str, values: dict[str, str]
+) -> str:
+    """Return what a mode that renders the template prints."""
+    read_pieces = set()
+    pieces = []
+    rendered = render_piece(
+        args.template, protocol_root, values, read_pieces, pieces, 0
+    )
+    if args.core_mode or args.steps_mode:
+        check_core(rendered, pieces, protocol_root, args.template)
+    if args.seat_mode:
+        return "".join(
+            f"{relative}\t{target}\n"
+            for relative, target in seat_files(protocol_root, read_pieces)
+        )
+    if args.list_mode:
+        return listed(pieces)
+    lines = lf_lines(rendered)
+    regions = scan_regions(lines, "the rendering")
+    if args.steps_mode:
+        return step_files(protocol_root, values)
+    if args.keep_from is not None:
+        old_text = read_old_block(args.keep_from)
+        kept = kept_bodies(lines, regions, old_text, args.keep_from)
+        if args.core_mode:
+            check_core_markup(kept, args.template)
+            if step_table(protocol_root) not in kept:
+                where = message_path(args.template)
+                raise RenderError(f"no step table in the core: {where}")
+        return kept
+    return rendered
+
+
 def main(argv: list[str]) -> int:
     """Render one template and write the output; on a failure return 1."""
     cli = argparse.ArgumentParser(
         prog="ribbon-render-protocol",
         usage="ribbon-render-protocol [-h] [--protocol DIR] "
         "[--set NAME=VALUE] [--keep-from FILE] "
-        "[--list | --seat-files | --step] TEMPLATE",
+        "[--list | --seat-files | --step | --reference | --core | --steps] TEMPLATE",
     )
     cli.add_argument(
         "--protocol",
@@ -597,44 +774,45 @@ def main(argv: list[str]) -> int:
         action="store_true",
         help="render a step file, steps/<id>/SKILL.md, within its limits",
     )
+    modes.add_argument(
+        "--reference",
+        dest="reference_mode",
+        action="store_true",
+        help="render a reference that its step names, steps/<id>/references/<name>",
+    )
+    modes.add_argument(
+        "--core",
+        dest="core_mode",
+        action="store_true",
+        help="render a full install's core and its step table, within their limits",
+    )
+    modes.add_argument(
+        "--steps",
+        dest="steps_mode",
+        action="store_true",
+        help="print the step files that a core's install writes, with their paths",
+    )
     cli.add_argument(
         "template", metavar="TEMPLATE", help="a path relative to the protocol directory"
     )
     args = cli.parse_args(argv)
-    if args.step_mode and args.keep_from is not None:
-        cli.error("--keep-from does not apply to --step")
+    for mode, option in (
+        (args.step_mode, "--step"),
+        (args.reference_mode, "--reference"),
+        (args.steps_mode, "--steps"),
+    ):
+        if mode and args.keep_from is not None:
+            cli.error(f"--keep-from does not apply to {option}")
 
     values = placeholder_values(cli, args.sets)
     protocol_root = os.path.realpath(args.protocol or default_protocol_directory())
-    read_pieces = set()
-    pieces = []
     try:
         if args.step_mode:
-            output = checked_step(args.template, protocol_root, values)
-            sys.stdout.buffer.write(output.encode("utf-8"))
-            return 0
-        rendered = render_piece(
-            args.template, protocol_root, values, read_pieces, pieces, 0
-        )
-        if not args.list_mode and not args.seat_mode:
-            lines = lf_lines(rendered)
-            regions = scan_regions(lines, "the rendering")
-            if args.keep_from is not None:
-                old_text = read_old_block(args.keep_from)
-                rendered = kept_bodies(lines, regions, old_text, args.keep_from)
-        if args.seat_mode:
-            output = "".join(
-                f"{relative}\t{target}\n"
-                for relative, target in seat_files(protocol_root, read_pieces)
-            )
-        elif args.list_mode:
-            for path in pieces:
-                refusal = list_refusal(path)
-                if refusal is not None:
-                    raise RenderError(refusal)
-            output = "".join(path + "\n" for path in pieces)
+            output = checked_step(args.template, protocol_root, values)[0][1]
+        elif args.reference_mode:
+            output = checked_reference(args.template, protocol_root, values)
         else:
-            output = rendered
+            output = template_output(args, protocol_root, values)
     except RenderError as error:
         sys.stderr.write(f"ribbon-render-protocol: {error}\n")
         return 1

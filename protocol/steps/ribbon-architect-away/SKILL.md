@@ -10,4 +10,6 @@ The question's timeout, AFK mode and the return summary are `references/away.md`
 
 <!-- ribbon:include parts/handlers/herdr/10-questions-timeouts-and-afk.md -->
 
+<!-- ribbon:include parts/homes/07-a-live-record.md -->
+
 Next step: the step that the answer, or its timeout, leads to.

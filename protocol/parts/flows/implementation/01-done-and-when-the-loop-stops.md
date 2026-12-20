@@ -34,8 +34,9 @@ is not ready for review; a coder who can is done, and asks for nothing more.
 
 The limits, by seat. The coder claims the five with evidence and stops. The reviewer
 verifies the coder's five, reports every finding it can prove, classifies each, runs the
-boot itself and writes the five under "Done" in the review, each with its evidence; it
-never asks for a repair of a finding that breaks none of the five. The architect cuts a
-repair card only for a finding that breaks one of the five, lists the rest under `debt`,
-and never opens a fourth review. The senior architect decides what the third review leaves and
+boot itself and writes the five under "Done" in the review, each with its evidence and
+whose run or judgment it is: its own, the coder's, the architect's or the trusted
+verifier's; it never asks for a repair of a finding that breaks none of the five. The
+architect cuts a repair card, with the next number, only for a finding that breaks one of
+the five, lists the rest under `debt`, and never opens a fourth review. The senior architect decides what the third review leaves and
 merges on debt; only recorded non-blocking debt may start a new plan on the same code.

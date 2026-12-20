@@ -6,6 +6,8 @@ structure file and the pieces that it includes into one text:
 - `whole-structure.md` renders the root `AGENTS.md`, the whole protocol in one file;
 - `project-structure.md` renders the block of a full install, with
   `--set PROTOCOL_DIR=.ribbon/protocol`; `--seat-files` names the seat files that it installs;
+- `core-structure.md` renders the core of a full install, the rules that bind every seat at
+  every step and the step table, with `--core`; `--steps` names the step files that its install writes;
 - `standalone-structure.md` renders the block of a standalone install in `AGENTS.local.md`,
   with `--set PROTOCOL_DIR=<instance>/.ribbon/protocol` and the instance's other paths;
 
@@ -20,7 +22,8 @@ Edit a piece, never a rendering. Then render again, from the repository root, in
 |---|---|
 | `belt.md` | the principle, the seven roles of the belt, the fresh-session and naming rules, the roster, the gate and the routing rules |
 | `seats.md` | which seat reads which installed file |
-| `homes.md` | the homes: who writes where |
+| `parts/core/01-the-steps.md` | the core's rules for every step: the step files, the approved generation, the senior architect's word and the recovery after a compaction |
+| `homes.md` | the homes: who writes where, and each home's own rules, which the step that writes it includes |
 | `guidance/memory.md` | who may write memory |
 | `guidance/file-removal.md` | who may remove files |
 | `guidance/security.md` | approved providers only |

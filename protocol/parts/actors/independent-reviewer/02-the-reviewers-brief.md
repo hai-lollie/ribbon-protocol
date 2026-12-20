@@ -11,10 +11,5 @@ percent of lines and the project total not lower, with what the measure excludes
 in the plan at validation (a process entry, a socket bind, a line no test may reach under
 the plan's own invariants); an exclusion found later is a regroup by the architect, never
 a lowered number. The reviewer never edits code, never regenerates a fixture, never
-reviews a plan it architected. The reviewer runs the boot itself and writes the five of
-"Done, and when the loop stops" in the review, each with its evidence and whose run or
-judgment it is: its own, the coder's, the architect's or the trusted verifier's. `CHANGES` means
-the architect cuts repair cards with the next numbers for the findings that break one of
-the five, and lists the rest under `debt`; a `CHANGES` whose findings are all debt reads
-as `APPROVE` with debt. The review names its cycle, the previous review and the repair range;
-cycle 3 is terminal.
+reviews a plan it architected. The review names its cycle, the previous review and the
+repair range; cycle 3 is terminal.

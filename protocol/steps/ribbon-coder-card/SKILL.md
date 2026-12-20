@@ -12,4 +12,6 @@ a removal, ribbon-any-removal; the gate, ribbon-any-gate; the plan's last card a
 
 <!-- ribbon:include parts/flows/implementation/05-the-coders-seven-steps-per-card.md -->
 
+<!-- ribbon:include parts/homes/05-a-cards-records.md -->
+
 Next step: none: the session ends with the handoff.

@@ -8,4 +8,6 @@ description: "Use when this holds: a draft card with no verification.gate, or a 
 
 The gate's rules are `references/gate.md`.
 
+<!-- ribbon:include parts/guidance/file-removal/02-named-commands.md -->
+
 Next step: back to the step that named the gate.
