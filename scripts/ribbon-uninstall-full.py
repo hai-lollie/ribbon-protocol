@@ -233,7 +233,13 @@ def remove_empty_directories(removed: list[str], completed: list[str]) -> None:
         except FileNotFoundError:
             continue
         except OSError as error:
-            if error.errno in (errno.ENOTEMPTY, errno.EEXIST):
+            # A folder reached through a link or a file is not the install's: it stays.
+            if error.errno in (
+                errno.ENOTEMPTY,
+                errno.EEXIST,
+                errno.ENOTDIR,
+                errno.ELOOP,
+            ):
                 continue
             raise OSError(error.errno, error.strerror, name) from error
 

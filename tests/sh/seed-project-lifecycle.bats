@@ -379,7 +379,7 @@ PY
 
   assert_failure
   assert_not_exists "${repo}/docs/README.md"
-  assert_file_exists "${repo}/.ribbon/protocol/actors/architect.md"
+  assert_file_exists "${repo}/.ribbon/skills/ribbon-architect-design/SKILL.md"
   assert_file_exists "${repo}/docs/.ribbon-full-install-receipt"
   grep -Fq 'Completed before uninstall stopped:' "${SANDBOX}/error"
   grep -Fxq '  docs/README.md' "${SANDBOX}/error"
@@ -407,7 +407,7 @@ PY
   grep -Fq 'docs/tasks/' "${SANDBOX}/error"
 }
 
-@test 'block is the rendering of the project structure' {
+@test 'block is the rendering of the core' {
   new_repo
   local repo="${SANDBOX}/example-project"
   # The AGENTS.md the seed should write: the project's own, then the block.
@@ -436,25 +436,27 @@ PY
   assert_files_equal "${SANDBOX}/agents-expected" "${repo}/AGENTS.md"
 }
 
-@test 'installs the seat files under ribbon protocol' {
+@test 'installs the step files under ribbon skills' {
   new_repo
   local repo="${SANDBOX}/example-project" count=0 path installed
-  seat_plan > "${SANDBOX}/seat-plan"
+  step_plan > "${SANDBOX}/step-plan"
 
   run seed "${repo}" < /dev/null
 
   assert_success
+  assert_line "  .ribbon/        each step file under .ribbon/skills/ ($(($(wc -l < "${SANDBOX}/step-plan"))) files)"
   while IFS=$'\t' read -r path installed; do
     if [[ -z "${path}" ]]; then
       continue
     fi
-    render_protocol "${path}" > "${SANDBOX}/seat-expected"
-    assert_files_equal "${SANDBOX}/seat-expected" "${repo}/.ribbon/protocol/${installed}"
-    run --separate-stderr git -C "${repo}" cat-file -e "HEAD:.ribbon/protocol/${installed}"
+    render_step_file "${path}" > "${SANDBOX}/step-expected"
+    assert_files_equal "${SANDBOX}/step-expected" "${repo}/.ribbon/skills/${installed}"
+    run --separate-stderr git -C "${repo}" cat-file -e "HEAD:.ribbon/skills/${installed}"
     assert_success
     count=$((count + 1))
-  done < "${SANDBOX}/seat-plan"
+  done < "${SANDBOX}/step-plan"
   assert_not_equal 0 "${count}"
+  assert_not_exists "${repo}/.ribbon/protocol"
 }
 
 @test 'writes no herdr config' {
@@ -570,7 +572,7 @@ PY
   refute_output
 }
 
-@test 'refuses an ignored seat file' {
+@test 'refuses an ignored step file' {
   new_repo
   local repo="${SANDBOX}/example-project"
   printf '.ribbon/\n' > "${repo}/.gitignore"
@@ -580,34 +582,34 @@ PY
   assert_failure 1
   assert_not_exists "${repo}/docs"
   assert_not_exists "${repo}/.ribbon"
-  grep -Fq 'seat file is ignored by Git: .ribbon/protocol/' "${SANDBOX}/stderr"
+  grep -Fq 'step file is ignored by Git: .ribbon/skills/' "${SANDBOX}/stderr"
 }
 
-@test 'receipt v2 records the block and the seat files' {
+@test 'receipt v2 records the block and the step files' {
   new_repo
   local repo="${SANDBOX}/example-project"
   run seed "${repo}" < /dev/null
   assert_success
-  seat_plan > "${SANDBOX}/seat-plan"
+  step_plan > "${SANDBOX}/step-plan"
 
-  # NUL-separated receipt fields; a seat is one field, and repr keeps a name's newline on one line.
-  run --separate-stderr python3 - "${repo}/docs/.ribbon-full-install-receipt" "${SANDBOX}/seat-plan" << 'PY'
+  # NUL-separated receipt fields; a step file is one field, and repr keeps a newline on one line.
+  run --separate-stderr python3 - "${repo}/docs/.ribbon-full-install-receipt" "${SANDBOX}/step-plan" << 'PY'
 import sys
 
 receipt, plan = sys.argv[1:]
 fields = open(receipt, "rb").read().split(b"\0")
 entries = [tuple(fields[i:i + 3]) for i in range(1, len(fields) - 1, 3)]
 files = [name for kind, name, _ in entries if kind == b"file"]
-seats = []
+steps = []
 for line in open(plan, "rb").read().splitlines():
     _, installed = line.split(b"\t")
-    seats.append(b".ribbon/protocol/" + installed)
+    steps.append(b".ribbon/skills/" + installed)
 print("signature:", repr(fields[0].decode()))
 print("ends with a NUL:", fields[-1] == b"")
 print("every kind known:", all(kind in (b"file", b"block", b"created-block") for kind, _, _ in entries))
 print("blocks:", " ".join(repr(kind.decode()) + " " + repr(name.decode())
                          for kind, name, _ in entries if kind in (b"block", b"created-block")))
-print("every seat is one raw field:", all(seat in files for seat in seats))
+print("every step file is one raw field:", all(step in files for step in steps))
 PY
 
   assert_success
@@ -615,7 +617,7 @@ PY
   assert_line 'ends with a NUL: True'
   assert_line 'every kind known: True'
   assert_line "blocks: 'block' 'AGENTS.md'"
-  assert_line 'every seat is one raw field: True'
+  assert_line 'every step file is one raw field: True'
 }
 
 @test 'uninstall removes the block with a filled roster and gate' {
@@ -656,35 +658,35 @@ PY
   only_the_temporary_directory_remains "${repo}"
 }
 
-@test 'uninstall keeps an edited seat file and removes the rest' {
+@test 'uninstall keeps an edited step file and removes the rest' {
   new_repo
-  local repo="${SANDBOX}/example-project" edited='flows/adr.md' installed
+  local repo="${SANDBOX}/example-project" edited='ribbon-any-gate/references/gate.md' installed
   run seed "${repo}" < /dev/null
   assert_success
-  printf '\nA project edit.\n' >> "${repo}/.ribbon/protocol/${edited}"
+  printf '\nA project edit.\n' >> "${repo}/.ribbon/skills/${edited}"
 
   run run_saving_report "${SANDBOX}/output" seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
 
   assert_success
-  seat_plan > "${SANDBOX}/seat-plan"
+  step_plan > "${SANDBOX}/step-plan"
   grep -Fq 'Review changed files manually' "${SANDBOX}/output"
-  grep -Fxq "  .ribbon/protocol/${edited}" "${SANDBOX}/output"
-  assert_file_exists "${repo}/.ribbon/protocol/${edited}"
-  run --separate-stderr tail -n 1 "${repo}/.ribbon/protocol/${edited}"
+  grep -Fxq "  .ribbon/skills/${edited}" "${SANDBOX}/output"
+  assert_file_exists "${repo}/.ribbon/skills/${edited}"
+  run --separate-stderr tail -n 1 "${repo}/.ribbon/skills/${edited}"
   assert_success
   assert_output 'A project edit.'
-  assert_dir_exists "${repo}/.ribbon/protocol/flows"
-  assert_dir_exists "${repo}/.ribbon/protocol"
+  assert_dir_exists "${repo}/.ribbon/skills/ribbon-any-gate/references"
+  assert_dir_exists "${repo}/.ribbon/skills"
   assert_dir_exists "${repo}/.ribbon"
-  assert_not_exists "${repo}/.ribbon/protocol/actors"
-  assert_not_exists "${repo}/.ribbon/protocol/guidance"
-  assert_not_exists "${repo}/.ribbon/protocol/handlers"
+  assert_not_exists "${repo}/.ribbon/skills/ribbon-any-gate/SKILL.md"
+  assert_not_exists "${repo}/.ribbon/skills/ribbon-coder-card"
+  assert_not_exists "${repo}/.ribbon/skills/ribbon-architect-launch"
   while IFS=$'\t' read -r _ installed; do
     if [[ "${installed}" == "${edited}" ]]; then
       continue
     fi
-    assert_not_exists "${repo}/.ribbon/protocol/${installed}"
-  done < "${SANDBOX}/seat-plan"
+    assert_not_exists "${repo}/.ribbon/skills/${installed}"
+  done < "${SANDBOX}/step-plan"
 }
 
 @test 'uninstall still removes an older full install' {
@@ -717,7 +719,7 @@ PY
   # The block the update should write: the template's rendering, kept from the project's old block.
   {
     printf '%s\n' "${START_MARK}"
-    render_with_template "${template}" --keep-from "${SANDBOX}/old-block" project-structure.md
+    render_with_template "${template}" --core --keep-from "${SANDBOX}/old-block" core-structure.md
     printf '%s\n' "${END_MARK}"
   } > "${SANDBOX}/block-expected"
 
@@ -865,6 +867,6 @@ a project line inside the block'
   run --separate-stderr seed --ribbon-home "${template}" "${repo}" < /dev/null
 
   assert_success
-  # The seat files are rendered, as from a template beside no such file.
-  assert_file_exists "${repo}/.ribbon/protocol/actors/architect.md"
+  # The step files are rendered, as from a template beside no such file.
+  assert_file_exists "${repo}/.ribbon/skills/ribbon-architect-design/SKILL.md"
 }

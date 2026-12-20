@@ -5,7 +5,7 @@
 #     [--rule NAME]... [--import-rules F]... <project-repo-path>
 
 # Seeds the missing docs and rules, writes a full-install record, renders the protocol's block into
-# AGENTS.md (created when absent) and each seat's file under .ribbon/protocol/, and makes
+# AGENTS.md (created when absent) and each step file under .ribbon/skills/, and makes
 # .ribbon/tmp/ in the main checkout only, ignored by Git through its own .gitignore, unless one was
 # there before, and kept by --uninstall. Leaves the Claude instruction files untouched and commits
 # as "Seed the Ribbon Protocol, ribbon N". A project seeded before rules/ existed gets a rules-only
@@ -45,13 +45,13 @@ UNINSTALL=0
 REMOVE_RIBBON=0
 UPDATE=0
 UPDATE_CHANGED=0
-UPDATED_SEATS=0
-REMOVED_SEAT_COUNT=0
+UPDATED_STEPS=0
+RETIRED_COUNT=0
 OLD_BLOCK_FILE=''
 BLOCK_KEEP_FROM=''
 RECORDED_DOCS=()
-RECORDED_SEATS=()
-REMOVED_SEAT_PATHS=()
+RECORDED_PROTOCOL_FILES=()
+RETIRED_PATHS=()
 UPDATE_BLOCK_KIND=''
 UPDATED_PATHS=()
 WRITTEN_PATHS=()
@@ -65,12 +65,12 @@ SELECTED_TEMPLATE_RULES=()
 PLANNED_RULE_PATHS=()
 RULES_SUMMARY=''
 RULES_KEPT=0
-SEAT_PATHS=()
-SEAT_FILES=()
-SEAT_RENDERS=()
+STEP_PIECES=()
+STEP_FILES=()
+STEP_RENDERS=()
 RENDER_DIR=''
 BLOCK_FILE=''
-SEAT_LIST_FILE=''
+STEP_LIST_FILE=''
 SEED_VERSION=''
 EXISTING_PROJECT_DOCS_AND_RULES=()
 GNU_REALPATH=''
@@ -119,7 +119,7 @@ Options:
                      anything is written. Default in a terminal: a
                      multi-select picker offers the files. Non-interactive
                      runs skip with a note and never hang.
-  --update           Render the block and the seat files again, keep the roster and the gate,
+  --update           Render the block and the step files again, keep the roster and the gate,
                      and add each docs template that is new since the install.
   --uninstall        Preview removal of a recorded full install; no writes by default.
   --remove-ribbon    Apply the uninstall plan after confirmation; requires --uninstall.
@@ -297,7 +297,7 @@ resolve_repo() {
   }
   [[ -d "${RIBBON_HOME}/docs" && -d "${RIBBON_HOME}/protocol/rules"
     && -f "${RIBBON_HOME}/protocol/rules/README.md" && -r "${RIBBON_HOME}/protocol/rules/README.md"
-    && -f "${RIBBON_HOME}/protocol/project-structure.md"
+    && -f "${RIBBON_HOME}/protocol/core-structure.md"
     && -x "${RIBBON_HOME}/scripts/ribbon-render-protocol" ]] \
     || die "template not found under ${RIBBON_HOME} (point --ribbon-home at the template repo)"
   [[ -f "${RIBBON_HOME}/scripts/ribbon-worktree-links" ]] \
@@ -565,7 +565,7 @@ write_install_receipt() {
         digest="$(file_digest < "${PROJECT_REPO}/${rel}")"
         printf 'file\0%s\0%s\0' "${rel}" "${digest}"
       done
-      for rel in "${SEAT_FILES[@]}"; do
+      for rel in "${STEP_FILES[@]}"; do
         digest="$(file_digest < "${PROJECT_REPO}/${rel}")"
         printf 'file\0%s\0%s\0' "${rel}" "${digest}"
       done
@@ -748,13 +748,18 @@ cleanup_render_dir() {
 }
 
 run_renderer() {
-  local output="$1"
+  local output="$1" error
   shift
   if ! python3 -I "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
-    --protocol "${RIBBON_HOME}/protocol" \
-    --set PROTOCOL_DIR=.ribbon/protocol "$@" > "${output}" 2> "${output}.error"; then
+    --protocol "${RIBBON_HOME}/protocol" "$@" > "${output}" 2> "${output}.error"; then
     # The message is best effort; the render failed either way.
-    die "cannot render the protocol: $(cat "${output}.error" || true)"
+    error="$(cat "${output}.error" || true)"
+    # The kept roster and gate are the project's text, and the core refuses this markup there too.
+    if [[ -n "${BLOCK_KEEP_FROM}" && "${error}" == *"a code block or raw HTML"* ]]; then
+      error+="; the roster and the gate in AGENTS.md hold no code block or raw HTML:"
+      error+=" write the gate's commands inline or as a list"
+    fi
+    die "cannot render the protocol: ${error}"
   fi
 }
 
@@ -768,55 +773,38 @@ prepare_render_dir() {
 render_protocol() {
   prepare_render_dir
   BLOCK_FILE="${RENDER_DIR}/block"
-  SEAT_LIST_FILE="${RENDER_DIR}/seats"
+  STEP_LIST_FILE="${RENDER_DIR}/steps"
   if [[ -n "${BLOCK_KEEP_FROM}" ]]; then
-    run_renderer "${BLOCK_FILE}" --keep-from "${BLOCK_KEEP_FROM}" project-structure.md
+    run_renderer "${BLOCK_FILE}" --core --keep-from "${BLOCK_KEEP_FROM}" core-structure.md
   else
-    run_renderer "${BLOCK_FILE}" project-structure.md
+    run_renderer "${BLOCK_FILE}" --core core-structure.md
   fi
-  run_renderer "${SEAT_LIST_FILE}" --seat-files project-structure.md
-  local path installed index=0
+  run_renderer "${STEP_LIST_FILE}" --steps core-structure.md
+  local path installed index=0 mode
   while IFS=$'\t' read -r path installed; do
     [[ -n "${path}" ]] || continue
-    SEAT_PATHS+=("${path}")
-    SEAT_FILES+=(".ribbon/protocol/${installed}")
-    SEAT_RENDERS+=("${RENDER_DIR}/seat-${index}")
+    STEP_PIECES+=("${path}")
+    STEP_FILES+=(".ribbon/skills/${installed}")
+    STEP_RENDERS+=("${RENDER_DIR}/step-${index}")
     index=$((index + 1))
-  done < "${SEAT_LIST_FILE}"
+  done < "${STEP_LIST_FILE}"
   index=0
-  for path in "${SEAT_PATHS[@]}"; do
-    run_renderer "${SEAT_RENDERS[${index}]}" "${path}"
+  for path in "${STEP_PIECES[@]}"; do
+    mode=--reference
+    [[ "${path}" == */SKILL.md ]] && mode=--step
+    run_renderer "${STEP_RENDERS[${index}]}" "${mode}" "${path}"
     index=$((index + 1))
   done
 }
 
-prepare_seat_files() {
+prepare_step_files() {
   local rel
-  for rel in "${SEAT_FILES[@]}"; do
+  for rel in "${STEP_FILES[@]}"; do
     validate_instruction_destination "${rel}"
     if git -C "${PROJECT_REPO}" check-ignore -q -- "${rel}" 2> /dev/null; then
-      die "seat file is ignored by Git: ${rel}; allow it before installing"
+      die "step file is ignored by Git: ${rel}; allow it before installing"
     fi
   done
-}
-
-# Refuses a block whose backticked seat paths are not the seats to install.
-prepare_block_seat_pointers() {
-  local pointer candidate found marks="${RENDER_DIR}/seat-pointers"
-  grep -o "\`\\.ribbon/protocol/[^\`]*\`" "${BLOCK_FILE}" \
-    | sed "s/^\`//; s/\`\$//" | grep -v '^\.ribbon/protocol/$' > "${marks}" || true
-  while IFS= read -r pointer; do
-    [[ -n "${pointer}" ]] || continue
-    found=0
-    for candidate in "${SEAT_FILES[@]}"; do
-      if [[ "${candidate}" == "${pointer}" ]]; then
-        found=1
-        break
-      fi
-    done
-    ((found == 1)) \
-      || die "the block names a seat file that the template does not have: ${pointer}"
-  done < "${marks}"
 }
 
 collect_planned_rule_paths() {
@@ -935,13 +923,13 @@ write_agents_block() {
   WRITTEN_PATHS+=("AGENTS.md")
 }
 
-write_seat_files() {
+write_step_files() {
   local rel index=0
-  for rel in "${SEAT_FILES[@]}"; do
+  for rel in "${STEP_FILES[@]}"; do
     mkdir -p "${PROJECT_REPO}/${rel%/*}"
     (
       set -o noclobber
-      cat "${SEAT_RENDERS[${index}]}" > "${PROJECT_REPO}/${rel}"
+      cat "${STEP_RENDERS[${index}]}" > "${PROJECT_REPO}/${rel}"
     )
     WRITTEN_PATHS+=("${rel}")
     index=$((index + 1))
@@ -1084,7 +1072,7 @@ Seeded the Ribbon Protocol (${version}) into ${PROJECT_REPO}:
   seed record     ${SEED_RECORD}
   uninstall proof ${INSTALL_RECEIPT}
   AGENTS.md       the rules that bind every seat (${START_MARK} .. ${END_MARK})
-  .ribbon/        each seat's files under .ribbon/protocol/ (${#SEAT_FILES[@]} files)
+  .ribbon/        each step file under .ribbon/skills/ (${#STEP_FILES[@]} files)
 $(temporary_directory_line || true)
   worktrees:      ${WORKTREE_NOTE}
   Claude files   left unchanged
@@ -1331,7 +1319,7 @@ resolve_update_repo() {
   }
   [[ -d "${RIBBON_HOME}/docs" && -d "${RIBBON_HOME}/protocol/rules"
     && -f "${RIBBON_HOME}/protocol/rules/README.md" && -r "${RIBBON_HOME}/protocol/rules/README.md"
-    && -f "${RIBBON_HOME}/protocol/project-structure.md"
+    && -f "${RIBBON_HOME}/protocol/core-structure.md"
     && -x "${RIBBON_HOME}/scripts/ribbon-render-protocol" ]] \
     || die "template not found under ${RIBBON_HOME} (point --ribbon-home at the template repo)"
   [[ -f "${RIBBON_HOME}/scripts/ribbon-worktree-links" ]] \
@@ -1344,16 +1332,16 @@ resolve_update_repo() {
   validate_project_directory docs
 }
 
-# Refuses an invalid v2 receipt; fills RECORDED_DOCS, RECORDED_SEATS and UPDATE_BLOCK_KIND.
+# Refuses an invalid v2 receipt; fills RECORDED_DOCS, RECORDED_PROTOCOL_FILES and UPDATE_BLOCK_KIND.
 read_update_receipt() {
   python3 -I - "${PROJECT_REPO}/${INSTALL_RECEIPT}" "${SEED_RECORD}" \
-    "${RENDER_DIR}/receipt-docs" "${RENDER_DIR}/receipt-seats" \
+    "${RENDER_DIR}/receipt-docs" "${RENDER_DIR}/receipt-protocol-files" \
     "${RENDER_DIR}/receipt-kind" << 'PY'
 import re
 import sys
 from pathlib import PurePosixPath
 
-receipt, record_name, docs_out, seats_out, kind_out = sys.argv[1:]
+receipt, record_name, docs_out, protocol_files_out, kind_out = sys.argv[1:]
 
 def refuse(message):
     raise SystemExit("ribbon-seed-project: " + message)
@@ -1389,13 +1377,13 @@ def permitted(name):
     return step_file(path) or (len(path.parts) >= 3 and path.parts[0] == ".ribbon"
                                and path.parts[1] == "protocol" and name.endswith(".md"))
 
-docs, seats, kinds, seen = [], [], [], set()
+docs, protocol_files, kinds, seen = [], [], [], set()
 record_seen = False
 for index in range(1, len(fields) - 1, 3):
     kind, raw_name, digest = fields[index:index + 3]
     name = raw_name.decode("utf-8", "surrogateescape")
     path = PurePosixPath(name)
-    seat = (path.as_posix() == name and len(path.parts) >= 3
+    protocol_file = (path.as_posix() == name and len(path.parts) >= 3
             and path.parts[0] == ".ribbon" and path.parts[1] == "protocol"
             and ".." not in path.parts and name.endswith(".md")) or (
                 path.as_posix() == name and step_file(path))
@@ -1405,8 +1393,8 @@ for index in range(1, len(fields) - 1, 3):
             or name in seen or kind not in (b"file", b"block", b"created-block")
             or not re.fullmatch(b"[0-9a-f]{64}", digest)
             or (kind in (b"block", b"created-block") and name != "AGENTS.md")
-            or (name.startswith(".ribbon/protocol/") and not seat)
-            or (seat and kind != b"file")
+            or (name.startswith(".ribbon/protocol/") and not protocol_file)
+            or (protocol_file and kind != b"file")
             or "\n" in name or "\t" in name):
         refuse("invalid full-install ownership receipt; nothing removed")
     seen.add(name)
@@ -1414,8 +1402,8 @@ for index in range(1, len(fields) - 1, 3):
         kinds.append(kind.decode())
     elif name == record_name:
         record_seen = True
-    elif seat:
-        seats.append(name)
+    elif protocol_file:
+        protocol_files.append(name)
     else:
         docs.append((name, digest.decode()))
 if len(kinds) != 1 or not record_seen:
@@ -1423,8 +1411,8 @@ if len(kinds) != 1 or not record_seen:
 with open(docs_out, "w", encoding="utf-8", newline="") as stream:
     for name, digest in docs:
         stream.write("%s\t%s\n" % (name, digest))
-with open(seats_out, "w", encoding="utf-8", newline="") as stream:
-    for name in seats:
+with open(protocol_files_out, "w", encoding="utf-8", newline="") as stream:
+    for name in protocol_files:
         stream.write(name + "\n")
 with open(kind_out, "w", encoding="utf-8", newline="") as stream:
     stream.write(kinds[0] + "\n")
@@ -1436,8 +1424,8 @@ PY
   done < "${RENDER_DIR}/receipt-docs"
   while IFS= read -r name; do
     [[ -n "${name}" ]] || continue
-    RECORDED_SEATS+=("${name}")
-  done < "${RENDER_DIR}/receipt-seats"
+    RECORDED_PROTOCOL_FILES+=("${name}")
+  done < "${RENDER_DIR}/receipt-protocol-files"
   UPDATE_BLOCK_KIND="$(cat "${RENDER_DIR}/receipt-kind")"
 }
 
@@ -1561,9 +1549,9 @@ recorded_doc() {
   return 1
 }
 
-recorded_seat() {
+recorded_protocol_file() {
   local candidate="$1" name
-  for name in "${RECORDED_SEATS[@]}"; do
+  for name in "${RECORDED_PROTOCOL_FILES[@]}"; do
     if [[ "${name}" == "${candidate}" ]]; then
       return 0
     fi
@@ -1571,23 +1559,23 @@ recorded_seat() {
   return 1
 }
 
-# Refuses a new seat path that holds an entry the receipt does not record.
-prepare_update_seat_ownership() {
+# Refuses a new step path that holds an entry the receipt does not record.
+prepare_update_step_ownership() {
   local rel
-  for rel in "${SEAT_FILES[@]}"; do
-    if path_present "${PROJECT_REPO}/${rel}" && ! recorded_seat "${rel}"; then
-      die "seat file exists and is not Ribbon's: ${rel}"
+  for rel in "${STEP_FILES[@]}"; do
+    if path_present "${PROJECT_REPO}/${rel}" && ! recorded_protocol_file "${rel}"; then
+      die "step file exists and is not Ribbon's: ${rel}"
     fi
   done
 }
 
-# The recorded seats the template no longer names; a link or another entry at one stops the run.
+# The recorded seat and step files the template no longer names; a link or other entry stops it.
 prepare_update_removals() {
   local rel candidate named
-  REMOVED_SEAT_PATHS=()
-  for rel in "${RECORDED_SEATS[@]}"; do
+  RETIRED_PATHS=()
+  for rel in "${RECORDED_PROTOCOL_FILES[@]}"; do
     named=0
-    for candidate in "${SEAT_FILES[@]}"; do
+    for candidate in "${STEP_FILES[@]}"; do
       if [[ "${candidate}" == "${rel}" ]]; then
         named=1
         break
@@ -1596,12 +1584,12 @@ prepare_update_removals() {
     ((named == 0)) || continue
     if path_present "${PROJECT_REPO}/${rel}"; then
       if [[ -L "${PROJECT_REPO}/${rel}" || ! -f "${PROJECT_REPO}/${rel}" ]]; then
-        die "unsafe seat file: ${rel}"
+        die "unsafe protocol file: ${rel}"
       fi
-      REMOVED_SEAT_PATHS+=("${rel}")
+      RETIRED_PATHS+=("${rel}")
     elif git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree > /dev/null 2>&1 \
       && git -C "${PROJECT_REPO}" cat-file -e "HEAD:${rel}" 2> /dev/null; then
-      REMOVED_SEAT_PATHS+=("${rel}")
+      RETIRED_PATHS+=("${rel}")
     fi
   done
 }
@@ -1609,16 +1597,16 @@ prepare_update_removals() {
 # Only the alias comparison applies: the docs-and-rules one would refuse the record against itself.
 validate_update_instruction_aliases() {
   local rel
-  for rel in "${REMOVED_SEAT_PATHS[@]}" "${SEED_RECORD}" "${INSTALL_RECEIPT}"; do
+  for rel in "${RETIRED_PATHS[@]}" "${SEED_RECORD}" "${INSTALL_RECEIPT}"; do
     validate_instruction_alias "${rel}"
   done
 }
 
-# An existing leaf must be a regular file with one hard link; retired seats join the chain check.
+# An existing leaf must be a regular file with one hard link; retired files join the chain check.
 validate_update_destinations() {
   local rel path current component links
   local -a parts
-  for rel in "${SEAT_FILES[@]}" "${SEED_RECORD}" "${INSTALL_RECEIPT}" "AGENTS.md"; do
+  for rel in "${STEP_FILES[@]}" "${SEED_RECORD}" "${INSTALL_RECEIPT}" "AGENTS.md"; do
     current="${PROJECT_REPO}"
     IFS='/' read -ra parts <<< "${rel}"
     for component in "${parts[@]:0:${#parts[@]}-1}"; do
@@ -1636,7 +1624,7 @@ validate_update_destinations() {
       [[ -z "${links}" ]] || die "unsafe destination: ${rel}"
     fi
   done
-  for rel in "${REMOVED_SEAT_PATHS[@]}"; do
+  for rel in "${RETIRED_PATHS[@]}"; do
     current="${PROJECT_REPO}"
     IFS='/' read -ra parts <<< "${rel}"
     for component in "${parts[@]:0:${#parts[@]}-1}"; do
@@ -1678,14 +1666,14 @@ finally:
 PY
 }
 
-write_update_seat_files() {
+write_update_step_files() {
   local rel index=0
-  for rel in "${SEAT_FILES[@]}"; do
-    if ! cmp -s "${SEAT_RENDERS[${index}]}" "${PROJECT_REPO}/${rel}" 2> /dev/null; then
+  for rel in "${STEP_FILES[@]}"; do
+    if ! cmp -s "${STEP_RENDERS[${index}]}" "${PROJECT_REPO}/${rel}" 2> /dev/null; then
       mkdir -p "${PROJECT_REPO}/${rel%/*}"
-      write_update_file "${SEAT_RENDERS[${index}]}" "${PROJECT_REPO}/${rel}"
+      write_update_file "${STEP_RENDERS[${index}]}" "${PROJECT_REPO}/${rel}"
       UPDATED_PATHS+=("${rel}")
-      UPDATED_SEATS=$((UPDATED_SEATS + 1))
+      UPDATED_STEPS=$((UPDATED_STEPS + 1))
       UPDATE_CHANGED=1
     fi
     index=$((index + 1))
@@ -1702,16 +1690,16 @@ write_update_agents_md() {
 }
 
 # Then the folders left empty, deepest first, never through a link; what it cannot remove stays.
-remove_update_seats() {
+retire_update_files() {
   local rel
-  ((${#REMOVED_SEAT_PATHS[@]} > 0)) || return 0
-  for rel in "${REMOVED_SEAT_PATHS[@]}"; do
+  ((${#RETIRED_PATHS[@]} > 0)) || return 0
+  for rel in "${RETIRED_PATHS[@]}"; do
     rm -f "${PROJECT_REPO}/${rel}"
     UPDATED_PATHS+=("${rel}")
-    REMOVED_SEAT_COUNT=$((REMOVED_SEAT_COUNT + 1))
+    RETIRED_COUNT=$((RETIRED_COUNT + 1))
     UPDATE_CHANGED=1
   done
-  python3 -I - "${PROJECT_REPO}" "${REMOVED_SEAT_PATHS[@]}" << 'PY'
+  python3 -I - "${PROJECT_REPO}" "${RETIRED_PATHS[@]}" << 'PY'
 import errno
 import os
 from pathlib import PurePosixPath
@@ -1783,8 +1771,8 @@ build_update_receipt() {
       digest="$(seed_doc_text "${rel}" | file_digest)"
       printf 'file\0%s\0%s\0' "${rel}" "${digest}"
     done
-    for rel in "${SEAT_FILES[@]}"; do
-      digest="$(file_digest < "${SEAT_RENDERS[${index}]}")"
+    for rel in "${STEP_FILES[@]}"; do
+      digest="$(file_digest < "${STEP_RENDERS[${index}]}")"
       printf 'file\0%s\0%s\0' "${rel}" "${digest}"
       index=$((index + 1))
     done
@@ -1846,7 +1834,7 @@ print_update_summary() {
 Updated the Ribbon Protocol (${SEED_VERSION}) in ${PROJECT_REPO}:
 
   AGENTS.md       the block rendered again; the roster and the gate kept
-  .ribbon/        ${UPDATED_SEATS} seat files written, ${REMOVED_SEAT_COUNT} removed
+  .ribbon/        ${UPDATED_STEPS} step files written, ${RETIRED_COUNT} removed
 $(temporary_directory_line || true)
   worktrees:      ${WORKTREE_NOTE}
   rules/          ${RULES_SUMMARY}
@@ -1895,23 +1883,22 @@ update_full_install() {
   extract_agents_block
   BLOCK_KEEP_FROM="${OLD_BLOCK_FILE}"
   render_protocol
-  prepare_block_seat_pointers
-  prepare_seat_files
-  prepare_update_seat_ownership
+  prepare_step_files
+  prepare_update_step_ownership
   prepare_update_removals
   validate_update_instruction_aliases
   validate_update_destinations
   prepare_update_doc_seeds
-  prepare_write_paths "${DOC_SEEDS[@]}" "${SEAT_FILES[@]}" "${REMOVED_SEAT_PATHS[@]}" \
+  prepare_write_paths "${DOC_SEEDS[@]}" "${STEP_FILES[@]}" "${RETIRED_PATHS[@]}" \
     "AGENTS.md" "${SEED_RECORD}" "${INSTALL_RECEIPT}" "${PLANNED_RULE_PATHS[@]}"
   prepare_temporary_directory
   prepare_worktree_hook
   build_update_record
   build_update_receipt
   refuse_an_unclean_work_tree
-  write_update_seat_files
+  write_update_step_files
   write_update_agents_md
-  remove_update_seats
+  retire_update_files
   seed_docs
   write_update_records
   write_selected_rules
@@ -1971,8 +1958,7 @@ main() {
   if ((AMEND == 0)); then
     prepare_agents_md
     render_protocol
-    prepare_seat_files
-    prepare_block_seat_pointers
+    prepare_step_files
     prepare_doc_seeds
     prepare_seed_record
     prepare_worktree_hook
@@ -1986,7 +1972,7 @@ main() {
   select_rules
   collect_planned_rule_paths
   if ((AMEND == 0)); then
-    prepare_write_paths "${DOC_SEEDS[@]}" "${SEAT_FILES[@]}" "AGENTS.md" \
+    prepare_write_paths "${DOC_SEEDS[@]}" "${STEP_FILES[@]}" "AGENTS.md" \
       "${INSTALL_RECEIPT}" "${SEED_RECORD}" "${PLANNED_RULE_PATHS[@]}"
     prepare_temporary_directory
   else
@@ -2004,7 +1990,7 @@ main() {
   fi
   seed_docs
   write_selected_rules
-  write_seat_files
+  write_step_files
   write_temporary_directory
   write_agents_block
   write_seed_record

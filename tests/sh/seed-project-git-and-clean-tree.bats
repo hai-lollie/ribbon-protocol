@@ -239,7 +239,7 @@ setup() {
   local repo="${SANDBOX}/example-project" bin head
   run --separate-stderr seed "${repo}" < /dev/null
   assert_success
-  printf '\nAn edit the update rewrites.\n' >> "${repo}/.ribbon/protocol/flows/adr.md"
+  printf '\nAn edit the update rewrites.\n' >> "${repo}/.ribbon/skills/ribbon-any-gate/SKILL.md"
   head="$(git -C "${repo}" rev-parse HEAD)"
   (cd "${repo}" && find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 sha256sum) \
     > "${SANDBOX}/project-before"

@@ -203,10 +203,10 @@ setup() {
   assert_not_exists "${PROJ}/docs/README.md"
 }
 
-@test 'a seat folder replaced by a link keeps its seat files and the link' {
+@test 'a step folder replaced by a link keeps its step files and the link' {
   new_sandbox
   seed_install "${PROJ}"
-  local folder="${PROJ}/.ribbon/protocol/handlers" away="${SANDBOX}/handlers-away"
+  local folder="${PROJ}/.ribbon/skills/ribbon-any-gate" away="${SANDBOX}/step-away"
   mv "${folder}" "${away}"
   ln -s "${away}" "${folder}"
 
@@ -214,8 +214,8 @@ setup() {
     seed_uninstall --remove-ribbon --yes "${PROJ}"
 
   assert_success
-  grep -Fxq '  .ribbon/protocol/handlers/herdr.md' "${BATS_TEST_TMPDIR}/stdout"
-  assert_file_exists "${away}/herdr.md"
+  grep -Fxq '  .ribbon/skills/ribbon-any-gate/SKILL.md' "${BATS_TEST_TMPDIR}/stdout"
+  assert_file_exists "${away}/SKILL.md"
   [[ -L "${folder}" ]]
   assert_not_exists "${PROJ}/docs/README.md"
 }
