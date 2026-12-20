@@ -379,7 +379,7 @@ def test_main_refuses_a_project_folder_it_cannot_open(program, tmp_path):
 
 def test_importing_the_program_runs_nothing():
     completed = subprocess.run(
-        [sys.executable, "-I", "-c", IMPORT_THEN_PRINT, str(PROGRAM)],
+        [sys.executable, "-I", "-B", "-c", IMPORT_THEN_PRINT, str(PROGRAM)],
         capture_output=True,
         text=True,
         check=False,

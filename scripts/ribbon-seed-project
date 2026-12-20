@@ -577,6 +577,19 @@ write_install_receipt() {
   WRITTEN_PATHS+=("${INSTALL_RECEIPT}")
 }
 
+# Prints the path of a program beside the installer; a missing or unreadable one stops the run.
+installer_program() {
+  local program
+  program="$(canonical_path "${BASH_SOURCE[0]}")" \
+    || die "cannot find the installer's own folder"
+  program="${program%/*}/$1"
+  [[ -f "${program}" ]] \
+    || die "missing ${program}"
+  [[ -r "${program}" ]] \
+    || die "cannot read ${program}"
+  printf '%s\n' "${program}"
+}
+
 uninstall_full_install() {
   [[ -n "${PROJECT_REPO}" && -d "${PROJECT_REPO}" ]] || die "uninstall requires an existing project directory"
   local home_resolved ribbon_resolved hook_copy=''
@@ -592,13 +605,7 @@ uninstall_full_install() {
     hook_copy="${WORKTREE_SCRIPT}"
   fi
   local program
-  program="$(canonical_path "${BASH_SOURCE[0]}")" \
-    || die "cannot find the installer's own folder"
-  program="${program%/*}/ribbon-uninstall-full.py"
-  [[ -f "${program}" ]] \
-    || die "missing ${program}"
-  [[ -r "${program}" ]] \
-    || die "cannot read ${program}"
+  program="$(installer_program ribbon-uninstall-full.py)"
   # -I: neither the program's folder nor the working directory shadows a standard module.
   python3 -I "${program}" \
     "${PROJECT_REPO}" "${INSTALL_RECEIPT}" "${SEED_RECORD}" "${START_MARK}" "${END_MARK}" \
@@ -950,17 +957,30 @@ write_agents_block() {
   WRITTEN_PATHS+=("AGENTS.md")
 }
 
-write_step_files() {
+# Arguments: check or write, then the list; both bound to the project root's descriptor.
+run_bound_writes() {
+  local program
+  program="$(installer_program ribbon-bound-writes.py)"
+  python3 -I "${program}" "$1" "${PROJECT_REPO}" "$2"
+}
+
+# Each step file to write, then each to retire; the manifests hold what the check saw.
+check_step_destinations() {
   local rel index=0
   for rel in "${STEP_FILES[@]}"; do
-    mkdir -p "${PROJECT_REPO}/${rel%/*}"
-    (
-      set -o noclobber
-      cat "${STEP_RENDERS[${index}]}" > "${PROJECT_REPO}/${rel}"
-    )
-    WRITTEN_PATHS+=("${rel}")
+    printf 'put\0%s\0%s\0' "${rel}" "${STEP_RENDERS[${index}]}"
     index=$((index + 1))
-  done
+  done > "${RENDER_DIR}/step-plan"
+  for rel in ${RETIRED_PATHS[@]+"${RETIRED_PATHS[@]}"}; do
+    printf 'retire\0%s\0\0' "${rel}"
+  done > "${RENDER_DIR}/retire-plan"
+  run_bound_writes check "${RENDER_DIR}/step-plan" > "${RENDER_DIR}/step-manifest"
+  run_bound_writes check "${RENDER_DIR}/retire-plan" > "${RENDER_DIR}/retire-manifest"
+}
+
+write_step_files() {
+  run_bound_writes write "${RENDER_DIR}/step-manifest" > "${RENDER_DIR}/step-changes"
+  WRITTEN_PATHS+=("${STEP_FILES[@]}")
 }
 
 # Each folder and the file is opened relative to a descriptor, O_NOFOLLOW: no write follows a link.
@@ -1702,17 +1722,14 @@ PY
 }
 
 write_update_step_files() {
-  local rel index=0
-  for rel in "${STEP_FILES[@]}"; do
-    if ! cmp -s "${STEP_RENDERS[${index}]}" "${PROJECT_REPO}/${rel}" 2> /dev/null; then
-      mkdir -p "${PROJECT_REPO}/${rel%/*}"
-      write_update_file "${STEP_RENDERS[${index}]}" "${PROJECT_REPO}/${rel}"
-      UPDATED_PATHS+=("${rel}")
-      UPDATED_STEPS=$((UPDATED_STEPS + 1))
-      UPDATE_CHANGED=1
-    fi
-    index=$((index + 1))
-  done
+  local change rel
+  run_bound_writes write "${RENDER_DIR}/step-manifest" > "${RENDER_DIR}/step-changes"
+  while IFS=$'\t' read -r change rel; do
+    [[ "${change}" == written ]] || continue
+    UPDATED_PATHS+=("${rel}")
+    UPDATED_STEPS=$((UPDATED_STEPS + 1))
+    UPDATE_CHANGED=1
+  done < "${RENDER_DIR}/step-changes"
 }
 
 write_update_agents_md() {
@@ -1724,69 +1741,16 @@ write_update_agents_md() {
   fi
 }
 
-# Then the folders left empty, deepest first, never through a link; what it cannot remove stays.
+# The program removes each checked file, then the folders left empty; what it cannot remove stays.
 retire_update_files() {
   local rel
   ((${#RETIRED_PATHS[@]} > 0)) || return 0
+  run_bound_writes write "${RENDER_DIR}/retire-manifest" > "${RENDER_DIR}/retire-changes"
   for rel in "${RETIRED_PATHS[@]}"; do
-    rm -f "${PROJECT_REPO}/${rel}"
     UPDATED_PATHS+=("${rel}")
     RETIRED_COUNT=$((RETIRED_COUNT + 1))
     UPDATE_CHANGED=1
   done
-  python3 -I - "${PROJECT_REPO}" "${RETIRED_PATHS[@]}" << 'PY'
-import errno
-import os
-from pathlib import PurePosixPath
-import stat
-import sys
-
-root = sys.argv[1]
-directories = set()
-for name in sys.argv[2:]:
-    parts = PurePosixPath(name).parts
-    if len(parts) < 3 or parts[0] != ".ribbon" or parts[1] not in ("protocol", "skills"):
-        continue
-    for depth in range(len(parts) - 1, 0, -1):
-        directories.add(PurePosixPath(*parts[:depth]).as_posix())
-ordered = sorted(directories, key=lambda path: (-len(PurePosixPath(path).parts), path))
-
-
-def note(text):
-    try:
-        os.write(2, os.fsencode(f"note: {text}\n"))
-    except OSError:
-        pass
-
-
-try:
-    root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        for name in ordered:
-            fd = os.dup(root_fd)
-            try:
-                parts = PurePosixPath(name).parts
-                for component in parts[:-1]:
-                    child = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
-                                    dir_fd=fd)
-                    os.close(fd)
-                    fd = child
-                info = os.stat(parts[-1], dir_fd=fd, follow_symlinks=False)
-                if not stat.S_ISDIR(info.st_mode):
-                    continue
-                os.rmdir(parts[-1], dir_fd=fd)
-            except FileNotFoundError:
-                continue
-            except OSError as error:
-                if error.errno not in (errno.ENOTEMPTY, errno.EEXIST):
-                    note(f"left the folder {root}/{name} in place: {error.strerror}")
-            finally:
-                os.close(fd)
-    finally:
-        os.close(root_fd)
-except OSError as error:
-    note(f"left the folders under {root}/.ribbon in place: {error.strerror}")
-PY
 }
 
 build_update_record() {
@@ -1930,6 +1894,7 @@ update_full_install() {
   prepare_worktree_hook
   build_update_record
   build_update_receipt
+  check_step_destinations
   refuse_an_unclean_work_tree
   write_update_step_files
   write_update_agents_md
@@ -2010,6 +1975,7 @@ main() {
     prepare_write_paths "${DOC_SEEDS[@]}" "${STEP_FILES[@]}" "AGENTS.md" \
       "${INSTALL_RECEIPT}" "${SEED_RECORD}" "${PLANNED_RULE_PATHS[@]}"
     prepare_temporary_directory
+    check_step_destinations
   else
     prepare_write_paths "${PLANNED_RULE_PATHS[@]}"
   fi

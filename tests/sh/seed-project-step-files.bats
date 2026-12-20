@@ -360,3 +360,56 @@ EOF
   assert_success
   assert_line "Live assignments keep the rules of their briefing's commit until they end; the architect's record names them."
 }
+
+@test 'update refuses a step file replaced after its check, before any write' {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
+  local design='.ribbon/skills/ribbon-architect-design/SKILL.md'
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  copy_template "${template}"
+  printf '\nAn edited sentence of the design step.\n' >> "${template}/protocol/steps/ribbon-architect-design/SKILL.md"
+  cp "${repo}/${design}" "${SANDBOX}/design-before"
+  bound_write_fault_fixture
+
+  run --separate-stderr env PYTHONPATH="${SANDBOX}/python" RIBBON_FAULT_MODE=another-file \
+    RIBBON_TEST_SANDBOX="${SANDBOX}" "${SEEDER}" --update --ribbon-home "${template}" "${repo}" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'ribbon-seed-project: path changed after the check: .ribbon/skills/ribbon-any-gate/SKILL.md'
+  # The design step comes first in the writes, and its new text was not written.
+  assert_files_equal "${SANDBOX}/design-before" "${repo}/${design}"
+  run --separate-stderr cat "${repo}/.ribbon/skills/ribbon-any-gate/SKILL.md"
+  assert_output 'Another file at the step path.'
+}
+
+@test 'update refuses a link swapped in for a step folder after its check' {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  copy_template "${template}"
+  printf '\nAn edited sentence of the gate step.\n' >> "${template}/protocol/steps/ribbon-any-gate/SKILL.md"
+  cp "${repo}/.ribbon/skills/ribbon-any-gate/SKILL.md" "${SANDBOX}/gate-before"
+  bound_write_fault_fixture
+
+  run --separate-stderr env PYTHONPATH="${SANDBOX}/python" RIBBON_FAULT_MODE=link \
+    RIBBON_TEST_SANDBOX="${SANDBOX}" "${SEEDER}" --update --ribbon-home "${template}" "${repo}" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'ribbon-seed-project: unsafe destination: .ribbon/skills/ribbon-any-gate/SKILL.md'
+  # The folder outside the project keeps the old step file: no write went through the link.
+  assert_files_equal "${SANDBOX}/gate-before" "${SANDBOX}/outside/SKILL.md"
+}
+
+@test 'uninstall removes a seat file install, its block included' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  seed_with_seat_files "${repo}"
+
+  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
+
+  assert_success
+  refute_output --partial 'Review changed files manually'
+  only_the_temporary_directory_remains "${repo}"
+}
