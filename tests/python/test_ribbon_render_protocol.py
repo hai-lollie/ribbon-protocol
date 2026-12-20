@@ -2363,12 +2363,29 @@ def test_no_piece_is_in_the_core_and_in_a_step_file(render_repository):
     assert sorted(core & by_steps) == []
 
 
-def test_the_removal_condition_of_another_seat_names_the_temporary_directory():
+def test_no_piece_is_read_by_two_step_files(render_repository):
+    def read_by(*arguments):
+        completed = render_repository(*arguments)
+        assert completed.returncode == 0, completed.stderr
+        return completed.stdout.decode("utf-8").split()
+
+    readers = {}
+    for line in read_by("--steps", "core-structure.md"):
+        if line.startswith("steps/"):
+            for piece in read_by("--list", line):
+                readers.setdefault(piece, []).append(line)
+
+    assert {piece: files for piece, files in readers.items() if len(files) > 1} == {}
+
+
+def test_the_removal_condition_of_another_seat_names_its_worktree_and_tmpdir():
     _, starts_when = repository_seat_lists()["ribbon-any-removal"]
 
-    assert "for another seat, a file of its own under the temporary directory" in (
-        starts_when
+    own_file = (
+        "for another seat, a file of its own, under the temporary directory or in its "
+        "worktree, that its report does not list"
     )
+    assert own_file in starts_when
 
 
 def flat_step(render_repository, step_id):
@@ -2392,7 +2409,7 @@ def leaves_line(render_repository, step_id):
 @pytest.mark.parametrize(
     "phrase",
     [
-        "runs the boot itself",
+        "classifies each, runs the boot itself and writes the five",
         "whose run or judgment it is",
         "reads as `APPROVE` with debt",
     ],
@@ -2758,6 +2775,8 @@ def test_the_route_step_leaves_the_brief_and_claims_no_other_record(
         ("ribbon-architect-review", "the senior architect's disposition"),
         ("ribbon-any-done", "the senior architect's disposition"),
         ("ribbon-architect-plan", "revision on `main`"),
+        ("ribbon-architect-branches", "the plan's records moved into `history/`"),
+        ("ribbon-any-gate", "the results of every command that the card or the brief"),
     ],
 )
 def test_a_step_leaves_what_its_other_end_makes(step_id, other_end, render_repository):
@@ -2772,22 +2791,29 @@ def test_the_core_keeps_an_assignment_on_its_briefings_commit(render_repository)
 
 
 @pytest.mark.parametrize(
-    ("phrase", "in_core_watch_and_away"),
+    ("phrase", "home"),
     [
-        ("docs/llm-context/<plan-id>-orchestration.md", (True, False, False)),
-        ("remains live until the senior architect's disposition", (False, False, True)),
+        ("docs/llm-context/<plan-id>-orchestration.md", "the core"),
+        ("summarized in at most 25 lines at 300 lines or 24 KB", "the core"),
+        ("`<plan-id>-orchestration-compacted.md`", "the core"),
+        (
+            "remains live until the senior architect's disposition",
+            "ribbon-architect-branches",
+        ),
     ],
-    ids=["the-record", "a-live-record"],
+    ids=["the-record", "its-summary-cap", "its-compacted-file", "a-live-record"],
 )
-def test_the_core_holds_the_records_home_and_away_its_live_rule(
-    phrase, in_core_watch_and_away, render_repository
-):
+def test_each_rule_of_the_record_is_in_one_home(phrase, home, render_repository):
     completed = render_repository("--core", "core-structure.md")
+    texts = {"the core": " ".join(completed.stdout.decode("utf-8").split())}
+    for step_id in (
+        "ribbon-architect-watch",
+        "ribbon-architect-away",
+        "ribbon-architect-branches",
+    ):
+        texts[step_id] = flat_step(render_repository, step_id)
 
-    in_core = phrase in " ".join(completed.stdout.decode("utf-8").split())
-    in_watch = phrase in flat_step(render_repository, "ribbon-architect-watch")
-    in_away = phrase in flat_step(render_repository, "ribbon-architect-away")
-    assert (in_core, in_watch, in_away) == in_core_watch_and_away
+    assert [name for name, text in texts.items() if phrase in text] == [home]
 
 
 @pytest.mark.parametrize(
@@ -2923,3 +2949,50 @@ def test_coder_control_states_the_measured_cost_before_stop(render_repository):
     step = flat_step(render_repository, "ribbon-architect-coders")
 
     assert step.index("measured cost") < step.index("## Stop")
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "the card names the plan at its revision and has a `size`",
+        "for a missing `size`, ribbon-architect-plan revises the card",
+    ],
+)
+def test_coder_control_starts_no_card_without_a_size(phrase, render_repository):
+    assert phrase in flat_step(render_repository, "ribbon-architect-coders")
+
+
+def test_coder_control_reads_its_entry_artifacts_at_the_resolved_commit(
+    render_repository,
+):
+    step = flat_step(render_repository, "ribbon-architect-coders")
+
+    assert "It reads its entry artifacts, the plan, the card and the acceptance" in step
+
+
+def test_the_core_reads_the_entry_artifacts_of_a_check(render_repository):
+    completed = render_repository("--core", "core-structure.md")
+
+    core = " ".join(completed.stdout.decode("utf-8").split())
+    assert "Read the step file and the entry artifacts of its check" in core
+
+
+def test_the_core_shows_each_agent_by_its_roster_name(render_repository):
+    completed = render_repository("--core", "core-structure.md")
+
+    core = " ".join(completed.stdout.decode("utf-8").split())
+    assert "Show each agent by its roster name, as a brief's `agent` field" in core
+
+
+def test_the_branches_step_starts_for_a_merged_or_abandoned_plan():
+    _, starts_when = repository_seat_lists()["ribbon-architect-branches"]
+
+    plan = "a plan that the record shows merged or abandoned, with records not in"
+    assert plan in starts_when
+
+
+def test_the_gate_step_holds_while_a_named_command_has_no_results():
+    _, starts_when = repository_seat_lists()["ribbon-any-gate"]
+
+    named = "a card or a review brief that names a command with no results on disk yet"
+    assert named in starts_when
