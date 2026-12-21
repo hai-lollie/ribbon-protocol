@@ -15,6 +15,7 @@ REPO = Path(__file__).resolve().parents[2]
 PROGRAM = REPO / "scripts" / "ribbon-bound-writes.py"
 STEP = ".ribbon/skills/ribbon-any-gate/SKILL.md"
 REFERENCE = ".ribbon/skills/ribbon-any-gate/references/gate.md"
+OTHER_STEP = ".ribbon/skills/ribbon-any-done/SKILL.md"
 
 # A fresh interpreter imports the program by its path, then prints a sentinel line.
 IMPORT_THEN_PRINT = """
@@ -123,11 +124,21 @@ def test_check_refuses_a_link_in_a_step_files_folder(program, root, root_fd, tmp
         b"put\0.ribbon//a.md\0render\0",
         b"put\0.ribbon/\0render\0",
         b"put\0\0render\0",
+        b"put\0a\nb.md\0render\0",
+        b"put\0a\rb.md\0render\0",
+        b"put\0a\tb.md\0render\0",
+        b"put\0a\x01b.md\0render\0",
+        b"put\0a\x7fb.md\0render\0",
     ],
 )
 def test_the_plan_refuses_another_shape(program, data):
     with pytest.raises(SystemExit, match="invalid step-file list$"):
         program.entries(data, 3)
+
+
+def test_the_manifest_refuses_a_name_with_a_line_break(program):
+    with pytest.raises(SystemExit, match="invalid step-file list$"):
+        program.entries(b"put\0a\nb.md\0render\0absent\0", 4)
 
 
 def test_write_creates_the_folders_and_the_step_file(program, root, root_fd, tmp_path):
@@ -202,6 +213,51 @@ def test_write_refuses_a_step_file_rewritten_in_place_after_the_check(
     with pytest.raises(SystemExit, match=f"path changed after the check: {STEP}$"):
         program.write(root_fd, str(root), manifest)
     assert (root / STEP).read_text() == "theirs\n"
+
+
+@pytest.mark.parametrize("position", [0, 1, 2], ids=["first", "middle", "last"])
+def test_write_refuses_an_equal_file_swapped_in_after_its_first_pass(
+    program, root, root_fd, tmp_path, monkeypatch, position
+):
+    names = [OTHER_STEP, STEP, REFERENCE]
+    for name in names:
+        an_installed_file(root, name, "same\n")
+    plan = [("put", name, a_render(tmp_path, "same\n")) for name in names]
+    manifest = checked(program, root_fd, *plan)
+    swapped = {}
+    real_put = program.put
+
+    def put_after_a_swap(fd, name, source, seen):
+        # Another inode with the same bytes takes one path once the first pass is over.
+        if name == names[position]:
+            (root / name).rename(tmp_path / "kept aside")
+            swapped["inode"] = an_installed_file(root, name, "same\n").stat().st_ino
+        return real_put(fd, name, source, seen)
+
+    monkeypatch.setattr(program, "put", put_after_a_swap)
+
+    changed = f"path changed after the check: {re.escape(names[position])}$"
+    with pytest.raises(SystemExit, match=changed):
+        program.write(root_fd, str(root), manifest)
+    assert (root / names[position]).stat().st_ino == swapped["inode"]
+
+
+def test_write_refuses_an_equal_file_hard_linked_after_its_first_pass(
+    program, root, root_fd, tmp_path, monkeypatch
+):
+    an_installed_file(root, STEP, "same\n")
+    manifest = checked(program, root_fd, ("put", STEP, a_render(tmp_path, "same\n")))
+    real_put = program.put
+
+    def put_after_a_second_link(fd, name, source, seen):
+        os.link(root / STEP, tmp_path / "second name")
+        return real_put(fd, name, source, seen)
+
+    monkeypatch.setattr(program, "put", put_after_a_second_link)
+
+    with pytest.raises(SystemExit, match=f"path changed after the check: {STEP}$"):
+        program.write(root_fd, str(root), manifest)
+    assert (root / STEP).stat().st_nlink == 2
 
 
 def test_write_refuses_a_link_swapped_in_for_a_folder(program, root, root_fd, tmp_path):
@@ -375,6 +431,15 @@ def test_main_refuses_a_project_folder_it_cannot_open(program, tmp_path):
 
     with pytest.raises(SystemExit, match="cannot open the project folder .*/absent:"):
         program.main(["check", str(tmp_path / "absent"), str(tmp_path / "plan")])
+
+
+def test_main_refuses_a_list_it_cannot_read(program, root, tmp_path):
+    missing = tmp_path / "no such plan"
+
+    with pytest.raises(
+        SystemExit, match=f"cannot read the list {re.escape(str(missing))}:"
+    ):
+        program.main(["check", str(root), str(missing)])
 
 
 def test_importing_the_program_runs_nothing():

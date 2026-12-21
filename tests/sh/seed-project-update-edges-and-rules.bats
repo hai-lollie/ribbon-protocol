@@ -327,6 +327,7 @@ PY
   copy_template "${template}"
   rm -r "${template}/protocol/steps/ribbon-any-research"
   edit_in_place "${template}/protocol/steps/seat-lists.md" '/ribbon-any-research/d'
+  cp -R "${repo}" "${SANDBOX}/before"
   # The project's root is writable and searchable, not readable: no descriptor binds the writes.
   chmod 0333 "${repo}"
 
@@ -337,7 +338,7 @@ PY
   assert_failure 1
   grep -Fq "ribbon-seed-project: cannot open the project folder ${repo}: Permission denied" \
     "${SANDBOX}/stderr"
-  assert_file_exists "${repo}/${RETIRED_STEP}/SKILL.md"
+  project_unchanged_since "${SANDBOX}/before" "${repo}"
   run --separate-stderr git -C "${repo}" rev-parse HEAD
   assert_success
   assert_output "${head}"

@@ -2,6 +2,7 @@
 
 Usage: ribbon-bound-writes.py check ROOT PLAN, then write ROOT MANIFEST. A plan entry
 is kind, path and render; check prints the manifest, which adds each identity.
+A swap after the last check of a rename or unlink is acted on, never through a link.
 """
 
 from __future__ import annotations
@@ -32,11 +33,12 @@ def note(text: str) -> None:
 
 
 def safe_name(name: str) -> bool:
-    """Return whether name is a plain relative path with no dot or empty component."""
+    """Return whether name is a plain relative path: no dot, empty or control part."""
     parts = PurePosixPath(name).parts
     return (
         bool(parts)
         and not name.startswith("/")
+        and not any(ord(char) < 0x20 or ord(char) == 0x7F for char in name)
         and all(part not in ("", ".", "..") for part in parts)
         and PurePosixPath(*parts).as_posix() == name
     )
@@ -141,6 +143,8 @@ def replace(fd: int, name: str, seen: str, data: bytes) -> bool:
     leaf = PurePosixPath(name).name
     with os.fdopen(os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd), "rb") as old:
         current = os.fstat(old.fileno())
+        if identity(current) != seen or current.st_nlink != 1:
+            refuse(f"path changed after the check: {name}")
         if old.read() == data:
             return False
     temporary = ".ribbon-update-" + secrets.token_hex(12)
@@ -224,8 +228,11 @@ def main(argv: list[str]) -> int:
     if len(argv) != 3 or argv[0] not in ("check", "write"):
         refuse("usage: ribbon-bound-writes.py check|write ROOT LIST")
     command, root, listing = argv
-    with open(listing, "rb") as stream:
-        data = stream.read()
+    try:
+        with open(listing, "rb") as stream:
+            data = stream.read()
+    except OSError as error:
+        refuse(f"cannot read the list {listing}: {error.strerror}")
     try:
         root_fd = os.open(root, FOLDER)
     except OSError as error:

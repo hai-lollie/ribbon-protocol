@@ -413,3 +413,15 @@ EOF
   refute_output --partial 'Review changed files manually'
   only_the_temporary_directory_remains "${repo}"
 }
+
+@test 'update writes a new step file with the mode that the umask gives' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  seed_with_seat_files "${repo}"
+
+  run --separate-stderr bash -c 'umask 077 && exec "$@" < /dev/null' _ "${SEEDER}" --update "${repo}"
+
+  assert_success
+  run --separate-stderr file_mode "${repo}/.ribbon/skills/ribbon-any-gate/SKILL.md"
+  assert_output '600'
+}
