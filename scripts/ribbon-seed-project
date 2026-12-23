@@ -964,11 +964,11 @@ run_bound_writes() {
   python3 -I "${program}" "$1" "${PROJECT_REPO}" "$2"
 }
 
-# Each step file to write, then each to retire; the manifests hold what the check saw.
+# Each step file as $1 (create or put), then each to retire; the manifests hold what check saw.
 check_step_destinations() {
   local rel index=0
   for rel in "${STEP_FILES[@]}"; do
-    printf 'put\0%s\0%s\0' "${rel}" "${STEP_RENDERS[${index}]}"
+    printf '%s\0%s\0%s\0' "$1" "${rel}" "${STEP_RENDERS[${index}]}"
     index=$((index + 1))
   done > "${RENDER_DIR}/step-plan"
   for rel in ${RETIRED_PATHS[@]+"${RETIRED_PATHS[@]}"}; do
@@ -1894,7 +1894,7 @@ update_full_install() {
   prepare_worktree_hook
   build_update_record
   build_update_receipt
-  check_step_destinations
+  check_step_destinations put
   refuse_an_unclean_work_tree
   write_update_step_files
   write_update_agents_md
@@ -1975,7 +1975,7 @@ main() {
     prepare_write_paths "${DOC_SEEDS[@]}" "${STEP_FILES[@]}" "AGENTS.md" \
       "${INSTALL_RECEIPT}" "${SEED_RECORD}" "${PLANNED_RULE_PATHS[@]}"
     prepare_temporary_directory
-    check_step_destinations
+    check_step_destinations create
   else
     prepare_write_paths "${PLANNED_RULE_PATHS[@]}"
   fi

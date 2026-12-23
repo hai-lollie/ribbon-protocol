@@ -74,8 +74,7 @@ expected_block() {
   printf '%s\n' "${END_MARK}"
 }
 
-# A full install as the template before the step files wrote it: the block of project-structure.md,
-# its digest and its seat files under .ribbon/protocol/, in the receipt; no step file.
+# A full install from before the step files: project-structure.md's block, digest and seat files.
 seed_with_seat_files() {
   local repo="$1" seats="${SANDBOX}/seat-plan" block="${SANDBOX}/seat-block" piece installed
   run --separate-stderr seed "${repo}" < /dev/null
@@ -100,7 +99,7 @@ head, rest = (repo / "AGENTS.md").read_text().split(start + "\n", 1)
 tail = rest.split(end + "\n", 1)[1]
 (repo / "AGENTS.md").write_text(head + start + "\n" + block.read_text() + end + "\n" + tail)
 shutil.rmtree(repo / ".ribbon" / "skills")
-# The digest of the block as the installer wrote it, without the bodies of its belt and gate.
+# The block's digest as the installer wrote it, without its belt's and gate's bodies.
 lines, region = [], ""
 for line in ("\n" + start + "\n" + block.read_text() + end + "\n").split("\n")[:-1]:
     body = line.removesuffix("\r")
@@ -134,8 +133,7 @@ PY
   git -C "${repo}" commit -qm "a full install with seat files"
 }
 
-# A sitecustomize.py that changes ribbon-any-gate once, as the bound writes start: another file
-# at its SKILL.md, or the folder moved outside and a link in its place (RIBBON_FAULT_MODE).
+# A sitecustomize.py that changes ribbon-any-gate once, as RIBBON_FAULT_MODE names, at a bound step.
 bound_write_fault_fixture() {
   mkdir "${SANDBOX}/python"
   cat > "${SANDBOX}/python/sitecustomize.py" << 'PY'
@@ -143,15 +141,21 @@ import os
 import sys
 from pathlib import Path
 
-# The gate's launcher runs the program through run.py: find it anywhere in the arguments.
+# The gate's launcher runs the program through run.py: find it in any argument.
 names = [arg.endswith("ribbon-bound-writes.py") for arg in sys.argv]
 at = names.index(True) if True in names else -1
-if at >= 0 and sys.argv[at + 1 : at + 2] == ["write"]:
+mode = os.environ.get("RIBBON_FAULT_MODE")
+# A planted file comes before the check; the other faults come after it, at the write.
+step = "check" if mode == "planted" else "write"
+if at >= 0 and sys.argv[at + 1 : at + 2] == [step]:
     sandbox = Path(os.environ["RIBBON_TEST_SANDBOX"])
     folder = Path(sys.argv[at + 2]) / ".ribbon/skills/ribbon-any-gate"
     if not (sandbox / "fault-done").exists():
         (sandbox / "fault-done").touch()
-        if os.environ["RIBBON_FAULT_MODE"] == "another-file":
+        if mode == "planted":
+            folder.mkdir(parents=True)
+            (folder / "SKILL.md").write_text("A file planted before the check.\n")
+        elif mode == "another-file":
             (folder / "SKILL.md").rename(sandbox / "kept-aside.md")
             (folder / "SKILL.md").write_text("Another file at the step path.\n")
         else:

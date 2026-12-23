@@ -3,6 +3,7 @@
 import importlib.util
 import os
 import re
+import signal
 import stat
 import subprocess
 import sys
@@ -141,8 +142,33 @@ def test_the_manifest_refuses_a_name_with_a_line_break(program):
         program.entries(b"put\0a\nb.md\0render\0absent\0", 4)
 
 
-def test_write_creates_the_folders_and_the_step_file(program, root, root_fd, tmp_path):
-    manifest = checked(program, root_fd, ("put", STEP, a_render(tmp_path, "new\n")))
+@pytest.fixture
+def an_alarm_in_five_seconds():
+    # A write that waits on a FIFO fails the test here instead of hanging the suite.
+    def ring(signum, frame):
+        pytest.fail("the write waited on a FIFO")
+
+    previous = signal.signal(signal.SIGALRM, ring)
+    signal.alarm(5)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, previous)
+
+
+def test_check_refuses_a_create_at_a_path_already_there(
+    program, root, root_fd, tmp_path
+):
+    an_installed_file(root, STEP, "theirs\n")
+
+    with pytest.raises(SystemExit, match=f"step path already exists: {STEP}$"):
+        program.check(root_fd, [["create", STEP, a_render(tmp_path, "new\n")]])
+
+
+@pytest.mark.parametrize("kind", ["create", "put"])
+def test_write_creates_the_folders_and_the_step_file(
+    program, root, root_fd, tmp_path, kind
+):
+    manifest = checked(program, root_fd, (kind, STEP, a_render(tmp_path, "new\n")))
 
     changes = program.write(root_fd, str(root), manifest)
 
@@ -160,6 +186,31 @@ def test_write_replaces_a_changed_step_file_and_keeps_its_mode(
 
     assert (root / STEP).read_text() == "new\n"
     assert stat.S_IMODE((root / STEP).stat().st_mode) == 0o600
+
+
+def test_write_never_replaces_a_file_for_a_create(program, root, root_fd, tmp_path):
+    an_installed_file(root, STEP, "old\n")
+    manifest = checked(program, root_fd, ("put", STEP, a_render(tmp_path, "new\n")))
+    # Only a hand-made manifest names a present file for a create.
+    manifest[0][0] = "create"
+
+    with pytest.raises(SystemExit, match=f"path changed after the check: {STEP}$"):
+        program.write(root_fd, str(root), manifest)
+    assert (root / STEP).read_text() == "old\n"
+
+
+def test_write_replaces_a_step_file_it_may_not_read_and_keeps_its_mode(
+    program, root, root_fd, tmp_path
+):
+    an_installed_file(root, STEP, "old\n").chmod(0o200)
+    manifest = checked(program, root_fd, ("put", STEP, a_render(tmp_path, "new\n")))
+
+    changes = program.write(root_fd, str(root), manifest)
+
+    assert changes == [f"written\t{STEP}"]
+    assert stat.S_IMODE((root / STEP).stat().st_mode) == 0o200
+    (root / STEP).chmod(0o600)
+    assert (root / STEP).read_text() == "new\n"
 
 
 def test_write_leaves_an_equal_step_file_in_place(program, root, root_fd, tmp_path):
@@ -258,6 +309,46 @@ def test_write_refuses_an_equal_file_hard_linked_after_its_first_pass(
     with pytest.raises(SystemExit, match=f"path changed after the check: {STEP}$"):
         program.write(root_fd, str(root), manifest)
     assert (root / STEP).stat().st_nlink == 2
+
+
+def test_write_refuses_a_file_it_may_not_read_swapped_in_after_its_first_pass(
+    program, root, root_fd, tmp_path, monkeypatch
+):
+    an_installed_file(root, STEP, "old\n").chmod(0o200)
+    manifest = checked(program, root_fd, ("put", STEP, a_render(tmp_path, "new\n")))
+    swapped = {}
+    real_put = program.put
+
+    def put_after_a_swap(fd, name, source, seen):
+        (root / name).rename(tmp_path / "kept aside")
+        swapped["inode"] = an_installed_file(root, name, "theirs\n").stat().st_ino
+        (root / name).chmod(0o200)
+        return real_put(fd, name, source, seen)
+
+    monkeypatch.setattr(program, "put", put_after_a_swap)
+
+    with pytest.raises(SystemExit, match=f"path changed after the check: {STEP}$"):
+        program.write(root_fd, str(root), manifest)
+    assert (root / STEP).stat().st_ino == swapped["inode"]
+
+
+def test_write_refuses_a_fifo_swapped_in_after_its_first_pass(
+    program, root, root_fd, tmp_path, monkeypatch, an_alarm_in_five_seconds
+):
+    an_installed_file(root, STEP, "old\n")
+    manifest = checked(program, root_fd, ("put", STEP, a_render(tmp_path, "new\n")))
+    real_put = program.put
+
+    def put_after_a_fifo(fd, name, source, seen):
+        (root / name).rename(tmp_path / "kept aside")
+        os.mkfifo(root / name)
+        return real_put(fd, name, source, seen)
+
+    monkeypatch.setattr(program, "put", put_after_a_fifo)
+
+    with pytest.raises(SystemExit, match=f"path changed after the check: {STEP}$"):
+        program.write(root_fd, str(root), manifest)
+    assert stat.S_ISFIFO((root / STEP).lstat().st_mode)
 
 
 def test_write_refuses_a_link_swapped_in_for_a_folder(program, root, root_fd, tmp_path):

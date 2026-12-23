@@ -1,7 +1,8 @@
 """Check, then write or retire, the step files; the full installer runs this file.
 
 Usage: ribbon-bound-writes.py check ROOT PLAN, then write ROOT MANIFEST. A plan entry
-is kind, path and render; check prints the manifest, which adds each identity.
+is kind (create, put or retire), path and render; check prints the manifest, which adds
+each identity, and refuses a create whose path is there.
 A swap after the last check of a rename or unlink is acted on, never through a link.
 """
 
@@ -16,9 +17,11 @@ from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from pathlib import PurePosixPath
 
-KINDS = ("put", "retire")
+KINDS = ("create", "put", "retire")
 SWEPT = ("protocol", "skills")
 FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+# O_NONBLOCK: a FIFO in the file's place reaches the identity check, not a wait.
+OLD_FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 
 
 def refuse(message: str) -> None:
@@ -54,7 +57,8 @@ def entries(data: bytes, width: int) -> list[list[str]]:
         for start in range(0, len(fields) - 1, width)
     ]
     for kind, name, source, *_ in rows:
-        if kind not in KINDS or (kind == "put") != bool(source) or not safe_name(name):
+        retiring = kind == "retire"
+        if kind not in KINDS or retiring == bool(source) or not safe_name(name):
             refuse("invalid step-file list")
     return rows
 
@@ -123,6 +127,8 @@ def check(root_fd: int, plan: list[list[str]]) -> bytes:
     for kind, name, source in plan:
         with refusing(name), bound_parent(root_fd, name, make=False) as fd:
             seen = identity_at(fd, name)
+        if kind == "create" and seen != "absent":
+            refuse(f"step path already exists: {name}")
         manifest += [kind, name, source, seen]
     return b"".join(os.fsencode(field) + b"\0" for field in manifest)
 
@@ -141,12 +147,18 @@ def create(fd: int, name: str, data: bytes) -> None:
 def replace(fd: int, name: str, seen: str, data: bytes) -> bool:
     """Replace name's file in fd with data, keeping its mode; False when equal."""
     leaf = PurePosixPath(name).name
-    with os.fdopen(os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd), "rb") as old:
-        current = os.fstat(old.fileno())
-        if identity(current) != seen or current.st_nlink != 1:
-            refuse(f"path changed after the check: {name}")
-        if old.read() == data:
-            return False
+    try:
+        old_fd = os.open(leaf, OLD_FILE, dir_fd=fd)
+    except PermissionError:
+        # Unreadable: no comparison; the check before the rename refuses a swap.
+        current = os.stat(leaf, dir_fd=fd, follow_symlinks=False)
+    else:
+        with os.fdopen(old_fd, "rb") as old:
+            current = os.fstat(old.fileno())
+            if identity(current) != seen or current.st_nlink != 1:
+                refuse(f"path changed after the check: {name}")
+            if old.read() == data:
+                return False
     temporary = ".ribbon-update-" + secrets.token_hex(12)
     temp_fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
     try:
@@ -212,8 +224,10 @@ def write(root_fd: int, root: str, manifest: list[list[str]]) -> list[str]:
             unchanged(fd, name, seen)
     changes, retired = [], []
     for kind, name, source, seen in manifest:
-        with refusing(name), bound_parent(root_fd, name, make=kind == "put") as fd:
-            if kind == "put" and put(fd, name, source, seen):
+        with refusing(name), bound_parent(root_fd, name, make=kind != "retire") as fd:
+            # A create never replaces: put creates (O_EXCL) when it expects no file.
+            expected = "absent" if kind == "create" else seen
+            if kind != "retire" and put(fd, name, source, expected):
                 changes.append(f"written\t{name}")
             if kind == "retire":
                 retired.append(name)

@@ -402,6 +402,39 @@ EOF
   assert_files_equal "${SANDBOX}/gate-before" "${SANDBOX}/outside/SKILL.md"
 }
 
+@test 'install refuses a step file planted before its check' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  bound_write_fault_fixture
+
+  run --separate-stderr env PYTHONPATH="${SANDBOX}/python" RIBBON_FAULT_MODE=planted \
+    RIBBON_TEST_SANDBOX="${SANDBOX}" "${SEEDER}" "${repo}" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'ribbon-seed-project: step path already exists: .ribbon/skills/ribbon-any-gate/SKILL.md'
+  run --separate-stderr cat "${repo}/.ribbon/skills/ribbon-any-gate/SKILL.md"
+  assert_output 'A file planted before the check.'
+}
+
+@test 'update outside Git replaces a step file it may not read and keeps its mode' {
+  new_repo
+  local repo="${SANDBOX}/example-project" gate='.ribbon/skills/ribbon-any-gate/SKILL.md'
+  rm -rf "${repo}/.git"
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  cp "${repo}/${gate}" "${SANDBOX}/gate-before"
+  chmod 200 "${repo}/${gate}"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+
+  assert_success
+  run --separate-stderr file_mode "${repo}/${gate}"
+  assert_output '200'
+  # Read access again, to compare the bytes.
+  chmod 600 "${repo}/${gate}"
+  assert_files_equal "${SANDBOX}/gate-before" "${repo}/${gate}"
+}
+
 @test 'uninstall removes a seat file install, its block included' {
   new_repo
   local repo="${SANDBOX}/example-project"
