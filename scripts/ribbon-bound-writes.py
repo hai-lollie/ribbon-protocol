@@ -159,7 +159,7 @@ def replace(fd: int, name: str, seen: str, data: bytes) -> bool:
             current = os.fstat(old.fileno())
             if identity(current) != seen or current.st_nlink != 1:
                 refuse(f"path changed after the check: {name}")
-            if old.read() == data:
+            if old.read(len(data) + 1) == data:
                 return False
     temporary = ".ribbon-update-" + secrets.token_hex(12)
     temp_fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)

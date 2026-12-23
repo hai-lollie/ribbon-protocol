@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import time
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -243,6 +244,37 @@ def test_write_leaves_an_equal_step_file_in_place(program, root, root_fd, tmp_pa
 
     assert (root / STEP).stat().st_ino == before.st_ino
     assert changes == []
+
+
+def test_write_replaces_a_step_file_that_holds_its_render_and_more(
+    program, root, root_fd, tmp_path
+):
+    an_installed_file(root, STEP, "same\nmore\n")
+    manifest = checked(program, root_fd, ("put", STEP, a_render(tmp_path, "same\n")))
+
+    changes = program.write(root_fd, str(root), manifest)
+
+    assert changes == [f"written\t{STEP}"]
+
+
+def test_write_compares_a_large_step_file_in_memory_the_size_of_its_render(
+    program, root, root_fd, tmp_path
+):
+    large = 64 * 1024 * 1024
+    # A sparse file: its size takes no disk space.
+    with an_installed_file(root, STEP, "").open("r+b") as stream:
+        stream.truncate(large)
+    manifest = checked(program, root_fd, ("put", STEP, a_render(tmp_path, "new\n")))
+
+    tracemalloc.start()
+    try:
+        program.write(root_fd, str(root), manifest)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    assert peak < large // 4
+    assert (root / STEP).read_text() == "new\n"
 
 
 def test_write_refuses_a_step_file_replaced_after_the_check_before_any_write(
