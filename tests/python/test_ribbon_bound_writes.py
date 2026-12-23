@@ -255,6 +255,7 @@ def test_write_replaces_a_step_file_that_holds_its_render_and_more(
     changes = program.write(root_fd, str(root), manifest)
 
     assert changes == [f"written\t{STEP}"]
+    assert (root / STEP).read_text() == "same\n"
 
 
 def test_write_compares_a_large_step_file_in_memory_the_size_of_its_render(
