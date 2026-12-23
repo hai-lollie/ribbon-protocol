@@ -176,6 +176,28 @@ def test_write_creates_the_folders_and_the_step_file(
     assert changes == [f"written\t{STEP}"]
 
 
+@pytest.mark.parametrize("kind", ["create", "put"])
+def test_write_refuses_a_folder_moved_away_between_its_making_and_its_open(
+    program, root, root_fd, tmp_path, monkeypatch, kind
+):
+    manifest = checked(program, root_fd, (kind, STEP, a_render(tmp_path, "new\n")))
+    working = tmp_path / "working"
+    working.mkdir()
+    monkeypatch.chdir(working)
+    real_mkdir = os.mkdir
+
+    def mkdir_then_moved_away(path, *args, **kwargs):
+        real_mkdir(path, *args, **kwargs)
+        if path == "ribbon-any-gate":
+            (root / ".ribbon/skills/ribbon-any-gate").rename(tmp_path / "moved aside")
+
+    monkeypatch.setattr(program.os, "mkdir", mkdir_then_moved_away)
+
+    with pytest.raises(SystemExit, match=f"path changed after the check: {STEP}$"):
+        program.write(root_fd, str(root), manifest)
+    assert list(working.iterdir()) == []
+
+
 def test_write_replaces_a_changed_step_file_and_keeps_its_mode(
     program, root, root_fd, tmp_path
 ):

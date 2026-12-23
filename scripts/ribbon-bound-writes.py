@@ -76,7 +76,7 @@ def refusing(name: str) -> Iterator[None]:
 
 @contextmanager
 def bound_parent(root_fd: int, name: str, make: bool) -> Iterator[int | None]:
-    """Yield name's folder, opened from root_fd with no link, or None when missing."""
+    """Yield name's folder from root_fd with no link; None when missing and not made."""
     fd = os.dup(root_fd)
     try:
         for component in PurePosixPath(name).parts[:-1]:
@@ -86,6 +86,8 @@ def bound_parent(root_fd: int, name: str, make: bool) -> Iterator[int | None]:
             try:
                 child = os.open(component, FOLDER, dir_fd=fd)
             except FileNotFoundError:
+                if make:
+                    refuse(f"path changed after the check: {name}")
                 child = None
             if child is None:
                 yield None
