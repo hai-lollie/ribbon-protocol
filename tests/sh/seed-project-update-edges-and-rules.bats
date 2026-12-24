@@ -318,7 +318,7 @@ PY
   assert_output $'D\t.ribbon/skills/ribbon-any-research/SKILL.md\nD\t.ribbon/skills/ribbon-any-research/references/research.md'
 }
 
-@test 'update leaves the retired step folders when it cannot read the project, and commits' {
+@test 'update refuses a project whose root it cannot read, before any write' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template" head
   run --separate-stderr seed "${repo}" < /dev/null
@@ -327,18 +327,21 @@ PY
   copy_template "${template}"
   rm -r "${template}/protocol/steps/ribbon-any-research"
   edit_in_place "${template}/protocol/steps/seat-lists.md" '/ribbon-any-research/d'
-  # The project's root is writable and searchable, not readable: the folder sweep cannot open it.
+  cp -R "${repo}" "${SANDBOX}/before"
+  # The project's root is writable and searchable, not readable: no descriptor binds the writes.
   chmod 0333 "${repo}"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
     seed --update --ribbon-home "${template}" "${repo}" < /dev/null
   chmod 0755 "${repo}"
 
+  assert_failure 1
+  grep -Fq "ribbon-seed-project: cannot open the project folder ${repo}: Permission denied" \
+    "${SANDBOX}/stderr"
+  project_unchanged_since "${SANDBOX}/before" "${repo}"
+  run --separate-stderr git -C "${repo}" rev-parse HEAD
   assert_success
-  grep -Fq "note: left the folders under ${repo}/.ribbon in place:" "${SANDBOX}/stderr"
-  run --separate-stderr git -C "${repo}" diff --name-status "${head}" HEAD -- "${RETIRED_STEP}"
-  assert_success
-  assert_output $'D\t.ribbon/skills/ribbon-any-research/SKILL.md\nD\t.ribbon/skills/ribbon-any-research/references/research.md'
+  assert_output "${head}"
 }
 
 @test 'update commits when its stderr refuses the note of a folder it leaves' {

@@ -74,8 +74,7 @@ expected_block() {
   printf '%s\n' "${END_MARK}"
 }
 
-# A full install as the template before the step files wrote it: the block of
-# project-structure.md and its seat files under .ribbon/protocol/, in the receipt; no step file.
+# A full install from before the step files: project-structure.md's block, digest and seat files.
 seed_with_seat_files() {
   local repo="$1" seats="${SANDBOX}/seat-plan" block="${SANDBOX}/seat-block" piece installed
   run --separate-stderr seed "${repo}" < /dev/null
@@ -100,11 +99,25 @@ head, rest = (repo / "AGENTS.md").read_text().split(start + "\n", 1)
 tail = rest.split(end + "\n", 1)[1]
 (repo / "AGENTS.md").write_text(head + start + "\n" + block.read_text() + end + "\n" + tail)
 shutil.rmtree(repo / ".ribbon" / "skills")
+# The block's digest as the installer wrote it, without its belt's and gate's bodies.
+lines, region = [], ""
+for line in ("\n" + start + "\n" + block.read_text() + end + "\n").split("\n")[:-1]:
+    body = line.removesuffix("\r")
+    if region and body == f"<!-- ribbon:{region}:end -->":
+        region = ""
+    elif region:
+        continue
+    elif body in ("<!-- ribbon:belt:start -->", "<!-- ribbon:gate:start -->"):
+        region = body.split(":")[1]
+    lines.append(line + "\n")
+old_digest = hashlib.sha256("".join(lines).encode()).hexdigest().encode()
 receipt = repo / "docs" / ".ribbon-full-install-receipt"
 fields = receipt.read_bytes().split(b"\0")
 kept = [fields[0]]
 for index in range(1, len(fields) - 1, 3):
-    if not fields[index + 1].startswith(b".ribbon/skills/"):
+    if fields[index + 1] == b"AGENTS.md":
+        kept += [fields[index], b"AGENTS.md", old_digest]
+    elif not fields[index + 1].startswith(b".ribbon/skills/"):
         kept += fields[index:index + 3]
 for line in seats.read_text().splitlines():
     installed = line.split("\t")[1]
@@ -118,6 +131,38 @@ receipt.write_bytes(b"\0".join(kept) + b"\0")
 PY
   git -C "${repo}" add -A -- AGENTS.md docs .ribbon/protocol .ribbon/skills
   git -C "${repo}" commit -qm "a full install with seat files"
+}
+
+# A sitecustomize.py that changes ribbon-any-gate once, as RIBBON_FAULT_MODE names, at a bound step.
+bound_write_fault_fixture() {
+  mkdir "${SANDBOX}/python"
+  cat > "${SANDBOX}/python/sitecustomize.py" << 'PY'
+import os
+import sys
+from pathlib import Path
+
+# The gate's launcher runs the program through run.py: find it in any argument.
+names = [arg.endswith("ribbon-bound-writes.py") for arg in sys.argv]
+at = names.index(True) if True in names else -1
+mode = os.environ.get("RIBBON_FAULT_MODE")
+# A planted file comes before the check; the other faults come after it, at the write.
+step = "check" if mode == "planted" else "write"
+if at >= 0 and sys.argv[at + 1 : at + 2] == [step]:
+    sandbox = Path(os.environ["RIBBON_TEST_SANDBOX"])
+    folder = Path(sys.argv[at + 2]) / ".ribbon/skills/ribbon-any-gate"
+    if not (sandbox / "fault-done").exists():
+        (sandbox / "fault-done").touch()
+        if mode == "planted":
+            folder.mkdir(parents=True)
+            (folder / "SKILL.md").write_text("A file planted before the check.\n")
+        elif mode == "another-file":
+            (folder / "SKILL.md").rename(sandbox / "kept-aside.md")
+            (folder / "SKILL.md").write_text("Another file at the step path.\n")
+        else:
+            folder.rename(sandbox / "outside")
+            folder.symlink_to(sandbox / "outside", target_is_directory=True)
+PY
+  put_python_stand_in_on_path
 }
 
 copy_template() {

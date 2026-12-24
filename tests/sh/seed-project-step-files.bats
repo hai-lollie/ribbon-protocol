@@ -360,3 +360,101 @@ EOF
   assert_success
   assert_line "Live assignments keep the rules of their briefing's commit until they end; the architect's record names them."
 }
+
+@test 'update refuses a step file replaced after its check, before any write' {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
+  local design='.ribbon/skills/ribbon-architect-design/SKILL.md'
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  copy_template "${template}"
+  printf '\nAn edited sentence of the design step.\n' >> "${template}/protocol/steps/ribbon-architect-design/SKILL.md"
+  cp "${repo}/${design}" "${SANDBOX}/design-before"
+  bound_write_fault_fixture
+
+  run --separate-stderr env PYTHONPATH="${SANDBOX}/python" RIBBON_FAULT_MODE=another-file \
+    RIBBON_TEST_SANDBOX="${SANDBOX}" "${SEEDER}" --update --ribbon-home "${template}" "${repo}" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'ribbon-seed-project: path changed after the check: .ribbon/skills/ribbon-any-gate/SKILL.md'
+  # The design step comes first in the writes, and its new text was not written.
+  assert_files_equal "${SANDBOX}/design-before" "${repo}/${design}"
+  run --separate-stderr cat "${repo}/.ribbon/skills/ribbon-any-gate/SKILL.md"
+  assert_output 'Another file at the step path.'
+}
+
+@test 'update refuses a link swapped in for a step folder after its check' {
+  new_repo
+  local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  copy_template "${template}"
+  printf '\nAn edited sentence of the gate step.\n' >> "${template}/protocol/steps/ribbon-any-gate/SKILL.md"
+  cp "${repo}/.ribbon/skills/ribbon-any-gate/SKILL.md" "${SANDBOX}/gate-before"
+  bound_write_fault_fixture
+
+  run --separate-stderr env PYTHONPATH="${SANDBOX}/python" RIBBON_FAULT_MODE=link \
+    RIBBON_TEST_SANDBOX="${SANDBOX}" "${SEEDER}" --update --ribbon-home "${template}" "${repo}" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'ribbon-seed-project: unsafe destination: .ribbon/skills/ribbon-any-gate/SKILL.md'
+  # The folder outside the project keeps the old step file: no write went through the link.
+  assert_files_equal "${SANDBOX}/gate-before" "${SANDBOX}/outside/SKILL.md"
+}
+
+@test 'install refuses a step file planted before its check' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  bound_write_fault_fixture
+
+  run --separate-stderr env PYTHONPATH="${SANDBOX}/python" RIBBON_FAULT_MODE=planted \
+    RIBBON_TEST_SANDBOX="${SANDBOX}" "${SEEDER}" "${repo}" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'ribbon-seed-project: step path already exists: .ribbon/skills/ribbon-any-gate/SKILL.md'
+  run --separate-stderr cat "${repo}/.ribbon/skills/ribbon-any-gate/SKILL.md"
+  assert_output 'A file planted before the check.'
+}
+
+@test 'update outside Git replaces a step file it may not read and keeps its mode' {
+  new_repo
+  local repo="${SANDBOX}/example-project" gate='.ribbon/skills/ribbon-any-gate/SKILL.md'
+  rm -rf "${repo}/.git"
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  cp "${repo}/${gate}" "${SANDBOX}/gate-before"
+  chmod 200 "${repo}/${gate}"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+
+  assert_success
+  run --separate-stderr file_mode "${repo}/${gate}"
+  assert_output '200'
+  # Read access again, to compare the bytes.
+  chmod 600 "${repo}/${gate}"
+  assert_files_equal "${SANDBOX}/gate-before" "${repo}/${gate}"
+}
+
+@test 'uninstall removes a seat file install, its block included' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  seed_with_seat_files "${repo}"
+
+  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
+
+  assert_success
+  refute_output --partial 'Review changed files manually'
+  only_the_temporary_directory_remains "${repo}"
+}
+
+@test 'update writes a new step file with the mode that the umask gives' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  seed_with_seat_files "${repo}"
+
+  run --separate-stderr bash -c 'umask 077 && exec "$@" < /dev/null' _ "${SEEDER}" --update "${repo}"
+
+  assert_success
+  run --separate-stderr file_mode "${repo}/.ribbon/skills/ribbon-any-gate/SKILL.md"
+  assert_output '600'
+}

@@ -28,7 +28,7 @@ STATUS=0
 WRITTEN=()
 # The folder of the gate's files: DIR, or the temporary folder it made and removes at its exit.
 OUTPUT_FOLDER=''
-# The coverage data of the uninstall programs' runs, a folder in the one above.
+# The coverage data of the measured programs' runs, a folder in the one above.
 COVERAGE_FOLDER=''
 
 # At exit, the gate removes the files it wrote into the temporary folder it made, then that folder.
@@ -155,7 +155,7 @@ fi
 # The gate runs from the repository that holds it, whatever the caller's folder.
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." || exit 2
 
-# The launcher hands the uninstall programs to PYTHON, and any other call to the caller's python3.
+# The launcher hands the measured programs to PYTHON, and any other call to the caller's python3.
 if [[ "${PYTHON}" == */* ]]; then
   COVERAGE_PYTHON="$(anchored "${PYTHON}")" || COVERAGE_PYTHON=''
 fi
@@ -265,7 +265,7 @@ check py-compile "${COVERAGE_PYTHON}" -I -c 'import ast, sys; ast.parse(open(sys
 check pytest env PYTHONDONTWRITEBYTECODE=1 "${COVERAGE_PYTHON}" -m coverage run \
   --rcfile=tests/coverage/coveragerc --data-file="${COVERAGE_FOLDER}/unit" --source=scripts \
   -m pytest -p no:cacheprovider -rA tests/python
-# Each uninstall program at 95 percent of its lines or more, from the unit tests and the suites.
+# Each measured program at 95 percent of its lines or more, from the unit tests and the suites.
 check coverage "${COVERAGE_PYTHON}" -I tests/coverage/report.py "${COVERAGE_FOLDER}"
 check test-lint env PYTHONDONTWRITEBYTECODE=1 "${COVERAGE_PYTHON}" -I tests/lint/bats_traps.py tests/sh
 check ruff-check "${RUFF}" check --no-cache
