@@ -55,25 +55,29 @@ def test_every_line_run_reports_each_program_ok(tmp_path):
     completed = report(tmp_path)
 
     assert completed.returncode == 0
-    assert [line.split()[0] for line in completed.stdout.splitlines()] == ["ok"] * 4
+    assert [line.split()[:2] for line in completed.stdout.splitlines()] == [
+        ["ok", f"scripts/{program.name}"]
+        for program in (BOUND, SETTINGS, FULL, STANDALONE)
+    ]
 
 
-def test_a_program_under_95_percent_fails_the_check(tmp_path):
-    write_data(
-        tmp_path / "unit",
-        {
-            BOUND: statements(BOUND),
-            SETTINGS: statements(SETTINGS),
-            FULL: statements(FULL),
-        },
-    )
-    half = statements(STANDALONE)[: len(statements(STANDALONE)) // 2]
-    write_data(tmp_path / ".coverage.a", {STANDALONE: half})
+@pytest.mark.parametrize(
+    "low", [BOUND, SETTINGS, FULL, STANDALONE], ids=lambda program: program.stem
+)
+def test_a_program_under_95_percent_fails_the_check(tmp_path, low):
+    lines = {program: statements(program) for program in (BOUND, SETTINGS, FULL)}
+    lines[STANDALONE] = statements(STANDALONE)
+    lines[low] = lines[low][: len(lines[low]) // 2]
+    write_data(tmp_path / "unit", lines)
 
     completed = report(tmp_path)
 
-    assert completed.returncode == 1
-    assert "not ok scripts/ribbon-uninstall-standalone.py" in completed.stdout
+    under = [
+        line.split()[2]
+        for line in completed.stdout.splitlines()
+        if line.startswith("not ok")
+    ]
+    assert (completed.returncode, under) == (1, [f"scripts/{low.name}"])
 
 
 def test_a_file_that_only_shares_a_programs_name_does_not_count(tmp_path):

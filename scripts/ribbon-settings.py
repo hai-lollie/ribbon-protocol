@@ -3,7 +3,8 @@
 Usage: ribbon-settings.py check ROOT PLAN, then write ROOT MANIFEST. A plan row is a
 kind (deny, hook, recorded-deny or recorded-hook) and its value; check prints the
 manifest, which adds the settings file's identity. The uninstaller loads removed.
-A swap after the last check of the rename is acted on, never through a link.
+A swap of either name after the last check of the rename is acted on, never through
+a link.
 """
 
 from __future__ import annotations
@@ -152,10 +153,10 @@ def identity(info: os.stat_result) -> str:
     return f"{info.st_dev}:{info.st_ino}:{info.st_ctime_ns}"
 
 
-def identity_in(fd: int) -> str:
-    """Return the identity of settings.json in fd, or absent."""
+def identity_in(fd: int, name: str = "settings.json") -> str:
+    """Return the identity of name in fd, or absent."""
     try:
-        return identity(os.stat("settings.json", dir_fd=fd, follow_symlinks=False))
+        return identity(os.stat(name, dir_fd=fd, follow_symlinks=False))
     except FileNotFoundError:
         return "absent"
 
@@ -197,38 +198,40 @@ def field(kind: str, value: str) -> str:
 
 
 def taken_out(settings: dict, kind: str, mark: str) -> bool:
-    """Take each entry of kind with the digest mark out of settings; say if any."""
+    """Take one entry of kind with the digest mark out of settings; say if one."""
     entries = entry_list(settings, kind, make=False)
-    kept = [entry for entry in entries if digest(entry) != mark]
-    if len(kept) == len(entries):
-        return False
-    entries[:] = kept
-    return True
+    for index, entry in enumerate(entries):
+        if digest(entry) == mark:
+            del entries[index]
+            return True
+    return False
+
+
+def receipt_mark(kind: str, value: str) -> tuple[str, str]:
+    """Return a recorded row's kind and digest: a rule's digest, a hook's mark."""
+    base = kind.removeprefix("recorded-")
+    return base, digest(value) if base == "deny" else value
 
 
 def merged(settings: dict, rows: list[tuple[str, str]]) -> list[str]:
     """Add, keep or retire the plan's entries in settings; return each change."""
-    recorded = {
-        digest(value) if kind == "recorded-deny" else value
-        for kind, value in rows
-        if kind.startswith("recorded-")
-    }
+    receipt = [(kind, value) for kind, value in rows if kind.startswith("recorded-")]
+    recorded = {receipt_mark(kind, value) for kind, value in receipt}
     planned, changes = set(), []
     for kind, value in rows:
         if kind in PLACES:
             entry = HOOKS[value] if kind == "hook" else value
             mark = digest(entry)
-            planned.add(mark)
+            planned.add((kind, mark))
             entries = entry_list(settings, kind, make=True)
             there = any(digest(old) == mark for old in entries)
             if not there:
                 entries.append(entry)
-            word = ("kept" if mark in recorded else "own") if there else "added"
+            word = ("kept" if (kind, mark) in recorded else "own") if there else "added"
             changes.append(f"{word}\t{kind}\t{field(kind, value)}\t{mark}")
-    for kind, value in rows:
-        base = kind.removeprefix("recorded-")
-        mark = digest(value) if kind == "recorded-deny" else value
-        if kind != base and mark not in planned and taken_out(settings, base, mark):
+    for kind, value in receipt:
+        base, mark = receipt_mark(kind, value)
+        if (base, mark) not in planned and taken_out(settings, base, mark):
             changes.append(f"retired\t{base}\t{field(base, value)}\t{mark}")
     return changes
 
@@ -256,14 +259,24 @@ def removed(settings: dict, rules: list[str], marks: list[str]) -> list[str]:
 def replace(fd: int, seen: str, data: bytes) -> None:
     """Put data at settings.json in fd through a temporary file and a rename."""
     temporary = ".ribbon-settings-" + secrets.token_hex(12)
-    temp_fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666, dir_fd=fd)
+    # A replacement stays private until its bytes are in; a new file takes the umask.
+    first = 0o666 if seen == "absent" else 0o600
+    temp_fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, first, dir_fd=fd)
     try:
-        with os.fdopen(temp_fd, "wb") as stream:
+        try:
+            stream = os.fdopen(temp_fd, "wb")
+        except OSError:
+            os.close(temp_fd)
+            raise
+        with stream:
             stream.write(data)
+            # The bytes go in before the mode: a write clears a set-user-id bit.
+            stream.flush()
             if seen != "absent":
                 old = os.stat("settings.json", dir_fd=fd, follow_symlinks=False)
                 os.fchmod(stream.fileno(), stat.S_IMODE(old.st_mode))
-        if identity_in(fd) != seen:
+            staged = identity(os.fstat(stream.fileno()))
+        if identity_in(fd, temporary) != staged or identity_in(fd) != seen:
             refuse(f"path changed after the check: {SETTINGS}")
         os.replace(temporary, "settings.json", src_dir_fd=fd, dst_dir_fd=fd)
         temporary = None
@@ -283,7 +296,9 @@ def check(root_fd: int, plan: bytes) -> bytes:
 
 def write(root_fd: int, manifest: bytes) -> list[str]:
     """Write the plan's entries once the settings file is the one check saw."""
-    seen_field, _, plan = manifest.partition(b"\0")
+    seen_field, separator, plan = manifest.partition(b"\0")
+    if not separator:
+        refuse("invalid settings list")
     rows = plan_rows(plan)
     seen, data = settings_at(root_fd)
     if seen != os.fsdecode(seen_field):
@@ -293,6 +308,8 @@ def write(root_fd: int, manifest: bytes) -> list[str]:
     if not any(change.startswith(("added", "retired")) for change in changes):
         return changes
     new = rendered(settings)
+    if len(new) > LIMIT:
+        another_shape("over 1 MiB once written")
     with refusing(), claude_folder(root_fd, make=True) as fd:
         replace(fd, seen, new)
     word = "created" if seen == "absent" else "written"
@@ -309,9 +326,14 @@ def main(argv: list[str]) -> int:
             data = stream.read()
     except OSError as error:
         refuse(f"cannot read the list {listing}: {error.strerror}")
+    # A last part that is empty, . or .. would follow a link at the root.
+    if os.path.basename(root) in ("", ".", ".."):
+        refuse(f"unsafe project folder: {root}")
     try:
         root_fd = os.open(root, FOLDER)
     except OSError as error:
+        if os.path.islink(root):
+            refuse(f"unsafe project folder: {root}")
         refuse(f"cannot open the project folder {root}: {error.strerror}")
     try:
         if command == "check":

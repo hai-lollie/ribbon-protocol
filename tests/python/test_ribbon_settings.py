@@ -1,5 +1,6 @@
 """The settings program, loaded by its path; main runs in this process."""
 
+import errno
 import hashlib
 import importlib.util
 import json
@@ -185,8 +186,12 @@ def test_write_writes_two_space_json_and_keeps_each_character(program, root, roo
             [("hook", "full"), ("recorded-hook", mark(PROBED_HOOK))],
             f"kept\thook\tPreToolUse\t{mark(PROBED_HOOK)}",
         ),
+        (
+            [("deny", GATE), ("recorded-hook", mark(GATE))],
+            f"own\tdeny\t{GATE}\t{mark(GATE)}",
+        ),
     ],
-    ids=["rule-own", "rule-kept", "hook-own", "hook-kept"],
+    ids=["rule-own", "rule-kept", "hook-own", "hook-kept", "rule-own-by-kind"],
 )
 def test_an_entry_already_there_stays_once_and_the_file_unwritten(
     program, root, root_fd, rows, change
@@ -229,6 +234,15 @@ def test_write_retires_the_recorded_entries_no_longer_planned(program, root, roo
     ]
 
 
+def test_write_retires_one_occurrence_for_each_recorded_entry(program, root, root_fd):
+    old = "Skill(ribbon-old)"
+    installed_settings(root, {"permissions": {"deny": [old, old]}})
+
+    checked_then_written(program, root_fd, ("deny", GATE), ("recorded-deny", old))
+
+    assert on_disk(root) == {"permissions": {"deny": [old, GATE]}}
+
+
 def test_a_rule_already_there_stays_once_beside_an_added_one(program, root, root_fd):
     installed_settings(root, {"permissions": {"deny": [GATE]}})
 
@@ -237,12 +251,34 @@ def test_a_rule_already_there_stays_once_beside_an_added_one(program, root, root
     assert on_disk(root) == {"permissions": {"deny": [GATE, CARD]}}
 
 
-def test_write_keeps_the_mode_of_the_settings_file(program, root, root_fd):
-    installed_settings(root, {}).chmod(0o640)
+@pytest.mark.parametrize("mode", [0o640, 0o4640], ids=["plain", "set-user-id"])
+def test_write_keeps_the_mode_of_the_settings_file(program, root, root_fd, mode):
+    installed_settings(root, {}).chmod(mode)
 
     checked_then_written(program, root_fd, ("deny", GATE))
 
-    assert stat.S_IMODE((root / SETTINGS).stat().st_mode) == 0o640
+    assert stat.S_IMODE((root / SETTINGS).stat().st_mode) == mode
+
+
+def test_a_replacement_stays_private_until_its_bytes_are_in(
+    program, root, root_fd, monkeypatch
+):
+    installed_settings(root, {"env": {"TOKEN": "theirs"}}).chmod(0o600)
+    staged, real_fchmod = [], os.fchmod
+
+    def seen_then_set(fd, mode):
+        info = os.fstat(fd)
+        staged.append((stat.S_IMODE(info.st_mode), info.st_size))
+        real_fchmod(fd, mode)
+
+    monkeypatch.setattr(program.os, "fchmod", seen_then_set)
+    old = os.umask(0o022)
+    try:
+        checked_then_written(program, root_fd, ("deny", GATE))
+    finally:
+        os.umask(old)
+
+    assert staged == [(0o600, (root / SETTINGS).stat().st_size)]
 
 
 def test_a_new_settings_file_takes_the_umask(program, root, root_fd):
@@ -315,6 +351,31 @@ def test_check_refuses_settings_in_another_shape(program, root, root_fd, data, r
         program.check(root_fd, a_plan(("deny", GATE)))
 
 
+def padded_settings(root, size):
+    # Settings whose two-space JSON with GATE added is size bytes long.
+    written = {"pad": "", "permissions": {"deny": [GATE]}}
+    pad = size - len(json.dumps(written, indent=2) + "\n")
+    return installed_settings(root, {"pad": "x" * pad})
+
+
+def test_write_takes_settings_of_exactly_1_mib_once_written(program, root, root_fd):
+    padded_settings(root, 1024 * 1024)
+
+    checked_then_written(program, root_fd, ("deny", GATE))
+
+    assert (root / SETTINGS).stat().st_size == 1024 * 1024
+
+
+def test_write_refuses_settings_that_would_grow_over_1_mib(program, root, root_fd):
+    before = padded_settings(root, 1024 * 1024 + 1).read_bytes()
+    manifest = program.check(root_fd, a_plan(("deny", GATE)))
+
+    reason = re.escape(f"{SETTINGS} (over 1 MiB once written)") + "$"
+    with pytest.raises(SystemExit, match=reason):
+        program.write(root_fd, manifest)
+    assert (root / SETTINGS).read_bytes() == before
+
+
 @pytest.mark.parametrize(
     "entry", ["linked folder", "file as folder", "link", "folder", "fifo", "hard link"]
 )
@@ -350,6 +411,12 @@ def test_check_refuses_settings_it_may_not_read(program, root, root_fd):
 def test_check_refuses_another_plan(program, root_fd, plan):
     with pytest.raises(SystemExit, match="invalid settings list$"):
         program.check(root_fd, plan)
+
+
+def test_write_refuses_a_manifest_with_no_separator(program, root, root_fd):
+    with pytest.raises(SystemExit, match="invalid settings list$"):
+        program.write(root_fd, b"absent")
+    assert not (root / ".claude").exists()
 
 
 def test_write_refuses_settings_rewritten_after_the_check(program, root, root_fd):
@@ -392,6 +459,69 @@ def test_write_refuses_settings_swapped_in_before_its_rename(
         "settings.json"
     ]
     assert on_disk(root) == {"model": "theirs"}
+
+
+def put_in_place(root, name):
+    # Another file, renamed onto name in .claude: a new inode at that name.
+    (root / "theirs").write_text('{"model": "theirs"}')
+    os.replace(root / "theirs", root / ".claude" / name)
+
+
+def test_write_refuses_settings_replaced_before_its_rename(
+    program, root, root_fd, monkeypatch
+):
+    installed_settings(root, {})
+    manifest = program.check(root_fd, a_plan(("deny", GATE)))
+    real_open = os.open
+
+    def open_then_replaced(path, *args, **kwargs):
+        if str(path).startswith(".ribbon-settings-"):
+            put_in_place(root, "settings.json")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(program.os, "open", open_then_replaced)
+
+    with pytest.raises(SystemExit, match=CHANGED):
+        program.write(root_fd, manifest)
+    assert sorted(path.name for path in (root / ".claude").iterdir()) == [
+        "settings.json"
+    ]
+    assert on_disk(root) == {"model": "theirs"}
+
+
+def test_write_refuses_a_staged_file_swapped_before_its_rename(
+    program, root, root_fd, monkeypatch
+):
+    manifest = program.check(root_fd, a_plan(("deny", GATE)))
+    real_open = os.open
+
+    def open_then_swapped(path, *args, **kwargs):
+        fd = real_open(path, *args, **kwargs)
+        if str(path).startswith(".ribbon-settings-"):
+            put_in_place(root, path)
+        return fd
+
+    monkeypatch.setattr(program.os, "open", open_then_swapped)
+
+    with pytest.raises(SystemExit, match=CHANGED):
+        program.write(root_fd, manifest)
+    assert list((root / ".claude").iterdir()) == []
+
+
+def test_write_closes_a_staged_file_it_cannot_stream(
+    program, root, root_fd, monkeypatch
+):
+    manifest = program.check(root_fd, a_plan(("deny", GATE)))
+
+    def no_stream(*args, **kwargs):
+        raise OSError(errno.ENOMEM, "Cannot allocate memory")
+
+    monkeypatch.setattr(program.os, "fdopen", no_stream)
+    before = len(os.listdir("/dev/fd"))
+
+    with pytest.raises(SystemExit, match="Cannot allocate memory$"):
+        program.write(root_fd, manifest)
+    assert len(os.listdir("/dev/fd")) == before
 
 
 def test_write_refuses_a_claude_folder_moved_away_between_its_making_and_its_open(
@@ -439,6 +569,20 @@ def test_removed_drops_each_list_and_object_that_it_emptied(program):
     assert settings == {"permissions": {"allow": ["Bash(ls)"]}}
 
 
+def test_removed_takes_out_one_occurrence_for_each_recorded_entry(program):
+    settings = {
+        "permissions": {"deny": [GATE, GATE]},
+        "hooks": {"PreToolUse": [PROBED_HOOK, PROBED_HOOK]},
+    }
+
+    missing = program.removed(settings, [GATE], [mark(PROBED_HOOK)])
+
+    assert (settings, missing) == (
+        {"permissions": {"deny": [GATE]}, "hooks": {"PreToolUse": [PROBED_HOOK]}},
+        [],
+    )
+
+
 def test_removed_lists_each_entry_already_gone(program):
     settings = {"permissions": {"deny": []}}
 
@@ -460,7 +604,24 @@ def test_main_checks_then_writes(program, root, tmp_path, capsysbinary):
     assert program.main(["write", str(root), str(manifest)]) == 0
 
     lines = capsysbinary.readouterr().out.decode().splitlines()
-    assert lines[0] == f"added\tdeny\t{GATE}\t{mark(GATE)}"
+    assert (lines[0], on_disk(root)) == (
+        f"added\tdeny\t{GATE}\t{mark(GATE)}",
+        {"permissions": {"deny": [GATE]}},
+    )
+
+
+@pytest.mark.parametrize("spelling", ["{link}", "{link}/", "{link}/.", "{link}/.."])
+def test_main_refuses_a_project_folder_reached_through_a_link(
+    program, root, tmp_path, spelling
+):
+    link = tmp_path / "link"
+    link.symlink_to(root)
+    plan = tmp_path / "plan"
+    plan.write_bytes(a_plan(("deny", GATE)))
+    named = spelling.format(link=link)
+
+    with pytest.raises(SystemExit, match=f"unsafe project folder: {re.escape(named)}$"):
+        program.main(["check", named, str(plan)])
 
 
 @pytest.mark.parametrize(
