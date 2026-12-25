@@ -78,6 +78,7 @@ GNU_REALPATH=''
 WORKTREE_REASON=''
 WORKTREE_SCRIPT=''
 WORKTREE_NOTE=''
+SETTINGS_NOTE=''
 
 die() {
   printf 'ribbon-seed-project: %s\n' "$*" >&2
@@ -572,6 +573,8 @@ write_install_receipt() {
       printf '%s\0AGENTS.md\0%s\0' "${AGENTS_BLOCK_KIND}" "${AGENTS_BLOCK_DIGEST}"
       digest="$(file_digest < "${PROJECT_REPO}/${SEED_RECORD}")"
       printf 'file\0%s\0%s\0' "${SEED_RECORD}" "${digest}"
+      # Last, as the update rebuilds them: an unchanged update writes the same bytes.
+      settings_receipt_rows
     } > "${PROJECT_REPO}/${INSTALL_RECEIPT}"
   )
   WRITTEN_PATHS+=("${INSTALL_RECEIPT}")
@@ -957,6 +960,50 @@ write_agents_block() {
   WRITTEN_PATHS+=("AGENTS.md")
 }
 
+# Arguments: check or write, then the list; bound to the project root's descriptor.
+run_settings() {
+  local program
+  program="$(installer_program ribbon-settings.py)"
+  python3 -I "${program}" "$1" "${PROJECT_REPO}" "$2"
+}
+
+# The settings plan: a deny rule per protocol id, then the hook in Git; check prints its manifest.
+check_settings() {
+  local rel id
+  for rel in "${STEP_FILES[@]}"; do
+    [[ "${rel}" == */SKILL.md ]] || continue
+    id="${rel#.ribbon/skills/}"
+    printf 'deny\0Skill(%s)\0' "${id%/SKILL.md}"
+  done > "${RENDER_DIR}/settings-plan"
+  if in_a_git_work_tree; then
+    printf 'hook\0full\0' >> "${RENDER_DIR}/settings-plan"
+    SETTINGS_NOTE='a deny rule per protocol id and the hook, in settings.json'
+  else
+    SETTINGS_NOTE='a deny rule per protocol id, in settings.json; no hook outside Git: this install is not enforced'
+  fi
+  run_settings check "${RENDER_DIR}/settings-plan" > "${RENDER_DIR}/settings-manifest"
+}
+
+# The settings are the first write (S9); a write adds the file to the seed's commit.
+write_settings() {
+  run_settings write "${RENDER_DIR}/settings-manifest" > "${RENDER_DIR}/settings-changes"
+  if grep -q -E $'^(created|written)\t' "${RENDER_DIR}/settings-changes"; then
+    WRITTEN_PATHS+=(".claude/settings.json")
+  fi
+}
+
+# The receipt's settings rows: each entry the write added, and the file it made (decision 17).
+settings_receipt_rows() {
+  local word kind name digest
+  while IFS=$'\t' read -r word kind name digest; do
+    case "${word}" in
+      added) printf '%s\0%s\0%s\0' "${kind}" "${name}" "${digest}" ;;
+      created) printf 'created-settings\0%s\0%s\0' "${kind}" "${name}" ;;
+      *) ;;
+    esac
+  done < "${RENDER_DIR}/settings-changes"
+}
+
 # Arguments: check or write, then the list; both bound to the project root's descriptor.
 run_bound_writes() {
   local program
@@ -1119,6 +1166,7 @@ Seeded the Ribbon Protocol (${version}) into ${PROJECT_REPO}:
   seed record     ${SEED_RECORD}
   uninstall proof ${INSTALL_RECEIPT}
   AGENTS.md       the rules that bind every seat (${START_MARK} .. ${END_MARK})
+  .claude/        ${SETTINGS_NOTE}
   .ribbon/        each step file under .ribbon/skills/ (${#STEP_FILES[@]} files)
 $(temporary_directory_line || true)
   worktrees:      ${WORKTREE_NOTE}
@@ -1383,12 +1431,14 @@ resolve_update_repo() {
 read_update_receipt() {
   python3 -I - "${PROJECT_REPO}/${INSTALL_RECEIPT}" "${SEED_RECORD}" \
     "${RENDER_DIR}/receipt-docs" "${RENDER_DIR}/receipt-protocol-files" \
-    "${RENDER_DIR}/receipt-kind" << 'PY'
+    "${RENDER_DIR}/receipt-kind" "${RENDER_DIR}/receipt-settings" << 'PY'
+import hashlib
+import json
 import re
 import sys
 from pathlib import PurePosixPath
 
-receipt, record_name, docs_out, protocol_files_out, kind_out = sys.argv[1:]
+receipt, record_name, docs_out, protocol_files_out, kind_out, settings_out = sys.argv[1:]
 
 def refuse(message):
     raise SystemExit("ribbon-seed-project: " + message)
@@ -1432,11 +1482,28 @@ def permitted(name):
     return step_file(path) or (len(path.parts) >= 3 and path.parts[0] == ".ribbon"
                                and path.parts[1] == "protocol" and name.endswith(".md"))
 
+# A settings row: a rule with its own digest, the hook, or the file the install made.
+def settings_row(kind, name, digest):
+    if not re.fullmatch(b"[0-9a-f]{64}", digest):
+        return False
+    if kind == b"deny":
+        text = json.dumps(name, sort_keys=True, separators=(",", ":"))
+        own = hashlib.sha256(text.encode()).hexdigest().encode()
+        return name != "" and name.isprintable() and own == digest
+    return name == ("PreToolUse" if kind == b"hook" else ".claude/settings.json")
+
 docs, protocol_files, kinds, seen = [], [], [], set()
-record_seen = False
+settings_rows, record_seen = [], False
 for index in range(1, len(fields) - 1, 3):
     kind, raw_name, digest = fields[index:index + 3]
     name = raw_name.decode("utf-8", "surrogateescape")
+    if kind in (b"deny", b"hook", b"created-settings"):
+        key = (kind, name)
+        if key in seen or not settings_row(kind, name, digest):
+            refuse("invalid full-install ownership receipt; nothing removed")
+        seen.add(key)
+        settings_rows.append(b"%s\0%s\0%s\0" % (kind, raw_name, digest))
+        continue
     path = PurePosixPath(name)
     protocol_file = (path.as_posix() == name and len(path.parts) >= 3
             and path.parts[0] == ".ribbon" and path.parts[1] == "protocol"
@@ -1471,6 +1538,8 @@ with open(protocol_files_out, "w", encoding="utf-8", newline="") as stream:
         stream.write(name + "\n")
 with open(kind_out, "w", encoding="utf-8", newline="") as stream:
     stream.write(kinds[0] + "\n")
+with open(settings_out, "wb") as stream:
+    stream.write(b"".join(settings_rows))
 PY
   local name digest
   while IFS=$'\t' read -r name digest; do
@@ -1779,6 +1848,8 @@ build_update_receipt() {
     printf '%s\0AGENTS.md\0%s\0' "${UPDATE_BLOCK_KIND}" "${digest}"
     digest="$(file_digest < "${RENDER_DIR}/record.new")"
     printf 'file\0%s\0%s\0' "${SEED_RECORD}" "${digest}"
+    # The settings rows go on as they were, last; the update's own plan is a later card's.
+    cat "${RENDER_DIR}/receipt-settings"
   } > "${RENDER_DIR}/receipt.new"
 }
 
@@ -1973,9 +2044,10 @@ main() {
   collect_planned_rule_paths
   if ((AMEND == 0)); then
     prepare_write_paths "${DOC_SEEDS[@]}" "${STEP_FILES[@]}" "AGENTS.md" \
-      "${INSTALL_RECEIPT}" "${SEED_RECORD}" "${PLANNED_RULE_PATHS[@]}"
+      "${INSTALL_RECEIPT}" "${SEED_RECORD}" ".claude/settings.json" "${PLANNED_RULE_PATHS[@]}"
     prepare_temporary_directory
     check_step_destinations create
+    check_settings
   else
     prepare_write_paths "${PLANNED_RULE_PATHS[@]}"
   fi
@@ -1989,6 +2061,7 @@ main() {
     warn_unlinked_claude_files
     return
   fi
+  write_settings
   seed_docs
   write_selected_rules
   write_step_files

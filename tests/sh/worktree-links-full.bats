@@ -376,9 +376,9 @@ setup() {
   assert_success
   # An extra stderr line after the flush would sit inside this block and fail it.
   sed -n '/^Would remove Ribbon-owned paths or blocks:$/,$p' \
-    "${BATS_TEST_TMPDIR}/preview" | tail -n 6 > "${BATS_TEST_TMPDIR}/planned"
+    "${BATS_TEST_TMPDIR}/preview" | tail -n 7 > "${BATS_TEST_TMPDIR}/planned"
   printf '%s\n' "  ${PROJ}/.git/config (hook.ribbon-worktree-links section)" \
-    '  docs/.ribbon-full-install-receipt' 'Left in place:' \
+    '  .claude/settings.json' '  docs/.ribbon-full-install-receipt' 'Left in place:' \
     "  ${folder} (not a real folder; left as is)" \
     "Live assignments keep the rules of their briefing's commit until they end; the architect's record names them." \
     'Dry run only; use --uninstall --remove-ribbon to apply.' \
@@ -539,9 +539,13 @@ setup() {
   python3 - "${PROJ}/docs/.ribbon-full-install-receipt" > "${BATS_TEST_TMPDIR}/expected" << 'PY'
 import sys
 fields = open(sys.argv[1], "rb").read().split(b"\0")
-entries = []
+entries, made = [], False
 for index in range(1, len(fields) - 1, 3):
     kind, name, _ = fields[index:index + 3]
+    # The settings rows give one line, the file, which the install made here.
+    made = made or kind == b"created-settings"
+    if kind in (b"deny", b"hook", b"created-settings"):
+        continue
     value = name.decode()
     if not value.isprintable():
         sys.exit(f"a receipt name is not one printable line: {value!r}")
@@ -549,6 +553,8 @@ for index in range(1, len(fields) - 1, 3):
 print("Would remove Ribbon-owned paths or blocks:")
 for entry in entries:
     print(entry)
+if made:
+    print("  .claude/settings.json")
 print("  docs/.ribbon-full-install-receipt")
 print("Live assignments keep the rules of their briefing's commit until they end;"
       " the architect's record names them.")
