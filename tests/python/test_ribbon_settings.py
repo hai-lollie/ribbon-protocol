@@ -508,6 +508,51 @@ def test_write_refuses_a_staged_file_swapped_before_its_rename(
     assert list((root / ".claude").iterdir()) == []
 
 
+def test_write_refuses_a_staged_file_moved_away_before_its_rename(
+    program, root, root_fd, monkeypatch
+):
+    manifest = program.check(root_fd, a_plan(("deny", GATE)))
+    real_open = os.open
+
+    def open_then_moved_away(path, *args, **kwargs):
+        fd = real_open(path, *args, **kwargs)
+        if str(path).startswith(".ribbon-settings-"):
+            os.rename(root / ".claude" / path, root / "moved aside")
+        return fd
+
+    monkeypatch.setattr(program.os, "open", open_then_moved_away)
+
+    with pytest.raises(SystemExit, match=CHANGED):
+        program.write(root_fd, manifest)
+    assert list((root / ".claude").iterdir()) == []
+
+
+def test_write_refuses_settings_swapped_before_their_mode_is_taken(
+    program, root, root_fd, monkeypatch
+):
+    installed_settings(root, {}).chmod(0o600)
+    manifest = program.check(root_fd, a_plan(("deny", GATE)))
+    real_stat, real_fchmod, swapped, modes = os.stat, os.fchmod, [], []
+
+    # The first read of settings.json by name is the one that takes the old mode.
+    def swapped_then_read(path, *args, **kwargs):
+        if path == "settings.json" and not swapped:
+            swapped.append(path)
+            put_in_place(root, "settings.json")
+        return real_stat(path, *args, **kwargs)
+
+    def mode_set(fd, mode):
+        modes.append(mode)
+        real_fchmod(fd, mode)
+
+    monkeypatch.setattr(program.os, "stat", swapped_then_read)
+    monkeypatch.setattr(program.os, "fchmod", mode_set)
+
+    with pytest.raises(SystemExit, match=CHANGED):
+        program.write(root_fd, manifest)
+    assert (modes, on_disk(root)) == ([], {"model": "theirs"})
+
+
 def test_write_closes_a_staged_file_it_cannot_stream(
     program, root, root_fd, monkeypatch
 ):

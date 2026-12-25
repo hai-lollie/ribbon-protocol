@@ -274,6 +274,9 @@ def replace(fd: int, seen: str, data: bytes) -> None:
             stream.flush()
             if seen != "absent":
                 old = os.stat("settings.json", dir_fd=fd, follow_symlinks=False)
+                # Only the checked file gives its mode: a swapped one chooses none.
+                if identity(old) != seen:
+                    refuse(f"path changed after the check: {SETTINGS}")
                 os.fchmod(stream.fileno(), stat.S_IMODE(old.st_mode))
             staged = identity(os.fstat(stream.fileno()))
         if identity_in(fd, temporary) != staged or identity_in(fd) != seen:
@@ -281,8 +284,10 @@ def replace(fd: int, seen: str, data: bytes) -> None:
         os.replace(temporary, "settings.json", src_dir_fd=fd, dst_dir_fd=fd)
         temporary = None
     finally:
+        # A staged name moved away keeps the refusal that found it.
         if temporary is not None:
-            os.unlink(temporary, dir_fd=fd)
+            with suppress(FileNotFoundError):
+                os.unlink(temporary, dir_fd=fd)
 
 
 def check(root_fd: int, plan: bytes) -> bytes:
