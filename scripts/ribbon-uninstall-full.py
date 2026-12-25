@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import importlib.util
+import json
 import os
 import re
 import secrets
@@ -11,10 +13,13 @@ import stat
 import subprocess
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path, PurePosixPath
+from types import ModuleType
 
 SECTION = "hook.ribbon-worktree-links"
+SETTINGS = ".claude/settings.json"
+SETTINGS_KINDS = (b"deny", b"hook", b"created-settings")
 
 
 def refuse(message: str) -> None:
@@ -393,6 +398,62 @@ def unlink_in_its_folder(entry: dict[str, object], completed: list[str]) -> None
         os.close(fd)
 
 
+def settings_row(kind: bytes, name: str, digest: bytes) -> bool:
+    """Return whether a v2 receipt may hold this settings row (decision 12)."""
+    if not re.fullmatch(b"[0-9a-f]{64}", digest):
+        return False
+    if kind == b"deny":
+        text = json.dumps(name, sort_keys=True, separators=(",", ":"))
+        own = hashlib.sha256(text.encode()).hexdigest().encode()
+        return name != "" and name.isprintable() and own == digest
+    return name == ("PreToolUse" if kind == b"hook" else SETTINGS)
+
+
+def settings_program() -> ModuleType:
+    """Load ribbon-settings.py from beside this program (decision 13)."""
+    path = Path(__file__).resolve().parent / "ribbon-settings.py"
+    spec = importlib.util.spec_from_file_location("ribbon_settings", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def settings_change(
+    rules: list[str], marks: list[str], created: bool
+) -> dict[str, object]:
+    """Plan the settings' change: the entries already gone, the bytes to write."""
+    tool = settings_program()
+    try:
+        seen, data = tool.settings_at(root_fd)
+        settings = tool.parsed(data) if seen != "absent" else {}
+        missing = tool.removed(settings, rules, marks)
+        # A file the install made goes once it holds nothing.
+        gone = created and settings == {}
+        new = None if gone else tool.rendered(settings)
+    except SystemExit as error:
+        reason = str(error).removeprefix("ribbon-seed-project: ")
+        refuse(f"{reason}; nothing removed")
+    act = seen != "absent" and (gone or len(missing) < len(rules) + len(marks))
+    return {"tool": tool, "seen": seen, "act": act, "new": new, "missing": missing}
+
+
+def take_out_settings(change: dict[str, object]) -> None:
+    """Write the settings without the recorded entries, or remove the file it made."""
+    tool = change["tool"]
+    with tool.claude_folder(root_fd, make=False) as fd:
+        if fd is None:
+            raise OSError("path changed since preview")
+        if change["new"] is not None:
+            tool.replace(root_fd, fd, change["seen"], change["new"])
+            return
+        if tool.identity_in(fd) != change["seen"]:
+            raise OSError("path changed since preview")
+        os.unlink("settings.json", dir_fd=fd)
+    # .claude goes too when the settings were all that it held.
+    with suppress(OSError):
+        os.rmdir(".claude", dir_fd=root_fd)
+
+
 # The complexity stays: a plan/apply split of uninstall is a later card's.
 def uninstall() -> None:  # noqa: C901
     """Preview a full install's removal, and apply it when asked and confirmed."""
@@ -412,9 +473,24 @@ def uninstall() -> None:  # noqa: C901
         (b"file", b"block") if version == 1 else (b"file", b"block", b"created-block")
     )
     plan, changed, seen, seats = [], [], set(), []
+    rules, marks, created = [], [], False
     for idx in range(1, len(fields) - 1, 3):
         kind, raw_path, digest = fields[idx : idx + 3]
         name = os.fsdecode(raw_path)
+        if version == 2 and kind in SETTINGS_KINDS:
+            # One row per rule, one hook and one created mark: keyed by kind.
+            key = f"{kind.decode()}\0{name}"
+            if key in seen or not settings_row(kind, name, digest):
+                refuse(
+                    "invalid ownership entry in full-install receipt; nothing removed"
+                )
+            seen.add(key)
+            if kind == b"deny":
+                rules.append(name)
+            elif kind == b"hook":
+                marks.append(digest.decode())
+            created = created or kind == b"created-settings"
+            continue
         if (
             name in seen
             or not permitted(name, version)
@@ -456,6 +532,9 @@ def uninstall() -> None:  # noqa: C901
                 plan.append((name, info, content, remaining))
     if marker not in seen:
         refuse("incomplete full-install ownership receipt; nothing removed")
+    change = None
+    if rules or marks or created:
+        change = settings_change(rules, marks, created)
     preview = plan + [(receipt, receipt_stat, proof, None)]
     # The hook lives in the repository's own Git folder, outside the project
     # tree, so its entries are planned by name and place, not by the receipt
@@ -519,11 +598,18 @@ def uninstall() -> None:  # noqa: C901
         )
     for entry in hook_plan:
         print(f"  {entry['label']}")
+    acted = change is not None and change["act"]
+    if acted:
+        print(f"  {SETTINGS}" + (" (Ribbon entries only)" if change["new"] else ""))
     print(f"  {display(receipt)}")
     if left:
         print("Left in place:")
         for label in left:
             print(f"  {label}")
+    if change is not None and change["missing"]:
+        print(f"Already gone from {SETTINGS}:")
+        for line in change["missing"]:
+            print("  " + line.replace("\t", " "))
     print(
         "Live assignments keep the rules of their briefing's commit until they end;"
         " the architect's record names them."
@@ -636,6 +722,17 @@ def uninstall() -> None:  # noqa: C901
                 or current != entry["content"]
             ):
                 refuse(f"path changed since preview: {entry['label']}; nothing removed")
+        if acted:
+            try:
+                now_seen = change["tool"].settings_at(root_fd)[0]
+            except SystemExit:
+                now_seen = None
+            if now_seen != change["seen"]:
+                report_changed(changed)
+                refuse(f"path changed since preview: {SETTINGS}; nothing removed")
+            if not os.access(root / ".claude", os.W_OK | os.X_OK):
+                report_changed(changed)
+                refuse(f"permission denied: {SETTINGS}; nothing removed")
         completed = []
 
         def stopped(name: str, error: OSError) -> None:
@@ -660,6 +757,13 @@ def uninstall() -> None:  # noqa: C901
                     "nothing more removed"
                 )
             completed.append(entry["label"])
+        # The settings' entries next: the enforcement goes before the files.
+        if acted:
+            try:
+                take_out_settings(change)
+            except OSError as error:
+                stopped(SETTINGS, error)
+            completed.append(SETTINGS)
         for name, original, content, replacement in plan:
             try:
                 with bound_parent(name) as (fd, leaf):

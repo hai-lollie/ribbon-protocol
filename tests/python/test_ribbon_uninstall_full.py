@@ -1,6 +1,11 @@
-"""The full uninstall's program, loaded by its path; main never runs."""
+"""The full uninstall's program, loaded by its path; main runs in this process."""
 
+import hashlib
 import importlib.util
+import io
+import json
+import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -10,8 +15,13 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 PROGRAM = REPO / "scripts" / "ribbon-uninstall-full.py"
 SEED_RECORD = "docs/.ribbon-full-install"
+RECEIPT = "docs/.ribbon-full-install-receipt"
+SETTINGS = ".claude/settings.json"
 START_MARK = b"<!-- ribbon:full-install:start -->"
 END_MARK = b"<!-- ribbon:full-install:end -->"
+GATE = "Skill(ribbon-any-gate)"
+HOOK = {"matcher": "*", "hooks": [{"type": "command", "command": "ribbon"}]}
+THEIR_HOOK = {"matcher": "Bash", "hooks": [{"type": "command", "command": "theirs"}]}
 
 # A fresh interpreter imports the program by its path, then prints a sentinel line.
 IMPORT_THEN_PRINT = """
@@ -168,3 +178,298 @@ def test_importing_the_program_runs_nothing():
         "imported\n",
         "",
     )
+
+
+def mark(entry):
+    # The receipt's digest of a settings entry: SHA-256 of its canonical JSON.
+    text = json.dumps(entry, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def a_row(kind, name, digest):
+    return f"{kind}\0{name}\0{digest}\0".encode()
+
+
+def installed_project(tmp_path, settings, *rows, header=b"v2"):
+    # A project whose receipt holds the seed record and the given rows.
+    root = tmp_path / "project"
+    (root / "docs").mkdir(parents=True)
+    (root / SEED_RECORD).write_bytes(b"Seeded.\n")
+    if settings is not None:
+        (root / ".claude").mkdir()
+        (root / SETTINGS).write_text(json.dumps(settings, indent=2) + "\n")
+    record = a_row("file", SEED_RECORD, hashlib.sha256(b"Seeded.\n").hexdigest())
+    receipt = b"ribbon-full-install-receipt-" + header + b"\0" + record
+    (root / RECEIPT).write_bytes(receipt + b"".join(rows))
+    return root
+
+
+def uninstalled(program, root, apply="1", yes="1"):
+    marks = [START_MARK.decode(), END_MARK.decode(), ""]
+    program.main([str(root), RECEIPT, SEED_RECORD, *marks, apply, yes])
+
+
+def on_disk(root):
+    return json.loads((root / SETTINGS).read_text())
+
+
+def test_uninstall_takes_the_recorded_entries_out_of_the_settings(program, tmp_path):
+    root = installed_project(
+        tmp_path,
+        {
+            "model": "theirs",
+            "permissions": {"deny": ["Read(.env)", GATE]},
+            "hooks": {"PreToolUse": [THEIR_HOOK, HOOK]},
+        },
+        a_row("deny", GATE, mark(GATE)),
+        a_row("hook", "PreToolUse", mark(HOOK)),
+    )
+
+    uninstalled(program, root)
+
+    assert on_disk(root) == {
+        "model": "theirs",
+        "permissions": {"deny": ["Read(.env)"]},
+        "hooks": {"PreToolUse": [THEIR_HOOK]},
+    }
+    assert not (root / RECEIPT).exists()
+
+
+def test_uninstall_removes_the_settings_it_made_once_they_are_empty(program, tmp_path):
+    root = installed_project(
+        tmp_path,
+        {"permissions": {"deny": [GATE]}, "hooks": {"PreToolUse": [HOOK]}},
+        a_row("deny", GATE, mark(GATE)),
+        a_row("hook", "PreToolUse", mark(HOOK)),
+        a_row("created-settings", SETTINGS, "0" * 64),
+    )
+
+    uninstalled(program, root)
+
+    assert not (root / ".claude").exists()
+
+
+def test_uninstall_keeps_empty_settings_that_it_did_not_make(program, tmp_path):
+    root = installed_project(
+        tmp_path, {"permissions": {"deny": [GATE]}}, a_row("deny", GATE, mark(GATE))
+    )
+
+    uninstalled(program, root)
+
+    assert on_disk(root) == {}
+
+
+def test_uninstall_lists_an_entry_already_gone_and_removes_the_rest(
+    program, tmp_path, capsys
+):
+    root = installed_project(
+        tmp_path,
+        {"permissions": {"deny": [GATE]}},
+        a_row("deny", GATE, mark(GATE)),
+        a_row("hook", "PreToolUse", mark(HOOK)),
+    )
+
+    uninstalled(program, root)
+
+    out = capsys.readouterr().out
+    assert f"Already gone from {SETTINGS}:\n  hook PreToolUse {mark(HOOK)}\n" in out
+    assert on_disk(root) == {}
+
+
+def test_uninstall_previews_the_settings_and_changes_nothing(program, tmp_path, capsys):
+    root = installed_project(
+        tmp_path, {"permissions": {"deny": [GATE]}}, a_row("deny", GATE, mark(GATE))
+    )
+    before = (root / SETTINGS).read_bytes()
+
+    uninstalled(program, root, apply="0")
+
+    assert f"  {SETTINGS} (Ribbon entries only)\n" in capsys.readouterr().out
+    assert (root / SETTINGS).read_bytes() == before
+
+
+class Terminal(io.StringIO):
+    def isatty(self):
+        return True
+
+
+def replaced(root):
+    # Other settings, renamed onto the settings path: a new inode there.
+    (root / "theirs").write_text('{"permissions": {"deny": []}}')
+    os.replace(root / "theirs", root / SETTINGS)
+
+
+def linked(root):
+    (root / "theirs").symlink_to(root / SEED_RECORD)
+    os.replace(root / "theirs", root / SETTINGS)
+
+
+def moved_away(root):
+    (root / ".claude").rename(root / "moved aside")
+
+
+@pytest.mark.parametrize("change", [replaced, linked], ids=["replaced", "linked"])
+def test_uninstall_refuses_settings_changed_while_it_asks(
+    program, tmp_path, monkeypatch, change
+):
+    root = installed_project(
+        tmp_path, {"permissions": {"deny": [GATE]}}, a_row("deny", GATE, mark(GATE))
+    )
+
+    def answered_after_a_change(*args):
+        change(root)
+        return "y"
+
+    monkeypatch.setattr(sys, "stdin", Terminal())
+    monkeypatch.setattr("builtins.input", answered_after_a_change)
+
+    message = f"path changed since preview: {SETTINGS}; nothing removed$"
+    with pytest.raises(SystemExit, match=message):
+        uninstalled(program, root, yes="0")
+    assert (root / RECEIPT).exists()
+
+
+@pytest.mark.parametrize(
+    "change, made",
+    [(moved_away, []), (replaced, [a_row("created-settings", SETTINGS, "0" * 64)])],
+    ids=["folder-moved-away", "made-file-replaced"],
+)
+def test_uninstall_stops_at_settings_changed_after_its_checks(
+    program, tmp_path, monkeypatch, change, made
+):
+    rows = [a_row("deny", GATE, mark(GATE)), *made]
+    root = installed_project(tmp_path, {"permissions": {"deny": [GATE]}}, *rows)
+    real_access = os.access
+
+    # The last check before the removal asks about .claude: the change comes then.
+    def access_then_changed(path, mode):
+        if str(path).endswith(".claude"):
+            change(root)
+            return True
+        return real_access(path, mode)
+
+    monkeypatch.setattr(program.os, "access", access_then_changed)
+
+    message = f"uninstall stopped at {SETTINGS}: path changed since preview$"
+    with pytest.raises(SystemExit, match=message):
+        uninstalled(program, root)
+    assert (root / RECEIPT).exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes the folder anyway")
+def test_uninstall_refuses_settings_in_a_folder_it_may_not_write(program, tmp_path):
+    root = installed_project(
+        tmp_path, {"permissions": {"deny": [GATE]}}, a_row("deny", GATE, mark(GATE))
+    )
+    (root / ".claude").chmod(0o500)
+
+    message = f"permission denied: {SETTINGS}; nothing removed$"
+    try:
+        with pytest.raises(SystemExit, match=message):
+            uninstalled(program, root)
+    finally:
+        (root / ".claude").chmod(0o700)
+    assert (root / RECEIPT).exists()
+
+
+@pytest.mark.parametrize(
+    "row, header",
+    [
+        (a_row("deny", GATE, mark("Skill(ribbon-other)")), b"v2"),
+        (a_row("deny", GATE, mark(GATE)), b"v1"),
+        (a_row("deny", "Skill(a\tb)", mark("Skill(a\tb)")), b"v2"),
+        (a_row("deny", "", mark("")), b"v2"),
+        (a_row("hook", "Stop", mark(HOOK)), b"v2"),
+        (a_row("hook", "PreToolUse", "A" * 64), b"v2"),
+        (a_row("created-settings", "settings.json", "0" * 64), b"v2"),
+        (a_row("deny", GATE, mark(GATE)) * 2, b"v2"),
+        (a_row("hook", "PreToolUse", mark(HOOK)) * 2, b"v2"),
+    ],
+    ids=[
+        "deny-digest",
+        "deny-at-v1",
+        "deny-tab",
+        "deny-empty",
+        "hook-name",
+        "hook-digest",
+        "created-path",
+        "deny-twice",
+        "hook-twice",
+    ],
+)
+def test_uninstall_refuses_a_settings_row_it_may_not_own(
+    program, tmp_path, row, header
+):
+    root = installed_project(tmp_path, {}, row, header=header)
+
+    message = "invalid ownership entry in full-install receipt; nothing removed$"
+    with pytest.raises(SystemExit, match=message):
+        uninstalled(program, root)
+    assert (root / SEED_RECORD).exists()
+
+
+def test_uninstall_refuses_unsafe_settings_before_any_removal(program, tmp_path):
+    root = installed_project(tmp_path, None, a_row("deny", GATE, mark(GATE)))
+    (root / ".claude").mkdir()
+    (root / SETTINGS).symlink_to(root / SEED_RECORD)
+
+    message = f"unsafe destination: {SETTINGS}; nothing removed$"
+    with pytest.raises(SystemExit, match=message):
+        uninstalled(program, root)
+    assert (root / SEED_RECORD).exists()
+
+
+def test_uninstall_refuses_settings_that_would_grow_over_1_mib(program, tmp_path):
+    root = installed_project(tmp_path, None, a_row("deny", GATE, mark(GATE)))
+    (root / ".claude").mkdir()
+    # About 40 KB of settings that render to about 20 MB of two-space JSON.
+    deep = "[" * 500 + ",".join(["0"] * 20000) + "]" * 500
+    settings = f'{{"deep": {deep}, "permissions": {{"deny": ["{GATE}"]}}}}'
+    (root / SETTINGS).write_text(settings)
+
+    message = re.escape("(over 1 MiB once written); nothing removed") + "$"
+    with pytest.raises(SystemExit, match=message):
+        uninstalled(program, root)
+    assert (root / SETTINGS).read_text() == settings
+    assert (root / SEED_RECORD).exists()
+
+
+def test_uninstall_leaves_the_settings_as_they_are_when_every_entry_is_gone(
+    program, tmp_path
+):
+    root = installed_project(tmp_path, {}, a_row("deny", GATE, mark(GATE)))
+    (root / SETTINGS).write_bytes(b'{"model":"theirs"}')
+
+    uninstalled(program, root)
+
+    assert (root / SETTINGS).read_bytes() == b'{"model":"theirs"}'
+
+
+def test_uninstall_lists_every_entry_when_the_settings_are_gone(
+    program, tmp_path, capsys
+):
+    root = installed_project(
+        tmp_path,
+        None,
+        a_row("deny", GATE, mark(GATE)),
+        a_row("created-settings", SETTINGS, "0" * 64),
+    )
+
+    uninstalled(program, root)
+
+    assert f"Already gone from {SETTINGS}:\n  deny {GATE} {mark(GATE)}\n" in (
+        capsys.readouterr().out
+    )
+    assert not (root / RECEIPT).exists()
+
+
+def test_uninstall_removes_empty_settings_it_made_with_no_entry_recorded(
+    program, tmp_path
+):
+    root = installed_project(
+        tmp_path, {}, a_row("created-settings", SETTINGS, "0" * 64)
+    )
+
+    uninstalled(program, root)
+
+    assert not (root / ".claude").exists()
