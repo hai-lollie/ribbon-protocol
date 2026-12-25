@@ -181,3 +181,134 @@ hooks: 0"
   assert_success
   assert_not_exists "${repo}/.claude"
 }
+
+# Takes the settings file and the receipt's settings rows away: an install from before them.
+forget_the_settings() {
+  python3 - "$1/docs/.ribbon-full-install-receipt" << 'PY'
+import sys
+
+fields = open(sys.argv[1], "rb").read().split(b"\0")
+kept = [fields[0]]
+for index in range(1, len(fields) - 1, 3):
+    if fields[index] not in (b"deny", b"hook", b"created-settings"):
+        kept += fields[index:index + 3]
+open(sys.argv[1], "wb").write(b"\0".join(kept) + b"\0")
+PY
+  git -C "$1" rm -q -- "${SETTINGS}"
+  git -C "$1" add -- docs/.ribbon-full-install-receipt
+  git -C "$1" commit -qm "an install from before the settings"
+}
+
+# Adds a rule for an id the template no longer has, to the settings and to the receipt.
+record_a_retired_rule() {
+  python3 - "$1" "$2" << 'PY'
+import hashlib
+import json
+import pathlib
+import sys
+
+repo, rule = pathlib.Path(sys.argv[1]), sys.argv[2]
+path = repo / ".claude/settings.json"
+settings = json.loads(path.read_text(encoding="utf-8"))
+settings["permissions"]["deny"].append(rule)
+path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+mark = hashlib.sha256(json.dumps(rule, separators=(",", ":")).encode()).hexdigest()
+with open(repo / "docs/.ribbon-full-install-receipt", "ab") as stream:
+    stream.write(b"deny\0" + rule.encode() + b"\0" + mark.encode() + b"\0")
+PY
+  git -C "$1" add -- "${SETTINGS}" docs/.ribbon-full-install-receipt
+  git -C "$1" commit -qm "a rule of a retired id"
+}
+
+@test 'update brings an install from before the settings to the deny rules and the hook' {
+  new_repo
+  local repo="${SANDBOX}/example-project" ids
+  ids="$(protocol_ids)"
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  forget_the_settings "${repo}"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+
+  assert_success
+  run --separate-stderr settings_facts "${repo}"
+  assert_output "keys: permissions hooks
+protocol rules: ${ids}
+hooks: 1"
+  run --separate-stderr settings_rows "${repo}"
+  assert_equal "${#lines[@]}" "$((ids + 2))"
+  run --separate-stderr git -C "${repo}" show --name-only --format= HEAD
+  assert_line "${SETTINGS}"
+}
+
+@test 'update retires the recorded rule of an id the template no longer has' {
+  new_repo
+  local repo="${SANDBOX}/example-project" ids
+  ids="$(protocol_ids)"
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  record_a_retired_rule "${repo}" 'Skill(ribbon-old-step)'
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+
+  assert_success
+  run --separate-stderr settings_facts "${repo}"
+  assert_line "protocol rules: ${ids}"
+  run --separate-stderr receipt_rows "${repo}" deny
+  assert_equal "${#lines[@]}" "${ids}"
+  refute_line --partial "b'Skill(ribbon-old-step)'"
+}
+
+# Takes the first protocol rule out of the settings file by hand, and commits it.
+drop_a_protocol_rule() {
+  python3 - "$1/${SETTINGS}" << 'PY'
+import json
+import sys
+
+path = sys.argv[1]
+settings = json.load(open(path, encoding="utf-8"))
+settings["permissions"]["deny"].pop(0)
+open(path, "w", encoding="utf-8").write(json.dumps(settings, indent=2) + "\n")
+PY
+  git -C "$1" add -- "${SETTINGS}"
+  git -C "$1" commit -qm "a protocol rule taken out by hand"
+}
+
+# The SHA-256 of a file's bytes, as the receipt records it.
+file_sha256() {
+  python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"
+}
+
+@test 'update renews the digest of a settings file the install made when it writes it' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  drop_a_protocol_rule "${repo}"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+
+  assert_success
+  run --separate-stderr receipt_rows "${repo}" created-settings
+  assert_output "b'${SETTINGS}' b'$(file_sha256 "${repo}/${SETTINGS}")'"
+}
+
+@test 'update refuses an ignored settings file before any write' {
+  new_repo
+  local repo="${SANDBOX}/example-project" head settings
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  git -C "${repo}" rm -q --cached -- "${SETTINGS}"
+  printf '.claude/\n' > "${repo}/.gitignore"
+  git -C "${repo}" add .gitignore
+  git -C "${repo}" commit -qm "ignore .claude"
+  head="$(git -C "${repo}" rev-parse HEAD)"
+  settings="$(file_sha256 "${repo}/${SETTINGS}")"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+
+  assert_failure
+  assert_stderr --partial "${SETTINGS} is ignored by Git"
+  assert_equal "$(git -C "${repo}" rev-parse HEAD)" "${head}"
+  assert_equal "$(file_sha256 "${repo}/${SETTINGS}")" "${settings}"
+}

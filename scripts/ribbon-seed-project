@@ -79,6 +79,7 @@ WORKTREE_REASON=''
 WORKTREE_SCRIPT=''
 WORKTREE_NOTE=''
 SETTINGS_NOTE=''
+SETTINGS_MADE=''
 
 die() {
   printf 'ribbon-seed-project: %s\n' "$*" >&2
@@ -967,7 +968,20 @@ run_settings() {
   python3 -I "${program}" "$1" "${PROJECT_REPO}" "$2"
 }
 
-# The settings plan: a deny rule per protocol id, then the hook in Git; check prints its manifest.
+# The receipt's settings rows as the program's recorded rows; a made file's digest is kept.
+recorded_settings_rows() {
+  local kind name digest
+  [[ -f "${RENDER_DIR}/receipt-settings" ]] || return 0
+  while IFS= read -r -d '' kind && IFS= read -r -d '' name && IFS= read -r -d '' digest; do
+    case "${kind}" in
+      deny) printf 'recorded-deny\0%s\0' "${name}" ;;
+      hook) printf 'recorded-hook\0%s\0' "${digest}" ;;
+      *) SETTINGS_MADE="${digest}" ;;
+    esac
+  done < "${RENDER_DIR}/receipt-settings"
+}
+
+# The settings plan: a deny rule per protocol id, the hook in Git, then what the receipt records.
 check_settings() {
   local rel id
   for rel in "${STEP_FILES[@]}"; do
@@ -981,6 +995,7 @@ check_settings() {
   else
     SETTINGS_NOTE='a deny rule per protocol id, in settings.json; no hook outside Git: this install is not enforced'
   fi
+  recorded_settings_rows >> "${RENDER_DIR}/settings-plan"
   run_settings check "${RENDER_DIR}/settings-plan" > "${RENDER_DIR}/settings-manifest"
 }
 
@@ -992,16 +1007,24 @@ write_settings() {
   fi
 }
 
-# The receipt's settings rows: each entry the write added, and the file it made (decision 17).
+# The receipt's settings rows: each entry added or kept, and a file the install made (decision 17).
 settings_receipt_rows() {
-  local word kind name digest
+  local word kind name digest made="${SETTINGS_MADE}"
   while IFS=$'\t' read -r word kind name digest; do
     case "${word}" in
-      added) printf '%s\0%s\0%s\0' "${kind}" "${name}" "${digest}" ;;
-      created) printf 'created-settings\0%s\0%s\0' "${kind}" "${name}" ;;
+      added | kept) printf '%s\0%s\0%s\0' "${kind}" "${name}" "${digest}" ;;
+      created) made="${name}" ;;
+      written) [[ -z "${made}" ]] || made="${name}" ;;
       *) ;;
     esac
   done < "${RENDER_DIR}/settings-changes"
+  [[ -z "${made}" ]] || printf 'created-settings\0.claude/settings.json\0%s\0' "${made}"
+}
+
+# The update's settings go first too; their rows join the receipt it rebuilt, last.
+write_update_settings() {
+  write_settings
+  settings_receipt_rows >> "${RENDER_DIR}/receipt.new"
 }
 
 # Arguments: check or write, then the list; both bound to the project root's descriptor.
@@ -1848,8 +1871,6 @@ build_update_receipt() {
     printf '%s\0AGENTS.md\0%s\0' "${UPDATE_BLOCK_KIND}" "${digest}"
     digest="$(file_digest < "${RENDER_DIR}/record.new")"
     printf 'file\0%s\0%s\0' "${SEED_RECORD}" "${digest}"
-    # The settings rows go on as they were, last; the update's own plan is a later card's.
-    cat "${RENDER_DIR}/receipt-settings"
   } > "${RENDER_DIR}/receipt.new"
 }
 
@@ -1960,13 +1981,15 @@ update_full_install() {
   validate_update_destinations
   prepare_update_doc_seeds
   prepare_write_paths "${DOC_SEEDS[@]}" "${STEP_FILES[@]}" "${RETIRED_PATHS[@]}" \
-    "AGENTS.md" "${SEED_RECORD}" "${INSTALL_RECEIPT}" "${PLANNED_RULE_PATHS[@]}"
+    "AGENTS.md" "${SEED_RECORD}" "${INSTALL_RECEIPT}" ".claude/settings.json" "${PLANNED_RULE_PATHS[@]}"
   prepare_temporary_directory
   prepare_worktree_hook
   build_update_record
   build_update_receipt
   check_step_destinations put
+  check_settings
   refuse_an_unclean_work_tree
+  write_update_settings
   write_update_step_files
   write_update_agents_md
   retire_update_files
