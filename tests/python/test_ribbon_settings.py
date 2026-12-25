@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import time
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -253,6 +254,15 @@ def test_write_retires_one_occurrence_for_each_recorded_entry(program, root, roo
     assert on_disk(root) == {"permissions": {"deny": [old, GATE]}}
 
 
+def test_a_rule_planned_twice_is_added_and_reported_once(program, root, root_fd):
+    changes = checked_then_written(program, root_fd, ("deny", GATE), ("deny", GATE))
+
+    assert (changes[:-1], on_disk(root)) == (
+        [f"added\tdeny\t{GATE}\t{mark(GATE)}"],
+        {"permissions": {"deny": [GATE]}},
+    )
+
+
 def test_a_rule_already_there_stays_once_beside_an_added_one(program, root, root_fd):
     installed_settings(root, {"permissions": {"deny": [GATE]}})
 
@@ -384,6 +394,24 @@ def test_write_refuses_settings_that_would_grow_over_1_mib(program, root, root_f
     with pytest.raises(SystemExit, match=reason):
         program.write(root_fd, manifest)
     assert (root / SETTINGS).read_bytes() == before
+
+
+def test_write_refuses_deep_settings_over_1_mib_before_it_renders_them(
+    program, root, root_fd
+):
+    # About 40 KB of settings that render to about 20 MB of two-space JSON.
+    deep = "[" * 500 + ",".join(["0"] * 20000) + "]" * 500
+    installed_settings(root, f'{{"deep": {deep}}}'.encode())
+    manifest = program.check(root_fd, a_plan(("deny", GATE)))
+    tracemalloc.start()
+
+    try:
+        with pytest.raises(SystemExit, match=re.escape("(over 1 MiB once written)")):
+            program.write(root_fd, manifest)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 8 * 1024 * 1024
 
 
 @pytest.mark.parametrize(
@@ -625,6 +653,27 @@ def test_write_refuses_a_claude_folder_moved_away_between_its_making_and_its_ope
     assert list(working.iterdir()) == []
 
 
+def test_write_refuses_a_claude_folder_moved_away_before_its_rename(
+    program, root, root_fd, tmp_path, monkeypatch
+):
+    installed_settings(root, {"model": "theirs"})
+    manifest = program.check(root_fd, a_plan(("deny", GATE)))
+    real_open = os.open
+
+    def open_then_moved_away(path, *args, **kwargs):
+        if str(path).startswith(".ribbon-settings-"):
+            (root / ".claude").rename(tmp_path / "moved aside")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(program.os, "open", open_then_moved_away)
+
+    with pytest.raises(SystemExit, match=CHANGED):
+        program.write(root_fd, manifest)
+    moved = tmp_path / "moved aside"
+    assert [path.name for path in moved.iterdir()] == ["settings.json"]
+    assert json.loads((moved / "settings.json").read_text()) == {"model": "theirs"}
+
+
 def test_removed_takes_out_the_recorded_entries_and_keeps_the_rest(program):
     settings = {
         "permissions": {"deny": ["Read(.env)", GATE]},
@@ -714,8 +763,9 @@ def test_main_refuses_a_project_folder_reached_through_a_link(
         ),
         (["check", "{missing}", "{plan}"], "cannot open the project folder"),
         (["check", "{root}", "{missing}"], "cannot read the list"),
+        (["check", "{root}", "/dev/null"], "not a regular file"),
     ],
-    ids=["command", "folder", "list"],
+    ids=["command", "folder", "list", "device as list"],
 )
 def test_main_refuses_what_it_cannot_run(program, root, tmp_path, argv, message):
     plan = tmp_path / "plan"
@@ -724,6 +774,22 @@ def test_main_refuses_what_it_cannot_run(program, root, tmp_path, argv, message)
 
     with pytest.raises(SystemExit, match=re.escape(message)):
         program.main([word.format(**places) for word in argv])
+
+
+def test_main_refuses_a_list_that_is_not_a_regular_file(root, tmp_path):
+    fifo = tmp_path / "plan"
+    os.mkfifo(fifo)
+
+    completed = subprocess.run(
+        [sys.executable, "-I", "-B", str(PROGRAM), "check", str(root), str(fifo)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+
+    message = f"ribbon-seed-project: cannot read the list {fifo}: not a regular file\n"
+    assert (completed.returncode, completed.stderr) == (1, message)
 
 
 def test_importing_the_program_runs_nothing():

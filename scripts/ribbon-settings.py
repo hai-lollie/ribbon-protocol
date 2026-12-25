@@ -3,8 +3,8 @@
 Usage: ribbon-settings.py check ROOT PLAN, then write ROOT MANIFEST. A plan row is a
 kind (deny, hook, recorded-deny or recorded-hook) and its value; check prints the
 manifest, which adds the settings file's identity. The uninstaller loads removed.
-A swap of either name after the last check of the rename is acted on, never through
-a link.
+A swap of a name after the last check of the rename is acted on, never through a
+link.
 """
 
 from __future__ import annotations
@@ -100,10 +100,19 @@ def parsed(data: bytes) -> dict:
 
 
 def rendered(settings: dict) -> bytes:
-    """Return the settings as two-space JSON with a final newline."""
-    text = json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+    """Return the settings as two-space JSON with a final newline; refuse over 1 MiB."""
+    parts, size = [], 0
+    for part in json.JSONEncoder(indent=2, ensure_ascii=False).iterencode(settings):
+        parts.append(part)
+        size += len(part)
+        # A character is at least one byte: the refusal comes before the whole text.
+        if size > LIMIT:
+            another_shape("over 1 MiB once written")
     # A lone surrogate goes back to its JSON escape.
-    return text.encode("utf-8", "backslashreplace")
+    data = ("".join(parts) + "\n").encode("utf-8", "backslashreplace")
+    if len(data) > LIMIT:
+        another_shape("over 1 MiB once written")
+    return data
 
 
 def plan_rows(data: bytes) -> list[tuple[str, str]]:
@@ -228,6 +237,8 @@ def merged(settings: dict, rows: list[tuple[str, str]]) -> list[str]:
         if kind in PLACES:
             entry = HOOKS[value] if kind == "hook" else value
             mark = digest(entry)
+            if (kind, mark) in planned:
+                continue
             planned.add((kind, mark))
             entries = entry_list(settings, kind, make=True)
             there = any(digest(old) == mark for old in entries)
@@ -262,7 +273,7 @@ def removed(settings: dict, rules: list[str], marks: list[str]) -> list[str]:
     return missing
 
 
-def replace(fd: int, seen: str, data: bytes) -> None:
+def replace(root_fd: int, fd: int, seen: str, data: bytes) -> None:
     """Put data at settings.json in fd through a temporary file and a rename."""
     temporary = ".ribbon-settings-" + secrets.token_hex(12)
     # A replacement stays private until its bytes are in; a new file takes the umask.
@@ -289,6 +300,8 @@ def replace(fd: int, seen: str, data: bytes) -> None:
                 os.fchmod(stream.fileno(), stat.S_IMODE(old.st_mode))
             staged = identity(os.fstat(stream.fileno()))
         if identity_in(fd, temporary) != staged or identity_in(fd) != seen:
+            refuse(f"path changed after the check: {SETTINGS}")
+        if identity_in(root_fd, ".claude") != identity(os.fstat(fd)):
             refuse(f"path changed after the check: {SETTINGS}")
         os.replace(temporary, "settings.json", src_dir_fd=fd, dst_dir_fd=fd)
         temporary = None
@@ -322,10 +335,8 @@ def write(root_fd: int, manifest: bytes) -> list[str]:
     if not any(change.startswith(("added", "retired")) for change in changes):
         return changes
     new = rendered(settings)
-    if len(new) > LIMIT:
-        another_shape("over 1 MiB once written")
     with refusing(), claude_folder(root_fd, make=True) as fd:
-        replace(fd, seen, new)
+        replace(root_fd, fd, seen, new)
     word = "created" if seen == "absent" else "written"
     return [*changes, f"{word}\t{SETTINGS}\t{hashlib.sha256(new).hexdigest()}"]
 
@@ -336,7 +347,10 @@ def main(argv: list[str]) -> int:
         refuse("usage: ribbon-settings.py check|write ROOT LIST")
     command, root, listing = argv
     try:
-        with open(listing, "rb") as stream:
+        with open(os.open(listing, os.O_RDONLY | os.O_NONBLOCK), "rb") as stream:
+            # Only a regular file is a list: a FIFO or a device can block the read.
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                refuse(f"cannot read the list {listing}: not a regular file")
             data = stream.read()
     except OSError as error:
         refuse(f"cannot read the list {listing}: {error.strerror}")
