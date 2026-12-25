@@ -66,6 +66,11 @@ def finite(text: str) -> float:
     return number
 
 
+def whole(text: str) -> int | float:
+    """Return a JSON integer; -0 stays a negative zero, as JSON.parse reads it."""
+    return -0.0 if text == "-0" else int(text)
+
+
 def parsed(data: bytes) -> dict:
     """Return the settings in data; refuse a shape that S9 does not support."""
     try:
@@ -74,6 +79,7 @@ def parsed(data: bytes) -> dict:
             object_pairs_hook=without_repeats,
             parse_constant=finite,
             parse_float=finite,
+            parse_int=whole,
         )
     except (ValueError, RecursionError):
         another_shape("not UTF-8 JSON")
@@ -273,7 +279,10 @@ def replace(fd: int, seen: str, data: bytes) -> None:
             # The bytes go in before the mode: a write clears a set-user-id bit.
             stream.flush()
             if seen != "absent":
-                old = os.stat("settings.json", dir_fd=fd, follow_symlinks=False)
+                try:
+                    old = os.stat("settings.json", dir_fd=fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    refuse(f"path changed after the check: {SETTINGS}")
                 # Only the checked file gives its mode: a swapped one chooses none.
                 if identity(old) != seen:
                     refuse(f"path changed after the check: {SETTINGS}")

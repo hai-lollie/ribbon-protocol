@@ -4,6 +4,7 @@ import errno
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import stat
@@ -152,6 +153,15 @@ def test_write_keeps_every_other_key_in_its_order(program, root, root_fd):
     deny = {"allow": ["Bash(ls)"], "deny": ["Read(.env)", GATE]}
     assert list(on_disk(root)) == list(theirs)
     assert on_disk(root) == {**theirs, "permissions": deny}
+
+
+def test_write_keeps_a_negative_zero_as_json_parse_reads_it(program, root, root_fd):
+    installed_settings(root, b'{"cleanupPeriodDays": -0, "model": "theirs"}')
+
+    checked_then_written(program, root_fd, ("deny", GATE))
+
+    zero = on_disk(root)["cleanupPeriodDays"]
+    assert (zero, math.copysign(1.0, zero)) == (0, -1.0)
 
 
 def test_write_writes_two_space_json_and_keeps_each_character(program, root, root_fd):
@@ -551,6 +561,32 @@ def test_write_refuses_settings_swapped_before_their_mode_is_taken(
     with pytest.raises(SystemExit, match=CHANGED):
         program.write(root_fd, manifest)
     assert (modes, on_disk(root)) == ([], {"model": "theirs"})
+
+
+def test_write_refuses_settings_gone_before_their_mode_is_taken(
+    program, root, root_fd, monkeypatch
+):
+    installed_settings(root, {}).chmod(0o600)
+    manifest = program.check(root_fd, a_plan(("deny", GATE)))
+    real_stat, real_fchmod, gone, modes = os.stat, os.fchmod, [], []
+
+    # The first read of settings.json by name is the one that takes the old mode.
+    def removed_then_read(path, *args, **kwargs):
+        if path == "settings.json" and not gone:
+            gone.append(path)
+            (root / SETTINGS).unlink()
+        return real_stat(path, *args, **kwargs)
+
+    def mode_set(fd, mode):
+        modes.append(mode)
+        real_fchmod(fd, mode)
+
+    monkeypatch.setattr(program.os, "stat", removed_then_read)
+    monkeypatch.setattr(program.os, "fchmod", mode_set)
+
+    with pytest.raises(SystemExit, match=CHANGED):
+        program.write(root_fd, manifest)
+    assert (modes, list((root / ".claude").iterdir())) == ([], [])
 
 
 def test_write_closes_a_staged_file_it_cannot_stream(
