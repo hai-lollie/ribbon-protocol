@@ -249,6 +249,19 @@ install and offers the rules that the project lacks (see "Versioning"). The
 template is the repository that holds the script: `--ribbon-home` names it when you run the
 script through a link from another folder.
 
+The script also writes Claude Code's project settings, `.claude/settings.json`, so that Claude
+Code keeps to the rules that the install committed. It adds one `Skill(<id>)` deny rule for each
+step, so that a skill of the same name from another source cannot take a step file's place, and,
+in a Git repository, a `PreToolUse` hook that stops every tool call while `.ribbon/skills/`
+differs from the commit. Every other key and value of the file stays. A rule or a hook entry that
+was there before is the project's own: the install never records it, and the uninstall never
+removes it. The settings are the first write of a run and the receipt is the last. Outside Git
+the hook would stop every call, so the install writes the deny rules only, and its summary says
+that the install is not enforced. Git must not ignore the settings file, and a settings file that
+is a link, or that is not a JSON object in the shape that Claude Code reads, stops the install
+before any write. `--update` adds the entries that are missing and retires the rule of a step that
+the template no longer has.
+
 Each `git worktree` you add gets symlinks to this machine's untracked Ribbon files
 (`AGENTS.local.md`, `CLAUDE.md`, `CLAUDE.local.md`, each that the main checkout has and the
 worktree lacks) through a hook the installer sets in the repository's own Git config
@@ -293,6 +306,11 @@ the command stops and reports the affected path and any paths already processed.
 It also removes the worktree hook (see "Seed a project"): its section in the repository's Git
 config, its script copy, and the Git folder's `ribbon/` when that folder holds nothing else. A
 `ribbon/` folder that holds other files, or that is a link or not a folder, stays and is named.
+
+The uninstall also takes the deny rules and the hook that its receipt records out of
+`.claude/settings.json`, first, and keeps every other entry. An entry that is already gone is
+named in the preview, not refused. When the install made the file and nothing else is left in it,
+the file goes, and `.claude/` too when it is then empty.
 
 The uninstall also removes the step files under `.ribbon/skills/` (or the seat files of an
 older install, under `.ribbon/protocol/`) and the directories it empties. It keeps
