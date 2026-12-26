@@ -240,8 +240,9 @@ make_a_template_with_no_steps() {
   local fake="$1"
   mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/scripts"
   cp -R "${RIBBON_HOME}/protocol" "${fake}/protocol"
-  sed -i.bak '/^| `ribbon-/d' "${fake}/protocol/steps/seat-lists.md"
-  rm "${fake}/protocol/steps/seat-lists.md.bak"
+  # Its heading, its prose, the table's header and separator, and no row, however a row is spelled.
+  awk '{ print } /^[|]---/ { exit }' "${RIBBON_HOME}/protocol/steps/seat-lists.md" \
+    > "${fake}/protocol/steps/seat-lists.md"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
   cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
   printf 'ribbon 2\n' > "${fake}/VERSION"
@@ -276,4 +277,52 @@ make_a_template_with_no_steps() {
   assert_stderr_line 'ribbon-new-project: the template names no step file; nothing changed'
   assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
   assert_not_exists "${instance}"
+}
+
+# A core template whose step table names one more step than the seat lists, within 2,000 words.
+make_a_template_with_an_unlisted_step() {
+  local fake="$1"
+  mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/scripts"
+  cp -R "${RIBBON_HOME}/protocol" "${fake}/protocol"
+  # The single quotes are the point: the backticks are literal Markdown.
+  # shellcheck disable=SC2016
+  awk '$0 == "<!-- ribbon:include guidance/security.md -->" { next }
+    { print }
+    $0 == "<!-- ribbon:step-table -->" { print "| `ribbon-architect-unlisted` | architect | never |" }' \
+    "${RIBBON_HOME}/protocol/standalone-core-structure.md" \
+    > "${fake}/protocol/standalone-core-structure.md"
+  cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
+  cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
+  printf 'ribbon 2\n' > "${fake}/VERSION"
+}
+
+@test 'install refuses a core that names a step file it does not write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  make_a_template_with_an_unlisted_step "${SANDBOX}/unlisted"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+
+  run --separate-stderr install example-project "${repo}" --ribbon-home "${SANDBOX}/unlisted"
+
+  assert_failure 1
+  assert_stderr_line "ribbon-new-project: the core's step table and its step files differ; nothing changed"
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_not_exists "${instance}"
+}
+
+@test 'update refuses a core that names a step file it does not write, before any write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  make_a_template_with_an_unlisted_step "${SANDBOX}/unlisted"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+  cp -a "${instance}" "${SANDBOX}/instance-before"
+
+  run --separate-stderr install example-project --update --ribbon-home "${SANDBOX}/unlisted"
+
+  assert_failure 1
+  assert_stderr_line "ribbon-new-project: the core's step table and its step files differ; nothing changed"
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
 }

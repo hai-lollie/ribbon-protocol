@@ -979,7 +979,22 @@ render_the_protocol() {
   done < "${STEP_LIST_FILE}"
   # With no step file the sums would list nothing, and every reader would stop.
   ((${#STEP_FILES[@]} > 0)) || die "the template names no step file; nothing changed"
+  refuse_a_core_that_names_other_steps
   write_step_sums
+}
+
+# The core's step table names each step file that the install writes, once, and no other.
+refuse_a_core_that_names_other_steps() {
+  local named listed
+  # The single quotes are the point: the backticks are literal Markdown.
+  # shellcheck disable=SC2016
+  named="$(awk '/^[|] Step file [|] Seats [|] Starts when [|]$/ { table = 1; next }
+    table && !/^[|]/ { table = 0 }
+    table && /^[|] `/ { sub(/^[|] `/, ""); sub(/`.*/, ""); print }' "${BLOCK_RENDERING_FILE}" \
+    | LC_ALL=C sort)"
+  listed="$(printf '%s\n' "${STEP_FILES[@]}" | sed -n 's|^\([^/]*\)/SKILL\.md$|\1|p' | LC_ALL=C sort)"
+  [[ "${named}" == "${listed}" ]] \
+    || die "the core's step table and its step files differ; nothing changed"
 }
 
 # The step files' digests, as sha256sum -c reads them in the instance's .ribbon/skills.
