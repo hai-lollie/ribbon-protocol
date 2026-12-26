@@ -157,5 +157,5 @@ setup() {
 
   assert_success
   # The seat files are rendered, as from a template beside no such file.
-  assert_file_exists "${PROJECTS}/example-project/.ribbon/protocol/actors/architect.md"
+  assert_file_exists "${PROJECTS}/example-project/.ribbon/skills/ribbon-coder-card/SKILL.md"
 }

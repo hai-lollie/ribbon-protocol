@@ -178,7 +178,7 @@ setup() {
   {
     printf '%s\n' '<!-- ribbon:standalone:start -->' \
       'a line of the rule, dropped by a replace'
-    render_standalone standalone-structure.md
+    render_standalone --core standalone-core-structure.md
     printf '%s\n' '<!-- ribbon:standalone:end -->'
   } > "${repo}/rules/AGENTS.local.md"
   ln -s rules/AGENTS.local.md "${repo}/AGENTS.local.md"
@@ -214,7 +214,7 @@ setup() {
   {
     printf '%s\n' '<!-- ribbon:standalone:start -->' \
       'a line of the rule, dropped by a replace'
-    render_standalone standalone-structure.md
+    render_standalone --core standalone-core-structure.md
     printf '%s\n' '<!-- ribbon:standalone:end -->'
   } > "${repo}/rules/AGENTS.local.md"
   mv "${repo}/AGENTS.local.md" "${SANDBOX}/installed-agents-local.md"
@@ -247,12 +247,12 @@ setup() {
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   run install example-project "${repo}"
   assert_success
-  printf 'edited by hand\n' > "${instance}/.ribbon/protocol/actors/architect.md"
+  printf 'edited by hand\n' > "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"
   mkdir "${repo}/rules"
   {
     printf '%s\n' '<!-- ribbon:standalone:start -->' \
       'a line of the rule, dropped by a replace'
-    render_standalone standalone-structure.md
+    render_standalone --core standalone-core-structure.md
     printf '%s\n' '<!-- ribbon:standalone:end -->'
   } > "${repo}/rules/AGENTS.local.md"
   mv "${repo}/AGENTS.local.md" "${SANDBOX}/installed-agents-local.md"
@@ -277,7 +277,7 @@ setup() {
   assert_link_exists "${repo}/AGENTS.local.md"
   assert_equal 'rules/AGENTS.local.md' "$(readlink "${repo}/AGENTS.local.md")"
   run --separate-stderr grep -Fxq 'edited by hand' \
-    "${instance}/.ribbon/protocol/actors/architect.md"
+    "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"
   assert_success
 }
 
@@ -288,7 +288,7 @@ setup() {
   {
     printf '%s\n' '<!-- ribbon:standalone:start -->' \
       'a line of the shared block, dropped by a replace'
-    render_standalone standalone-structure.md
+    render_standalone --core standalone-core-structure.md
     printf '%s\n' '<!-- ribbon:standalone:end -->'
   } > "${shared}/docs/AGENTS.local.md"
   # Through shared-link, '..' is <sandbox>/shared: only the path's text looks like docs/.
@@ -297,12 +297,12 @@ setup() {
   {
     printf '%s\n' '<!-- ribbon:standalone:start -->' \
       'the docs block of the project, with other bytes'
-    render_standalone standalone-structure.md
+    render_standalone --core standalone-core-structure.md
     printf '%s\n' '<!-- ribbon:standalone:end -->'
   } > "${repo}/docs/AGENTS.local.md"
   cp "${shared}/docs/AGENTS.local.md" "${SANDBOX}/shared-before"
   cp "${repo}/docs/AGENTS.local.md" "${SANDBOX}/docs-before"
-  render_standalone standalone-structure.md > "${SANDBOX}/expected"
+  render_standalone --core standalone-core-structure.md > "${SANDBOX}/expected"
 
   run --separate-stderr install example-project "${repo}" --yes
   assert_success
@@ -323,7 +323,7 @@ setup() {
   {
     printf '%s\n' '<!-- ribbon:standalone:start -->' \
       'a line of the shared block, dropped by a replace'
-    render_standalone standalone-structure.md
+    render_standalone --core standalone-core-structure.md
     printf '%s\n' '<!-- ribbon:standalone:end -->'
   } > "${shared}/docs/AGENTS.local.md"
   mv "${repo}/AGENTS.local.md" "${SANDBOX}/installed-agents-local.md"
@@ -332,12 +332,12 @@ setup() {
   {
     printf '%s\n' '<!-- ribbon:standalone:start -->' \
       'the docs block of the project, with other bytes'
-    render_standalone standalone-structure.md
+    render_standalone --core standalone-core-structure.md
     printf '%s\n' '<!-- ribbon:standalone:end -->'
   } > "${repo}/docs/AGENTS.local.md"
   cp "${shared}/docs/AGENTS.local.md" "${SANDBOX}/shared-before"
   cp "${repo}/docs/AGENTS.local.md" "${SANDBOX}/docs-before"
-  render_standalone standalone-structure.md > "${SANDBOX}/expected"
+  render_standalone --core standalone-core-structure.md > "${SANDBOX}/expected"
 
   run --separate-stderr install example-project "${repo}" --force --yes
   assert_success
@@ -358,7 +358,7 @@ setup() {
   {
     printf '%s\n' '<!-- ribbon:standalone:start -->' \
       'a line of the shared block, dropped by a replace'
-    render_standalone standalone-structure.md
+    render_standalone --core standalone-core-structure.md
     printf '%s\n' '<!-- ribbon:standalone:end -->'
   } > "${shared}/docs/AGENTS.local.md"
   mv "${repo}/AGENTS.local.md" "${SANDBOX}/installed-agents-local.md"
@@ -367,12 +367,12 @@ setup() {
   {
     printf '%s\n' '<!-- ribbon:standalone:start -->' \
       'the docs block of the project, with other bytes'
-    render_standalone standalone-structure.md
+    render_standalone --core standalone-core-structure.md
     printf '%s\n' '<!-- ribbon:standalone:end -->'
   } > "${repo}/docs/AGENTS.local.md"
   cp "${shared}/docs/AGENTS.local.md" "${SANDBOX}/shared-before"
   cp "${repo}/docs/AGENTS.local.md" "${SANDBOX}/docs-before"
-  render_standalone standalone-structure.md > "${SANDBOX}/expected"
+  render_standalone --core standalone-core-structure.md > "${SANDBOX}/expected"
 
   run --separate-stderr install example-project "${repo}" --update --yes
   assert_success
@@ -508,13 +508,11 @@ setup() {
   run install example-project "${repo}"
   assert_success
 
-  run --separate-stderr grep -Fxq -e "- Treat \`${instance}/rules/\` as this project's \`rules/\`: a card's \`rules/<theme>.md\` is" \
+  run --separate-stderr grep -Fq -e "a personal instance, \`${instance}\`, which" \
     "${repo}/AGENTS.local.md"
   assert_success
-  run --separate-stderr grep -Fxq -e "  \`${instance}/rules/<theme>.md\`." "${repo}/AGENTS.local.md"
-  assert_success
-  run --separate-stderr grep -Fxq \
-    -e "- The coding-rule themes that a card names live in \`${instance}/rules/\`." \
+  run --separate-stderr grep -Fq \
+    -e "The instance's \`docs/\`, \`rules/\` and \`tmp/\` are this project's \`docs/\`," \
     "${repo}/AGENTS.local.md"
   assert_success
   run --separate-stderr grep -Fq "${repo}/rules" "${repo}/AGENTS.local.md"
