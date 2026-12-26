@@ -264,7 +264,7 @@ def test_the_workflow_never_runs_on_pull_request_target():
 
 
 @pytest.mark.parametrize(
-    ("job", "minutes"), [("gate", 75), ("python-39", 30), ("macos", 45)]
+    ("job", "minutes"), [("gate", 75), ("python-39", 30), ("macos", 60)]
 )
 def test_each_job_stops_after_its_own_limit(job, minutes):
     lines = block(workflow_lines(), f"  {job}:")
