@@ -609,7 +609,8 @@ for line in open(plan, "rb").read().splitlines():
     steps.append(b".ribbon/skills/" + installed)
 print("signature:", repr(fields[0].decode()))
 print("ends with a NUL:", fields[-1] == b"")
-print("every kind known:", all(kind in (b"file", b"block", b"created-block") for kind, _, _ in entries))
+known = (b"file", b"block", b"created-block", b"deny", b"hook", b"created-settings")
+print("every kind known:", all(kind in known for kind, _, _ in entries))
 print("blocks:", " ".join(repr(kind.decode()) + " " + repr(name.decode())
                          for kind, name, _ in entries if kind in (b"block", b"created-block")))
 print("every step file is one raw field:", all(step in files for step in steps))
@@ -825,7 +826,8 @@ a project line inside the block'
   # The reviewer's counterexample: the real folder's name ends in LF; the link's does not.
   mkdir -p "${physical}"
   ln -s "${physical}" "${SANDBOX}/entry"
-  cp "${SEEDER}" "${RIBBON_HOME}/scripts/ribbon-uninstall-full.py" "${physical}/"
+  cp "${SEEDER}" "${RIBBON_HOME}/scripts/ribbon-uninstall-full.py" \
+    "${RIBBON_HOME}/scripts/ribbon-settings.py" "${physical}/"
   cp -R "${RIBBON_HOME}/scripts/lib" "${physical}/"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
@@ -845,7 +847,8 @@ a project line inside the block'
   assert_success
   # The installer, its library, its program and a secrets.py holding only a docstring, together.
   mkdir -p "${copied}/scripts"
-  cp "${SEEDER}" "${RIBBON_HOME}/scripts/ribbon-uninstall-full.py" "${copied}/scripts/"
+  cp "${SEEDER}" "${RIBBON_HOME}/scripts/ribbon-uninstall-full.py" \
+    "${RIBBON_HOME}/scripts/ribbon-settings.py" "${copied}/scripts/"
   cp -R "${RIBBON_HOME}/scripts/lib" "${copied}/scripts/"
   printf '%s\n' '"""A file that shadows the standard module."""' > "${copied}/scripts/secrets.py"
 
