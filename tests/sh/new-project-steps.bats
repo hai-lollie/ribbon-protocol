@@ -174,3 +174,63 @@ PY
   assert_success
   assert_sums_hold "${instance}"
 }
+
+@test 'update keeps the old core when its step files cannot be written' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" scripts="${SANDBOX}/scripts"
+  run install example-project "${repo}"
+  assert_success
+  sed -i.bak 's/This block is the core of a standalone install/This block is an older core/' \
+    "${repo}/AGENTS.local.md"
+  cp -R "${RIBBON_HOME}/scripts" "${scripts}"
+  # The program checks as it does, then stops at its first write.
+  cat > "${scripts}/ribbon-bound-writes.py" << PY
+import os, sys
+if sys.argv[1] == "write":
+    sys.exit("ribbon-seed-project: the write stops here")
+os.execv(sys.executable, [sys.executable, "-I", "${RIBBON_HOME}/scripts/ribbon-bound-writes.py", *sys.argv[1:]])
+PY
+
+  run --separate-stderr "${scripts}/ribbon-new-project" --projects "${PROJECTS}" \
+    --ribbon-home "${RIBBON_HOME}" --update example-project < /dev/null
+
+  assert_failure 1
+  assert_stderr_line 'ribbon-new-project: the write stops here'
+  assert_file_contains "${repo}/AGENTS.local.md" 'This block is an older core'
+}
+
+@test 'update refuses a fifo at a seat path before any write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  mkdir -p "${instance}/.ribbon/protocol/actors"
+  mkfifo "${instance}/.ribbon/protocol/actors/architect.md"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+  cp -a "${instance}" "${SANDBOX}/instance-before"
+
+  run --separate-stderr install example-project --update
+
+  assert_failure 1
+  assert_stderr_line \
+    'ribbon-new-project: unsafe destination: .ribbon/protocol/actors/architect.md'
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+}
+
+@test 'update refuses a dangling seat folder link before any write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  ln -s "${SANDBOX}/gone" "${instance}/.ribbon/protocol"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+  cp -a "${instance}" "${SANDBOX}/instance-before"
+
+  run --separate-stderr install example-project --update
+
+  assert_failure 1
+  assert_stderr_line 'ribbon-new-project: unsafe destination: .ribbon/protocol'
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+}

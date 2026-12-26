@@ -996,7 +996,7 @@ PY
   fi
 }
 
-# The update retires every seat file and each step file that the list no longer names.
+# The update retires every seat entry and each step file that the list no longer names.
 prepare_step_sweep() {
   local folder path
   local -A current=([SHA256SUMS]=1)
@@ -1004,8 +1004,13 @@ prepare_step_sweep() {
     current["${path}"]=1
   done
   for folder in .ribbon/protocol .ribbon/skills; do
+    # A link or a file where the folder was is retired as itself, so the program refuses a link.
+    if [[ -L "${INSTANCE}/${folder}" || (-e "${INSTANCE}/${folder}" && ! -d "${INSTANCE}/${folder}") ]]; then
+      printf '%s\0' "${folder}" >> "${STEP_SWEEP_FILE}"
+      continue
+    fi
     [[ -d "${INSTANCE}/${folder}" ]] || continue
-    if ! (cd "${INSTANCE}" && find "${folder}" \( -type f -o -type l \) -print0) \
+    if ! (cd "${INSTANCE}" && find "${folder}" ! -type d -print0) \
       > "${STEP_SWEEP_FILE}.${folder##*/}"; then
       die "cannot list ${INSTANCE}/${folder}; nothing changed"
     fi
@@ -2063,8 +2068,8 @@ main() {
   write_instance_readme
   move_the_rules
   write_pointer
-  write_block
   write_step_files
+  write_block
   ensure_pointer
   seed_rules
   wire_worktree_links

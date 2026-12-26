@@ -156,6 +156,6 @@ setup() {
   run --separate-stderr install example-project "${repo}" --ribbon-home "${template}"
 
   assert_success
-  # The seat files are rendered, as from a template beside no such file.
+  # The step files are rendered, as from a template beside no such file.
   assert_file_exists "${PROJECTS}/example-project/.ribbon/skills/ribbon-coder-card/SKILL.md"
 }
