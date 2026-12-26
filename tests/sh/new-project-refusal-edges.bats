@@ -199,7 +199,7 @@ PY
   mkdir -p "${fake}/protocol" "${fake}/docs/tasks" "${fake}/docs/llm-context" \
     "${fake}/protocol/rules" "${fake}/scripts"
   printf '# rules guide\n' > "${fake}/protocol/rules/README.md"
-  cp "${RIBBON_HOME}/protocol/standalone-structure.md" "${fake}/protocol/"
+  cp "${RIBBON_HOME}/protocol/standalone-core-structure.md" "${fake}/protocol/"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
   cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
   printf 'ribbon 8\nan unexpected second line\n' > "${fake}/VERSION"
@@ -221,23 +221,17 @@ PY
   # The witness file, with a copy of its bytes now: the run must leave them exactly as they are.
   printf 'witness\n' > "${SANDBOX}/witness.expected"
   cp "${SANDBOX}/witness.expected" "${SANDBOX}/witness.md"
-  ln -s "${SANDBOX}/witness.md" "${instance}/.ribbon/protocol/actors/architect.md.ribbon-new"
-  printf '\nUser edit.\n' >> "${instance}/.ribbon/protocol/actors/architect.md"
+  ln -s "${SANDBOX}/witness.md" "${instance}/docs/README.md.ribbon-new"
+  printf '\nUser edit.\n' >> "${instance}/docs/README.md"
 
   run install example-project --update
   assert_success
 
   assert_files_equal "${SANDBOX}/witness.expected" "${SANDBOX}/witness.md"
-  # The seat list comes from the renderer: each row names a template and the seat file for it.
-  render_standalone --seat-files standalone-structure.md > "${SANDBOX}/seats"
-  local -a seats
-  local seat installed
-  mapfile -t seats < "${SANDBOX}/seats"
-  for seat in "${seats[@]}"; do
-    IFS=$'\t' read -r _ installed <<< "${seat}"
-    assert_file_exists "${instance}/.ribbon/protocol/${installed}"
-    assert_link_not_exists "${instance}/.ribbon/protocol/${installed}"
-  done
+  assert_file_exists "${instance}/docs/README.md"
+  assert_link_not_exists "${instance}/docs/README.md"
+  run --separate-stderr grep -Fxq 'User edit.' "${instance}/docs/README.md"
+  assert_failure 1
 }
 
 @test 'refuses an agents local md chain that ends at the overlay' {
@@ -301,7 +295,7 @@ PY
   assert_not_exists "${PROJECTS}/example-project"
 }
 
-@test 'relative projects render absolute seat paths' {
+@test 'relative projects render an absolute instance path' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project"
   # The single quotes are the point: the inner shell expands the arguments, not this one.
@@ -313,17 +307,12 @@ PY
 
   # The single quotes are the point: the backticks are literal Markdown.
   # shellcheck disable=SC2016
-  run --separate-stderr grep -o '`[^`]*/\.ribbon/protocol/[^`]*\.md`' "${repo}/AGENTS.local.md"
+  run --separate-stderr grep -o 'a personal instance, `[^`]*`' "${repo}/AGENTS.local.md"
   assert_success
-  # grep -o exits 0 only on a match; the old test also required the list not empty.
-  assert_output
-  local pointer
-  for pointer in "${lines[@]}"; do
-    pointer="${pointer#\`}"
-    pointer="${pointer%\`}"
-    [[ "${pointer}" == /* ]]
-    assert_file_exists "${pointer}"
-  done
+  local pointer="${output#a personal instance, \`}"
+  pointer="${pointer%\`}"
+  [[ "${pointer}" == /* ]]
+  assert_dir_exists "${pointer}/.ribbon/skills"
 }
 
 @test 'claude links to the agents files stay supported' {
@@ -352,8 +341,8 @@ PY
   run install example-project "${repo}"
   assert_success
   cp "${repo}/AGENTS.local.md" "${SANDBOX}/before-block"
-  cp "${instance}/.ribbon/protocol/flows/adr.md" "${SANDBOX}/before-seat"
-  chmod 0555 "${instance}/.ribbon/protocol/flows"
+  cp "${instance}/.ribbon/skills/ribbon-architect-design/SKILL.md" "${SANDBOX}/before-seat"
+  chmod 0555 "${instance}/.ribbon/skills/ribbon-architect-design"
   local fake="${SANDBOX}/edited-template"
   mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/scripts"
   cp -R "${RIBBON_HOME}/protocol" "${fake}/protocol"
@@ -364,11 +353,11 @@ PY
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
     install example-project --update --ribbon-home "${fake}"
-  chmod u+w "${instance}/.ribbon/protocol/flows"
+  chmod u+w "${instance}/.ribbon/skills/ribbon-architect-design"
 
   assert_failure 1
   # The last whole raw stderr line names the folder; a missing or extra line feed fails the refusal.
-  printf '%s\n' "ribbon-new-project: not writable: ${instance}/.ribbon/protocol/flows" \
+  printf '%s\n' "ribbon-new-project: not writable: ${instance}/.ribbon/skills/ribbon-architect-design" \
     > "${SANDBOX}/refusal"
   # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
   # shellcheck disable=SC2016
@@ -376,7 +365,7 @@ PY
     "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
   assert_files_equal "${SANDBOX}/before-block" "${repo}/AGENTS.local.md"
-  assert_files_equal "${SANDBOX}/before-seat" "${instance}/.ribbon/protocol/flows/adr.md"
+  assert_files_equal "${SANDBOX}/before-seat" "${instance}/.ribbon/skills/ribbon-architect-design/SKILL.md"
 }
 
 @test 'update refuses a retired seat in an unwritable folder before any write' {
@@ -385,9 +374,9 @@ PY
   run install example-project "${repo}"
   assert_success
   # A seat file the template does not name, alone in a folder the user cannot write.
-  mkdir "${instance}/.ribbon/protocol/retired"
+  mkdir -p "${instance}/.ribbon/protocol/retired"
   printf 'a retired seat\n' > "${instance}/.ribbon/protocol/retired/seat.md"
-  printf 'edited by hand\n' > "${instance}/.ribbon/protocol/actors/architect.md"
+  printf 'edited by hand\n' > "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"
   chmod 0555 "${instance}/.ribbon/protocol/retired"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
@@ -403,8 +392,8 @@ PY
   run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash \
     "${SANDBOX}/stderr" "${SANDBOX}/refusal"
   assert_success
-  # The rewrite of every seat comes before the sweep: an edit kept proves no seat was written.
-  run --separate-stderr cat "${instance}/.ribbon/protocol/actors/architect.md"
+  # The checks come before any write: an edit kept proves no step file was written.
+  run --separate-stderr cat "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"
   assert_output 'edited by hand'
 }
 
@@ -448,7 +437,7 @@ PY
   assert_not_exists "${repo}/AGENTS.local.md"
 }
 
-@test 'relative ribbon home renders an absolute field guide path' {
+@test 'relative ribbon home records an absolute template path' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project"
   # The single quotes are the point: the inner shell expands the arguments, not this one.
@@ -460,17 +449,11 @@ PY
 
   # The single quotes are the point: the backticks are literal Markdown.
   # shellcheck disable=SC2016
-  run --separate-stderr grep -o '`[^`]*docs/field-guide\.md`' "${repo}/AGENTS.local.md"
+  run --separate-stderr sed -n 's/^Seeded from: \(.*\) — the field guide is read from there;.*/\1/p' \
+    "${PROJECTS}/example-project/docs/README.md"
   assert_success
-  # grep -o exits 0 only on a match; the old test also required the list not empty.
-  assert_output
-  local guide
-  for guide in "${lines[@]}"; do
-    guide="${guide#\`}"
-    guide="${guide%\`}"
-    [[ "${guide}" == /* ]]
-    assert_file_exists "${guide}"
-  done
+  [[ "${output}" == /* ]]
+  assert_file_exists "${output}/docs/field-guide.md"
 }
 
 @test 'force refuses a version with junk after its line' {
@@ -484,7 +467,7 @@ PY
   mkdir -p "${fake}/protocol" "${fake}/docs/tasks" "${fake}/docs/llm-context" \
     "${fake}/protocol/rules" "${fake}/scripts"
   printf '# rules guide\n' > "${fake}/protocol/rules/README.md"
-  cp "${RIBBON_HOME}/protocol/standalone-structure.md" "${fake}/protocol/"
+  cp "${RIBBON_HOME}/protocol/standalone-core-structure.md" "${fake}/protocol/"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
   cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
   printf 'ribbon 8\njunk' > "${fake}/VERSION"
@@ -503,7 +486,7 @@ PY
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   run install example-project "${repo}"
   assert_success
-  local seat="${instance}/.ribbon/protocol/flows/adr.md"
+  local seat="${instance}/.ribbon/skills/ribbon-architect-design/SKILL.md"
   chmod 0600 "${seat}"
   local fake="${SANDBOX}/edited-template"
   mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/scripts"
@@ -558,7 +541,7 @@ PY
   assert_link_exists "${wt}/AGENTS.local.md"
   cp "${instance}/docs/README.md" "${SANDBOX}/readme.before"
   cp "${instance}/project-repo" "${SANDBOX}/pointer.before"
-  cp -R "${instance}/.ribbon/protocol" "${SANDBOX}/seats.before"
+  cp -R "${instance}/.ribbon/skills" "${SANDBOX}/seats.before"
   chmod 0555 "${repo}"
   local fake="${SANDBOX}/edited-template"
   mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/scripts"
@@ -582,7 +565,7 @@ PY
   assert_success
   assert_files_equal "${SANDBOX}/readme.before" "${instance}/docs/README.md"
   assert_files_equal "${SANDBOX}/pointer.before" "${instance}/project-repo"
-  run --separate-stderr diff -r "${SANDBOX}/seats.before" "${instance}/.ribbon/protocol"
+  run --separate-stderr diff -r "${SANDBOX}/seats.before" "${instance}/.ribbon/skills"
   assert_success
 }
 
@@ -592,7 +575,7 @@ PY
   run install example-project "${repo}"
   assert_success
   cp "${repo}/AGENTS.local.md" "${SANDBOX}/local.before"
-  cp -R "${instance}/.ribbon/protocol" "${SANDBOX}/seats.before"
+  cp -R "${instance}/.ribbon/skills" "${SANDBOX}/seats.before"
   local template="${instance}/docs/tasks/_template.task.yaml"
   chmod 0444 "${template}"
   local fake="${SANDBOX}/edited-template"
@@ -610,6 +593,6 @@ PY
   assert_failure 1
   assert_stderr_line --partial "not writable: ${template}"
   assert_files_equal "${SANDBOX}/local.before" "${repo}/AGENTS.local.md"
-  run --separate-stderr diff -r "${SANDBOX}/seats.before" "${instance}/.ribbon/protocol"
+  run --separate-stderr diff -r "${SANDBOX}/seats.before" "${instance}/.ribbon/skills"
   assert_success
 }

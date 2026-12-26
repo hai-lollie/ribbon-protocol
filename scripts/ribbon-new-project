@@ -11,7 +11,7 @@
 # worktree-links hook in a Git repository's own config, and writes only
 # docs/adrs and docs/diagrams into the project. Coding rules enter the
 # instance's rules/ only by choice, never overwritten or removed; a project's
-# own rules/ moves in, all or nothing. --update renders the block and the seat
+# own rules/ moves in, all or nothing. --update renders the core and the step
 # files again, keeps the roster and the gate, and never touches live work. Needs
 # bash 4.4: before it, `set -u` treats an empty array as unbound.
 
@@ -62,11 +62,16 @@ LOCAL_BLOCK_TARGET=''
 OLD_BLOCK_FILE=''
 BELT_ROWS_FILE=''
 BLOCK_RENDERING_FILE=''
-SEAT_LIST_FILE=''
-SEAT_RENDER_DIR=''
+STEP_LIST_FILE=''
+STEP_RENDER_DIR=''
 RENDER_ERROR_FILE=''
 RENDER_WORK_DIR=''
-SEAT_SWEEP_FILE=''
+STEP_SWEEP_FILE=''
+STEP_PLAN_FILE=''
+STEP_MANIFEST_FILE=''
+SUMS_RENDER_FILE=''
+BOUND_WRITES_ERROR_FILE=''
+STEP_FILES=()
 PROTOCOL_SET_ARGS=()
 AGENTS_POINTER_NEEDED=0
 POINTER_COMMIT_PLANNED=0
@@ -146,7 +151,7 @@ Usage:
 
 Unpacks a standalone Ribbon instance for one project (default mode), or
 refreshes an existing instance (--update): template files and seed version, and the
-block and the seat files rendered again, keeping only the roster and the gate. Live
+core and the step files rendered again, keeping only the roster and the gate. Live
 plans, cards and reports are not rewritten. A coding rule installs only when it is
 picked in a terminal or named by --rule or --import-rules; with neither, only the
 rules guide (rules/README.md) installs. A project's existing rules/ moves into the
@@ -712,9 +717,9 @@ validate_write_destinations() {
   local -a planned=("${LOCAL_BLOCK_TARGET:-${PROJECT_REPO}/AGENTS.local.md}")
   ((AGENTS_POINTER_NEEDED == 1)) && planned+=("${PROJECT_REPO}/AGENTS.md")
   local installed
-  while IFS=$'\t' read -r _ installed; do
-    planned+=("${INSTANCE}/.ribbon/protocol/${installed}")
-  done < "${SEAT_LIST_FILE}"
+  for installed in "${STEP_FILES[@]}" SHA256SUMS; do
+    planned+=("${INSTANCE}/.ribbon/skills/${installed}")
+  done
   planned+=("${INSTANCE}/docs/README.md" "${INSTANCE}/project-repo")
   if ((UPDATE == 1)); then
     visit_instance_template_refreshes plan_write_destination
@@ -733,7 +738,7 @@ validate_write_destinations() {
       [[ -w "${path}" ]] || die "not writable: ${path}"
     fi
   done
-  visit_retired_seats check_removal_folder
+  visit_retired_step_files check_removal_folder
 }
 
 # Creating or rebuilding the instance must not change what project instruction links resolve to.
@@ -828,7 +833,6 @@ validate_update_instruction_aliases() {
   validate_instance_refresh_destination "${INSTANCE}/docs/README.md"
   validate_instance_refresh_destination "${INSTANCE}/project-repo"
   visit_instance_template_refreshes validate_instance_refresh_destination
-  validate_seat_files
 }
 
 # Known by its block mark or by its receipt.
@@ -963,74 +967,90 @@ render_the_protocol() {
   if [[ "${BLOCK_MODE}" == replace ]]; then
     keep=(--keep-from "${OLD_BLOCK_FILE}")
   fi
-  run_renderer "${BLOCK_RENDERING_FILE}" "${keep[@]}" standalone-structure.md
-  run_renderer "${SEAT_LIST_FILE}" --seat-files standalone-structure.md
-  local path installed
+  run_renderer "${BLOCK_RENDERING_FILE}" --core "${keep[@]}" standalone-core-structure.md
+  run_renderer "${STEP_LIST_FILE}" --steps standalone-core-structure.md
+  local path installed mode index=0
   while IFS=$'\t' read -r path installed; do
-    if [[ "${installed}" == */* ]]; then
-      mkdir -p "${SEAT_RENDER_DIR}/${installed%/*}"
-    fi
-    run_renderer "${SEAT_RENDER_DIR}/${installed}" "${path}"
-  done < "${SEAT_LIST_FILE}"
+    mode=--reference
+    [[ "${path}" =~ ^steps/[^/]+/SKILL\.md$ ]] && mode=--step
+    STEP_FILES+=("${installed}")
+    run_renderer "${STEP_RENDER_DIR}/step-${index}" "${mode}" "${path}"
+    index=$((index + 1))
+  done < "${STEP_LIST_FILE}"
+  write_step_sums
 }
 
-# Every backticked .ribbon/protocol path in the block must name a seat file of the run.
-validate_block_seat_pointers() {
-  python3 -I - "${BLOCK_RENDERING_FILE}" "${SEAT_LIST_FILE}" \
-    "${INSTANCE}/.ribbon/protocol/" << 'PY'
-import re
+# The step files' digests, as sha256sum -c reads them in the instance's .ribbon/skills.
+write_step_sums() {
+  if ! python3 -I - "${STEP_RENDER_DIR}" "${STEP_FILES[@]}" > "${SUMS_RENDER_FILE}" << 'PY'
+import hashlib
 import sys
 
-block_file, seat_list, prefix = sys.argv[1:4]
-installed = set()
-for line in open(seat_list, encoding="utf-8"):
-    installed.add(line.rstrip("\n").split("\t")[1])
-text = open(block_file, encoding="utf-8").read()
-for match in re.finditer(r"`([^`]*)`", text):
-    name = match.group(1)
-    if not name.startswith(prefix):
-        continue
-    seat = name[len(prefix):]
-    if seat and seat not in installed:
-        sys.exit("ribbon-new-project: the block names a seat file that the "
-                 "template does not have: %s" % seat)
+renders, names = sys.argv[1], sys.argv[2:]
+for index, name in enumerate(names):
+    with open(f"{renders}/step-{index}", "rb") as render:
+        print(f"{hashlib.sha256(render.read()).hexdigest()}  {name}")
 PY
-}
-
-# Folders below it are real, not links; an existing leaf is a regular file with one hard link.
-validate_seat_files() {
-  python3 -I - "${INSTANCE}" "${SEAT_LIST_FILE}" << 'PY'
-import os
-import stat
-import sys
-
-instance, seat_list = sys.argv[1:3]
-for line in open(seat_list, encoding="utf-8"):
-    installed = line.rstrip("\n").split("\t")[1]
-    parts = installed.split("/")
-    current = instance
-    for component in [".ribbon", "protocol"] + parts[:-1]:
-        current = os.path.join(current, component)
-        if os.path.islink(current) or (
-                os.path.exists(current) and not os.path.isdir(current)):
-            sys.exit(f"ribbon-new-project: unsafe seat file: {current}")
-    target = os.path.join(current, parts[-1])
-    if os.path.lexists(target):
-        info = os.lstat(target)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            sys.exit(f"ribbon-new-project: unsafe seat file: {target}")
-PY
-}
-
-# On install and --force the tree is new, so the inventory stays empty.
-prepare_seat_sweep() {
-  ((UPDATE == 1)) || return 0
-  if [[ -d "${INSTANCE}/.ribbon/protocol" ]]; then
-    if ! find "${INSTANCE}/.ribbon/protocol" \( -type f -o -type l \) -print0 \
-      > "${SEAT_SWEEP_FILE}"; then
-      die "cannot list ${INSTANCE}/.ribbon/protocol; nothing changed"
-    fi
+  then
+    die "cannot write the step files' digests"
   fi
+}
+
+# The update retires every seat file and each step file that the list no longer names.
+prepare_step_sweep() {
+  local folder path
+  local -A current=([SHA256SUMS]=1)
+  for path in "${STEP_FILES[@]}"; do
+    current["${path}"]=1
+  done
+  for folder in .ribbon/protocol .ribbon/skills; do
+    [[ -d "${INSTANCE}/${folder}" ]] || continue
+    if ! (cd "${INSTANCE}" && find "${folder}" \( -type f -o -type l \) -print0) \
+      > "${STEP_SWEEP_FILE}.${folder##*/}"; then
+      die "cannot list ${INSTANCE}/${folder}; nothing changed"
+    fi
+    while IFS= read -r -d '' path; do
+      [[ "${folder}" == .ribbon/skills && -n "${current["${path#.ribbon/skills/}"]+set}" ]] \
+        || printf '%s\0' "${path}"
+    done < "${STEP_SWEEP_FILE}.${folder##*/}" >> "${STEP_SWEEP_FILE}"
+  done
+}
+
+# The step files, the retired files, then SHA256SUMS: one manifest, checked before any write.
+plan_step_writes() {
+  local kind=create index=0 installed path
+  ((UPDATE == 1)) && kind=put
+  {
+    for installed in "${STEP_FILES[@]}"; do
+      printf '%s\0%s\0%s\0' "${kind}" ".ribbon/skills/${installed}" \
+        "${STEP_RENDER_DIR}/step-${index}"
+      index=$((index + 1))
+    done
+    while IFS= read -r -d '' path; do
+      printf 'retire\0%s\0\0' "${path}"
+    done < "${STEP_SWEEP_FILE}"
+    printf '%s\0%s\0%s\0' "${kind}" .ribbon/skills/SHA256SUMS "${SUMS_RENDER_FILE}"
+  } > "${STEP_PLAN_FILE}"
+  run_bound_writes check "${STEP_PLAN_FILE}" > "${STEP_MANIFEST_FILE}"
+}
+
+# The update checks before any write; an install's instance exists only once it is made.
+prepare_step_writes() {
+  ((UPDATE == 1)) || return 0
+  prepare_step_sweep
+  plan_step_writes
+}
+
+# The program beside the installer, in the instance; its messages take this installer's name.
+run_bound_writes() {
+  local program status=0
+  program="$(canonical_path "${BASH_SOURCE[0]}")" \
+    || die "cannot find the installer's own folder"
+  program="${program%/*}/ribbon-bound-writes.py"
+  [[ -f "${program}" && -r "${program}" ]] || die "cannot read ${program}"
+  python3 -I "${program}" "$1" "${INSTANCE}" "$2" 2> "${BOUND_WRITES_ERROR_FILE}" || status=$?
+  sed 's/^ribbon-seed-project: /ribbon-new-project: /' "${BOUND_WRITES_ERROR_FILE}" >&2
+  ((status == 0)) || exit 1
 }
 
 # A Claude symlink to a regular AGENTS file is the supported direction.
@@ -1113,8 +1133,8 @@ prepare_instruction_files() {
 
 # Before any write: the instance's needs, the seed version and every template file to copy.
 validate_template() {
-  [[ -f "${RIBBON_HOME}/protocol/standalone-structure.md" ]] \
-    || die "template not found: ${RIBBON_HOME}/protocol/standalone-structure.md (point --ribbon-home at the template repo)"
+  [[ -f "${RIBBON_HOME}/protocol/standalone-core-structure.md" ]] \
+    || die "template not found: ${RIBBON_HOME}/protocol/standalone-core-structure.md (point --ribbon-home at the template repo)"
   [[ -x "${RIBBON_HOME}/scripts/ribbon-render-protocol" ]] \
     || die "template not found: ${RIBBON_HOME}/scripts/ribbon-render-protocol (point --ribbon-home at the template repo)"
   [[ -d "${RIBBON_HOME}/docs/tasks" && -d "${RIBBON_HOME}/docs/llm-context" ]] \
@@ -1441,7 +1461,7 @@ ${version}
 
 Standalone Ribbon Protocol instance for ${PROJECT_NAME}.
 Linked project repo: ${PROJECT_REPO}
-Seeded from: ${RIBBON_HOME} — the field guide is read from there; each seat's files are rendered under ${INSTANCE}/.ribbon/protocol/.
+Seeded from: ${RIBBON_HOME} — the field guide is read from there; the step files are rendered under ${INSTANCE}/.ribbon/skills/, listed in its SHA256SUMS.
 Final artifacts are written into the project repo: ${PROJECT_REPO}/docs/adrs and ${PROJECT_REPO}/docs/diagrams.
 EOF
 }
@@ -1518,33 +1538,18 @@ except BaseException:
 PY
 }
 
-# Also removes a file there that the template no longer names (the instance is the installer's).
-write_seat_files() {
-  local protocol_dir="${INSTANCE}/.ribbon/protocol" path installed
-  mkdir -p "${protocol_dir}"
-  while IFS=$'\t' read -r path installed; do
-    if [[ "${installed}" == */* ]]; then
-      mkdir -p "${protocol_dir}/${installed%/*}"
-    fi
-    write_through_temp "${protocol_dir}/${installed}" \
-      < "${SEAT_RENDER_DIR}/${installed}"
-  done < "${SEAT_LIST_FILE}"
-  visit_retired_seats remove_retired_seat
+# An install plans and checks here, in the instance it just made, then writes.
+write_step_files() {
+  ((UPDATE == 1)) || plan_step_writes
+  run_bound_writes write "${STEP_MANIFEST_FILE}" > /dev/null
 }
 
-# A visitor: each file the sweep listed that the template no longer names.
-visit_retired_seats() {
-  local visit="$1" protocol_dir="${INSTANCE}/.ribbon/protocol" path installed
+# A visitor: each file the update retires.
+visit_retired_step_files() {
+  local visit="$1" path
   while IFS= read -r -d '' path; do
-    installed="${path#"${protocol_dir}"/}"
-    if ! cut -f2 "${SEAT_LIST_FILE}" | grep -Fqx "${installed}"; then
-      "${visit}" "${path}"
-    fi
-  done < "${SEAT_SWEEP_FILE}"
-}
-
-remove_retired_seat() {
-  rm -f "$1"
+    "${visit}" "${INSTANCE}/${path}"
+  done < "${STEP_SWEEP_FILE}"
 }
 
 # A visitor: removing a file needs its folder writable and searchable, not the file.
@@ -1979,7 +1984,7 @@ ${mode} Ribbon Protocol instance for ${PROJECT_NAME}:
   AGENTS.md:       ${pointer_note}
   rules:           ${rules_line}
   gitignore:       add AGENTS.local.md — it is personal to this machine
-  herdr:           the overlay is the architect's seat file, handlers/herdr.md
+  herdr:           the overlay's rules are in the step files, ${INSTANCE}/.ribbon/skills
   worktrees:       ${WORKTREE_NOTE}
 
 Next: fill the roster and the gate in AGENTS.local.md, between their ribbon:belt and ribbon:gate marks.
@@ -2012,12 +2017,16 @@ main() {
   OLD_BLOCK_FILE="${RENDER_WORK_DIR}/old-block"
   BELT_ROWS_FILE="${RENDER_WORK_DIR}/belt-rows"
   BLOCK_RENDERING_FILE="${RENDER_WORK_DIR}/block-rendering"
-  SEAT_LIST_FILE="${RENDER_WORK_DIR}/seat-list"
-  SEAT_RENDER_DIR="${RENDER_WORK_DIR}/seats"
+  STEP_LIST_FILE="${RENDER_WORK_DIR}/step-list"
+  STEP_RENDER_DIR="${RENDER_WORK_DIR}/steps"
   RENDER_ERROR_FILE="${RENDER_WORK_DIR}/renderer-stderr"
-  SEAT_SWEEP_FILE="${RENDER_WORK_DIR}/seat-sweep"
-  mkdir -p "${SEAT_RENDER_DIR}"
-  : > "${SEAT_SWEEP_FILE}"
+  STEP_SWEEP_FILE="${RENDER_WORK_DIR}/step-sweep"
+  STEP_PLAN_FILE="${RENDER_WORK_DIR}/step-plan"
+  STEP_MANIFEST_FILE="${RENDER_WORK_DIR}/step-manifest"
+  SUMS_RENDER_FILE="${RENDER_WORK_DIR}/SHA256SUMS"
+  BOUND_WRITES_ERROR_FILE="${RENDER_WORK_DIR}/bound-writes-stderr"
+  mkdir -p "${STEP_RENDER_DIR}"
+  : > "${STEP_SWEEP_FILE}"
   if ((UNINSTALL == 1)); then
     resolve_uninstall_repo
     uninstall_standalone
@@ -2036,9 +2045,8 @@ main() {
   prepare_instruction_files
   plan_the_pointer_commit
   render_the_protocol
-  validate_block_seat_pointers
   validate_update_instruction_aliases
-  prepare_seat_sweep
+  prepare_step_writes
   validate_instruction_link_safety
   prepare_worktree_hook
   confirm_target
@@ -2056,7 +2064,7 @@ main() {
   move_the_rules
   write_pointer
   write_block
-  write_seat_files
+  write_step_files
   ensure_pointer
   seed_rules
   wire_worktree_links

@@ -689,7 +689,7 @@ def uninstall() -> None:  # noqa: C901
     for entry in plan:
         print(f"  {entry['label']}")
     print("Left in place:")
-    print(f"  {instance} (the instance: its plans, cards and reports)")
+    print(f"  {instance} (the instance: its plans, cards, reports and step files)")
     for label in left:
         print(f"  {label}")
     if pointer_reason == "":

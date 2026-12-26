@@ -1,0 +1,176 @@
+#!/usr/bin/env bats
+# The standalone installer's step files and SHA256SUMS in the instance, through bound writes.
+# The gate reads the next line and runs the suite again with RIBBON_TEST_TOOLS=macos-coreutils.
+# ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
+
+setup_file() {
+  bats_require_minimum_version 1.5.0
+  load 'test_helper/common'
+  load 'test_helper/new-project'
+  find_host_gnu_realpath
+  make_stock_macos
+  make_homebrew_coreutils
+  apply_the_tool_set
+}
+
+setup() {
+  load 'test_helper/common'
+  load 'test_helper/new-project'
+}
+
+# The step files' paths under the instance's .ribbon/skills, one a line, in byte order.
+step_files_on_disk() {
+  (cd "$1/.ribbon/skills" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort)
+}
+
+# The paths that SHA256SUMS lists, one a line, in byte order.
+step_files_listed() {
+  sed 's/^[0-9a-f]\{64\}  //' "$1/.ribbon/skills/SHA256SUMS" | LC_ALL=C sort
+}
+
+# Each digest that SHA256SUMS lists, checked against its file, as a reader runs it.
+assert_sums_hold() {
+  run python3 - "$1/.ribbon/skills" << 'PY'
+import hashlib
+import sys
+
+folder = sys.argv[1]
+for line in open(f"{folder}/SHA256SUMS", encoding="utf-8"):
+    digest, name = line.rstrip("\n").split("  ", 1)
+    with open(f"{folder}/{name}", "rb") as stream:
+        if hashlib.sha256(stream.read()).hexdigest() != digest:
+            print(f"changed: {name}")
+            sys.exit(1)
+PY
+  assert_success
+}
+
+@test 'install writes the step files and their sums in the instance' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+
+  run install example-project "${repo}"
+
+  assert_success
+  assert_file_exists "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"
+  assert_equal "$(step_files_listed "${instance}")" "$(step_files_on_disk "${instance}")"
+  assert_sums_hold "${instance}"
+}
+
+@test 'install writes no seat file' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+
+  run install example-project "${repo}"
+
+  assert_success
+  assert_not_exists "${instance}/.ribbon/protocol"
+}
+
+@test 'the block reads the step files after their sums' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+
+  run install example-project "${repo}"
+
+  assert_success
+  # The single quotes are the point: the backticks are literal Markdown.
+  # shellcheck disable=SC2016
+  assert_file_contains "${repo}/AGENTS.local.md" 'run `sha256sum -c SHA256SUMS` in that folder'
+}
+
+@test 'update retires the seat files of an older install' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  mkdir -p "${instance}/.ribbon/protocol/handlers"
+  printf 'old seat\n' > "${instance}/.ribbon/protocol/belt.md"
+  printf 'old overlay\n' > "${instance}/.ribbon/protocol/handlers/herdr.md"
+
+  run install example-project --update
+
+  assert_success
+  assert_not_exists "${instance}/.ribbon/protocol"
+  assert_sums_hold "${instance}"
+}
+
+@test 'update retires a step file that the template no longer names' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  mkdir -p "${instance}/.ribbon/skills/ribbon-retired"
+  printf 'retired step\n' > "${instance}/.ribbon/skills/ribbon-retired/SKILL.md"
+
+  run install example-project --update
+
+  assert_success
+  assert_not_exists "${instance}/.ribbon/skills/ribbon-retired"
+  assert_equal "$(step_files_listed "${instance}")" "$(step_files_on_disk "${instance}")"
+}
+
+@test 'update rewrites a changed step file and its sums' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  printf 'changed\n' >> "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"
+  printf 'changed\n' >> "${instance}/.ribbon/skills/SHA256SUMS"
+
+  run install example-project --update
+
+  assert_success
+  assert_file_not_contains "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md" '^changed$'
+  assert_sums_hold "${instance}"
+}
+
+@test 'update refuses a linked step file before any write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  printf 'elsewhere\n' > "${SANDBOX}/elsewhere.md"
+  rm "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"
+  ln -s "${SANDBOX}/elsewhere.md" "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+
+  run install example-project --update
+
+  assert_failure
+  assert_output --partial \
+    'ribbon-new-project: unsafe destination: .ribbon/skills/ribbon-coder-card/SKILL.md'
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_equal "$(cat "${SANDBOX}/elsewhere.md")" 'elsewhere'
+}
+
+@test 'update refuses a hard linked seat file before any write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  mkdir -p "${instance}/.ribbon/protocol"
+  printf 'shared\n' > "${SANDBOX}/shared.md"
+  ln "${SANDBOX}/shared.md" "${instance}/.ribbon/protocol/belt.md"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+
+  run install example-project --update
+
+  assert_failure
+  assert_output --partial 'ribbon-new-project: unsafe destination: .ribbon/protocol/belt.md'
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_file_exists "${instance}/.ribbon/protocol/belt.md"
+}
+
+@test 'force writes the step files again' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  printf 'changed\n' >> "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"
+
+  run install example-project "${repo}" --force
+
+  assert_success
+  assert_sums_hold "${instance}"
+}
