@@ -4,12 +4,11 @@
 
 This file is the whole protocol in one file, rendered from the pieces under `protocol/`. A full
 install renders its core into the project's `AGENTS.md` and each step file under
-`.ribbon/skills/`, and a standalone install its block into `AGENTS.local.md` and its seat files
+`.ribbon/skills/`, and a standalone install its core into `AGENTS.local.md` and its step files
 into its instance. The long-form guide is `docs/field-guide.md`; the schemas and the templates
-live under `docs/`. The optional Herdr overlay is `protocol/handlers/herdr_template.md`: a
-standalone install writes it as the architect's seat file, and a full install's step files hold
-its rules. An architect inside Herdr reads them before any Herdr execution; they govern
-orchestration only.
+live under `docs/`. The optional Herdr overlay is `protocol/handlers/herdr_template.md`: the
+step files of both installs hold its rules. An architect inside Herdr reads them before any
+Herdr execution; they govern orchestration only.
 
 Guardrails for a multi-LLM engineering belt. Plan with intelligence. Implement with
 constraints. Verify with evidence. The architect defines what must be true, the coder

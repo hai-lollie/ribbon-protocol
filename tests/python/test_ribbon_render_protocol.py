@@ -1671,6 +1671,54 @@ def test_the_step_folders_are_the_validated_step_files():
     assert sorted(folders) == sorted(STEP_FILES)
 
 
+STANDALONE_VALUES = (
+    "--set",
+    "RIBBON_HOME=/ribbon-protocol",
+    "--set",
+    "RIBBON_PROJECTS=/projects",
+    "--set",
+    "INSTANCE=/projects/example-project",
+    "--set",
+    "PROJECT_NAME=example-project",
+    "--set",
+    "PROJECT_REPO=/project",
+    "--set",
+    "PROTOCOL_DIR=/projects/example-project/.ribbon/protocol",
+)
+
+
+def test_the_standalone_core_renders_within_its_limits(render_repository):
+    completed = render_repository(
+        *STANDALONE_VALUES, "--core", "standalone-core-structure.md"
+    )
+
+    assert (completed.returncode, completed.stderr) == (0, b"")
+
+
+def test_both_cores_name_the_same_step_files(render_repository):
+    full = render_repository("--steps", "core-structure.md")
+    standalone = render_repository(
+        *STANDALONE_VALUES, "--steps", "standalone-core-structure.md"
+    )
+
+    assert standalone.stdout == full.stdout != b""
+
+
+def test_the_standalone_core_reads_a_step_file_after_its_checksums(
+    render_repository,
+):
+    completed = render_repository(
+        *STANDALONE_VALUES, "--core", "standalone-core-structure.md"
+    )
+    core = b" ".join(completed.stdout.split()).decode("utf-8")
+
+    assert (
+        "run `sha256sum -c SHA256SUMS` in the instance's `.ribbon/skills/`, and"
+        " read the step file only after the check passes"
+    ) in core
+    assert "git show <commit>:<path>" not in core
+
+
 @pytest.mark.parametrize("step_id", sorted(repository_seat_lists()))
 def test_each_step_description_holds_the_condition_its_row_gives(step_id):
     step = REPO / "protocol" / "steps" / step_id / "SKILL.md"
@@ -2137,6 +2185,14 @@ def test_a_core_over_2000_words_fails(write_piece, seat_lists, expect_render_fai
     expect_render_failure(
         "ribbon-render-protocol: a core over 2000 words: core.md", "--core", "core.md"
     )
+
+
+def test_a_core_counts_a_value_as_one_word(write_piece, seat_lists, render):
+    write_piece("core.md", core_of(1999)[:-1] + b" {{INSTANCE}}\n")
+
+    completed = render("--set", "INSTANCE=/a path with spaces", "--core", "core.md")
+
+    assert completed.returncode == 0
 
 
 def test_a_step_table_of_800_words_renders(write_piece, render):

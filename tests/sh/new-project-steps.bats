@@ -1,0 +1,332 @@
+#!/usr/bin/env bats
+# The standalone installer's step files and SHA256SUMS in the instance, through bound writes.
+# The gate reads the next line and runs the suite again with RIBBON_TEST_TOOLS=macos-coreutils.
+# ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
+
+setup_file() {
+  bats_require_minimum_version 1.5.0
+  load 'test_helper/common'
+  load 'test_helper/new-project'
+  find_host_gnu_realpath
+  make_stock_macos
+  make_homebrew_coreutils
+  apply_the_tool_set
+}
+
+setup() {
+  load 'test_helper/common'
+  load 'test_helper/new-project'
+}
+
+# The step files' paths under the instance's .ribbon/skills, one a line, in byte order.
+step_files_on_disk() {
+  (cd "$1/.ribbon/skills" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort)
+}
+
+# The paths that SHA256SUMS lists, one a line, in byte order.
+step_files_listed() {
+  sed 's/^[0-9a-f]\{64\}  //' "$1/.ribbon/skills/SHA256SUMS" | LC_ALL=C sort
+}
+
+# Each digest that SHA256SUMS lists, checked against its file, as a reader runs it.
+assert_sums_hold() {
+  run python3 - "$1/.ribbon/skills" << 'PY'
+import hashlib
+import sys
+
+folder = sys.argv[1]
+rows = open(f"{folder}/SHA256SUMS", encoding="utf-8").read().splitlines()
+if not rows:
+    sys.exit("SHA256SUMS lists no file")
+for line in rows:
+    digest, name = line.split("  ", 1)
+    with open(f"{folder}/{name}", "rb") as stream:
+        if hashlib.sha256(stream.read()).hexdigest() != digest:
+            print(f"changed: {name}")
+            sys.exit(1)
+PY
+  assert_success
+}
+
+@test 'install writes the step files and their sums in the instance' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+
+  run install example-project "${repo}"
+
+  assert_success
+  assert_file_exists "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"
+  assert_equal "$(step_files_listed "${instance}")" "$(step_files_on_disk "${instance}")"
+  assert_sums_hold "${instance}"
+}
+
+@test 'install writes no seat file' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+
+  run install example-project "${repo}"
+
+  assert_success
+  assert_not_exists "${instance}/.ribbon/protocol"
+}
+
+@test 'the block reads the step files after their sums' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+
+  run install example-project "${repo}"
+
+  assert_success
+  # The single quotes are the point: the backticks are literal Markdown.
+  # shellcheck disable=SC2016
+  assert_file_contains "${repo}/AGENTS.local.md" \
+    'instance'\''s `.ribbon/skills/`, and read the step file only after the check passes'
+}
+
+@test 'update retires the seat files of an older install' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  mkdir -p "${instance}/.ribbon/protocol/handlers"
+  printf 'old seat\n' > "${instance}/.ribbon/protocol/belt.md"
+  printf 'old overlay\n' > "${instance}/.ribbon/protocol/handlers/herdr.md"
+
+  run install example-project --update
+
+  assert_success
+  assert_not_exists "${instance}/.ribbon/protocol"
+  assert_sums_hold "${instance}"
+}
+
+@test 'update retires a step file that the template no longer names' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  mkdir -p "${instance}/.ribbon/skills/ribbon-retired"
+  printf 'retired step\n' > "${instance}/.ribbon/skills/ribbon-retired/SKILL.md"
+
+  run install example-project --update
+
+  assert_success
+  assert_not_exists "${instance}/.ribbon/skills/ribbon-retired"
+  assert_equal "$(step_files_listed "${instance}")" "$(step_files_on_disk "${instance}")"
+}
+
+@test 'update rewrites a changed step file and its sums' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  printf 'changed\n' >> "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"
+  printf 'changed\n' >> "${instance}/.ribbon/skills/SHA256SUMS"
+
+  run install example-project --update
+
+  assert_success
+  assert_file_not_contains "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md" '^changed$'
+  assert_sums_hold "${instance}"
+}
+
+@test 'update refuses a linked step file before any write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  printf 'elsewhere\n' > "${SANDBOX}/elsewhere.md"
+  rm "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"
+  ln -s "${SANDBOX}/elsewhere.md" "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+
+  run install example-project --update
+
+  assert_failure
+  assert_output --partial \
+    'ribbon-new-project: unsafe destination: .ribbon/skills/ribbon-coder-card/SKILL.md'
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_equal "$(cat "${SANDBOX}/elsewhere.md")" 'elsewhere'
+}
+
+@test 'update refuses a hard linked seat file before any write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  mkdir -p "${instance}/.ribbon/protocol"
+  printf 'shared\n' > "${SANDBOX}/shared.md"
+  ln "${SANDBOX}/shared.md" "${instance}/.ribbon/protocol/belt.md"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+
+  run install example-project --update
+
+  assert_failure
+  assert_output --partial 'ribbon-new-project: unsafe destination: .ribbon/protocol/belt.md'
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_file_exists "${instance}/.ribbon/protocol/belt.md"
+}
+
+@test 'force writes the step files again' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  printf 'changed\n' >> "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"
+
+  run install example-project "${repo}" --force
+
+  assert_success
+  assert_sums_hold "${instance}"
+}
+
+@test 'update keeps the old core when its step files cannot be written' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" scripts="${SANDBOX}/scripts"
+  run install example-project "${repo}"
+  assert_success
+  sed -i.bak 's/This block is the core of a standalone install/This block is an older core/' \
+    "${repo}/AGENTS.local.md"
+  cp -R "${RIBBON_HOME}/scripts" "${scripts}"
+  # The program checks as it does, then stops at its first write.
+  cat > "${scripts}/ribbon-bound-writes.py" << PY
+import os, sys
+if sys.argv[1] == "write":
+    sys.exit("ribbon-seed-project: the write stops here")
+os.execv(sys.executable, [sys.executable, "-I", "${RIBBON_HOME}/scripts/ribbon-bound-writes.py", *sys.argv[1:]])
+PY
+
+  run --separate-stderr "${scripts}/ribbon-new-project" --projects "${PROJECTS}" \
+    --ribbon-home "${RIBBON_HOME}" --update example-project < /dev/null
+
+  assert_failure 1
+  assert_stderr_line 'ribbon-new-project: the write stops here'
+  assert_file_contains "${repo}/AGENTS.local.md" 'This block is an older core'
+}
+
+@test 'update refuses a fifo at a seat path before any write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  mkdir -p "${instance}/.ribbon/protocol/actors"
+  mkfifo "${instance}/.ribbon/protocol/actors/architect.md"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+  cp -a "${instance}" "${SANDBOX}/instance-before"
+
+  run --separate-stderr install example-project --update
+
+  assert_failure 1
+  assert_stderr_line \
+    'ribbon-new-project: unsafe destination: .ribbon/protocol/actors/architect.md'
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+}
+
+@test 'update refuses a dangling seat folder link before any write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  ln -s "${SANDBOX}/gone" "${instance}/.ribbon/protocol"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+  cp -a "${instance}" "${SANDBOX}/instance-before"
+
+  run --separate-stderr install example-project --update
+
+  assert_failure 1
+  assert_stderr_line 'ribbon-new-project: unsafe destination: .ribbon/protocol'
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+}
+
+# A template whose step table has no rows: the renderer lists no step file.
+make_a_template_with_no_steps() {
+  local fake="$1"
+  mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/scripts"
+  cp -R "${RIBBON_HOME}/protocol" "${fake}/protocol"
+  # Its heading, its prose, the table's header and separator, and no row, however a row is spelled.
+  awk '{ print } /^[|]---/ { exit }' "${RIBBON_HOME}/protocol/steps/seat-lists.md" \
+    > "${fake}/protocol/steps/seat-lists.md"
+  cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
+  cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
+  printf 'ribbon 2\n' > "${fake}/VERSION"
+}
+
+@test 'update refuses a template that names no step file before any write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  make_a_template_with_no_steps "${SANDBOX}/no-steps"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+  cp -a "${instance}" "${SANDBOX}/instance-before"
+
+  run --separate-stderr install example-project --update --ribbon-home "${SANDBOX}/no-steps"
+
+  assert_failure 1
+  assert_stderr_line 'ribbon-new-project: the template names no step file; nothing changed'
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+}
+
+@test 'install refuses a template that names no step file before it makes the instance' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  make_a_template_with_no_steps "${SANDBOX}/no-steps"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+
+  run --separate-stderr install example-project "${repo}" --ribbon-home "${SANDBOX}/no-steps"
+
+  assert_failure 1
+  assert_stderr_line 'ribbon-new-project: the template names no step file; nothing changed'
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_not_exists "${instance}"
+}
+
+# A core template whose step table names one more step than the seat lists, within 2,000 words.
+make_a_template_with_an_unlisted_step() {
+  local fake="$1"
+  mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/scripts"
+  cp -R "${RIBBON_HOME}/protocol" "${fake}/protocol"
+  # The single quotes are the point: the backticks are literal Markdown.
+  # shellcheck disable=SC2016
+  awk '$0 == "<!-- ribbon:include guidance/security.md -->" { next }
+    { print }
+    $0 == "<!-- ribbon:step-table -->" { print "| `ribbon-architect-unlisted` | architect | never |" }' \
+    "${RIBBON_HOME}/protocol/standalone-core-structure.md" \
+    > "${fake}/protocol/standalone-core-structure.md"
+  cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
+  cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
+  printf 'ribbon 2\n' > "${fake}/VERSION"
+}
+
+@test 'install refuses a core that names a step file it does not write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  make_a_template_with_an_unlisted_step "${SANDBOX}/unlisted"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+
+  run --separate-stderr install example-project "${repo}" --ribbon-home "${SANDBOX}/unlisted"
+
+  assert_failure 1
+  assert_stderr_line "ribbon-new-project: the core's step table and its step files differ; nothing changed"
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_not_exists "${instance}"
+}
+
+@test 'update refuses a core that names a step file it does not write, before any write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  make_a_template_with_an_unlisted_step "${SANDBOX}/unlisted"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+  cp -a "${instance}" "${SANDBOX}/instance-before"
+
+  run --separate-stderr install example-project --update --ribbon-home "${SANDBOX}/unlisted"
+
+  assert_failure 1
+  assert_stderr_line "ribbon-new-project: the core's step table and its step files differ; nothing changed"
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+}

@@ -396,7 +396,7 @@ dropped line inside the managed block'
   printf '# fake\n' > "${tmpl}/AGENTS.md"
   printf 'ribbon 1\n' > "${tmpl}/VERSION"
   cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${tmpl}/scripts/"
-  cp "${RIBBON_HOME}/protocol/standalone-structure.md" "${tmpl}/protocol/"
+  cp "${RIBBON_HOME}/protocol/standalone-core-structure.md" "${tmpl}/protocol/"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${tmpl}/scripts/"
   chmod +x "${tmpl}/scripts/ribbon-render-protocol"
 
@@ -418,7 +418,7 @@ dropped line inside the managed block'
   printf '# fake\n' > "${tmpl}/AGENTS.md"
   printf 'ribbon 1\n' > "${tmpl}/VERSION"
   cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${tmpl}/scripts/"
-  cp "${RIBBON_HOME}/protocol/standalone-structure.md" "${tmpl}/protocol/"
+  cp "${RIBBON_HOME}/protocol/standalone-core-structure.md" "${tmpl}/protocol/"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${tmpl}/scripts/"
   chmod +x "${tmpl}/scripts/ribbon-render-protocol"
 

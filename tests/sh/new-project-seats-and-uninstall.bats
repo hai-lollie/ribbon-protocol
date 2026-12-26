@@ -45,34 +45,36 @@ setup() {
   assert_file_exists "${instance}/rules/README.md"
 }
 
-@test 'block is the rendering of the standalone structure' {
+@test 'block is the rendering of the standalone core' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project"
 
   run install example-project "${repo}"
 
   assert_success
-  render_standalone standalone-structure.md > "${SANDBOX}/expected"
+  render_standalone --core standalone-core-structure.md > "${SANDBOX}/expected"
   assert_block_is_rendering "${repo}/AGENTS.local.md" "${SANDBOX}/expected"
 }
 
-@test 'installs the seat files in the instance' {
+@test 'installs the step files in the instance' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
-  local -a seats
-  local path installed
+  local -a steps
+  local path installed mode
 
   run install example-project "${repo}"
 
   assert_success
-  # The seat list comes from the renderer: each row names a template and the seat file for it.
-  render_standalone --seat-files standalone-structure.md > "${SANDBOX}/seats"
-  assert_file_not_empty "${SANDBOX}/seats"
-  mapfile -t seats < "${SANDBOX}/seats"
-  for seat in "${seats[@]}"; do
-    IFS=$'\t' read -r path installed <<< "${seat}"
-    render_standalone "${path}" > "${SANDBOX}/expected-seat"
-    assert_files_equal "${SANDBOX}/expected-seat" "${instance}/.ribbon/protocol/${installed}"
+  # The step list comes from the renderer: each row names a piece and the step file for it.
+  render_standalone --steps standalone-core-structure.md > "${SANDBOX}/steps"
+  assert_file_not_empty "${SANDBOX}/steps"
+  mapfile -t steps < "${SANDBOX}/steps"
+  for step in "${steps[@]}"; do
+    IFS=$'\t' read -r path installed <<< "${step}"
+    mode=--reference
+    [[ "${path}" == steps/*/SKILL.md ]] && mode=--step
+    render_standalone "${mode}" "${path}" > "${SANDBOX}/expected-step"
+    assert_files_equal "${SANDBOX}/expected-step" "${instance}/.ribbon/skills/${installed}"
   done
 }
 
@@ -93,7 +95,7 @@ stale line inside the block'
 
   assert_success
   assert_file_not_contains "${local_md}" 'stale line inside the block'
-  render_standalone --keep-from "${SANDBOX}/old-block" standalone-structure.md \
+  render_standalone --core --keep-from "${SANDBOX}/old-block" standalone-core-structure.md \
     > "${SANDBOX}/expected"
   assert_block_is_rendering "${local_md}" "${SANDBOX}/expected"
   assert_file_contains "${local_md}" '^| Architect | Kuro-chan |'
@@ -101,21 +103,21 @@ stale line inside the block'
   assert_success
 }
 
-@test 'update rewrites the seat files and drops stray ones' {
+@test 'update rewrites the step files and drops stray ones' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   run install example-project "${repo}"
   assert_success
-  printf 'edited by hand\n' > "${instance}/.ribbon/protocol/actors/architect.md"
-  printf 'stray\n' > "${instance}/.ribbon/protocol/old.md"
+  printf 'edited by hand\n' > "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"
+  printf 'stray\n' > "${instance}/.ribbon/skills/old.md"
 
   run install example-project --update
 
   assert_success
-  assert_not_exists "${instance}/.ribbon/protocol/old.md"
-  render_standalone actors/architect_template.md > "${SANDBOX}/expected-seat"
-  assert_files_equal "${SANDBOX}/expected-seat" \
-    "${instance}/.ribbon/protocol/actors/architect.md"
+  assert_not_exists "${instance}/.ribbon/skills/old.md"
+  render_standalone --step steps/ribbon-coder-card/SKILL.md > "${SANDBOX}/expected-step"
+  assert_files_equal "${SANDBOX}/expected-step" \
+    "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"
 }
 
 @test 'refuses a project with a full install block' {
@@ -158,7 +160,7 @@ stale line inside the block'
   mkdir -p "${fake}/protocol" "${fake}/docs/tasks" "${fake}/docs/llm-context" \
     "${fake}/protocol/rules" "${fake}/scripts"
   printf '# rules guide\n' > "${fake}/protocol/rules/README.md"
-  cp "${RIBBON_HOME}/protocol/standalone-structure.md" "${fake}/protocol/"
+  cp "${RIBBON_HOME}/protocol/standalone-core-structure.md" "${fake}/protocol/"
   printf '#!/usr/bin/env python3\nimport sys\nsys.exit("boom")\n' \
     > "${fake}/scripts/ribbon-render-protocol"
   chmod +x "${fake}/scripts/ribbon-render-protocol"
@@ -166,7 +168,7 @@ stale line inside the block'
   printf 'ribbon 1\n' > "${fake}/VERSION"
   cp "${repo}/AGENTS.local.md" "${SANDBOX}/before-local"
   cp "${instance}/docs/README.md" "${SANDBOX}/before-readme"
-  cp "${instance}/.ribbon/protocol/actors/architect.md" "${SANDBOX}/before-seat"
+  cp "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md" "${SANDBOX}/before-seat"
 
   # The refusal is compared as a whole line: the run's stderr goes to a file as it is.
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
@@ -182,7 +184,7 @@ stale line inside the block'
   assert_success
   assert_files_equal "${SANDBOX}/before-local" "${repo}/AGENTS.local.md"
   assert_files_equal "${SANDBOX}/before-readme" "${instance}/docs/README.md"
-  assert_files_equal "${SANDBOX}/before-seat" "${instance}/.ribbon/protocol/actors/architect.md"
+  assert_files_equal "${SANDBOX}/before-seat" "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"
 }
 
 @test 'update keeps the roster of a crlf file' {
@@ -213,9 +215,9 @@ stale line inside the block'
   assert_dir_exists "${PROJECTS}/example-project"
   assert_not_exists "${repo}/herdr-config.md"
   # The summary is what the installer prints on stdout.
-  assert_line --partial 'handlers/herdr.md'
+  assert_line --partial "the overlay's rules are in the step files, ${PROJECTS}/example-project/.ribbon/skills"
   run --separate-stderr grep -Fxq \
-    "Seeded from: ${RIBBON_HOME} — the field guide is read from there; each seat's files are rendered under ${PROJECTS}/example-project/.ribbon/protocol/." \
+    "Seeded from: ${RIBBON_HOME} — the field guide is read from there; the step files are rendered under ${PROJECTS}/example-project/.ribbon/skills/, listed in its SHA256SUMS." \
     "${PROJECTS}/example-project/docs/README.md"
   assert_success
 }
@@ -355,6 +357,10 @@ stale line inside the block'
 
   assert_success
   assert_dir_exists "${instance}/docs/tasks"
+  assert_file_exists "${instance}/.ribbon/skills/SHA256SUMS"
+  run --separate-stderr grep -Fxq \
+    "  ${instance} (the instance: its plans, cards, reports and step files)" "${SANDBOX}/report"
+  assert_success
   run --separate-stderr tail -n 1 "${SANDBOX}/report"
   assert_success
   assert_output "Standalone removal complete. The instance stays: ${instance}."
@@ -442,7 +448,7 @@ stale line inside the block'
   assert_success
 
   assert_file_contains "${repo}/AGENTS.local.md" 'ribbon:gate:start'
-  assert_file_exists "${PROJECTS}/example-project/.ribbon/protocol/actors/architect.md"
+  assert_file_exists "${PROJECTS}/example-project/.ribbon/skills/ribbon-coder-card/SKILL.md"
 }
 
 @test 'force refuses a template without version before deleting the instance' {
@@ -456,7 +462,7 @@ stale line inside the block'
   mkdir -p "${fake}/protocol" "${fake}/docs/tasks" "${fake}/docs/llm-context" \
     "${fake}/protocol/rules" "${fake}/scripts"
   printf '# rules guide\n' > "${fake}/protocol/rules/README.md"
-  cp "${RIBBON_HOME}/protocol/standalone-structure.md" "${fake}/protocol/"
+  cp "${RIBBON_HOME}/protocol/standalone-core-structure.md" "${fake}/protocol/"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
   cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
 
@@ -469,34 +475,36 @@ stale line inside the block'
   assert_files_equal "${SANDBOX}/before" "${repo}/AGENTS.local.md"
 }
 
-@test 'update refuses a seat directory link' {
+@test 'update refuses a step folder link' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   run install example-project "${repo}"
   assert_success
-  mv "${instance}/.ribbon/protocol/actors" "${SANDBOX}/outside-actors"
-  ln -s "${SANDBOX}/outside-actors" "${instance}/.ribbon/protocol/actors"
-  cp "${SANDBOX}/outside-actors/architect.md" "${SANDBOX}/architect.before"
+  mv "${instance}/.ribbon/skills/ribbon-coder-card" "${SANDBOX}/outside-step"
+  ln -s "${SANDBOX}/outside-step" "${instance}/.ribbon/skills/ribbon-coder-card"
+  cp "${SANDBOX}/outside-step/SKILL.md" "${SANDBOX}/step.before"
 
   run --separate-stderr install example-project --update
 
   assert_failure 1
-  assert_stderr_line --partial 'unsafe seat file:'
-  assert_files_equal "${SANDBOX}/architect.before" "${SANDBOX}/outside-actors/architect.md"
+  assert_stderr_line \
+    'ribbon-new-project: unsafe destination: .ribbon/skills/ribbon-coder-card/SKILL.md'
+  assert_files_equal "${SANDBOX}/step.before" "${SANDBOX}/outside-step/SKILL.md"
 }
 
-@test 'update refuses a hard linked seat file' {
+@test 'update refuses a hard linked step file' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   run install example-project "${repo}"
   assert_success
   printf 'live work\n' > "${instance}/docs/tasks/live.yaml"
-  ln -f "${instance}/docs/tasks/live.yaml" "${instance}/.ribbon/protocol/actors/architect.md"
+  ln -f "${instance}/docs/tasks/live.yaml" "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"
 
   run --separate-stderr install example-project --update
 
   assert_failure 1
-  assert_stderr_line --partial 'unsafe seat file:'
+  assert_stderr_line \
+    'ribbon-new-project: unsafe destination: .ribbon/skills/ribbon-coder-card/SKILL.md'
   run --separate-stderr grep -Fxq 'live work' "${instance}/docs/tasks/live.yaml"
   assert_success
 }
@@ -507,12 +515,12 @@ stale line inside the block'
   run install example-project "${repo}"
   assert_success
   cp "${repo}/AGENTS.local.md" "${SANDBOX}/before-block"
-  cp "${instance}/.ribbon/protocol/actors/architect.md" "${SANDBOX}/before-seat"
+  cp "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md" "${SANDBOX}/before-seat"
   local standin="${SANDBOX}/find-standin"
   mkdir -p "${standin}"
   # The single quotes are the point: the stand-in is a script, written literally.
   # shellcheck disable=SC2016
-  printf '#!/usr/bin/env bash\nfor a in "$@"; do [[ "${a}" == *".ribbon/protocol"* ]] && exit 7; done\nexec %q "$@"\n' \
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do [[ "${a}" == *".ribbon/skills"* ]] && exit 7; done\nexec %q "$@"\n' \
     "$(command -v find)" > "${standin}/find"
   chmod +x "${standin}/find"
 
@@ -523,7 +531,7 @@ stale line inside the block'
   assert_failure 1
   assert_stderr_line --partial 'cannot list'
   assert_files_equal "${SANDBOX}/before-block" "${repo}/AGENTS.local.md"
-  assert_files_equal "${SANDBOX}/before-seat" "${instance}/.ribbon/protocol/actors/architect.md"
+  assert_files_equal "${SANDBOX}/before-seat" "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"
 }
 
 @test 'refuses a crlf full install mark' {
@@ -590,13 +598,13 @@ EOF
   assert_not_exists "${PROJECTS}/example-project"
 }
 
-@test 'refuses a block that names a missing seat file' {
+@test 'refuses a template that lacks a step file before any write' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project"
-  local fake="${SANDBOX}/missing-seat-template"
+  local fake="${SANDBOX}/missing-step-template"
   mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/scripts"
   cp -R "${RIBBON_HOME}/protocol" "${fake}/protocol"
-  rm "${fake}/protocol/actors/general-coder_template.md"
+  rm -r "${fake}/protocol/steps/ribbon-architect-away"
   cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
   cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
   printf 'ribbon 2\n' > "${fake}/VERSION"
@@ -604,8 +612,7 @@ EOF
   run --separate-stderr install example-project "${repo}" --ribbon-home "${fake}"
 
   assert_failure 1
-  assert_stderr_line --partial \
-    'the block names a seat file that the template does not have: actors/general-coder.md'
+  assert_stderr_line --partial 'cannot render the protocol'
   assert_not_exists "${PROJECTS}/example-project"
   assert_not_exists "${repo}/AGENTS.local.md"
 }

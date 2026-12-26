@@ -554,7 +554,9 @@ def check_kept_markup(old_text: str, names: set[str], path_as_written: str) -> N
                 )
 
 
-def check_core(rendered: str, pieces: list[str], root: str, path: str) -> None:
+def check_core(
+    rendered: str, counted: str, pieces: list[str], root: str, path: str
+) -> None:
     """Refuse a core without its step table, with code or raw HTML, or past a limit."""
     if os.path.relpath(seat_lists_file(root), root) not in pieces:
         raise RenderError(f"no step table in the core: {message_path(path)}")
@@ -563,7 +565,7 @@ def check_core(rendered: str, pieces: list[str], root: str, path: str) -> None:
         raise RenderError(
             f"a step table over {MAX_STEP_TABLE_WORDS} words: {SEAT_LISTS}"
         )
-    if len(rendered.split()) > MAX_CORE_WORDS:
+    if len(counted.split()) > MAX_CORE_WORDS:
         raise RenderError(f"a core over {MAX_CORE_WORDS} words: {message_path(path)}")
 
 
@@ -722,7 +724,10 @@ def template_output(
         args.template, protocol_root, values, read_pieces, pieces, 0
     )
     if args.core_mode or args.steps_mode:
-        check_core(rendered, pieces, protocol_root, args.template)
+        # Each value counts as one word, so a path with spaces never refuses a core.
+        names = {name: name for name in values}
+        counted = render_piece(args.template, protocol_root, names, set(), [], 0)
+        check_core(rendered, counted, pieces, protocol_root, args.template)
     if args.seat_mode:
         return "".join(
             f"{relative}\t{target}\n"
