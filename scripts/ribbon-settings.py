@@ -376,6 +376,22 @@ def write(root_fd: int, manifest: bytes, name: str = "settings.json") -> list[st
     return [*changes, f"{word}\t{settings_path(name)}\t{digest_of_new}"]
 
 
+def list_bytes(listing: str) -> bytes:
+    """Return the list's bytes; refuse a list that is not a regular file."""
+    try:
+        fd = os.open(listing, os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            # Only a regular file is a list: a FIFO or a device can block the read.
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                refuse(f"cannot read the list {listing}: not a regular file")
+            with open(fd, "rb", closefd=False) as stream:
+                return stream.read()
+        finally:
+            os.close(fd)
+    except OSError as error:
+        refuse(f"cannot read the list {listing}: {error.strerror}")
+
+
 def main(argv: list[str]) -> int:
     """Run check or write on ROOT's settings NAME with the list; print what it gives."""
     if len(argv) != 4 or argv[0] not in ("check", "write"):
@@ -383,14 +399,7 @@ def main(argv: list[str]) -> int:
     command, root, name, listing = argv
     if name not in NAMES:
         refuse(f"not a settings file of the protocol: {name}")
-    try:
-        with open(os.open(listing, os.O_RDONLY | os.O_NONBLOCK), "rb") as stream:
-            # Only a regular file is a list: a FIFO or a device can block the read.
-            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                refuse(f"cannot read the list {listing}: not a regular file")
-            data = stream.read()
-    except OSError as error:
-        refuse(f"cannot read the list {listing}: {error.strerror}")
+    data = list_bytes(listing)
     # A last part that is empty, . or .. would follow a link at the root.
     if os.path.basename(root) in ("", ".", ".."):
         refuse(f"unsafe project folder: {root}")

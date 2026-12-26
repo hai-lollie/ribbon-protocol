@@ -211,6 +211,20 @@ def test_write_replaces_a_changed_step_file_and_keeps_its_mode(
     assert stat.S_IMODE((root / STEP).stat().st_mode) == 0o600
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root keeps the bit on a write")
+@pytest.mark.parametrize("readable", [True, False], ids=["readable", "unreadable"])
+def test_write_replaces_a_step_file_and_keeps_its_set_user_id_bit(
+    program, root, root_fd, tmp_path, readable
+):
+    mode = 0o4640 if readable else 0o4200
+    an_installed_file(root, STEP, "old\n").chmod(mode)
+    manifest = checked(program, root_fd, ("put", STEP, a_render(tmp_path, "new\n")))
+
+    program.write(root_fd, str(root), manifest)
+
+    assert stat.S_IMODE((root / STEP).stat().st_mode) == mode
+
+
 def test_write_never_replaces_a_file_for_a_create(program, root, root_fd, tmp_path):
     an_installed_file(root, STEP, "old\n")
     manifest = checked(program, root_fd, ("put", STEP, a_render(tmp_path, "new\n")))
@@ -586,6 +600,45 @@ def test_main_refuses_a_list_it_cannot_read(program, root, tmp_path):
         SystemExit, match=f"cannot read the list {re.escape(str(missing))}:"
     ):
         program.main(["check", str(root), str(missing)])
+
+
+@pytest.mark.parametrize("spelling", ["{link}", "{link}/", "{link}/.", "{link}/.."])
+def test_main_refuses_a_project_folder_reached_through_a_link(
+    program, root, tmp_path, spelling
+):
+    link = tmp_path / "link"
+    link.symlink_to(root)
+    plan = tmp_path / "plan"
+    plan.write_bytes(
+        b"put\0" + STEP.encode() + b"\0" + a_render(tmp_path, "x\n").encode() + b"\0"
+    )
+    named = spelling.format(link=link)
+
+    with pytest.raises(SystemExit, match=f"unsafe project folder: {re.escape(named)}$"):
+        program.main(["check", named, str(plan)])
+
+
+def test_main_refuses_a_device_as_its_list(program, root):
+    with pytest.raises(
+        SystemExit, match="cannot read the list /dev/null: not a regular file$"
+    ):
+        program.main(["check", str(root), "/dev/null"])
+
+
+def test_main_refuses_a_fifo_as_its_list_without_a_wait(root, tmp_path):
+    fifo = tmp_path / "plan"
+    os.mkfifo(fifo)
+
+    completed = subprocess.run(
+        [sys.executable, "-I", "-B", str(PROGRAM), "check", str(root), str(fifo)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+
+    message = f"ribbon-seed-project: cannot read the list {fifo}: not a regular file\n"
+    assert (completed.returncode, completed.stderr) == (1, message)
 
 
 def test_importing_the_program_runs_nothing():

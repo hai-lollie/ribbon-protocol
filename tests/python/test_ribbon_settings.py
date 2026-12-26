@@ -949,6 +949,21 @@ def test_main_refuses_what_it_cannot_run(program, root, tmp_path, argv, message)
         program.main([word.format(**places) for word in argv])
 
 
+def test_main_closes_a_folder_it_refuses_as_its_list(program, root, tmp_path):
+    folder = tmp_path / "plan"
+    folder.mkdir()
+    free = os.dup(0)
+    os.close(free)
+
+    with pytest.raises(SystemExit, match="cannot read the list"):
+        program.main(["check", str(root), "settings.json", str(folder)])
+
+    # The lowest free descriptor is the same one: the refused list's is closed.
+    again = os.dup(0)
+    os.close(again)
+    assert again == free
+
+
 def test_main_refuses_a_list_that_is_not_a_regular_file(root, tmp_path):
     fifo = tmp_path / "plan"
     os.mkfifo(fifo)
