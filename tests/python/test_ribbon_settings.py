@@ -403,6 +403,26 @@ def test_check_names_the_local_settings_in_its_refusal(program, root, root_fd):
         program.check(root_fd, a_plan(("deny", GATE)), LOCAL_NAME)
 
 
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [
+        (b'{"model": "a", "model": "b"}', "a repeated key"),
+        (b'{"permissions": {"deny": [], "deny": []}}', "a repeated key"),
+        (b'{"model": NaN}', "a number out of range"),
+        (b'{"permissions": {"budget": 1e999}}', "a number out of range"),
+    ],
+    ids=["repeated key", "nested repeated key", "NaN", "nested overflow"],
+)
+def test_check_names_the_local_settings_in_a_parser_refusal(
+    program, root, root_fd, data, reason
+):
+    (root / ".claude").mkdir()
+    (root / LOCAL).write_bytes(data)
+
+    with pytest.raises(SystemExit, match=re.escape(f"{LOCAL} ({reason})") + "$"):
+        program.check(root_fd, a_plan(("deny", GATE)), LOCAL_NAME)
+
+
 def padded_settings(root, size):
     # Settings whose two-space JSON with GATE added is size bytes long.
     written = {"pad": "", "permissions": {"deny": [GATE]}}

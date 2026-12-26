@@ -651,4 +651,6 @@ def test_uninstall_reports_the_work_done_when_the_settings_program_refuses(
     stop = f"uninstall stopped at {re.escape(SETTINGS)}: the settings changed: "
     with pytest.raises(SystemExit, match=stop):
         program.main([str(root), RECEIPT, SEED_RECORD, *marks, copy, "1", "1"])
-    assert "(hook.ribbon-worktree-links section)" in capsys.readouterr().err
+    report = capsys.readouterr().err
+    assert "Completed before uninstall stopped:\n" in report
+    assert "(hook.ribbon-worktree-links section)" in report

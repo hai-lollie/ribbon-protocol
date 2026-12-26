@@ -80,18 +80,20 @@ def digest(value: object) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def without_repeats(pairs: list[tuple[str, object]]) -> dict:
+def without_repeats(
+    pairs: list[tuple[str, object]], name: str = "settings.json"
+) -> dict:
     """Return the pairs as an object; refuse a key that comes twice."""
     if len({key for key, _ in pairs}) != len(pairs):
-        another_shape("a repeated key")
+        another_shape("a repeated key", name)
     return dict(pairs)
 
 
-def finite(text: str) -> float:
+def finite(text: str, name: str = "settings.json") -> float:
     """Return the number in text; refuse NaN and a number past a float's range."""
     number = float(text)
     if not math.isfinite(number):
-        another_shape("a number out of range")
+        another_shape("a number out of range", name)
     return number
 
 
@@ -105,9 +107,9 @@ def parsed(data: bytes, name: str = "settings.json") -> dict:
     try:
         settings = json.loads(
             data.decode("utf-8"),
-            object_pairs_hook=without_repeats,
-            parse_constant=finite,
-            parse_float=finite,
+            object_pairs_hook=lambda pairs: without_repeats(pairs, name),
+            parse_constant=lambda text: finite(text, name),
+            parse_float=lambda text: finite(text, name),
             parse_int=whole,
         )
     except (ValueError, RecursionError):
