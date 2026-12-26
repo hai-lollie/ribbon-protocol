@@ -1021,6 +1021,15 @@ settings_receipt_rows() {
   [[ -z "${made}" ]] || printf 'created-settings\0.claude/settings.json\0%s\0' "${made}"
 }
 
+# The install commits the settings file even when it added nothing: an untracked one is the seed's.
+write_install_settings() {
+  write_settings
+  if [[ -f "${PROJECT_REPO}/.claude/settings.json" ]] \
+    && ! grep -q -E $'^(created|written)\t' "${RENDER_DIR}/settings-changes"; then
+    WRITTEN_PATHS+=(".claude/settings.json")
+  fi
+}
+
 # The update's settings go first too; their rows join the receipt it rebuilt, last.
 write_update_settings() {
   write_settings
@@ -2084,7 +2093,7 @@ main() {
     warn_unlinked_claude_files
     return
   fi
-  write_settings
+  write_install_settings
   seed_docs
   write_selected_rules
   write_step_files
