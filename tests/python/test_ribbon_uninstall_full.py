@@ -434,6 +434,120 @@ def test_uninstall_refuses_settings_that_would_grow_over_1_mib(program, tmp_path
     assert (root / SEED_RECORD).exists()
 
 
+def test_uninstall_leaves_large_settings_alone_when_every_entry_is_gone(
+    program, tmp_path
+):
+    root = installed_project(tmp_path, None, a_row("deny", GATE, mark(GATE)))
+    (root / ".claude").mkdir()
+    # About 40 KB of settings that render to about 20 MB of two-space JSON.
+    deep = "[" * 500 + ",".join(["0"] * 20000) + "]" * 500
+    settings = f'{{"deep": {deep}}}'
+    (root / SETTINGS).write_text(settings)
+
+    uninstalled(program, root)
+
+    assert (root / SETTINGS).read_text() == settings
+    assert not (root / RECEIPT).exists()
+
+
+# Arms at the last check before the removal; acts once the removal opens .claude.
+def claude_moved_once_opened(program, monkeypatch, root, aside):
+    real_access, real_open, armed = os.access, os.open, []
+
+    def access_then_armed(path, mode):
+        armed.extend([True] if str(path).endswith(".claude") else [])
+        return real_access(path, mode)
+
+    def open_then_moved(path, *args, **kwargs):
+        fd = real_open(path, *args, **kwargs)
+        if armed and path == ".claude":
+            armed.clear()
+            (root / ".claude").rename(aside)
+            (root / ".claude").mkdir()
+        return fd
+
+    monkeypatch.setattr(program.os, "access", access_then_armed)
+    monkeypatch.setattr(program.os, "open", open_then_moved)
+
+
+def test_uninstall_stops_when_claude_is_moved_after_the_removal_opens_it(
+    program, tmp_path, monkeypatch
+):
+    rows = [
+        a_row("deny", GATE, mark(GATE)),
+        a_row("created-settings", SETTINGS, "0" * 64),
+    ]
+    root = installed_project(tmp_path, {"permissions": {"deny": [GATE]}}, *rows)
+    aside = tmp_path / "moved aside"
+    claude_moved_once_opened(program, monkeypatch, root, aside)
+
+    message = f"uninstall stopped at {re.escape(SETTINGS)}: path changed since preview$"
+    with pytest.raises(SystemExit, match=message):
+        uninstalled(program, root)
+    assert [path.name for path in aside.iterdir()] == ["settings.json"]
+    assert (root / ".claude").is_dir()
+
+
+def test_uninstall_keeps_a_claude_folder_put_in_place_after_its_removal(
+    program, tmp_path, monkeypatch
+):
+    rows = [
+        a_row("deny", GATE, mark(GATE)),
+        a_row("created-settings", SETTINGS, "0" * 64),
+    ]
+    root = installed_project(tmp_path, {"permissions": {"deny": [GATE]}}, *rows)
+    real_unlink = os.unlink
+
+    # Between the settings file's removal and its folder's: another empty .claude.
+    def unlink_then_replaced(path, *args, **kwargs):
+        real_unlink(path, *args, **kwargs)
+        if path == "settings.json":
+            (root / ".claude").rename(tmp_path / "moved aside")
+            (root / ".claude").mkdir()
+
+    monkeypatch.setattr(program.os, "unlink", unlink_then_replaced)
+
+    uninstalled(program, root)
+
+    assert (root / ".claude").is_dir()
+
+
+def test_the_preview_writes_no_bytecode_beside_the_programs(tmp_path):
+    scripts = tmp_path / "template" / "scripts"
+    scripts.mkdir(parents=True)
+    for name in ("ribbon-uninstall-full.py", "ribbon-settings.py"):
+        (scripts / name).write_bytes((REPO / "scripts" / name).read_bytes())
+    root = installed_project(
+        tmp_path, {"permissions": {"deny": [GATE]}}, a_row("deny", GATE, mark(GATE))
+    )
+    marks = [START_MARK.decode(), END_MARK.decode(), ""]
+    program = str(scripts / "ribbon-uninstall-full.py")
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            program,
+            str(root),
+            RECEIPT,
+            SEED_RECORD,
+            *marks,
+            "0",
+            "0",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+    names = sorted(path.name for path in scripts.iterdir())
+    assert (completed.returncode, names) == (
+        0,
+        sorted(["ribbon-uninstall-full.py", "ribbon-settings.py"]),
+    )
+
+
 def test_uninstall_leaves_the_settings_as_they_are_when_every_entry_is_gone(
     program, tmp_path
 ):

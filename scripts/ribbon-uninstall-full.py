@@ -414,6 +414,8 @@ def settings_program() -> ModuleType:
     path = Path(__file__).resolve().parent / "ribbon-settings.py"
     spec = importlib.util.spec_from_file_location("ribbon_settings", path)
     module = importlib.util.module_from_spec(spec)
+    # A preview writes nothing: no bytecode beside the template's programs.
+    sys.dont_write_bytecode = True
     spec.loader.exec_module(module)
     return module
 
@@ -429,11 +431,12 @@ def settings_change(
         missing = tool.removed(settings, rules, marks)
         # A file the install made goes once it holds nothing.
         gone = created and settings == {}
-        new = None if gone else tool.rendered(settings)
+        act = seen != "absent" and (gone or len(missing) < len(rules) + len(marks))
+        # Only a replacement is rendered: settings left as they are are not measured.
+        new = tool.rendered(settings) if act and not gone else None
     except SystemExit as error:
         reason = str(error).removeprefix("ribbon-seed-project: ")
         refuse(f"{reason}; nothing removed")
-    act = seen != "absent" and (gone or len(missing) < len(rules) + len(marks))
     return {"tool": tool, "seen": seen, "act": act, "new": new, "missing": missing}
 
 
@@ -446,12 +449,16 @@ def take_out_settings(change: dict[str, object]) -> None:
         if change["new"] is not None:
             tool.replace(root_fd, fd, change["seen"], change["new"])
             return
-        if tool.identity_in(fd) != change["seen"]:
+        # The open folder must still be the project's .claude, as replace checks.
+        bound = tool.identity_in(root_fd, ".claude") == tool.identity(os.fstat(fd))
+        if not bound or tool.identity_in(fd) != change["seen"]:
             raise OSError("path changed since preview")
         os.unlink("settings.json", dir_fd=fd)
-    # .claude goes too when the settings were all that it held.
-    with suppress(OSError):
-        os.rmdir(".claude", dir_fd=root_fd)
+        emptied = tool.identity(os.fstat(fd))
+    # .claude goes too when the settings were all that it held, and only that folder.
+    if tool.identity_in(root_fd, ".claude") == emptied:
+        with suppress(OSError):
+            os.rmdir(".claude", dir_fd=root_fd)
 
 
 # The complexity stays: a plan/apply split of uninstall is a later card's.
