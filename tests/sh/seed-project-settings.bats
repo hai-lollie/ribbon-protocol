@@ -126,6 +126,24 @@ hooks: 0"
   assert_output ''
 }
 
+@test 'install commits untracked settings that already hold every entry' {
+  new_repo first
+  local first="${SANDBOX}/example-project" repo
+  run --separate-stderr seed "${first}" < /dev/null
+  assert_success
+  new_repo
+  repo="${SANDBOX}/example-project"
+  mkdir -p "${repo}/.claude"
+  cp "${first}/${SETTINGS}" "${repo}/${SETTINGS}"
+
+  run --separate-stderr seed "${repo}" < /dev/null
+
+  assert_success
+  run --separate-stderr git -C "${repo}" show --name-only --format= HEAD
+  assert_line "${SETTINGS}"
+  assert_files_equal "${first}/${SETTINGS}" "${repo}/${SETTINGS}"
+}
+
 @test 'install refuses an ignored settings file before any write' {
   new_repo
   local repo="${SANDBOX}/example-project"
