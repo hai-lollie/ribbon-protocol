@@ -977,6 +977,8 @@ render_the_protocol() {
     run_renderer "${STEP_RENDER_DIR}/step-${index}" "${mode}" "${path}"
     index=$((index + 1))
   done < "${STEP_LIST_FILE}"
+  # With no step file the sums would list nothing, and every reader would stop.
+  ((${#STEP_FILES[@]} > 0)) || die "the template names no step file; nothing changed"
   write_step_sums
 }
 

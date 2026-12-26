@@ -234,3 +234,46 @@ PY
   assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
   assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
 }
+
+# A template whose step table has no rows: the renderer lists no step file.
+make_a_template_with_no_steps() {
+  local fake="$1"
+  mkdir -p "${fake}/docs/tasks" "${fake}/docs/llm-context" "${fake}/scripts"
+  cp -R "${RIBBON_HOME}/protocol" "${fake}/protocol"
+  sed -i.bak '/^| `ribbon-/d' "${fake}/protocol/steps/seat-lists.md"
+  rm "${fake}/protocol/steps/seat-lists.md.bak"
+  cp "${RIBBON_HOME}/scripts/ribbon-render-protocol" "${fake}/scripts/"
+  cp "${RIBBON_HOME}/scripts/ribbon-worktree-links" "${fake}/scripts/"
+  printf 'ribbon 2\n' > "${fake}/VERSION"
+}
+
+@test 'update refuses a template that names no step file before any write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  make_a_template_with_no_steps "${SANDBOX}/no-steps"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+  cp -a "${instance}" "${SANDBOX}/instance-before"
+
+  run --separate-stderr install example-project --update --ribbon-home "${SANDBOX}/no-steps"
+
+  assert_failure 1
+  assert_stderr_line 'ribbon-new-project: the template names no step file; nothing changed'
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+}
+
+@test 'install refuses a template that names no step file before it makes the instance' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  make_a_template_with_no_steps "${SANDBOX}/no-steps"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+
+  run --separate-stderr install example-project "${repo}" --ribbon-home "${SANDBOX}/no-steps"
+
+  assert_failure 1
+  assert_stderr_line 'ribbon-new-project: the template names no step file; nothing changed'
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_not_exists "${instance}"
+}
