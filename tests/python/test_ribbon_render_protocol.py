@@ -1713,8 +1713,8 @@ def test_the_standalone_core_reads_a_step_file_after_its_checksums(
     core = b" ".join(completed.stdout.split()).decode("utf-8")
 
     assert (
-        "run `sha256sum -c SHA256SUMS` in that folder, and read the step file only"
-        " after the check passes"
+        "run `sha256sum -c SHA256SUMS` in the instance's `.ribbon/skills/`, and"
+        " read the step file only after the check passes"
     ) in core
     assert "git show <commit>:<path>" not in core
 

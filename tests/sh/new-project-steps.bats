@@ -35,8 +35,11 @@ import hashlib
 import sys
 
 folder = sys.argv[1]
-for line in open(f"{folder}/SHA256SUMS", encoding="utf-8"):
-    digest, name = line.rstrip("\n").split("  ", 1)
+rows = open(f"{folder}/SHA256SUMS", encoding="utf-8").read().splitlines()
+if not rows:
+    sys.exit("SHA256SUMS lists no file")
+for line in rows:
+    digest, name = line.split("  ", 1)
     with open(f"{folder}/{name}", "rb") as stream:
         if hashlib.sha256(stream.read()).hexdigest() != digest:
             print(f"changed: {name}")
@@ -76,7 +79,8 @@ PY
   assert_success
   # The single quotes are the point: the backticks are literal Markdown.
   # shellcheck disable=SC2016
-  assert_file_contains "${repo}/AGENTS.local.md" 'run `sha256sum -c SHA256SUMS` in that folder'
+  assert_file_contains "${repo}/AGENTS.local.md" \
+    'instance'\''s `.ribbon/skills/`, and read the step file only after the check passes'
 }
 
 @test 'update retires the seat files of an older install' {
