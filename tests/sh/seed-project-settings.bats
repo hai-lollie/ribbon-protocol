@@ -54,6 +54,17 @@ for index in range(0, len(fields), 3):
 PY
 }
 
+# The SHA-256 of a file's bytes, as the receipt records it.
+file_sha256() {
+  python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"
+}
+
+# The JSON of one top key of the settings file.
+settings_value() {
+  python3 -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1])).get(sys.argv[2])))' \
+    "$1/${SETTINGS}" "$2"
+}
+
 # Every settings row of the receipt: the deny rules, the hook, the created mark.
 settings_rows() {
   receipt_rows "$1" deny
@@ -77,6 +88,7 @@ project_settings() {
   run --separate-stderr seed "${repo}" < /dev/null
 
   assert_success
+  assert_line '  .claude/        a deny rule per protocol id and the hook, in settings.json'
   run --separate-stderr settings_facts "${repo}"
   assert_success
   assert_output "keys: permissions hooks
@@ -87,7 +99,7 @@ hooks: 1"
   run --separate-stderr receipt_rows "${repo}" hook
   assert_equal "${#lines[@]}" 1
   run --separate-stderr receipt_rows "${repo}" created-settings
-  assert_line --partial "b'${SETTINGS}'"
+  assert_output "b'${SETTINGS}' b'$(file_sha256 "${repo}/${SETTINGS}")'"
   run --separate-stderr git -C "${repo}" show --name-only --format= HEAD
   assert_line "${SETTINGS}"
 }
@@ -119,6 +131,8 @@ hooks: 0"
   assert_success
   run --separate-stderr settings_facts "${repo}"
   assert_line 'keys: model permissions hooks'
+  run --separate-stderr settings_value "${repo}" model
+  assert_output '"theirs"'
   run --separate-stderr receipt_rows "${repo}" deny
   assert_equal "${#lines[@]}" "$((ids - 1))"
   refute_line --partial "b'${GATE}'"
@@ -173,11 +187,12 @@ hooks: 0"
 
 @test 'update keeps the settings rows of the receipt' {
   new_repo
-  local repo="${SANDBOX}/example-project" ids before
+  local repo="${SANDBOX}/example-project" ids before receipt
   ids="$(protocol_ids)"
   run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   before="$(settings_rows "${repo}")"
+  receipt="$(file_sha256 "${repo}/docs/.ribbon-full-install-receipt")"
 
   run --separate-stderr seed --update "${repo}" < /dev/null
 
@@ -185,6 +200,7 @@ hooks: 0"
   run --separate-stderr settings_rows "${repo}"
   assert_equal "${#lines[@]}" "$((ids + 2))"
   assert_output "${before}"
+  assert_equal "$(file_sha256 "${repo}/docs/.ribbon-full-install-receipt")" "${receipt}"
 }
 
 @test 'uninstall after an install removes the settings that the install made' {
@@ -290,11 +306,6 @@ open(path, "w", encoding="utf-8").write(json.dumps(settings, indent=2) + "\n")
 PY
   git -C "$1" add -- "${SETTINGS}"
   git -C "$1" commit -qm "a protocol rule taken out by hand"
-}
-
-# The SHA-256 of a file's bytes, as the receipt records it.
-file_sha256() {
-  python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"
 }
 
 @test 'update renews the digest of a settings file the install made when it writes it' {
