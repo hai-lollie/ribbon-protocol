@@ -3,7 +3,7 @@ Seeded from the Ribbon Protocol, <ribbon-version>.
 # docs
 
 The homes of the belt. The protocol itself is the Ribbon block of the project's `AGENTS.md` with
-the step files that it names, or the block of `AGENTS.local.md` with its seat files; this file says who writes where and
+the step files that it names, or the block of `AGENTS.local.md` with the step files of its instance; this file says who writes where and
 who reads what. The senior architect is
 a person and never an LLM; "the architect" alone is the LLM seat.
 
@@ -32,6 +32,6 @@ and only the architect and the senior architect remove its files.
 
 `field-guide.md` is the long-form guide. An architect new to
 the protocol reads the Ribbon block, this file, and then the field guide. In a full install it
-reads a step file only when the block's step table says that its step starts; in a standalone
-install it reads the seat files that the block names. An architect inside Herdr also reads the
-Herdr rules before execution. That is the full context.
+reads a step file only when the block's step table says that its step starts; a standalone
+install does the same, after the instance's `SHA256SUMS` check passes. An architect inside
+Herdr also reads the Herdr rules before execution. That is the full context.

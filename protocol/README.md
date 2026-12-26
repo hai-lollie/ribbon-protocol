@@ -9,8 +9,11 @@ structure file and the pieces that it includes into one text:
   older install from it;
 - `core-structure.md` renders the core of a full install, the rules that bind every seat at
   every step and the step table, with `--core`; `--steps` names the step files that its install writes;
-- `standalone-structure.md` renders the block of a standalone install in `AGENTS.local.md`,
-  with `--set PROTOCOL_DIR=<instance>/.ribbon/protocol` and the instance's other paths;
+- `standalone-core-structure.md` renders the core of a standalone install in
+  `AGENTS.local.md`, with `--core` and `--set INSTANCE=<instance>`; `--steps` names the same
+  step files as the full core;
+- `standalone-structure.md` renders the block that a standalone install wrote before its step
+  files, with `--set PROTOCOL_DIR=<instance>/.ribbon/protocol` and the instance's other paths;
 
 Edit a piece, never a rendering. Then render again, from the repository root, into
 `AGENTS.md.new` beside it, so that a failed rendering leaves the old one in place:

@@ -129,9 +129,8 @@ no shared window, no pre-loaded conversation leaking from one mind into another.
 ![herdr drives one pane per agent: architect, security engineer, coder and reviewer each keep their own context and model, so no conversation leaks between them; away from the machine, Tailscale reaches the handler and Moshi follows from a phone (third parties, not affiliated).](assets/agent-handler.svg)
 
 Any handler that isolates sessions works (herdr, orca, and similar). We recommend
-**herdr** for its simplicity, and this repository ships its overlay ready: a full install
-writes its rules into the architect's step files, and a standalone install writes it as the
-architect's seat file, `handlers/herdr.md`; the architect reads them only inside Herdr.
+**herdr** for its simplicity, and this repository ships its overlay ready: both installs
+write its rules into the architect's step files; the architect reads them only inside Herdr.
 
 Away from the machine, two third-party tools improve the flow. They are not
 affiliated with this project. **Tailscale** reaches the handler from anywhere, and
@@ -362,7 +361,7 @@ git -C ~/ribbon-protocol pull
 
 # after you pull a newer copy of this repository: write the instance's templates again (an
 # edited or deleted one comes back as the template has it), record the seed version, and render
-# the block and the seat files again (only the roster and the gate are kept); live plans, cards
+# the core and the step files again (only the roster and the gate are kept); live plans, cards
 # and reports stay. The repo path is read from the instance.
 ~/ribbon-protocol/scripts/ribbon-new-project --update my-project --projects ~/ribbon-projects
 
@@ -373,17 +372,22 @@ git -C ~/ribbon-protocol pull
 Both scripts print their full usage with `-h`.
 
 It unpacks `~/ribbon-projects/my-project/` holding `docs/tasks/`, `docs/llm-context/`, `tmp/`
-(the temporary directory that the architect and the coders share) and each seat's files under
-`.ribbon/protocol/`, seeded from this template, records the seed
-version, and links the instance to the project repo. The coding rules you choose live in
-the instance's `rules/` (see "Coding rules"). Into the project it writes two small
-things: `AGENTS.local.md` — a marked block with the rules that bind every seat, where
-each file lives, and which seat files each seat reads; and a one-line pointer in
-`AGENTS.md` so agents find that block. `AGENTS.local.md` is personal to your machine:
-add it to the project's `.gitignore`. In a Git work tree, the installer commits the pointer line
-as `Point AGENTS.md at the Ribbon block, ribbon N` when it is the file's only change, no Git
-filter applies to it, and a Git identity is set; otherwise the summary says why it is left for
-you to commit. That commit keeps the tree clean for the next run (see "Requirements").
+(the temporary directory that the architect and the coders share) and the step files under
+`.ribbon/skills/` with their `SHA256SUMS`, seeded from this template, records the seed version,
+and links the instance to the project repo. The coding rules you choose live in the instance's
+`rules/` (see "Coding rules"). Into the project it writes two small things: `AGENTS.local.md` —
+a marked block, the core, with the rules that bind every seat, where each file lives, and the
+step table that says which step file each seat reads; and a one-line pointer in `AGENTS.md` so
+agents find that block. An agent reads a step file only after `sha256sum -c SHA256SUMS` passes
+in the instance's `.ribbon/skills/`, so a step file changed by hand, or a run stopped before
+`SHA256SUMS` was written, is never read. The installer writes the step files and then
+`SHA256SUMS` through directory descriptors bound to the instance; `--update` writes them again
+and retires each step file that the template no longer names and the seat files of an older
+install, under `.ribbon/protocol/`. `AGENTS.local.md` is personal to your machine: add it to the
+project's `.gitignore`. In a Git work tree, the installer commits the pointer line as `Point
+AGENTS.md at the Ribbon block, ribbon N` when it is the file's only change, no Git filter
+applies to it, and a Git identity is set; otherwise the summary says why it is left for you to
+commit. That commit keeps the tree clean for the next run (see "Requirements").
 
 Each `git worktree` you add gets symlinks to this machine's untracked Ribbon files
 (`AGENTS.local.md`, `CLAUDE.md`, `CLAUDE.local.md`, each that the main checkout has and the
@@ -410,7 +414,7 @@ files yourself once per project — either as symlinks in this direction:
 
 or as imports: add `@AGENTS.md` to `CLAUDE.md` and, if you use a local file,
 `@AGENTS.local.md` to `CLAUDE.local.md`. Put each import on its own line. Never import a
-step file or a seat file: an `@` import loads eagerly, and each seat should read only its own,
+step file: an `@` import loads eagerly, and each seat should read only its own,
 when it needs them. The
 installers do not make these changes for you.
 
@@ -440,15 +444,15 @@ The second command removes the standalone block, the pointer line and Ribbon's o
 hook after a `[y/N]` (or with `--yes`). In a Git work tree it commits the pointer line's removal
 as `Remove the Ribbon pointer from AGENTS.md` when that is the file's only change, no Git filter
 applies to it, and a Git identity is set, and the preview says so first; otherwise it says why
-the removal is left for you to commit. It leaves the instance, with its plans,
-reports and `tmp/`, and any `herdr-config.md`, and names them; a ribbon 1 `herdr-config.md` is no
-longer read, since the overlay is the architect's seat file now. It removes an older (ribbon 1)
-install too, which is the way to ribbon 2: uninstall, then run
-`ribbon-new-project --update my-project --projects ~/ribbon-projects` on the instance
-that stays, which writes the new block and seat files and keeps its plans and reports; fill the
-new block's roster and gate again, since they went with the old block.
-A plain install refuses the existing instance, and `--force` would discard its working files
-(it keeps the instance's `rules/` and `tmp/`).
+the removal is left for you to commit. It leaves the instance, with its plans, reports, step
+files and `tmp/`, and any `herdr-config.md`, and names them; a ribbon 1 `herdr-config.md` is no
+longer read, since the overlay's rules are in the architect's step files now. It removes an
+older (ribbon 1) install too, which is the way to ribbon 2: uninstall, then run
+`ribbon-new-project --update my-project --projects ~/ribbon-projects` on the instance that
+stays, which writes the new core and step files and keeps its plans and reports; fill the new
+block's roster and gate again, since they went with the old block. A plain install refuses the
+existing instance, and `--force` would discard its working files (it keeps the instance's
+`rules/` and `tmp/`).
 
 ## Fill the belt 🎗️
 
@@ -556,7 +560,7 @@ in `docs/README.md`. A standalone installation records its version in the standa
 `docs/README.md`, not the project's. After you pull a newer copy of this repository (`git -C
 ~/ribbon-protocol pull`), refresh each install: a standalone instance with `scripts/ribbon-new-project --update <name> --projects
 DIR`, a full install with `scripts/ribbon-seed-project --update <project>`. Both render the
-block again, with the step files of a full install or the seat files of a standalone one, and
+block again, with the step files of either install, and
 keep the roster and the gate; neither touches live plans,
 cards or reports, nor text outside the block. A full install's `--update` commits its change and
 adds the templates that are new since the install: `docs/README.md`, the field guide and those
