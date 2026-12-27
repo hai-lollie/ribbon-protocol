@@ -166,6 +166,8 @@ def replace(fd: int, name: str, seen: str, data: bytes) -> bool:
     try:
         with os.fdopen(temp_fd, "wb") as stream:
             stream.write(data)
+            # The bytes go in before the mode: a write clears a set-user-id bit.
+            stream.flush()
             os.fchmod(stream.fileno(), stat.S_IMODE(current.st_mode))
         unchanged(fd, name, seen)
         os.replace(temporary, leaf, src_dir_fd=fd, dst_dir_fd=fd)
@@ -239,19 +241,36 @@ def write(root_fd: int, root: str, manifest: list[list[str]]) -> list[str]:
     return changes
 
 
+def list_bytes(listing: str) -> bytes:
+    """Return the list's bytes; refuse a list that is not a regular file."""
+    try:
+        fd = os.open(listing, os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            # Only a regular file is a list: a FIFO or a device can block the read.
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                refuse(f"cannot read the list {listing}: not a regular file")
+            with open(fd, "rb", closefd=False) as stream:
+                return stream.read()
+        finally:
+            os.close(fd)
+    except OSError as error:
+        refuse(f"cannot read the list {listing}: {error.strerror}")
+
+
 def main(argv: list[str]) -> int:
     """Run check or write on ROOT with the list at its path; print what it gives."""
     if len(argv) != 3 or argv[0] not in ("check", "write"):
         refuse("usage: ribbon-bound-writes.py check|write ROOT LIST")
     command, root, listing = argv
-    try:
-        with open(listing, "rb") as stream:
-            data = stream.read()
-    except OSError as error:
-        refuse(f"cannot read the list {listing}: {error.strerror}")
+    data = list_bytes(listing)
+    # A last part that is empty, . or .. would follow a link at the root.
+    if os.path.basename(root) in ("", ".", ".."):
+        refuse(f"unsafe project folder: {root}")
     try:
         root_fd = os.open(root, FOLDER)
     except OSError as error:
+        if os.path.islink(root):
+            refuse(f"unsafe project folder: {root}")
         refuse(f"cannot open the project folder {root}: {error.strerror}")
     try:
         if command == "check":

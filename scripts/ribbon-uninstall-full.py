@@ -770,6 +770,10 @@ def uninstall() -> None:  # noqa: C901
                 take_out_settings(change)
             except OSError as error:
                 stopped(SETTINGS, error)
+            except SystemExit as error:
+                # The settings program refuses so: the report still names the work done.
+                reason = str(error).removeprefix("ribbon-seed-project: ")
+                stopped(SETTINGS, OSError(reason))
             completed.append(SETTINGS)
         for name, original, content, replacement in plan:
             try:

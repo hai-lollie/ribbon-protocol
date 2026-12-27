@@ -323,7 +323,7 @@ def test_uninstall_refuses_settings_changed_while_it_asks(
     monkeypatch.setattr(sys, "stdin", Terminal())
     monkeypatch.setattr("builtins.input", answered_after_a_change)
 
-    message = f"path changed since preview: {SETTINGS}; nothing removed$"
+    message = f"path changed since preview: {re.escape(SETTINGS)}; nothing removed$"
     with pytest.raises(SystemExit, match=message):
         uninstalled(program, root, yes="0")
     assert (root / RECEIPT).exists()
@@ -350,7 +350,7 @@ def test_uninstall_stops_at_settings_changed_after_its_checks(
 
     monkeypatch.setattr(program.os, "access", access_then_changed)
 
-    message = f"uninstall stopped at {SETTINGS}: path changed since preview$"
+    message = f"uninstall stopped at {re.escape(SETTINGS)}: path changed since preview$"
     with pytest.raises(SystemExit, match=message):
         uninstalled(program, root)
     assert (root / RECEIPT).exists()
@@ -363,7 +363,7 @@ def test_uninstall_refuses_settings_in_a_folder_it_may_not_write(program, tmp_pa
     )
     (root / ".claude").chmod(0o500)
 
-    message = f"permission denied: {SETTINGS}; nothing removed$"
+    message = f"permission denied: {re.escape(SETTINGS)}; nothing removed$"
     try:
         with pytest.raises(SystemExit, match=message):
             uninstalled(program, root)
@@ -372,34 +372,50 @@ def test_uninstall_refuses_settings_in_a_folder_it_may_not_write(program, tmp_pa
     assert (root / RECEIPT).exists()
 
 
-@pytest.mark.parametrize(
-    "row, header",
-    [
+# Each refused settings row, then its twin, which changes only what the case's id names.
+SETTINGS_ROW_CASES = {
+    "deny-digest": (
         (a_row("deny", GATE, mark("Skill(ribbon-other)")), b"v2"),
+        (a_row("deny", GATE, mark(GATE)), b"v2"),
+    ),
+    "deny-at-v1": (
         (a_row("deny", GATE, mark(GATE)), b"v1"),
+        (a_row("deny", GATE, mark(GATE)), b"v2"),
+    ),
+    "deny-tab": (
         (a_row("deny", "Skill(a\tb)", mark("Skill(a\tb)")), b"v2"),
+        (a_row("deny", "Skill(ab)", mark("Skill(ab)")), b"v2"),
+    ),
+    "deny-empty": (
         (a_row("deny", "", mark("")), b"v2"),
+        (a_row("deny", GATE, mark(GATE)), b"v2"),
+    ),
+    "hook-name": (
         (a_row("hook", "Stop", mark(HOOK)), b"v2"),
+        (a_row("hook", "PreToolUse", mark(HOOK)), b"v2"),
+    ),
+    "hook-digest": (
         (a_row("hook", "PreToolUse", "A" * 64), b"v2"),
+        (a_row("hook", "PreToolUse", "a" * 64), b"v2"),
+    ),
+    "created-path": (
         (a_row("created-settings", "settings.json", "0" * 64), b"v2"),
+        (a_row("created-settings", SETTINGS, "0" * 64), b"v2"),
+    ),
+    "deny-twice": (
         (a_row("deny", GATE, mark(GATE)) * 2, b"v2"),
+        (a_row("deny", GATE, mark(GATE)), b"v2"),
+    ),
+    "hook-twice": (
         (a_row("hook", "PreToolUse", mark(HOOK)) * 2, b"v2"),
-    ],
-    ids=[
-        "deny-digest",
-        "deny-at-v1",
-        "deny-tab",
-        "deny-empty",
-        "hook-name",
-        "hook-digest",
-        "created-path",
-        "deny-twice",
-        "hook-twice",
-    ],
-)
-def test_uninstall_refuses_a_settings_row_it_may_not_own(
-    program, tmp_path, row, header
-):
+        (a_row("hook", "PreToolUse", mark(HOOK)), b"v2"),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", SETTINGS_ROW_CASES)
+def test_uninstall_refuses_a_settings_row_it_may_not_own(program, tmp_path, case):
+    (row, header), _ = SETTINGS_ROW_CASES[case]
     root = installed_project(tmp_path, {}, row, header=header)
 
     message = "invalid ownership entry in full-install receipt; nothing removed$"
@@ -408,12 +424,24 @@ def test_uninstall_refuses_a_settings_row_it_may_not_own(
     assert (root / SEED_RECORD).exists()
 
 
+@pytest.mark.parametrize("case", SETTINGS_ROW_CASES)
+def test_uninstall_accepts_the_twin_of_each_refused_settings_row(
+    program, tmp_path, case
+):
+    _, (row, header) = SETTINGS_ROW_CASES[case]
+    root = installed_project(tmp_path, {}, row, header=header)
+
+    uninstalled(program, root)
+
+    assert not (root / RECEIPT).exists()
+
+
 def test_uninstall_refuses_unsafe_settings_before_any_removal(program, tmp_path):
     root = installed_project(tmp_path, None, a_row("deny", GATE, mark(GATE)))
     (root / ".claude").mkdir()
     (root / SETTINGS).symlink_to(root / SEED_RECORD)
 
-    message = f"unsafe destination: {SETTINGS}; nothing removed$"
+    message = f"unsafe destination: {re.escape(SETTINGS)}; nothing removed$"
     with pytest.raises(SystemExit, match=message):
         uninstalled(program, root)
     assert (root / SEED_RECORD).exists()
@@ -587,3 +615,42 @@ def test_uninstall_removes_empty_settings_it_made_with_no_entry_recorded(
     uninstalled(program, root)
 
     assert not (root / ".claude").exists()
+
+
+def refusing_settings_program(program, monkeypatch):
+    # The settings program as it is, but its replace refuses, as when the file changed.
+    real = program.settings_program
+
+    def loaded():
+        tool = real()
+
+        def replace(*args):
+            raise SystemExit(f"ribbon-seed-project: the settings changed: {SETTINGS}")
+
+        tool.replace = replace
+        return tool
+
+    monkeypatch.setattr(program, "settings_program", loaded)
+
+
+def test_uninstall_reports_the_work_done_when_the_settings_program_refuses(
+    program, tmp_path, monkeypatch, capsys
+):
+    root = installed_project(
+        tmp_path,
+        {"permissions": {"deny": ["Read(.env)", GATE]}},
+        a_row("deny", GATE, mark(GATE)),
+    )
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    hook = ["config", "--local", "hook.ribbon-worktree-links.command", "true"]
+    subprocess.run(["git", "-C", str(root), *hook], check=True)
+    refusing_settings_program(program, monkeypatch)
+    marks = [START_MARK.decode(), END_MARK.decode()]
+    copy = str(root / ".git" / "ribbon" / "worktree-links")
+
+    stop = f"uninstall stopped at {re.escape(SETTINGS)}: the settings changed: "
+    with pytest.raises(SystemExit, match=stop):
+        program.main([str(root), RECEIPT, SEED_RECORD, *marks, copy, "1", "1"])
+    report = capsys.readouterr().err
+    assert "Completed before uninstall stopped:\n" in report
+    assert "(hook.ribbon-worktree-links section)" in report

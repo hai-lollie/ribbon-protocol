@@ -965,7 +965,7 @@ write_agents_block() {
 run_settings() {
   local program
   program="$(installer_program ribbon-settings.py)"
-  python3 -I "${program}" "$1" "${PROJECT_REPO}" "$2"
+  python3 -I "${program}" "$1" "${PROJECT_REPO}" settings.json "$2"
 }
 
 # The receipt's settings rows as the program's recorded rows; a made file's digest is kept.

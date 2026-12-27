@@ -19,6 +19,8 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 PROGRAM = REPO / "scripts" / "ribbon-settings.py"
 SETTINGS = ".claude/settings.json"
+LOCAL_NAME = "settings.local.json"
+LOCAL = f".claude/{LOCAL_NAME}"
 GATE = "Skill(ribbon-any-gate)"
 CARD = "Skill(ribbon-coder-card)"
 # The hook that experiments/l-p4-probe.md ran, as decision 1 of plan L fixes it.
@@ -36,6 +38,11 @@ PROBED_HOOK = {
 }
 OLD_HOOK = {"matcher": "*", "hooks": [{"type": "command", "command": "old"}]}
 CHANGED = f"path changed after the check: {re.escape(SETTINGS)}$"
+CHANGED_LOCAL = f"path changed after the check: {re.escape(LOCAL)}$"
+NOTICE = (
+    "Ribbon: the step files differ from their SHA256SUMS; take no action and tell"
+    " the senior architect\n"
+)
 
 # A fresh interpreter imports the program by its path, then prints a sentinel line.
 IMPORT_THEN_PRINT = """
@@ -88,7 +95,7 @@ def installed_settings(root, content):
     return path
 
 
-def an_unsafe_entry(root, entry):
+def an_unsafe_entry(root, entry, name="settings.json"):
     # A link or a file in place of .claude, or another file type at the settings path.
     target = root / "target"
     target.write_text("{}")
@@ -99,7 +106,7 @@ def an_unsafe_entry(root, entry):
         claude.write_text("")
     else:
         claude.mkdir()
-        path = claude / "settings.json"
+        path = claude / name
         if entry == "link":
             path.symlink_to(target)
         elif entry == "folder":
@@ -137,6 +144,23 @@ def test_write_makes_the_settings_with_each_rule_and_the_hook(program, root, roo
         f"added\tdeny\t{CARD}\t{mark(CARD)}",
         f"added\thook\tPreToolUse\t{mark(PROBED_HOOK)}",
         f"created\t{SETTINGS}\t{written}",
+    ]
+
+
+def test_write_puts_the_entries_in_the_named_settings_file(program, root, root_fd):
+    installed_settings(root, {"model": "theirs"})
+    manifest = program.check(root_fd, a_plan(("deny", GATE)), LOCAL_NAME)
+
+    changes = program.write(root_fd, manifest, LOCAL_NAME)
+
+    written = hashlib.sha256((root / LOCAL).read_bytes()).hexdigest()
+    assert (json.loads((root / LOCAL).read_text()), on_disk(root)) == (
+        {"permissions": {"deny": [GATE]}},
+        {"model": "theirs"},
+    )
+    assert changes == [
+        f"added\tdeny\t{GATE}\t{mark(GATE)}",
+        f"created\t{LOCAL}\t{written}",
     ]
 
 
@@ -371,6 +395,34 @@ def test_check_refuses_settings_in_another_shape(program, root, root_fd, data, r
         program.check(root_fd, a_plan(("deny", GATE)))
 
 
+def test_check_names_the_local_settings_in_its_refusal(program, root, root_fd):
+    (root / ".claude").mkdir()
+    (root / LOCAL).write_bytes(b"[]")
+
+    with pytest.raises(SystemExit, match=re.escape(f"{LOCAL} (not an object)") + "$"):
+        program.check(root_fd, a_plan(("deny", GATE)), LOCAL_NAME)
+
+
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [
+        (b'{"model": "a", "model": "b"}', "a repeated key"),
+        (b'{"permissions": {"deny": [], "deny": []}}', "a repeated key"),
+        (b'{"model": NaN}', "a number out of range"),
+        (b'{"permissions": {"budget": 1e999}}', "a number out of range"),
+    ],
+    ids=["repeated key", "nested repeated key", "NaN", "nested overflow"],
+)
+def test_check_names_the_local_settings_in_a_parser_refusal(
+    program, root, root_fd, data, reason
+):
+    (root / ".claude").mkdir()
+    (root / LOCAL).write_bytes(data)
+
+    with pytest.raises(SystemExit, match=re.escape(f"{LOCAL} ({reason})") + "$"):
+        program.check(root_fd, a_plan(("deny", GATE)), LOCAL_NAME)
+
+
 def padded_settings(root, size):
     # Settings whose two-space JSON with GATE added is size bytes long.
     written = {"pad": "", "permissions": {"deny": [GATE]}}
@@ -414,14 +466,16 @@ def test_write_refuses_deep_settings_over_1_mib_before_it_renders_them(
     assert peak < 8 * 1024 * 1024
 
 
+@pytest.mark.parametrize("name", ["settings.json", LOCAL_NAME])
 @pytest.mark.parametrize(
     "entry", ["linked folder", "file as folder", "link", "folder", "fifo", "hard link"]
 )
-def test_check_refuses_an_unsafe_settings_path(program, root, root_fd, entry):
-    an_unsafe_entry(root, entry)
+def test_check_refuses_an_unsafe_settings_path(program, root, root_fd, entry, name):
+    an_unsafe_entry(root, entry, name)
 
-    with pytest.raises(SystemExit, match=f"unsafe destination: {re.escape(SETTINGS)}$"):
-        program.check(root_fd, a_plan(("deny", GATE)))
+    shown = re.escape(f".claude/{name}")
+    with pytest.raises(SystemExit, match=f"unsafe destination: {shown}$"):
+        program.check(root_fd, a_plan(("deny", GATE)), name)
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads the file anyway")
@@ -439,6 +493,10 @@ def test_check_refuses_settings_it_may_not_read(program, root, root_fd):
         b"deny\0Skill(ribbon-any-gate)",
         b"allow\0Bash(ls)\0",
         b"hook\0standalone\0",
+        b"hook\0standalone \0",
+        b"hook\0standalone relative/instance\0",
+        b"hook\0standalone /an\tinstance\0",
+        b"hook\0full /instance\0",
         b"recorded-hook\0" + b"a" * 63 + b"\0",
         b"recorded-hook\0" + b"A" * 64 + b"\0",
         b"deny\0\0",
@@ -476,6 +534,19 @@ def test_write_refuses_settings_that_appeared_after_the_check(program, root, roo
     with pytest.raises(SystemExit, match=CHANGED):
         program.write(root_fd, manifest)
     assert on_disk(root) == {"model": "theirs"}
+
+
+def test_write_refuses_local_settings_rewritten_after_the_check(program, root, root_fd):
+    (root / ".claude").mkdir()
+    (root / LOCAL).write_text("{}")
+    manifest = program.check(root_fd, a_plan(("deny", GATE)), LOCAL_NAME)
+    # Past the clock's tick, so that the rewrite moves the change time.
+    time.sleep(0.05)
+    (root / LOCAL).write_text('{"model": "theirs"}')
+
+    with pytest.raises(SystemExit, match=CHANGED_LOCAL):
+        program.write(root_fd, manifest, LOCAL_NAME)
+    assert json.loads((root / LOCAL).read_text()) == {"model": "theirs"}
 
 
 def test_write_refuses_settings_swapped_in_before_its_rename(
@@ -724,20 +795,135 @@ def test_removed_lists_each_entry_already_gone(program):
     )
 
 
+def an_instance(tmp_path, name="the instance's home"):
+    # An instance whose one step file matches its SHA256SUMS; its name needs quoting.
+    skills = tmp_path / name / ".ribbon" / "skills"
+    (skills / "ribbon-any-gate").mkdir(parents=True)
+    (skills / "ribbon-any-gate" / "SKILL.md").write_text("gate\n")
+    digest = hashlib.sha256(b"gate\n").hexdigest()
+    (skills / "SHA256SUMS").write_text(f"{digest}  ribbon-any-gate/SKILL.md\n")
+    return tmp_path / name
+
+
+def standalone_hook(program, root, root_fd, instance):
+    checked_then_written(program, root_fd, ("hook", f"standalone {instance}"))
+    (hook,) = on_disk(root)["hooks"]["PreToolUse"]
+    return hook
+
+
+def hook_outcome(hook, root):
+    # The hook's command as a shell runs it, from the project folder.
+    completed = subprocess.run(
+        ["sh", "-c", hook["hooks"][0]["command"]],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+def test_the_standalone_hook_passes_while_the_step_files_match_their_sums(
+    program, root, root_fd, tmp_path
+):
+    hook = standalone_hook(program, root, root_fd, an_instance(tmp_path))
+
+    assert hook_outcome(hook, root) == (0, "", "")
+
+
+def test_the_standalone_hook_matches_every_tool(program, root, root_fd, tmp_path):
+    hook = standalone_hook(program, root, root_fd, an_instance(tmp_path))
+
+    assert (hook["matcher"], hook["hooks"][0]["type"]) == ("*", "command")
+
+
+def test_the_standalone_hook_blocks_a_changed_step_file(
+    program, root, root_fd, tmp_path
+):
+    instance = an_instance(tmp_path)
+    hook = standalone_hook(program, root, root_fd, instance)
+    (instance / ".ribbon/skills/ribbon-any-gate/SKILL.md").write_text("changed\n")
+
+    assert hook_outcome(hook, root) == (2, "", NOTICE)
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["sums gone", "a step file gone", "a malformed sums line", "instance gone"],
+)
+def test_the_standalone_hook_blocks_an_instance_that_fails_its_sums(
+    program, root, root_fd, tmp_path, change
+):
+    instance = an_instance(tmp_path)
+    hook = standalone_hook(program, root, root_fd, instance)
+    skills = instance / ".ribbon" / "skills"
+    if change == "sums gone":
+        (skills / "SHA256SUMS").unlink()
+    elif change == "a step file gone":
+        (skills / "ribbon-any-gate" / "SKILL.md").unlink()
+    elif change == "a malformed sums line":
+        with (skills / "SHA256SUMS").open("a") as sums:
+            sums.write("not a sums line\n")
+    else:
+        instance.rename(tmp_path / "moved")
+
+    assert hook_outcome(hook, root) == (2, "", NOTICE)
+
+
+def test_write_retires_the_hook_of_an_instance_that_moved(
+    program, root, root_fd, tmp_path
+):
+    old = standalone_hook(program, root, root_fd, an_instance(tmp_path, "old"))
+    new_row = ("hook", f"standalone {an_instance(tmp_path, 'new')}")
+
+    changes = checked_then_written(
+        program, root_fd, new_row, ("recorded-hook", mark(old))
+    )
+
+    (new,) = on_disk(root)["hooks"]["PreToolUse"]
+    assert changes[:2] == [
+        f"added\thook\tPreToolUse\t{mark(new)}",
+        f"retired\thook\tPreToolUse\t{mark(old)}",
+    ]
+
+
+def test_removed_takes_out_a_recorded_standalone_hook(program, root, root_fd, tmp_path):
+    hook = standalone_hook(program, root, root_fd, an_instance(tmp_path))
+    settings = {"hooks": {"PreToolUse": [OLD_HOOK, hook]}}
+
+    missing = program.removed(settings, [], [mark(hook)])
+
+    assert (settings, missing) == ({"hooks": {"PreToolUse": [OLD_HOOK]}}, [])
+
+
 def test_main_checks_then_writes(program, root, tmp_path, capsysbinary):
     plan = tmp_path / "plan"
     plan.write_bytes(a_plan(("deny", GATE)))
 
-    assert program.main(["check", str(root), str(plan)]) == 0
+    assert program.main(["check", str(root), LOCAL_NAME, str(plan)]) == 0
     manifest = tmp_path / "manifest"
     manifest.write_bytes(capsysbinary.readouterr().out)
-    assert program.main(["write", str(root), str(manifest)]) == 0
+    assert program.main(["write", str(root), LOCAL_NAME, str(manifest)]) == 0
 
     lines = capsysbinary.readouterr().out.decode().splitlines()
-    assert (lines[0], on_disk(root)) == (
+    assert (lines[0], json.loads((root / LOCAL).read_text())) == (
         f"added\tdeny\t{GATE}\t{mark(GATE)}",
         {"permissions": {"deny": [GATE]}},
     )
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["settings", "Settings.json", "settings.json/", "../settings.json", ".claude/x"],
+)
+def test_main_refuses_another_settings_file(program, root, tmp_path, name):
+    plan = tmp_path / "plan"
+    plan.write_bytes(a_plan(("deny", GATE)))
+
+    message = f"not a settings file of the protocol: {re.escape(name)}$"
+    with pytest.raises(SystemExit, match=message):
+        program.main(["check", str(root), name, str(plan)])
 
 
 @pytest.mark.parametrize("spelling", ["{link}", "{link}/", "{link}/.", "{link}/.."])
@@ -751,21 +937,28 @@ def test_main_refuses_a_project_folder_reached_through_a_link(
     named = spelling.format(link=link)
 
     with pytest.raises(SystemExit, match=f"unsafe project folder: {re.escape(named)}$"):
-        program.main(["check", named, str(plan)])
+        program.main(["check", named, "settings.json", str(plan)])
 
 
 @pytest.mark.parametrize(
     "argv, message",
     [
         (
-            ["put", "{root}", "{plan}"],
-            "usage: ribbon-settings.py check|write ROOT LIST",
+            ["put", "{root}", "settings.json", "{plan}"],
+            "usage: ribbon-settings.py check|write ROOT NAME LIST",
         ),
-        (["check", "{missing}", "{plan}"], "cannot open the project folder"),
-        (["check", "{root}", "{missing}"], "cannot read the list"),
-        (["check", "{root}", "/dev/null"], "not a regular file"),
+        (
+            ["check", "{root}", "{plan}"],
+            "usage: ribbon-settings.py check|write ROOT NAME LIST",
+        ),
+        (
+            ["check", "{missing}", "settings.json", "{plan}"],
+            "cannot open the project folder",
+        ),
+        (["check", "{root}", "settings.json", "{missing}"], "cannot read the list"),
+        (["check", "{root}", "settings.json", "/dev/null"], "not a regular file"),
     ],
-    ids=["command", "folder", "list", "device as list"],
+    ids=["command", "no name", "folder", "list", "device as list"],
 )
 def test_main_refuses_what_it_cannot_run(program, root, tmp_path, argv, message):
     plan = tmp_path / "plan"
@@ -776,12 +969,36 @@ def test_main_refuses_what_it_cannot_run(program, root, tmp_path, argv, message)
         program.main([word.format(**places) for word in argv])
 
 
+def test_main_closes_a_folder_it_refuses_as_its_list(program, root, tmp_path):
+    folder = tmp_path / "plan"
+    folder.mkdir()
+    free = os.dup(0)
+    os.close(free)
+
+    with pytest.raises(SystemExit, match="cannot read the list"):
+        program.main(["check", str(root), "settings.json", str(folder)])
+
+    # The lowest free descriptor is the same one: the refused list's is closed.
+    again = os.dup(0)
+    os.close(again)
+    assert again == free
+
+
 def test_main_refuses_a_list_that_is_not_a_regular_file(root, tmp_path):
     fifo = tmp_path / "plan"
     os.mkfifo(fifo)
 
     completed = subprocess.run(
-        [sys.executable, "-I", "-B", str(PROGRAM), "check", str(root), str(fifo)],
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            str(PROGRAM),
+            "check",
+            str(root),
+            "settings.json",
+            str(fifo),
+        ],
         capture_output=True,
         text=True,
         check=False,
