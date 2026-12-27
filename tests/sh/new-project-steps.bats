@@ -48,6 +48,11 @@ PY
   assert_success
 }
 
+# A file's device and inode: a rewrite through a temporary file and a rename changes them.
+file_identity() {
+  python3 -c 'import os, sys; s = os.stat(sys.argv[1]); print(s.st_dev, s.st_ino)' "$1"
+}
+
 @test 'install writes the step files and their sums in the instance' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
@@ -203,6 +208,41 @@ PY
   assert_file_contains "${repo}/AGENTS.local.md" 'This block is an older core'
 }
 
+@test 'update keeps the old core when it stops after the step files, before their sums' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  local scripts="${SANDBOX}/scripts" added=ribbon-coder-card/SKILL.md
+  run install example-project "${repo}"
+  assert_success
+  rm "${instance}/.ribbon/skills/${added}"
+  sed -i.bak "/  ${added//\//\\/}\$/d" "${instance}/.ribbon/skills/SHA256SUMS"
+  sed -i.bak 's/This block is the core of a standalone install/This block is an older core/' \
+    "${repo}/AGENTS.local.md"
+  cp -R "${RIBBON_HOME}/scripts" "${scripts}"
+  # A write that holds SHA256SUMS writes every other row, then stops: the interval before the sums.
+  cat > "${scripts}/ribbon-bound-writes.py" << PY
+import os, subprocess, sys
+real = "${RIBBON_HOME}/scripts/ribbon-bound-writes.py"
+fields = open(sys.argv[3], "rb").read().split(b"\0")[:-1] if sys.argv[1] == "write" else []
+rows = [fields[i:i + 4] for i in range(0, len(fields), 4)]
+kept = [row for row in rows if row[1] != b".ribbon/skills/SHA256SUMS"]
+if len(kept) == len(rows):
+    os.execv(sys.executable, [sys.executable, "-I", real, *sys.argv[1:]])
+with open(sys.argv[3] + ".before-sums", "wb") as stream:
+    stream.write(b"".join(field + b"\0" for row in kept for field in row))
+subprocess.run([sys.executable, "-I", real, "write", sys.argv[2], sys.argv[3] + ".before-sums"], check=True)
+sys.exit("ribbon-seed-project: the write stops before SHA256SUMS")
+PY
+
+  run --separate-stderr "${scripts}/ribbon-new-project" --projects "${PROJECTS}" \
+    --ribbon-home "${RIBBON_HOME}" --update example-project < /dev/null
+
+  assert_failure 1
+  assert_file_exists "${instance}/.ribbon/skills/${added}"
+  assert_file_not_contains "${instance}/.ribbon/skills/SHA256SUMS" "  ${added}"
+  assert_file_contains "${repo}/AGENTS.local.md" 'This block is an older core'
+}
+
 @test 'update refuses a fifo at a seat path before any write' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
@@ -212,6 +252,8 @@ PY
   mkfifo "${instance}/.ribbon/protocol/actors/architect.md"
   cp -a "${repo}" "${SANDBOX}/repo-before"
   cp -a "${instance}" "${SANDBOX}/instance-before"
+  local core_before
+  core_before="$(file_identity "${repo}/AGENTS.local.md")"
 
   run --separate-stderr install example-project --update
 
@@ -220,6 +262,7 @@ PY
     'ribbon-new-project: unsafe destination: .ribbon/protocol/actors/architect.md'
   assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
   assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+  assert_equal "$(file_identity "${repo}/AGENTS.local.md")" "${core_before}"
 }
 
 @test 'update refuses a dangling seat folder link before any write' {
@@ -230,6 +273,8 @@ PY
   ln -s "${SANDBOX}/gone" "${instance}/.ribbon/protocol"
   cp -a "${repo}" "${SANDBOX}/repo-before"
   cp -a "${instance}" "${SANDBOX}/instance-before"
+  local core_before
+  core_before="$(file_identity "${repo}/AGENTS.local.md")"
 
   run --separate-stderr install example-project --update
 
@@ -237,6 +282,7 @@ PY
   assert_stderr_line 'ribbon-new-project: unsafe destination: .ribbon/protocol'
   assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
   assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+  assert_equal "$(file_identity "${repo}/AGENTS.local.md")" "${core_before}"
 }
 
 # A template whose step table has no rows: the renderer lists no step file.
@@ -260,6 +306,8 @@ make_a_template_with_no_steps() {
   make_a_template_with_no_steps "${SANDBOX}/no-steps"
   cp -a "${repo}" "${SANDBOX}/repo-before"
   cp -a "${instance}" "${SANDBOX}/instance-before"
+  local core_before
+  core_before="$(file_identity "${repo}/AGENTS.local.md")"
 
   run --separate-stderr install example-project --update --ribbon-home "${SANDBOX}/no-steps"
 
@@ -267,6 +315,7 @@ make_a_template_with_no_steps() {
   assert_stderr_line 'ribbon-new-project: the template names no step file; nothing changed'
   assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
   assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+  assert_equal "$(file_identity "${repo}/AGENTS.local.md")" "${core_before}"
 }
 
 @test 'install refuses a template that names no step file before it makes the instance' {
@@ -329,4 +378,29 @@ make_a_template_with_an_unlisted_step() {
   assert_stderr_line "ribbon-new-project: the core's step table and its step files differ; nothing changed"
   assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
   assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+}
+
+@test 'update refuses a project document that links to a file it writes or retires, before any write' {
+  # A sandbox per row, named by its file: a failure's paths name the row.
+  local destination repo instance
+  for destination in skills/ribbon-coder-card/SKILL.md skills/SHA256SUMS \
+    skills/ribbon-retired/SKILL.md settings-record; do
+    new_sandbox "${destination//\//-}"
+    repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+    run install example-project "${repo}"
+    assert_success
+    mkdir -p "${repo}/docs" "${instance}/.ribbon/skills/ribbon-retired"
+    printf 'retired\n' > "${instance}/.ribbon/skills/ribbon-retired/SKILL.md"
+    ln -s "${instance}/.ribbon/${destination}" "${repo}/docs/manual.md"
+    cp -a "${repo}" "${SANDBOX}/repo-before"
+    cp -a "${instance}" "${SANDBOX}/instance-before"
+
+    run --separate-stderr install example-project --update
+
+    assert_failure 1
+    assert_stderr_line \
+      "ribbon-new-project: ${instance}/.ribbon/${destination} would change existing project path: docs/manual.md"
+    assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+    assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+  done
 }

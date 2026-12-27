@@ -419,8 +419,11 @@ def test_check_names_the_local_settings_in_a_parser_refusal(
     (root / ".claude").mkdir()
     (root / LOCAL).write_bytes(data)
 
-    with pytest.raises(SystemExit, match=re.escape(f"{LOCAL} ({reason})") + "$"):
+    with pytest.raises(SystemExit) as refusal:
         program.check(root_fd, a_plan(("deny", GATE)), LOCAL_NAME)
+
+    shape = "the settings are not in the supported shape"
+    assert str(refusal.value) == f"ribbon-seed-project: {shape}: {LOCAL} ({reason})"
 
 
 def padded_settings(root, size):
@@ -832,10 +835,19 @@ def test_the_standalone_hook_passes_while_the_step_files_match_their_sums(
     assert hook_outcome(hook, root) == (0, "", "")
 
 
-def test_the_standalone_hook_matches_every_tool(program, root, root_fd, tmp_path):
-    hook = standalone_hook(program, root, root_fd, an_instance(tmp_path))
+def test_the_standalone_hook_runs_one_quiet_check_for_every_tool(
+    program, root, root_fd, tmp_path
+):
+    instance = an_instance(tmp_path, "an instance")
 
-    assert (hook["matcher"], hook["hooks"][0]["type"]) == ("*", "command")
+    hook = standalone_hook(program, root, root_fd, instance)
+
+    command = (
+        f"(cd -- '{instance}/.ribbon/skills'"
+        " && sha256sum -c --quiet --strict SHA256SUMS) >/dev/null 2>&1"
+        f" || {{ echo '{NOTICE.strip()}' >&2; exit 2; }}"
+    )
+    assert hook == {"matcher": "*", "hooks": [{"type": "command", "command": command}]}
 
 
 def test_the_standalone_hook_blocks_a_changed_step_file(

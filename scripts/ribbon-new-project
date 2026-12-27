@@ -71,6 +71,13 @@ STEP_PLAN_FILE=''
 STEP_MANIFEST_FILE=''
 SUMS_RENDER_FILE=''
 BOUND_WRITES_ERROR_FILE=''
+SETTINGS_PLAN_FILE=''
+SETTINGS_MANIFEST_FILE=''
+SETTINGS_CHANGES_FILE=''
+RECORD_RENDER_FILE=''
+RECORD_PLAN_FILE=''
+RECORD_MANIFEST_FILE=''
+SETTINGS_MADE=''
 STEP_FILES=()
 PROTOCOL_SET_ARGS=()
 AGENTS_POINTER_NEEDED=0
@@ -1058,21 +1065,150 @@ plan_step_writes() {
 
 # The update checks before any write; an install's instance exists only once it is made.
 prepare_step_writes() {
+  check_settings_entries
   ((UPDATE == 1)) || return 0
   prepare_step_sweep
   plan_step_writes
+  plan_settings_record
+  validate_step_destinations
 }
 
-# The program beside the installer, in the instance; its messages take this installer's name.
-run_bound_writes() {
+# No project document or instruction file may read through a file that the update changes.
+validate_step_destinations() {
+  local path
+  for path in "${STEP_FILES[@]/#/skills/}" skills/SHA256SUMS settings-record; do
+    validate_refresh_destination "${INSTANCE}/.ribbon/${path}"
+  done
+  visit_retired_step_files validate_refresh_destination
+}
+
+# A program beside the installer, then its arguments; its messages take this installer's name.
+run_program_beside() {
   local program status=0
   program="$(canonical_path "${BASH_SOURCE[0]}")" \
     || die "cannot find the installer's own folder"
-  program="${program%/*}/ribbon-bound-writes.py"
+  program="${program%/*}/$1"
+  shift
   [[ -f "${program}" && -r "${program}" ]] || die "cannot read ${program}"
-  python3 -I "${program}" "$1" "${INSTANCE}" "$2" 2> "${BOUND_WRITES_ERROR_FILE}" || status=$?
+  python3 -I "${program}" "$@" 2> "${BOUND_WRITES_ERROR_FILE}" || status=$?
   sed 's/^ribbon-seed-project: /ribbon-new-project: /' "${BOUND_WRITES_ERROR_FILE}" >&2
   ((status == 0)) || exit 1
+}
+
+# Arguments: check or write, then the list; bound to the instance.
+run_bound_writes() {
+  run_program_beside ribbon-bound-writes.py "$1" "${INSTANCE}" "$2"
+}
+
+# Arguments: check or write, then the list; bound to the project and its settings.local.json.
+run_settings() {
+  run_program_beside ribbon-settings.py "$1" "${PROJECT_REPO}" settings.local.json "$2"
+}
+
+# The record's rows as the settings program's recorded rows; a made file's digest is kept.
+read_settings_record() {
+  local record="${INSTANCE}/.ribbon/settings-record"
+  path_present "${record}" || return 0
+  SETTINGS_MADE="$(python3 -I - "${record}" "${SETTINGS_PLAN_FILE}" << 'PY'
+import hashlib
+import json
+import os
+import re
+import stat
+import sys
+
+record, plan = sys.argv[1:3]
+
+def refuse():
+    sys.exit(f"ribbon-new-project: invalid settings record: {record}; nothing changed")
+
+try:
+    fd = os.open(record, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with open(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            refuse()
+        data = stream.read(1024 * 1024 + 1)
+except OSError:
+    refuse()
+fields = data.split(b"\0")
+if fields[0] != b"ribbon-standalone-settings-record-v1" or (len(fields) - 2) % 3 or fields[-1]:
+    refuse()
+rows, made, seen = [], "", set()
+for index in range(1, len(fields) - 1, 3):
+    kind, name, mark = (field.decode("utf-8", "surrogateescape") for field in fields[index:index + 3])
+    if (kind, name) in seen or not re.fullmatch("[0-9a-f]{64}", mark):
+        refuse()
+    seen.add((kind, name))
+    if kind == "deny":
+        own = hashlib.sha256(json.dumps(name).encode()).hexdigest()
+        if not name.isprintable() or own != mark:
+            refuse()
+        rows.append(f"recorded-deny\0{name}\0")
+    elif kind == "hook" and name == "PreToolUse":
+        rows.append(f"recorded-hook\0{mark}\0")
+    elif kind == "created-settings" and name == ".claude/settings.local.json":
+        made = mark
+    else:
+        refuse()
+with open(plan, "a", encoding="utf-8", errors="surrogateescape") as stream:
+    stream.write("".join(rows))
+print(made)
+PY
+  )" || exit 1
+}
+
+# The hook holds this machine's path: in a teammate's clone it would block every tool call.
+refuse_tracked_local_settings() {
+  local name=.claude/settings.local.json tracked
+  in_a_git_work_tree || return 0
+  tracked="$(git -C "${PROJECT_REPO}" ls-files -- ":(literal)${name}")" \
+    || die "cannot tell whether Git tracks ${name}: git ls-files failed (its message is above)"
+  [[ -z "${tracked}" ]] \
+    || die "Git tracks ${name}, a personal file; run 'git rm --cached ${name}', commit, then run the installer again"
+}
+
+# A deny rule per step, the hook on the instance's real path, then the record's rows; checked.
+check_settings_entries() {
+  local installed instance
+  for installed in "${STEP_FILES[@]}"; do
+    [[ "${installed}" =~ ^[^/]+/SKILL\.md$ ]] || continue
+    printf 'deny\0Skill(%s)\0' "${installed%/SKILL.md}"
+  done > "${SETTINGS_PLAN_FILE}"
+  instance="$(canonical_path "${INSTANCE}")"
+  printf 'hook\0standalone %s\0' "${instance}" >> "${SETTINGS_PLAN_FILE}"
+  read_settings_record
+  run_settings check "${SETTINGS_PLAN_FILE}" > "${SETTINGS_MANIFEST_FILE}"
+}
+
+# The record's one row, checked in the instance: before any write on an update, else once made.
+plan_settings_record() {
+  local kind=create
+  ((UPDATE == 1)) && kind=put
+  printf '%s\0.ribbon/settings-record\0%s\0' "${kind}" "${RECORD_RENDER_FILE}" > "${RECORD_PLAN_FILE}"
+  run_bound_writes check "${RECORD_PLAN_FILE}" > "${RECORD_MANIFEST_FILE}"
+}
+
+# Each entry added or kept, and the file when the install made it, after the record's version.
+settings_record_rows() {
+  local word kind name digest made="${SETTINGS_MADE}"
+  printf 'ribbon-standalone-settings-record-v1\0'
+  while IFS=$'\t' read -r word kind name digest; do
+    case "${word}" in
+      added | kept) printf '%s\0%s\0%s\0' "${kind}" "${name}" "${digest}" ;;
+      created) made="${name}" ;;
+      written) [[ -z "${made}" ]] || made="${name}" ;;
+      *) ;;
+    esac
+  done < "${SETTINGS_CHANGES_FILE}"
+  [[ -z "${made}" ]] || printf 'created-settings\0.claude/settings.local.json\0%s\0' "${made}"
+}
+
+# After the step files and their sums: the entries, then the record of what the install added.
+write_settings_entries() {
+  run_settings write "${SETTINGS_MANIFEST_FILE}" > "${SETTINGS_CHANGES_FILE}"
+  settings_record_rows > "${RECORD_RENDER_FILE}"
+  ((UPDATE == 1)) || plan_settings_record
+  run_bound_writes write "${RECORD_MANIFEST_FILE}" > /dev/null
 }
 
 # A Claude symlink to a regular AGENTS file is the supported direction.
@@ -2005,8 +2141,9 @@ ${mode} Ribbon Protocol instance for ${PROJECT_NAME}:
   AGENTS.local.md: ${local_note}
   AGENTS.md:       ${pointer_note}
   rules:           ${rules_line}
-  gitignore:       add AGENTS.local.md — it is personal to this machine
+  gitignore:       add AGENTS.local.md and .claude/settings.local.json — they are personal to this machine
   herdr:           the overlay's rules are in the step files, ${INSTANCE}/.ribbon/skills
+  settings:        a deny rule per step and the step files' hook, in .claude/settings.local.json
   worktrees:       ${WORKTREE_NOTE}
 
 Next: fill the roster and the gate in AGENTS.local.md, between their ribbon:belt and ribbon:gate marks.
@@ -2047,6 +2184,12 @@ main() {
   STEP_MANIFEST_FILE="${RENDER_WORK_DIR}/step-manifest"
   SUMS_RENDER_FILE="${RENDER_WORK_DIR}/SHA256SUMS"
   BOUND_WRITES_ERROR_FILE="${RENDER_WORK_DIR}/bound-writes-stderr"
+  SETTINGS_PLAN_FILE="${RENDER_WORK_DIR}/settings-plan"
+  SETTINGS_MANIFEST_FILE="${RENDER_WORK_DIR}/settings-manifest"
+  SETTINGS_CHANGES_FILE="${RENDER_WORK_DIR}/settings-changes"
+  RECORD_RENDER_FILE="${RENDER_WORK_DIR}/settings-record"
+  RECORD_PLAN_FILE="${RENDER_WORK_DIR}/record-plan"
+  RECORD_MANIFEST_FILE="${RENDER_WORK_DIR}/record-manifest"
   mkdir -p "${STEP_RENDER_DIR}"
   : > "${STEP_SWEEP_FILE}"
   if ((UNINSTALL == 1)); then
@@ -2079,6 +2222,7 @@ main() {
   validate_rule_source_readability
   validate_write_destinations
   refuse_an_unclean_work_tree
+  refuse_tracked_local_settings
   rebuild_instance
   unpack_docs
   create_temporary_directory
@@ -2086,6 +2230,7 @@ main() {
   move_the_rules
   write_pointer
   write_step_files
+  write_settings_entries
   write_block
   ensure_pointer
   seed_rules

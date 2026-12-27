@@ -1,0 +1,330 @@
+#!/usr/bin/env bats
+# The standalone installer's settings entries in .claude/settings.local.json, and their record.
+# The gate reads the next line and runs the suite again with RIBBON_TEST_TOOLS=macos-coreutils.
+# ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
+
+setup_file() {
+  bats_require_minimum_version 1.5.0
+  load 'test_helper/common'
+  load 'test_helper/new-project'
+  find_host_gnu_realpath
+  make_stock_macos
+  make_homebrew_coreutils
+  apply_the_tool_set
+}
+
+setup() {
+  load 'test_helper/common'
+  load 'test_helper/new-project'
+}
+
+# The deny rules that the settings file holds, one a line, in byte order.
+deny_rules() {
+  python3 - "$1/.claude/settings.local.json" << 'PY'
+import json
+import sys
+
+settings = json.load(open(sys.argv[1], encoding="utf-8"))
+print("\n".join(sorted(settings.get("permissions", {}).get("deny", []))))
+PY
+}
+
+# A deny rule per step folder of the instance, one a line, in byte order.
+step_rules() {
+  (cd "$1/.ribbon/skills" && find . -mindepth 2 -maxdepth 2 -name SKILL.md) \
+    | sed 's|^\./\(.*\)/SKILL\.md$|Skill(\1)|' | LC_ALL=C sort
+}
+
+# The command of each PreToolUse hook, one a line.
+hook_commands() {
+  python3 - "$1/.claude/settings.local.json" << 'PY'
+import json
+import sys
+
+settings = json.load(open(sys.argv[1], encoding="utf-8"))
+for entry in settings.get("hooks", {}).get("PreToolUse", []):
+    for hook in entry["hooks"]:
+        print(hook["command"])
+PY
+}
+
+# The record's rows as kind and name, one a line, in byte order; its first field is its version.
+record_rows() {
+  python3 - "$1/.ribbon/settings-record" << 'PY'
+import sys
+
+fields = open(sys.argv[1], "rb").read().split(b"\0")
+print(repr(fields[0])[2:-1])
+# Escaped, so a newline in a value forges no row.
+names = [repr(field)[2:-1] for field in fields]
+print("\n".join(sorted("\t".join(names[i:i + 2]) for i in range(1, len(names) - 1, 3))))
+PY
+}
+
+# The rows that a fresh install records: its version, a deny row per step, the hook and the file.
+fresh_record_rows() {
+  printf 'ribbon-standalone-settings-record-v1\n'
+  {
+    printf 'created-settings\t.claude/settings.local.json\n'
+    step_rules "$1" | sed 's/^/deny\t/'
+    printf 'hook\tPreToolUse\n'
+  } | LC_ALL=C sort
+}
+
+# Run the settings file's one hook from the project folder, as Claude Code runs it.
+run_the_hook() {
+  local command
+  command="$(hook_commands "$1")"
+  run --separate-stderr sh -c "cd \"\$1\" && ${command}" sh "$1"
+}
+
+@test 'install writes a deny rule per step and the hook, outside Git' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+
+  run install example-project "${repo}"
+
+  assert_success
+  assert_equal "$(deny_rules "${repo}")" "$(step_rules "${instance}")"
+  assert_equal "$(hook_commands "${repo}" | wc -l | tr -d ' ')" 1
+}
+
+@test 'install in Git writes the same entries' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  make_git_project "${repo}"
+
+  run install example-project "${repo}"
+
+  assert_success
+  assert_equal "$(deny_rules "${repo}")" "$(step_rules "${instance}")"
+  assert_equal "$(hook_commands "${repo}" | wc -l | tr -d ' ')" 1
+}
+
+@test 'the hook passes while the step files hold their sums' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  run install example-project "${repo}"
+  assert_success
+
+  run_the_hook "${repo}"
+
+  assert_success
+  assert_output ''
+  assert_equal "${stderr}" ''
+}
+
+@test 'the hook blocks every call once a step file changes' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  printf 'changed\n' >> "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"
+
+  run_the_hook "${repo}"
+
+  assert_failure 2
+  assert_equal "${stderr}" \
+    'Ribbon: the step files differ from their SHA256SUMS; take no action and tell the senior architect'
+}
+
+@test 'install records each entry it added and the file it made' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+
+  run install example-project "${repo}"
+
+  assert_success
+  assert_equal "$(record_rows "${instance}")" "$(fresh_record_rows "${instance}")"
+}
+
+@test 'install keeps the project own entries and keys, and records none of them' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  mkdir -p "${repo}/.claude"
+  printf '{"model": "opus", "permissions": {"deny": ["Skill(ribbon-coder-card)"]}}\n' \
+    > "${repo}/.claude/settings.local.json"
+
+  run install example-project "${repo}"
+
+  assert_success
+  assert_equal "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["model"])' \
+    "${repo}/.claude/settings.local.json")" 'opus'
+  assert_equal "$(record_rows "${instance}")" \
+    "$(fresh_record_rows "${instance}" | grep -v -e '^created-settings' -e 'Skill(ribbon-coder-card)')"
+}
+
+@test 'install refuses a linked settings file before it makes the instance' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  mkdir -p "${repo}/.claude"
+  printf '{}\n' > "${SANDBOX}/elsewhere.json"
+  ln -s "${SANDBOX}/elsewhere.json" "${repo}/.claude/settings.local.json"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+
+  run --separate-stderr install example-project "${repo}"
+
+  assert_failure 1
+  assert_stderr_line 'ribbon-new-project: unsafe destination: .claude/settings.local.json'
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_not_exists "${instance}"
+}
+
+@test 'update keeps the recorded entries and records them again' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  cp "${repo}/.claude/settings.local.json" "${SANDBOX}/settings-before"
+
+  run install example-project --update
+
+  assert_success
+  assert_equal "$(cat "${repo}/.claude/settings.local.json")" "$(cat "${SANDBOX}/settings-before")"
+  assert_equal "$(record_rows "${instance}")" "$(fresh_record_rows "${instance}")"
+}
+
+@test 'update retires a recorded rule that the template no longer names' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  python3 - "${repo}/.claude/settings.local.json" "${instance}/.ribbon/settings-record" << 'PY'
+import hashlib
+import json
+import sys
+
+settings_path, record_path = sys.argv[1:3]
+settings = json.load(open(settings_path, encoding="utf-8"))
+settings["permissions"]["deny"].append("Skill(ribbon-retired)")
+json.dump(settings, open(settings_path, "w", encoding="utf-8"), indent=2)
+mark = hashlib.sha256(json.dumps("Skill(ribbon-retired)").encode()).hexdigest()
+with open(record_path, "ab") as record:
+    record.write(b"deny\0Skill(ribbon-retired)\0" + mark.encode() + b"\0")
+PY
+
+  run install example-project --update
+
+  assert_success
+  assert_equal "$(deny_rules "${repo}")" "$(step_rules "${instance}")"
+  assert_equal "$(record_rows "${instance}")" "$(fresh_record_rows "${instance}")"
+}
+
+@test 'update refuses settings in another shape before any write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  printf '[]\n' > "${repo}/.claude/settings.local.json"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+  cp -a "${instance}" "${SANDBOX}/instance-before"
+
+  run --separate-stderr install example-project --update
+
+  assert_failure 1
+  assert_stderr_line \
+    'ribbon-new-project: the settings are not in the supported shape: .claude/settings.local.json (not an object)'
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+}
+
+@test 'update refuses a record in another shape before any write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  printf 'deny\0Skill(x)\0not-a-digest\0' >> "${instance}/.ribbon/settings-record"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+  cp -a "${instance}" "${SANDBOX}/instance-before"
+
+  run --separate-stderr install example-project --update
+
+  assert_failure 1
+  assert_stderr_line "ribbon-new-project: invalid settings record: ${instance}/.ribbon/settings-record; nothing changed"
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+}
+
+@test 'update of an install with no record adds the entries and records them' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  rm "${repo}/.claude/settings.local.json" "${instance}/.ribbon/settings-record"
+
+  run install example-project --update
+
+  assert_success
+  assert_equal "$(deny_rules "${repo}")" "$(step_rules "${instance}")"
+  assert_equal "$(record_rows "${instance}")" "$(fresh_record_rows "${instance}")"
+}
+
+@test 'force records the entries again' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+
+  run install example-project "${repo}" --force
+
+  assert_success
+  assert_equal "$(record_rows "${instance}")" "$(fresh_record_rows "${instance}")"
+}
+
+@test 'the summary names the settings entries' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+
+  run install example-project "${repo}"
+
+  assert_success
+  assert_line '  settings:        a deny rule per step and the step files'"'"' hook, in .claude/settings.local.json'
+}
+
+@test 'the summary asks to ignore both personal files' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+
+  run install example-project "${repo}"
+
+  assert_success
+  assert_line \
+    '  gitignore:       add AGENTS.local.md and .claude/settings.local.json — they are personal to this machine'
+}
+
+@test 'install refuses a settings file that Git tracks before it makes the instance' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  mkdir -p "${repo}/.claude"
+  printf '{}\n' > "${repo}/.claude/settings.local.json"
+  make_git_project "${repo}"
+  git -C "${repo}" add -f .claude/settings.local.json
+  git -C "${repo}" commit -qm 'Track the local settings'
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+
+  run --separate-stderr install example-project "${repo}"
+
+  assert_failure 1
+  assert_stderr_line --partial 'ribbon-new-project: Git tracks .claude/settings.local.json'
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_not_exists "${instance}"
+}
+
+@test 'update refuses a settings file that Git tracks before any write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  make_git_project "${repo}"
+  run install example-project "${repo}"
+  assert_success
+  git -C "${repo}" add -f .claude/settings.local.json
+  git -C "${repo}" commit -qm 'Track the local settings'
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+  cp -a "${instance}" "${SANDBOX}/instance-before"
+
+  run --separate-stderr install example-project --update
+
+  assert_failure 1
+  assert_stderr_line --partial 'ribbon-new-project: Git tracks .claude/settings.local.json'
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+}
