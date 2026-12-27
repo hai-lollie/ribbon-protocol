@@ -328,3 +328,157 @@ PY
   assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
   assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
 }
+
+@test 'uninstall previews the settings entries and changes nothing' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+  cp -a "${instance}" "${SANDBOX}/instance-before"
+
+  run uninstall example-project
+
+  assert_success
+  assert_line '  .claude/settings.local.json (made by the install)'
+  assert_line "  ${instance}/.ribbon/settings-record"
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+}
+
+@test 'uninstall removes the settings file the install made, its empty folder and the record' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+
+  run uninstall example-project --remove-ribbon --yes
+
+  assert_success
+  assert_not_exists "${repo}/.claude"
+  assert_not_exists "${instance}/.ribbon/settings-record"
+  assert_exists "${instance}/.ribbon/skills/SHA256SUMS"
+}
+
+@test 'uninstall keeps the project own settings, a rule it also denied included' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  mkdir -p "${repo}/.claude"
+  printf '{"model": "opus", "permissions": {"deny": ["Skill(ribbon-coder-card)"]}}\n' \
+    > "${repo}/.claude/settings.local.json"
+  run install example-project "${repo}"
+  assert_success
+
+  run uninstall example-project --remove-ribbon --yes
+
+  assert_success
+  assert_line "  .claude/settings.local.json (Ribbon's entries only)"
+  run python3 -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1]))))' \
+    "${repo}/.claude/settings.local.json"
+  assert_output '{"model": "opus", "permissions": {"deny": ["Skill(ribbon-coder-card)"]}}'
+}
+
+@test 'uninstall names a recorded entry that is already gone, and removes the others' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  run install example-project "${repo}"
+  assert_success
+  python3 - "${repo}/.claude/settings.local.json" << 'PY'
+import json
+import sys
+
+settings = json.load(open(sys.argv[1], encoding="utf-8"))
+settings["permissions"]["deny"].remove("Skill(ribbon-coder-card)")
+json.dump(settings, open(sys.argv[1], "w", encoding="utf-8"))
+PY
+
+  run uninstall example-project --remove-ribbon --yes
+
+  assert_success
+  assert_line 'Already gone from .claude/settings.local.json:'
+  assert_line '  deny Skill(ribbon-coder-card)'
+  assert_not_exists "${repo}/.claude"
+}
+
+@test 'uninstall removes the record when the settings file is already gone' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  rm -r "${repo}/.claude"
+
+  run uninstall example-project --remove-ribbon --yes
+
+  assert_success
+  assert_not_exists "${repo}/.claude"
+  assert_not_exists "${instance}/.ribbon/settings-record"
+}
+
+@test 'uninstall without a record leaves the settings file' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  rm "${instance}/.ribbon/settings-record"
+  cp "${repo}/.claude/settings.local.json" "${SANDBOX}/settings-before"
+
+  run uninstall example-project --remove-ribbon --yes
+
+  assert_success
+  assert_files_equal "${SANDBOX}/settings-before" "${repo}/.claude/settings.local.json"
+}
+
+@test 'uninstall refuses a record or settings in another shape before any removal' {
+  # A sandbox per row, named by its file: a failure's paths name the row.
+  local file repo instance
+  for file in record settings; do
+    new_sandbox "${file}"
+    repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+    run install example-project "${repo}"
+    assert_success
+    printf '[]\n' > "${SANDBOX}/another-shape"
+    if [[ "${file}" == record ]]; then
+      cp "${SANDBOX}/another-shape" "${instance}/.ribbon/settings-record"
+    else
+      cp "${SANDBOX}/another-shape" "${repo}/.claude/settings.local.json"
+    fi
+    cp -a "${repo}" "${SANDBOX}/repo-before"
+    cp -a "${instance}" "${SANDBOX}/instance-before"
+
+    run --separate-stderr uninstall example-project --remove-ribbon --yes
+
+    assert_failure 1
+    assert_stderr_line --partial '; nothing removed'
+    assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+    assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+  done
+}
+
+@test 'update after an uninstall writes the entries again' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  run uninstall example-project --remove-ribbon --yes
+  assert_success
+
+  run install example-project "${repo}" --update
+
+  assert_success
+  assert_equal "$(deny_rules "${repo}")" "$(step_rules "${instance}")"
+  assert_equal "$(record_rows "${instance}")" "$(fresh_record_rows "${instance}")"
+}
+
+@test 'uninstall works when the pointer line is already gone from AGENTS.md' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  make_git_project "${repo}"
+  run install example-project "${repo}"
+  assert_success
+  git -C "${repo}" reset -q --hard HEAD~1
+
+  run uninstall example-project --remove-ribbon --yes
+
+  assert_success
+  assert_not_exists "${repo}/AGENTS.local.md"
+}
