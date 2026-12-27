@@ -533,7 +533,9 @@ EOF
     uninstall example-project
   assert_success
   # The preview's planned block, byte for byte from the raw stdout where the old test found it.
-  printf '%s\n' 'Would remove Ribbon-owned blocks, lines and files:' '  AGENTS.local.md' \
+  printf '%s\n' 'Would remove Ribbon-owned blocks, lines and files:' \
+    '  .claude/settings.local.json (made by the install)' \
+    "  ${PROJECTS}/example-project/.ribbon/settings-record" '  AGENTS.local.md' \
     '  AGENTS.md (Ribbon pointer line only)' \
     "  ${PROJ}/.git/config (hook.ribbon-worktree-links section)" 'Left in place:' \
     > "${SANDBOX}/expected"

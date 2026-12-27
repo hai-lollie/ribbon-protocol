@@ -1,6 +1,9 @@
 """The standalone uninstall's program, loaded by its path; main never runs."""
 
+import hashlib
 import importlib.util
+import json
+import os
 import re
 import subprocess
 import sys
@@ -164,3 +167,91 @@ def test_every_python3_of_both_installers_runs_isolated():
 
     assert {installer for installer, _, _ in named} == set(INSTALLERS)
     assert not_isolated == {}
+
+
+RULE = "Skill(ribbon-any-gate)"
+LOCAL = ".claude/settings.local.json"
+
+
+@pytest.fixture
+def planned(program, tmp_path):
+    # A project whose settings hold one rule the install recorded, and its plan.
+    settings = tmp_path / "project" / LOCAL
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({"permissions": {"deny": [RULE]}}))
+    record = tmp_path / "instance" / ".ribbon" / "settings-record"
+    record.parent.mkdir(parents=True)
+    mark = hashlib.sha256(json.dumps(RULE).encode()).hexdigest()
+    made = f"created-settings\0{LOCAL}\0{mark}\0"
+    record.write_text(
+        f"{program.RECORD_VERSION.decode()}\0deny\0{RULE}\0{mark}\0{made}"
+    )
+    program.root, program.instance = str(tmp_path / "project"), str(record.parents[1])
+    program.root_fd = os.open(program.root, os.O_RDONLY | os.O_DIRECTORY)
+    program.completed.append("an earlier entry")
+    plan = []
+    program.plan_settings(plan)
+    yield plan[0], settings
+    os.close(program.root_fd)
+
+
+def test_the_settings_removal_stops_at_a_file_that_changed(program, planned):
+    entry, settings = planned
+    settings.write_text("{}")
+
+    with pytest.raises(SystemExit) as stopped:
+        program.remove_entry(entry)
+
+    label = f"{LOCAL} (made by the install)"
+    reason = "path changed since preview"
+    assert str(stopped.value) == (
+        f"ribbon-new-project: uninstall stopped at {label}: {reason}"
+    )
+    assert settings.read_text() == "{}"
+
+
+def test_the_settings_removal_stops_when_the_folder_is_gone(program, planned):
+    entry, settings = planned
+    settings.parent.rename(settings.parents[1] / "moved")
+
+    with pytest.raises(SystemExit, match="path changed since preview$"):
+        program.remove_entry(entry)
+
+
+def test_the_settings_removal_stops_at_a_refusal_of_the_settings_program(
+    program, planned
+):
+    entry, settings = planned
+    entry["replacement"] = b"{}\n"
+    settings.write_text("[]")
+
+    with pytest.raises(SystemExit) as stopped:
+        program.remove_entry(entry)
+
+    label = f"{LOCAL} (made by the install)"
+    assert str(stopped.value) == (
+        f"ribbon-new-project: uninstall stopped at {label}:"
+        " path changed after the check"
+    )
+    assert settings.read_text() == "[]"
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        ("deny", RULE, "0" * 64),
+        ("hook", "PreToolUse", "short"),
+        ("hook", "PostToolUse", "0" * 64),
+        ("created-settings", ".claude/settings.json", "0" * 64),
+    ],
+    ids=["a rule's other digest", "a short digest", "another hook", "another file"],
+)
+def test_a_record_with_an_unknown_row_is_refused(program, row):
+    data = "\0".join((program.RECORD_VERSION.decode(), *row, "")).encode()
+
+    with pytest.raises(SystemExit) as refused:
+        program.recorded_settings(data, "record")
+
+    assert str(refused.value) == (
+        "ribbon-new-project: invalid settings record: record; nothing removed"
+    )
