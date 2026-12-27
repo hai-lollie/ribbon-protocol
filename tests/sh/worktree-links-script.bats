@@ -458,3 +458,68 @@ setup() {
   assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/stderr"
   [[ ! -e "${WT}/AGENTS.local.md" && ! -L "${WT}/AGENTS.local.md" ]]
 }
+
+@test 'worktree gets a link to the settings that hold the standalone hook' {
+  new_sandbox
+  install example-project "${PROJ}"
+  WT="${SANDBOX}/wt"
+
+  gitc worktree add -q -b settings "${WT}"
+
+  assert_linked .claude/settings.local.json
+}
+
+@test 'worktree with its own claude folder gets the settings link in it' {
+  new_sandbox
+  install example-project "${PROJ}"
+  worktree_with_own_file claude-folder .claude/settings.json '{}'
+
+  run bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
+
+  assert_success
+  assert_linked .claude/settings.local.json
+  [[ "$(cat "${WT}/.claude/settings.json")" = '{}' ]]
+}
+
+@test 'worktree gets no link to personal settings without the standalone hook' {
+  new_sandbox
+  mkdir "${PROJ}/.claude"
+  printf '{"model": "opus"}\n' > "${PROJ}/.claude/settings.local.json"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b personal "${WT}"
+
+  run bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
+
+  assert_success
+  [[ ! -e "${WT}/.claude" ]]
+}
+
+@test 'worktree keeps its own local settings' {
+  new_sandbox
+  install example-project "${PROJ}"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q --no-checkout -b own "${WT}"
+  mkdir -p "${WT}/.claude"
+  rm -f "${WT}/.claude/settings.local.json"
+  printf '{}\n' > "${WT}/.claude/settings.local.json"
+
+  run bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
+
+  assert_success
+  [[ "$(cat "${WT}/.claude/settings.local.json")" = '{}' ]]
+}
+
+@test 'worktree whose claude folder is a link gets no settings link through it' {
+  new_sandbox
+  install example-project "${PROJ}"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q --no-checkout -b linked "${WT}"
+  rm -rf "${WT:?}/.claude"
+  mkdir "${SANDBOX}/shared"
+  ln -s "${SANDBOX}/shared" "${WT}/.claude"
+
+  run bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
+
+  assert_success
+  [[ -z "$(ls -A "${SANDBOX}/shared")" ]]
+}

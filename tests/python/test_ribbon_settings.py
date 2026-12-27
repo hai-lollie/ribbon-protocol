@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -42,6 +43,10 @@ CHANGED_LOCAL = f"path changed after the check: {re.escape(LOCAL)}$"
 NOTICE = (
     "Ribbon: the step files differ from their SHA256SUMS; take no action and tell"
     " the senior architect\n"
+)
+NO_TOOL = (
+    "Ribbon: sha256sum is not on the PATH, so the step files cannot be checked; take no"
+    " action and tell the senior architect"
 )
 
 # A fresh interpreter imports the program by its path, then prints a sentinel line.
@@ -843,11 +848,31 @@ def test_the_standalone_hook_runs_one_quiet_check_for_every_tool(
     hook = standalone_hook(program, root, root_fd, instance)
 
     command = (
+        f"command -v sha256sum >/dev/null 2>&1 || {{ echo '{NO_TOOL}' >&2; exit 2; }}; "
         f"(cd -- '{instance}/.ribbon/skills'"
         " && sha256sum -c --quiet --strict SHA256SUMS) >/dev/null 2>&1"
         f" || {{ echo '{NOTICE.strip()}' >&2; exit 2; }}"
     )
     assert hook == {"matcher": "*", "hooks": [{"type": "command", "command": command}]}
+
+
+def test_the_standalone_hook_names_a_missing_sha256sum(
+    program, root, root_fd, tmp_path
+):
+    hook = standalone_hook(program, root, root_fd, an_instance(tmp_path))
+    (command,) = hook["hooks"]
+
+    completed = subprocess.run(
+        [shutil.which("sh"), "-c", command["command"]],
+        cwd=root,
+        env={"PATH": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+
+    assert (completed.returncode, completed.stderr) == (2, f"{NO_TOOL}\n")
 
 
 def test_the_standalone_hook_blocks_a_changed_step_file(

@@ -1,6 +1,7 @@
 #!/bin/sh
 # ribbon:worktree-links
 # Links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into a linked worktree; the main stays.
+# So is .claude/settings.local.json, when it holds the hook of a standalone install.
 # A post-checkout hook runs it from the worktree root.
 # ribbon-link-worktree runs it for a worktree no hook reached.
 # A file or link the worktree has stays; a relative link is remade only if it names an entry inside.
@@ -87,4 +88,13 @@ for f in AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
     ln -s -- "${target}" "${top}/${f}"
   fi
 done
+
+# Personal settings without the hook stay out; a .claude that is a link leads elsewhere.
+f=.claude/settings.local.json
+if [ -f "${main}/${f}" ] && [ ! -L "${main}/${f}" ] \
+  && grep -q '\.ribbon/skills.*SHA256SUMS' "${main}/${f}" \
+  && [ ! -L "${top}/.claude" ] && [ ! -e "${top}/${f}" ] && [ ! -L "${top}/${f}" ]; then
+  [ -d "${top}/.claude" ] || mkdir "${top}/.claude"
+  ln -s -- "${main}/${f}" "${top}/${f}"
+fi
 exit 0

@@ -68,7 +68,7 @@ setup() {
     install example-project "${PROJ}"
   assert_success
   # The summary's worktrees line, whole on raw stdout: a NUL, a longer line or a stderr line fails.
-  grep -Fxq "  worktrees:       a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree" \
+  grep -Fxq "  worktrees:       a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md, CLAUDE.local.md and .claude/settings.local.json into each new worktree" \
     "${BATS_TEST_TMPDIR}/summary.out"
   assert_files_equal "${hook}" "${SANDBOX}/foreign-hook-copy"
   [[ "$(file_mode "${hook}")" = 700 ]]
@@ -354,7 +354,7 @@ EOF
   chmod u+w "${PROJ}/.git/hooks"
   assert_success
   # The summary's worktrees line is stdout's, and the note is one line, exactly, on stderr.
-  grep -Fxq "  worktrees:       a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree" \
+  grep -Fxq "  worktrees:       a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md, CLAUDE.local.md and .claude/settings.local.json into each new worktree" \
     "${BATS_TEST_TMPDIR}/stdout"
   # One line, exactly, and no traceback: the hook stays, the config hook is in place all the same.
   [[ "$(grep -cxF "note: Ribbon's old worktree hook could not be removed — left as is: ${hook}" \
@@ -849,4 +849,20 @@ EOF
   assert_file_exists "${target}"
   run --separate-stderr git config --file "${target}" --get-regexp '^hook\.ribbon-worktree-links\.'
   assert_failure 1
+}
+
+@test 'update from a linked worktree writes the main checkout settings through no link' {
+  new_sandbox
+  install example-project "${PROJ}"
+  local settings="${PROJ}/.claude/settings.local.json"
+  cp "${settings}" "${SANDBOX}/settings-before"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b linked "${WT}"
+  printf '{}\n' > "${settings}"
+
+  run install --update example-project "${WT}"
+
+  assert_success
+  assert_files_equal "${SANDBOX}/settings-before" "${settings}"
+  assert_linked .claude/settings.local.json
 }

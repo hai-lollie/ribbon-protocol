@@ -773,7 +773,7 @@ def uninstall() -> None:  # noqa: C901
             except SystemExit as error:
                 # The settings program refuses so: the report still names the work done.
                 reason = str(error).removeprefix("ribbon-seed-project: ")
-                stopped(SETTINGS, OSError(reason))
+                stopped(SETTINGS, OSError(reason.removesuffix(f": {SETTINGS}")))
             completed.append(SETTINGS)
         for name, original, content, replacement in plan:
             try:

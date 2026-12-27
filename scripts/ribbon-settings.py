@@ -36,6 +36,11 @@ BLOCK = (
     "{ echo 'Ribbon: the step files differ from their SHA256SUMS; take no action and"
     " tell the senior architect' >&2; exit 2; }"
 )
+NEED_SHA256SUM = (
+    "command -v sha256sum >/dev/null 2>&1 || { echo 'Ribbon: sha256sum is not on the"
+    " PATH, so the step files cannot be checked; take no action and tell the senior"
+    " architect' >&2; exit 2; }; "
+)
 KINDS = ("deny", "hook", "recorded-deny", "recorded-hook")
 PLACES = {"deny": ("permissions", "deny"), "hook": ("hooks", "PreToolUse")}
 FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -70,7 +75,8 @@ def planned_hook(value: str) -> dict | None:
     if not instance.isprintable():
         return None
     skills = shlex.quote(instance + "/.ribbon/skills")
-    command = f"(cd -- {skills} && {CHECK_SUMS}) >/dev/null 2>&1 || {BLOCK}"
+    checked = f"(cd -- {skills} && {CHECK_SUMS}) >/dev/null 2>&1 || {BLOCK}"
+    command = NEED_SHA256SUM + checked
     return {"matcher": "*", "hooks": [{"type": "command", "command": command}]}
 
 
