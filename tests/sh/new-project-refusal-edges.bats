@@ -259,6 +259,7 @@ PY
   git -C "${repo}" -c user.name=test -c user.email=test@example.com commit -qm init
   run install example-project "${repo}"
   assert_success
+  git -C "${repo}" -c user.name=test -c user.email=test@example.com commit -qam 'Point at the block'
   local wt="${SANDBOX}/wt"
   git -C "${repo}" worktree add -q -b linked "${wt}"
   # Fixture guard: the worktree hook linked the main checkout's AGENTS.local.md into the worktree.
@@ -535,6 +536,7 @@ PY
   git -C "${repo}" -c user.name=test -c user.email=test@example.com commit -qm init
   run install example-project "${repo}"
   assert_success
+  git -C "${repo}" -c user.name=test -c user.email=test@example.com commit -qam 'Point at the block'
   local wt="${SANDBOX}/wt"
   git -C "${repo}" worktree add -q -b linked "${wt}"
   # Fixture guard: the worktree hook linked the main checkout's AGENTS.local.md into the worktree.
@@ -557,7 +559,8 @@ PY
 
   assert_failure 1
   # The last whole raw stderr line names the main checkout; a missing or extra line feed fails.
-  printf '%s\n' "ribbon-new-project: not writable: ${repo}" > "${SANDBOX}/refusal"
+  printf '%s\n' "ribbon-new-project: project repo is not writable with your permissions: ${repo}" \
+    > "${SANDBOX}/refusal"
   # The single quotes are the point: the pipeline is one shell's; bash -c expands "$1", "$2".
   # shellcheck disable=SC2016
   run bash -o pipefail -c 'tail -n 1 "$1" | diff - "$2"' bash \

@@ -354,12 +354,22 @@ def replace(
                 os.unlink(temporary, dir_fd=fd)
 
 
+def planned(
+    seen: str, data: bytes, rows: list[tuple[str, str]], name: str
+) -> tuple[list[str], bytes | None]:
+    """Return each change that the rows make and the file's new bytes, if any."""
+    settings = parsed(data, name) if seen != "absent" else {}
+    changes = merged(settings, rows)
+    if not any(change.startswith(("added", "retired")) for change in changes):
+        return changes, None
+    return changes, rendered(settings, name)
+
+
 def check(root_fd: int, plan: bytes, name: str = "settings.json") -> bytes:
     """Return the manifest: the settings file's identity, then the plan's rows."""
-    plan_rows(plan)
+    rows = plan_rows(plan)
     seen, data = settings_at(root_fd, name)
-    if seen != "absent":
-        parsed(data, name)
+    planned(seen, data, rows, name)
     return os.fsencode(seen) + b"\0" + plan
 
 
@@ -372,11 +382,9 @@ def write(root_fd: int, manifest: bytes, name: str = "settings.json") -> list[st
     seen, data = settings_at(root_fd, name)
     if seen != os.fsdecode(seen_field):
         refuse(f"path changed after the check: {settings_path(name)}")
-    settings = parsed(data, name) if seen != "absent" else {}
-    changes = merged(settings, rows)
-    if not any(change.startswith(("added", "retired")) for change in changes):
+    changes, new = planned(seen, data, rows, name)
+    if new is None:
         return changes
-    new = rendered(settings, name)
     with refusing(name), claude_folder(root_fd, make=True, name=name) as fd:
         replace(root_fd, fd, seen, new, name)
     word = "created" if seen == "absent" else "written"

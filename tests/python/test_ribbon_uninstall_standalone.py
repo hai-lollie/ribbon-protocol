@@ -272,3 +272,16 @@ def test_a_record_with_a_repeated_row_is_refused(program, row):
     assert str(refused.value) == (
         "ribbon-new-project: invalid settings record: record; nothing removed"
     )
+
+
+def test_a_record_over_1_mib_is_refused(program):
+    rule = "x" * (1024 * 1024)
+    mark = hashlib.sha256(json.dumps(rule).encode()).hexdigest()
+    row = f"\0deny\0{rule}\0{mark}\0".encode()
+
+    with pytest.raises(SystemExit) as refused:
+        program.recorded_settings(program.RECORD_VERSION + row, "record")
+
+    assert str(refused.value) == (
+        "ribbon-new-project: invalid settings record: record; nothing removed"
+    )

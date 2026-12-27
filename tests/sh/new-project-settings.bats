@@ -265,11 +265,34 @@ with open(sys.argv[1], "wb") as stream:
     stream.write(version + row % (name.encode(), mark.encode()) + b"junk")
 PY
   cp -a "${instance}" "${SANDBOX}/instance-before"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
 
   run install --update example-project "${repo}"
 
   assert_failure
   assert_output --partial 'invalid settings record'
+  assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+}
+
+@test 'force refuses settings that would pass 1 MiB before it rebuilds the instance' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  python3 - "${repo}/.claude/settings.local.json" << 'PY'
+import json
+import sys
+
+with open(sys.argv[1], "w", encoding="utf-8") as stream:
+    json.dump({"model": "x" * (1024 * 1024 - 300)}, stream)
+PY
+  cp -a "${instance}" "${SANDBOX}/instance-before"
+
+  run install --force example-project "${repo}"
+
+  assert_failure 1
+  assert_output --partial 'over 1 MiB once written'
   assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
 }
 

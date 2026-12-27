@@ -851,31 +851,83 @@ EOF
   assert_failure 1
 }
 
-@test 'update from a linked worktree writes the main checkout settings through no link' {
-  new_sandbox
+# Install in the main checkout, and commit the pointer line that the installer left for the user.
+install_and_commit_the_pointer() {
   install example-project "${PROJ}"
-  local settings="${PROJ}/.claude/settings.local.json"
-  cp "${settings}" "${SANDBOX}/settings-before"
-  WT="${SANDBOX}/wt"
-  gitc worktree add -q -b linked "${WT}"
-  printf '{}\n' > "${settings}"
-
-  run install --update example-project "${WT}"
-
-  assert_success
-  assert_files_equal "${SANDBOX}/settings-before" "${settings}"
-  assert_linked .claude/settings.local.json
+  gitc commit -qam 'Point AGENTS.md at the Ribbon block'
 }
 
-@test 'uninstall works after an update from a linked worktree' {
+# Run the installer from the worktree WT; only the main checkout, where the install is, may change.
+assert_acts_on_the_main_checkout() {
+  local settings="${PROJ}/.claude/settings.local.json"
+  cp "${settings}" "${SANDBOX}/settings-before"
+  printf '{}\n' > "${settings}"
+  cp -a "${WT}" "${SANDBOX}/worktree-before"
+
+  run install "$@" example-project "${WT}"
+
+  assert_success
+  assert_line "The instance is installed in another worktree of this repository; using ${PROJ}"
+  assert_files_equal "${SANDBOX}/settings-before" "${settings}"
+  assert_equal "$(cat "${PROJECTS}/example-project/project-repo")" "${PROJ}"
+  diff -r --no-dereference "${SANDBOX}/worktree-before" "${WT}"
+}
+
+@test 'update from a linked worktree acts on the main checkout of the install' {
   new_sandbox
-  install example-project "${PROJ}"
+  install_and_commit_the_pointer
   WT="${SANDBOX}/wt"
   gitc worktree add -q -b linked "${WT}"
+
+  assert_acts_on_the_main_checkout --update
+}
+
+@test 'update from a worktree older than the install acts on the main checkout' {
+  new_sandbox
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b older "${WT}"
+  install_and_commit_the_pointer
+
+  assert_acts_on_the_main_checkout --update
+}
+
+@test 'force from a linked worktree acts on the main checkout of the install' {
+  new_sandbox
+  install_and_commit_the_pointer
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b linked "${WT}"
+
+  assert_acts_on_the_main_checkout --force
+}
+
+@test 'uninstall after an update from a worktree without the pointer line leaves nothing in it' {
+  new_sandbox
+  gitc branch older
+  install_and_commit_the_pointer
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q "${WT}" older
   install --update example-project "${WT}"
 
   run uninstall example-project --remove-ribbon --yes
 
   assert_success
-  [[ ! -e "${PROJ}/.claude" ]]
+  [[ ! -e "${PROJ}/.claude" && -z "$(git -C "${WT}" status --porcelain --untracked-files=no)" ]]
+  run grep -F 'Ribbon Protocol (standalone):' "${WT}/AGENTS.md"
+  assert_failure 1
+}
+
+@test 'update refuses a worktree whose branch tracks the settings link' {
+  new_sandbox
+  install_and_commit_the_pointer
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b tracked "${WT}"
+  git -C "${WT}" add -f .claude/settings.local.json
+  git -C "${WT}" -c user.name=test -c user.email=test@example.com commit -qm 'Track the link'
+  cp -a "${PROJ}" "${SANDBOX}/project-before"
+
+  run install --update example-project "${WT}"
+
+  assert_failure 1
+  assert_output --partial "Git tracks .claude/settings.local.json in ${WT}, a personal file"
+  diff -r --no-dereference "${SANDBOX}/project-before" "${PROJ}"
 }

@@ -389,8 +389,10 @@ while `sha256sum` is not on the `PATH`. The hook finds a changed or half-written
 whoever can change `SHA256SUMS` too passes it. The install records its own entries in the
 instance's `.ribbon/settings-record`: a rule or a hook that was there before stays yours. An
 install, an update and an uninstall that change the file write it as two-space JSON: every value
-of yours stays, its layout may not. A project has one instance: uninstall the first before you
-install another. The installer refuses a project whose Git tracks `.claude/settings.local.json`,
+of yours stays, its layout may not, nor a list that the uninstall leaves empty. A project has one
+instance: uninstall the first before you install another. An instance belongs to the checkout it
+was installed in: `--update` and `--force` from another worktree of the repository act on that
+checkout and say so. The installer refuses a project whose Git tracks `.claude/settings.local.json`,
 since the hook names a folder of your machine.
 
 The installer writes the step files and then `SHA256SUMS` through directory descriptors bound to

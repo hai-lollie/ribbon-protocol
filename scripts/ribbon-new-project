@@ -48,6 +48,7 @@ PROJECTS_DIR=''
 RIBBON_HOME=''
 PROJECT_NAME=''
 PROJECT_REPO=''
+GIVEN_REPO=''
 INSTANCE=''
 IMPORT_RULES=()
 RULE_FLAGS=()
@@ -78,7 +79,6 @@ RECORD_RENDER_FILE=''
 RECORD_PLAN_FILE=''
 RECORD_MANIFEST_FILE=''
 SETTINGS_MADE=''
-SETTINGS_ROOT=''
 STEP_FILES=()
 PROTOCOL_SET_ARGS=()
 AGENTS_POINTER_NEEDED=0
@@ -729,7 +729,7 @@ validate_write_destinations() {
     planned+=("${INSTANCE}/.ribbon/skills/${installed}")
   done
   planned+=("${INSTANCE}/docs/README.md" "${INSTANCE}/project-repo")
-  planned+=("${SETTINGS_ROOT}/.claude/settings.local.json")
+  planned+=("${PROJECT_REPO}/.claude/settings.local.json")
   if ((UPDATE == 1)); then
     visit_instance_template_refreshes plan_write_destination
   fi
@@ -1102,19 +1102,9 @@ run_bound_writes() {
   run_program_beside ribbon-bound-writes.py "$1" "${INSTANCE}" "$2"
 }
 
-# Arguments: check or write, then the list; bound to the settings' checkout.
+# Arguments: check or write, then the list; bound to the project.
 run_settings() {
-  run_program_beside ribbon-settings.py "$1" "${SETTINGS_ROOT}" settings.local.json "$2"
-}
-
-# A linked worktree's own link to the main checkout's settings leads the update there.
-find_the_settings_root() {
-  local name=.claude/settings.local.json main target
-  SETTINGS_ROOT="${PROJECT_REPO}"
-  [[ -L "${PROJECT_REPO}/${name}" ]] && in_a_git_work_tree || return 0
-  main="$(git -C "${PROJECT_REPO}" worktree list --porcelain | sed -n '1s/^worktree //p')" || return 0
-  target="$(readlink "${PROJECT_REPO}/${name}")" || return 0
-  [[ -z "${main}" || "${target}" != "${main}/${name}" ]] || SETTINGS_ROOT="${main}"
+  run_program_beside ribbon-settings.py "$1" "${PROJECT_REPO}" settings.local.json "$2"
 }
 
 # The record's rows as the settings program's recorded rows; a made file's digest is kept.
@@ -1173,12 +1163,14 @@ PY
 
 # The hook holds this machine's path: in a teammate's clone it would block every tool call.
 refuse_tracked_local_settings() {
-  local name=.claude/settings.local.json tracked
+  local name=.claude/settings.local.json checkout tracked
   in_a_git_work_tree || return 0
-  tracked="$(git -C "${SETTINGS_ROOT}" ls-files -- ":(literal)${name}")" \
-    || die "cannot tell whether Git tracks ${name}: git ls-files failed (its message is above)"
-  [[ -z "${tracked}" ]] \
-    || die "Git tracks ${name}, a personal file; run 'git rm --cached ${name}', commit, then run the installer again"
+  for checkout in "${PROJECT_REPO}" "${GIVEN_REPO}"; do
+    tracked="$(git -C "${checkout}" ls-files -- ":(literal)${name}")" \
+      || die "cannot tell whether Git tracks ${name}: git ls-files failed (its message is above)"
+    [[ -z "${tracked}" ]] \
+      || die "Git tracks ${name} in ${checkout}, a personal file; run 'git rm --cached ${name}' there, commit, then run the installer again"
+  done
 }
 
 # A deny rule per step, the hook on the instance's real path, then the record's rows; checked.
@@ -1191,7 +1183,6 @@ check_settings_entries() {
   instance="$(canonical_path "${INSTANCE}")"
   printf 'hook\0standalone %s\0' "${instance}" >> "${SETTINGS_PLAN_FILE}"
   read_settings_record
-  find_the_settings_root
   run_settings check "${SETTINGS_PLAN_FILE}" > "${SETTINGS_MANIFEST_FILE}"
 }
 
@@ -1346,6 +1337,19 @@ validate_template_files() {
   done < "${listing}"
 }
 
+# From another worktree, the run acts on the checkout that holds the install's block and settings.
+use_the_installed_checkout() {
+  local pointer="${INSTANCE}/project-repo" recorded given installed
+  local -a place=(rev-parse --path-format=absolute --git-common-dir --show-prefix)
+  [[ -f "${pointer}" ]] && recorded="$(cat "${pointer}")" || return 0
+  [[ -d "${recorded}" && ! "${recorded}" -ef "${PROJECT_REPO}" ]] || return 0
+  given="$(git -C "${PROJECT_REPO}" "${place[@]}" 2> /dev/null)" || return 0
+  installed="$(git -C "${recorded}" "${place[@]}" 2> /dev/null)" || return 0
+  [[ "${given}" == "${installed}" ]] || return 0
+  printf 'The instance is installed in another worktree of this repository; using %s\n' "${recorded}"
+  PROJECT_REPO="${recorded}"
+}
+
 # In --update with no path given, the instance's project-repo pointer is used.
 resolve_repo() {
   INSTANCE="${PROJECTS_DIR}/${PROJECT_NAME}"
@@ -1366,6 +1370,8 @@ resolve_repo() {
       NEEDS_REBUILD=1
     fi
   fi
+  GIVEN_REPO="${PROJECT_REPO}"
+  use_the_installed_checkout
   [[ -d "${PROJECT_REPO}" ]] || die "project repo not found: ${PROJECT_REPO}"
   [[ -w "${PROJECT_REPO}" && -x "${PROJECT_REPO}" ]] \
     || die "project repo is not writable with your permissions: ${PROJECT_REPO}"
@@ -1639,9 +1645,8 @@ Final artifacts are written into the project repo: ${PROJECT_REPO}/docs/adrs and
 EOF
 }
 
-# The checkout that holds the settings: the uninstall starts from it.
 write_pointer() {
-  printf '%s\n' "${SETTINGS_ROOT}" | write_through_temp "${INSTANCE}/project-repo"
+  printf '%s\n' "${PROJECT_REPO}" | write_through_temp "${INSTANCE}/project-repo"
 }
 
 # Append, or replace the old block through a temp file and os.replace; bytes outside it stay.

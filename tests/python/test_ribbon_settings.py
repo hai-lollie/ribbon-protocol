@@ -446,28 +446,26 @@ def test_write_takes_settings_of_exactly_1_mib_once_written(program, root, root_
     assert (root / SETTINGS).stat().st_size == 1024 * 1024
 
 
-def test_write_refuses_settings_that_would_grow_over_1_mib(program, root, root_fd):
+def test_check_refuses_settings_that_would_grow_over_1_mib(program, root, root_fd):
     before = padded_settings(root, 1024 * 1024 + 1).read_bytes()
-    manifest = program.check(root_fd, a_plan(("deny", GATE)))
 
     reason = re.escape(f"{SETTINGS} (over 1 MiB once written)") + "$"
     with pytest.raises(SystemExit, match=reason):
-        program.write(root_fd, manifest)
+        program.check(root_fd, a_plan(("deny", GATE)))
     assert (root / SETTINGS).read_bytes() == before
 
 
-def test_write_refuses_deep_settings_over_1_mib_before_it_renders_them(
+def test_check_refuses_deep_settings_over_1_mib_before_it_renders_them(
     program, root, root_fd
 ):
     # About 40 KB of settings that render to about 20 MB of two-space JSON.
     deep = "[" * 500 + ",".join(["0"] * 20000) + "]" * 500
     installed_settings(root, f'{{"deep": {deep}}}'.encode())
-    manifest = program.check(root_fd, a_plan(("deny", GATE)))
     tracemalloc.start()
 
     try:
         with pytest.raises(SystemExit, match=re.escape("(over 1 MiB once written)")):
-            program.write(root_fd, manifest)
+            program.check(root_fd, a_plan(("deny", GATE)))
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
