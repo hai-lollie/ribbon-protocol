@@ -255,3 +255,20 @@ def test_a_record_with_an_unknown_row_is_refused(program, row):
     assert str(refused.value) == (
         "ribbon-new-project: invalid settings record: record; nothing removed"
     )
+
+
+@pytest.mark.parametrize(
+    "row",
+    [("hook", "PreToolUse"), ("created-settings", ".claude/settings.local.json")],
+    ids=["a hook", "a made file"],
+)
+def test_a_record_with_a_repeated_row_is_refused(program, row):
+    version = program.RECORD_VERSION.decode()
+    data = "\0".join((version, *row, "0" * 64, *row, "0" * 64, "")).encode()
+
+    with pytest.raises(SystemExit) as refused:
+        program.recorded_settings(data, "record")
+
+    assert str(refused.value) == (
+        "ribbon-new-project: invalid settings record: record; nothing removed"
+    )

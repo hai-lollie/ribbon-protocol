@@ -532,6 +532,8 @@ def recorded_settings(data: bytes, name: str) -> tuple[list[str], list[str], boo
     fields = data.split(b"\0")
     rows = list(zip(*[iter(fields[1:-1])] * 3))
     sound = fields[0] == RECORD_VERSION and len(fields) == 3 * len(rows) + 2
+    # A repeated row is no record of the installer's: its update refuses it too.
+    sound = sound and len({row[:2] for row in rows}) == len(rows)
     rules, marks, made = [], [], False
     for kind, value, mark in rows:
         entry, own = value.decode("utf-8", "surrogateescape"), mark.decode("latin-1")

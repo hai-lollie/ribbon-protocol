@@ -91,10 +91,16 @@ done
 
 # Personal settings without the hook stay out; a .claude that is a link leads elsewhere.
 f=.claude/settings.local.json
-if [ -f "${main}/${f}" ] && [ ! -L "${main}/${f}" ] \
-  && grep -q '\.ribbon/skills.*SHA256SUMS' "${main}/${f}" \
-  && [ ! -L "${top}/.claude" ] && [ ! -e "${top}/${f}" ] && [ ! -L "${top}/${f}" ]; then
-  [ -d "${top}/.claude" ] || mkdir "${top}/.claude"
-  ln -s -- "${main}/${f}" "${top}/${f}"
+hook='"command": *"command -v sha256sum .*\.ribbon/skills.*SHA256SUMS'
+if [ -f "${main}/${f}" ] && [ ! -L "${main}/${f}" ] && [ ! -L "${main}/.claude" ] \
+  && grep -q "${hook}" "${main}/${f}"; then
+  [ -e "${top}/.claude" ] || [ -L "${top}/.claude" ] || mkdir "${top}/.claude"
+  # The link is made from inside the folder, so a later swap of its name leads nowhere else.
+  if cd -P "${top}/.claude" 2> /dev/null; then
+    folder=$(pwd -P)
+    if [ "${folder}" = "${root}/.claude" ] && [ ! -e "${f##*/}" ] && [ ! -L "${f##*/}" ]; then
+      ln -s -- "${main}/${f}" "${f##*/}"
+    fi
+  fi
 fi
 exit 0

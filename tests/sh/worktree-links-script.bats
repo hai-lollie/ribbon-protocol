@@ -523,3 +523,69 @@ setup() {
   assert_success
   [[ -z "$(ls -A "${SANDBOX}/shared")" ]]
 }
+
+@test 'worktree gets no link to settings that only name the sums file' {
+  new_sandbox
+  mkdir "${PROJ}/.claude"
+  printf '{"model": ".ribbon/skills and SHA256SUMS"}\n' > "${PROJ}/.claude/settings.local.json"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b words "${WT}"
+
+  run bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
+
+  assert_success
+  [[ ! -e "${WT}/.claude" ]]
+}
+
+@test 'worktree whose claude folder is a file keeps it and gets no settings link' {
+  new_sandbox
+  install example-project "${PROJ}"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q --no-checkout -b file "${WT}"
+  rm -rf "${WT:?}/.claude"
+  printf 'mine\n' > "${WT}/.claude"
+
+  run bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
+
+  assert_success
+  [[ "$(cat "${WT}/.claude")" = mine ]]
+}
+
+@test 'worktree gets no settings link when the main claude folder is a link' {
+  new_sandbox
+  install example-project "${PROJ}"
+  mv "${PROJ}/.claude" "${SANDBOX}/shared"
+  ln -s "${SANDBOX}/shared" "${PROJ}/.claude"
+  WT="${SANDBOX}/wt"
+
+  gitc worktree add -q -b linked "${WT}"
+
+  [[ ! -e "${WT}/.claude" ]]
+}
+
+@test 'worktree settings link stays inside when its claude folder is swapped for a link' {
+  new_sandbox
+  install example-project "${PROJ}"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q --no-checkout -b swapped "${WT}"
+  rm -rf "${WT:?}/.claude"
+  mkdir "${WT}/.claude" "${SANDBOX}/shared" "${SANDBOX}/bin"
+  # The stand-in ln swaps the folder at the last moment, then makes the link.
+  cat > "${SANDBOX}/bin/ln" << 'SH'
+#!/bin/sh
+case $* in
+  *settings.local.json)
+    mv "${WT}/.claude" "${WT}/moved"
+    /bin/ln -s "${SHARED}" "${WT}/.claude"
+    ;;
+esac
+exec /bin/ln "$@"
+SH
+  chmod +x "${SANDBOX}/bin/ln"
+
+  run env WT="${WT}" SHARED="${SANDBOX}/shared" PATH="${SANDBOX}/bin:${PATH}" \
+    bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
+
+  assert_success
+  [[ -L "${WT}/.claude" && -z "$(ls -A "${SANDBOX}/shared")" ]]
+}

@@ -387,9 +387,11 @@ The settings, `.claude/settings.local.json`, hold one `Skill(<id>)` deny rule fo
 a `PreToolUse` hook that stops every tool call while a step file differs from `SHA256SUMS`, or
 while `sha256sum` is not on the `PATH`. The hook finds a changed or half-written step file;
 whoever can change `SHA256SUMS` too passes it. The install records its own entries in the
-instance's `.ribbon/settings-record`: a rule or a hook that was there before stays yours. It
-refuses a project whose Git tracks `.claude/settings.local.json`, since the hook names a folder
-of your machine.
+instance's `.ribbon/settings-record`: a rule or a hook that was there before stays yours. An
+install, an update and an uninstall that change the file write it as two-space JSON: every value
+of yours stays, its layout may not. A project has one instance: uninstall the first before you
+install another. The installer refuses a project whose Git tracks `.claude/settings.local.json`,
+since the hook names a folder of your machine.
 
 The installer writes the step files and then `SHA256SUMS` through directory descriptors bound to
 the instance; `--update` writes them again and retires each step file that the template no

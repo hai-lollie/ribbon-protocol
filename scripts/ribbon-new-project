@@ -729,6 +729,7 @@ validate_write_destinations() {
     planned+=("${INSTANCE}/.ribbon/skills/${installed}")
   done
   planned+=("${INSTANCE}/docs/README.md" "${INSTANCE}/project-repo")
+  planned+=("${SETTINGS_ROOT}/.claude/settings.local.json")
   if ((UPDATE == 1)); then
     visit_instance_template_refreshes plan_write_destination
   fi
@@ -1143,6 +1144,8 @@ except OSError:
     refuse()
 fields = data.split(b"\0")
 if fields[0] != b"ribbon-standalone-settings-record-v1" or (len(fields) - 2) % 3 or fields[-1]:
+    refuse()
+if len(data) > 1024 * 1024:
     refuse()
 rows, made, seen = [], "", set()
 for index in range(1, len(fields) - 1, 3):
@@ -1636,8 +1639,9 @@ Final artifacts are written into the project repo: ${PROJECT_REPO}/docs/adrs and
 EOF
 }
 
+# The checkout that holds the settings: the uninstall starts from it.
 write_pointer() {
-  printf '%s\n' "${PROJECT_REPO}" | write_through_temp "${INSTANCE}/project-repo"
+  printf '%s\n' "${SETTINGS_ROOT}" | write_through_temp "${INSTANCE}/project-repo"
 }
 
 # Append, or replace the old block through a temp file and os.replace; bytes outside it stay.

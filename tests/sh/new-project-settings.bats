@@ -245,6 +245,65 @@ PY
   assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
 }
 
+@test 'update refuses a record over 1 MiB before any write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  # Valid rows fill the first 1 MiB and one byte; the junk after them is past a bounded read.
+  python3 - "${instance}/.ribbon/settings-record" << 'PY'
+import hashlib
+import json
+import sys
+
+row = b"deny\0%s\0%s\0"
+version = b"ribbon-standalone-settings-record-v1\0"
+size = 1024 * 1024 + 1 - len(version) - len(row % (b"", b"0" * 64))
+name = "x" * size
+mark = hashlib.sha256(json.dumps(name).encode()).hexdigest()
+with open(sys.argv[1], "wb") as stream:
+    stream.write(version + row % (name.encode(), mark.encode()) + b"junk")
+PY
+  cp -a "${instance}" "${SANDBOX}/instance-before"
+
+  run install --update example-project "${repo}"
+
+  assert_failure
+  assert_output --partial 'invalid settings record'
+  assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+}
+
+@test 'update refuses a read only settings file before any write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  chmod 0444 "${repo}/.claude/settings.local.json"
+  cp -a "${instance}" "${SANDBOX}/instance-before"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+
+  run install --update example-project "${repo}"
+
+  assert_failure
+  assert_output --partial "not writable: ${repo}/.claude/settings.local.json"
+  assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+}
+
+@test 'install refuses a read only settings file before it makes the instance' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  mkdir -p "${repo}/.claude"
+  printf '{}\n' > "${repo}/.claude/settings.local.json"
+  chmod 0444 "${repo}/.claude/settings.local.json"
+
+  run install example-project "${repo}"
+
+  assert_failure
+  assert_output --partial "not writable: ${repo}/.claude/settings.local.json"
+  [[ ! -e "${PROJECTS}/example-project" ]]
+}
+
 @test 'update of an install with no record adds the entries and records them' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"

@@ -866,3 +866,16 @@ EOF
   assert_files_equal "${SANDBOX}/settings-before" "${settings}"
   assert_linked .claude/settings.local.json
 }
+
+@test 'uninstall works after an update from a linked worktree' {
+  new_sandbox
+  install example-project "${PROJ}"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b linked "${WT}"
+  install --update example-project "${WT}"
+
+  run uninstall example-project --remove-ribbon --yes
+
+  assert_success
+  [[ ! -e "${PROJ}/.claude" ]]
+}
