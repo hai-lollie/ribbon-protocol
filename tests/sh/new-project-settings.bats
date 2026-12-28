@@ -366,6 +366,7 @@ PY
 @test 'the summary asks to ignore both personal files' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project"
+  make_git_project "${repo}"
 
   run install example-project "${repo}"
 

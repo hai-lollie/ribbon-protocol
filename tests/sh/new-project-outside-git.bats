@@ -1,0 +1,63 @@
+#!/usr/bin/env bats
+# The standalone installer in a project that is not a Git repository.
+# The gate reads the next line and runs the suite again with RIBBON_TEST_TOOLS=macos-coreutils.
+# ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
+
+setup_file() {
+  bats_require_minimum_version 1.5.0
+  load 'test_helper/common'
+  load 'test_helper/new-project'
+  find_host_gnu_realpath
+  make_stock_macos
+  make_homebrew_coreutils
+  apply_the_tool_set
+}
+
+setup() {
+  load 'test_helper/common'
+  load 'test_helper/new-project'
+  new_sandbox
+  REPO="${SANDBOX}/repos/example-project"
+}
+
+# The two lists of a summary, as a project outside Git reads them.
+two_lists() {
+  cat << 'TEXT'
+  commit:          AGENTS.md, docs/adrs/ and docs/diagrams/
+  keep out:        AGENTS.local.md and .claude/settings.local.json, and CLAUDE.md or CLAUDE.local.md when it is a link of yours
+TEXT
+}
+
+@test 'an install outside Git says what to commit and what to keep out' {
+  run --separate-stderr install example-project "${REPO}"
+
+  assert_success
+  assert_output --partial "$(two_lists)"
+  refute_output --partial 'gitignore:'
+}
+
+@test 'an update outside Git says it too' {
+  run --separate-stderr install example-project "${REPO}"
+  assert_success
+
+  run --separate-stderr install --update example-project "${REPO}"
+
+  assert_success
+  assert_output --partial "$(two_lists)"
+}
+
+@test 'an install and an update outside Git only ask whether the folder is in Git' {
+  mkdir "${SANDBOX}/logged"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/git-calls"\nexec "%s" "$@"\n' \
+    "${SANDBOX}" "$(command -v git)" > "${SANDBOX}/logged/git"
+  chmod +x "${SANDBOX}/logged/git"
+  PATH="${SANDBOX}/logged:${PATH}" run install example-project "${REPO}"
+  assert_success
+  PATH="${SANDBOX}/logged:${PATH}" run install --update example-project "${REPO}"
+  assert_success
+
+  run grep -vE "^-C ${REPO} rev-parse " "${SANDBOX}/git-calls"
+
+  assert_failure 1
+  assert_output ''
+}

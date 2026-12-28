@@ -39,6 +39,10 @@ readonly POINTER_COMMIT_HOLDS_MORE='but that commit holds more than the pointer 
 readonly OLD_WORKTREE_HOOK_DIGEST_RIBBON1='40beefad9e13ccb8fe45b05609a22aa03d1271ebf72d84bc3e5004bbab20eb68'
 readonly OLD_WORKTREE_HOOK_DIGEST_RIBBON2='74821b0b6d525fa382265d29c6558075d38ed1924e83df1b2844d57c24c4fbf2'
 
+# Outside Git the summary says what the user puts under version control, and what stays out.
+readonly OUTSIDE_GIT_FILES='  commit:          AGENTS.md, docs/adrs/ and docs/diagrams/
+  keep out:        AGENTS.local.md and .claude/settings.local.json, and CLAUDE.md or CLAUDE.local.md when it is a link of yours'
+
 # State set by parse_args and consumed by the pipeline below.
 FORCE=0
 UPDATE=0
@@ -2158,6 +2162,8 @@ print_summary() {
     not_removed+="${not_removed_separator}rules/${entry}"
     not_removed_separator=', '
   done
+  local files_line='  gitignore:       add AGENTS.local.md and .claude/settings.local.json — they are personal to this machine'
+  in_a_git_work_tree || files_line="${OUTSIDE_GIT_FILES}"
   [[ -z "${not_removed}" ]] \
     || rules_line+=$'\n'"  not removed:     ${not_removed} (each is in ${INSTANCE}/rules; remove it, then commit the removal)"
   cat << EOF
@@ -2171,7 +2177,7 @@ ${mode} Ribbon Protocol instance for ${PROJECT_NAME}:
   AGENTS.local.md: ${local_note}
   AGENTS.md:       ${pointer_note}
   rules:           ${rules_line}
-  gitignore:       add AGENTS.local.md and .claude/settings.local.json — they are personal to this machine
+${files_line}
   herdr:           the overlay's rules are in the step files, ${INSTANCE}/.ribbon/skills
   settings:        a deny rule per step and the step files' hook, in .claude/settings.local.json
   worktrees:       ${WORKTREE_NOTE}

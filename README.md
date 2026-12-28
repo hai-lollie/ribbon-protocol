@@ -203,6 +203,13 @@ Homebrew's `bin` must come before `/bin` on `PATH`, which `brew shellenv` arrang
 installers find Homebrew's `grealpath` on their own. Both refuse a `TMPDIR` inside the project, its
 Git folder or the instance: set it elsewhere.
 
+**Not using Git?** Both installers work in a project under another version control system, or
+under none: they write the same files, commit nothing, and their summary lists what to commit and
+what to keep out. A full install's agents then read the step files in the project's folder, and
+nothing blocks a call when one changes; a standalone install checks its own as everywhere. The
+protocol's rules on branches, worktrees and commits still need Git: an agent that meets one stops
+and asks you.
+
 **A clean Git tree.** In a Git repository, a seed, a rules amendment, an update and a standalone
 install or `--force` need a work tree with no uncommitted change to a tracked file; untracked
 files are fine. They stop before writing anything otherwise: commit or stash the change, then run
