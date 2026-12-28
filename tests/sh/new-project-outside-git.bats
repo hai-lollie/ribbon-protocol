@@ -58,6 +58,56 @@ TEXT
   assert_output --partial '  keep out:        local/AGENTS.local.md, AGENTS.local.md and '
 }
 
+@test 'an install outside Git names a linked file whose folder has an ampersand' {
+  mkdir "${REPO}/a&b"
+  : > "${REPO}/a&b/AGENTS.local.md"
+  ln -s 'a&b/AGENTS.local.md' "${REPO}/AGENTS.local.md"
+
+  run --separate-stderr install example-project "${REPO}"
+
+  assert_success
+  assert_output --partial '  keep out:        a&b/AGENTS.local.md, AGENTS.local.md and '
+}
+
+@test 'an install refuses a .git that Git does not read as a repository, before any write' {
+  mkdir "${REPO}/.git"
+  cp -a "${REPO}" "${SANDBOX}/repo-before"
+
+  run --separate-stderr install example-project "${REPO}"
+
+  assert_failure 1
+  assert_stderr --partial 'cannot tell whether'
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${REPO}"
+}
+
+@test 'an install refuses when Git fails once at the last check of the work tree' {
+  git init -q "${REPO}"
+  git -C "${REPO}" config user.email test@example.com
+  git -C "${REPO}" config user.name test
+  git -C "${REPO}" add -A
+  git -C "${REPO}" commit -qm init
+  echo 'A change of the user' >> "${REPO}/AGENTS.md"
+  cp -a "${REPO}" "${SANDBOX}/repo-before"
+  mkdir "${SANDBOX}/failing"
+  cat > "${SANDBOX}/failing/git" << SH
+#!/bin/sh
+case "\$*" in
+  *' worktree list '*) : > "${SANDBOX}/listed" ;;
+  *' rev-parse --is-inside-work-tree')
+    [ -e "${SANDBOX}/listed" ] && [ ! -e "${SANDBOX}/failed" ] \\
+      && { : > "${SANDBOX}/failed"; echo 'fatal: read error' >&2; exit 128; } ;;
+esac
+exec "$(command -v git)" "\$@"
+SH
+  chmod +x "${SANDBOX}/failing/git"
+
+  PATH="${SANDBOX}/failing:${PATH}" run --separate-stderr install example-project "${REPO}"
+
+  assert_failure 1
+  assert_stderr --partial 'cannot tell whether'
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${REPO}"
+}
+
 @test 'an install and an update outside Git only ask whether the folder is in Git' {
   mkdir "${SANDBOX}/logged"
   printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/git-calls"\nexec "%s" "$@"\n' \

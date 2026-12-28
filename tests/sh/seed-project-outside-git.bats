@@ -97,6 +97,71 @@ TEXT
   assert_output "$(cd "${REPO}" && find .ribbon/skills -type f | LC_ALL=C sort)"
 }
 
+@test 'an update after git init does not report an error of Git' {
+  run --separate-stderr seed "${REPO}" < /dev/null
+  assert_success
+  git init -q -b main "${REPO}"
+  git -C "${REPO}" config user.email test@example.com
+  git -C "${REPO}" config user.name test
+
+  run --separate-stderr seed --update "${REPO}" < /dev/null
+
+  assert_success
+  refute_stderr --partial 'fatal:'
+}
+
+# The project, committed on a branch that is not main.
+commit_on_trunk() {
+  git init -q -b trunk "${REPO}" || return 1
+  git -C "${REPO}" config user.email test@example.com || return 1
+  git -C "${REPO}" config user.name test || return 1
+  git -C "${REPO}" add -A || return 1
+  git -C "${REPO}" commit -qm init
+}
+
+@test 'a seed in a repository without main says that the core reads main' {
+  commit_on_trunk
+
+  run --separate-stderr seed "${REPO}" < /dev/null
+
+  assert_success
+  assert_line '  main:           no such branch here, and the core reads each step file from it'
+}
+
+@test 'an update that changes nothing in a repository without main says it too' {
+  commit_on_trunk
+  run --separate-stderr seed "${REPO}" < /dev/null
+  assert_success
+
+  run --separate-stderr seed --update "${REPO}" < /dev/null
+
+  assert_success
+  assert_output --partial 'Nothing to update'
+  assert_line '  main:           no such branch here, and the core reads each step file from it'
+}
+
+@test 'an update in a repository without main says that the core reads main' {
+  run --separate-stderr seed "${REPO}" < /dev/null
+  assert_success
+  commit_on_trunk
+
+  run --separate-stderr seed --update "${REPO}" < /dev/null
+
+  assert_success
+  assert_line '  main:           no such branch here, and the core reads each step file from it'
+}
+
+@test 'a seed refuses a .git that Git does not read as a repository, before any write' {
+  mkdir "${REPO}/.git"
+  cp -a "${REPO}" "${SANDBOX}/project-before"
+
+  run --separate-stderr seed "${REPO}" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'cannot tell whether'
+  project_unchanged_since "${SANDBOX}/project-before" "${REPO}"
+}
+
 @test 'a seed refuses a Git that fails once, before any write' {
   git init -q "${REPO}"
   git -C "${REPO}" config user.email test@example.com

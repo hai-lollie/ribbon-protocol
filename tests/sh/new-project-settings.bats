@@ -482,6 +482,22 @@ PY
   assert_equal "$(record_rows "${instance}")" "$(fresh_record_rows "${instance}")"
 }
 
+@test 'a force that stops before the settings keeps the record of the entries' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" before
+  run install example-project "${repo}"
+  assert_success
+  before="$(record_rows "${instance}")"
+  make_a_template_that_stops ribbon-bound-writes.py SHA256SUMS
+
+  INSTALLER="${SANDBOX}/template/scripts/ribbon-new-project" run install example-project "${repo}" --force
+
+  assert_failure
+  assert_output --partial 'ribbon-new-project: stopped at SHA256SUMS'
+  run record_rows "${instance}"
+  assert_output "${before}"
+}
+
 @test 'the summary names the settings entries' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project"

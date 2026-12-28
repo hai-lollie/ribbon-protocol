@@ -404,28 +404,12 @@ collect_existing_project_docs_and_rules() {
   done
 }
 
-# Any rev-parse failure but Git's own "not a repository" line refuses (HC2.1), before any write.
-refuse_a_repository_git_cannot_read() {
-  local project="$1" message status=0
-  message="$(LC_ALL=C git -C "${project}" rev-parse --is-inside-work-tree 2>&1 > /dev/null)" \
-    || status=$?
-  if ((status == 0)); then
-    return 0
-  fi
-  if [[ "${message}" != 'fatal: not a git repository (or any '* ]]; then
-    printf '%s\n' "${message}" >&2
-    die "cannot tell whether ${project} is in a Git repository: git rev-parse failed (its message is above)"
-  fi
-}
-
 # After the last question, so a tracked change while one waits is caught; no ignore file read (HC2).
 refuse_an_unclean_work_tree() {
   local inside status comparison
   local -a comparisons=('' '--cached')
-  inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2> /dev/null)" \
-    || {
-      refuse_a_repository_git_cannot_read "${PROJECT_REPO}"; return 0
-    }
+  inside="$(git_work_tree_answer "${PROJECT_REPO}")" || exit 1
+  [[ -n "${inside}" ]] || return 0
   [[ "${inside}" == true ]] \
     || die "${PROJECT_REPO} is a Git repository without a work tree; run the installer in a checkout of it"
   for comparison in "${comparisons[@]}"; do
@@ -481,7 +465,7 @@ refuse_scratch_inside_a_destination() {
     if [[ -d "${installed}" ]]; then destinations+=("${installed}"); fi
   fi
   if [[ -n "${project}" && -d "${project}" ]]; then
-    refuse_a_repository_git_cannot_read "${project}"
+    git_work_tree_answer "${project}" > /dev/null
     read_path_keeping_trailing_newlines git_dir git -C "${project}" rev-parse --path-format=absolute --git-dir 2> /dev/null \
       || git_dir=''
     read_path_keeping_trailing_newlines git_common_dir git -C "${project}" rev-parse --path-format=absolute --git-common-dir 2> /dev/null \
@@ -707,8 +691,15 @@ canonical_path() {
 # Only after validation and confirmation; rules/ and tmp/ stay, and find's failure stops first.
 rebuild_instance() {
   ((NEEDS_REBUILD == 1)) || return 0
-  local listing="${RENDER_WORK_DIR}/instance-entries"
-  if ! find "${INSTANCE}" -mindepth 1 -maxdepth 1 ! -name rules ! -name tmp -print0 > "${listing}"; then
+  local listing="${RENDER_WORK_DIR}/instance-entries" record="${INSTANCE}/.ribbon/settings-record"
+  local -a kept=(! -name rules ! -name tmp) inside=()
+  # A run that stops before the settings leaves the record, so an uninstall still knows its entries.
+  if [[ ! -L "${INSTANCE}/.ribbon" && -f "${record}" ]]; then
+    kept+=(! -name .ribbon)
+    inside=("${INSTANCE}/.ribbon" -mindepth 1 -maxdepth 1 ! -name settings-record -print0)
+  fi
+  if ! find "${INSTANCE}" -mindepth 1 -maxdepth 1 "${kept[@]}" -print0 > "${listing}" \
+    || { ((${#inside[@]} > 0)) && ! find "${inside[@]}" >> "${listing}"; }; then
     die "cannot list ${INSTANCE} for --force"
   fi
   local entry
@@ -2176,7 +2167,8 @@ print_summary() {
     files_line="${OUTSIDE_GIT_FILES}"
     # The block is in the file that a linked AGENTS.local.md leads to.
     if [[ "${LOCAL_BLOCK_TARGET}" == "${PROJECT_REPO}"/* && "${LOCAL_BLOCK_TARGET}" != "${PROJECT_REPO}/AGENTS.local.md" ]]; then
-      files_line="${files_line/keep out:        /keep out:        ${LOCAL_BLOCK_TARGET#"${PROJECT_REPO}"/}, }"
+      # Joined, not substituted: Bash reads an & of the path as the matched text.
+      files_line="${OUTSIDE_GIT_FILES%%AGENTS.local.md*}${LOCAL_BLOCK_TARGET#"${PROJECT_REPO}"/}, AGENTS.local.md${OUTSIDE_GIT_FILES#*AGENTS.local.md}"
     fi
   fi
   [[ -z "${not_removed}" ]] \
