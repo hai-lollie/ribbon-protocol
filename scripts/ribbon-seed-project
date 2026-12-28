@@ -30,8 +30,14 @@ readonly INSTALL_RECEIPT='docs/.ribbon-full-install-receipt'
 readonly SEED_STAMP_PATTERN='Seeded from the Ribbon Protocol, ribbon [0-9]+\.'
 # The temporary directory's lines in the summaries, as the contract words them.
 readonly TEMPORARY_DIRECTORY_LINE="  .ribbon/tmp/    the architect's and the coders' scratch, ignored by Git; kept by --uninstall"
+readonly TEMPORARY_DIRECTORY_OUTSIDE_GIT_LINE="  .ribbon/tmp/    the architect's and the coders' scratch; kept by --uninstall"
 readonly TEMPORARY_DIRECTORY_UNIGNORED_LINE="  .ribbon/tmp/    the architect's and the coders' scratch; Git may not ignore it: its .gitignore is not Ribbon's; kept by --uninstall"
 readonly TEMPORARY_DIRECTORY_NOT_MADE_LINE="  .ribbon/tmp/    not made: this is a linked worktree, and the temporary directory is the main checkout's"
+
+# Outside Git the summary says what the user puts under version control, and what stays out.
+readonly OUTSIDE_GIT_NOTE='not a git repository, nothing committed
+  commit:         AGENTS.md, .claude/settings.json, .ribbon/skills/, docs/ with its two .ribbon-full-install records, rules/
+  keep out:       .ribbon/tmp/, the scratch of this machine'
 
 # State set by parse_args and consumed by the pipeline below.
 RIBBON_HOME=''
@@ -544,6 +550,11 @@ write_seed_record() {
   WRITTEN_PATHS+=("${SEED_RECORD}")
 }
 
+# Whether Git ignores the project's path; outside Git nothing is ignored, and Git is not asked.
+git_ignores() {
+  in_a_git_work_tree && git -C "${PROJECT_REPO}" check-ignore -q -- "$1" 2> /dev/null
+}
+
 prepare_seed_record() {
   local rel
   for rel in "${SEED_RECORD}" "${INSTALL_RECEIPT}"; do
@@ -551,7 +562,7 @@ prepare_seed_record() {
       die "reserved install metadata already exists: ${rel}"
     fi
     validate_instruction_destination "${rel}"
-    if git -C "${PROJECT_REPO}" check-ignore -q -- "${rel}" 2> /dev/null; then
+    if git_ignores "${rel}"; then
       die "seed record is ignored by Git: ${rel}; allow it before installing"
     fi
   done
@@ -809,13 +820,16 @@ prepare_render_dir() {
 }
 
 render_protocol() {
+  # Outside Git no commit holds a step file, so that core reads the project's own files.
+  local core="core-structure.md"
+  in_a_git_work_tree || core="outside-git-core-structure.md"
   prepare_render_dir
   BLOCK_FILE="${RENDER_DIR}/block"
   STEP_LIST_FILE="${RENDER_DIR}/steps"
   if [[ -n "${BLOCK_KEEP_FROM}" ]]; then
-    run_renderer "${BLOCK_FILE}" --core --keep-from "${BLOCK_KEEP_FROM}" core-structure.md
+    run_renderer "${BLOCK_FILE}" --core --keep-from "${BLOCK_KEEP_FROM}" "${core}"
   else
-    run_renderer "${BLOCK_FILE}" --core core-structure.md
+    run_renderer "${BLOCK_FILE}" --core "${core}"
   fi
   run_renderer "${STEP_LIST_FILE}" --steps core-structure.md
   local path installed index=0 mode
@@ -839,7 +853,7 @@ prepare_step_files() {
   local rel
   for rel in "${STEP_FILES[@]}"; do
     validate_instruction_destination "${rel}"
-    if git -C "${PROJECT_REPO}" check-ignore -q -- "${rel}" 2> /dev/null; then
+    if git_ignores "${rel}"; then
       die "step file is ignored by Git: ${rel}; allow it before installing"
     fi
   done
@@ -867,8 +881,7 @@ prepare_write_paths() {
   for rel in "$@"; do
     [[ -n "${rel}" ]] || continue
     path="${PROJECT_REPO}/${rel}"
-    if git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree > /dev/null 2>&1 \
-      && git -C "${PROJECT_REPO}" check-ignore -q -- "${rel}" 2> /dev/null; then
+    if git_ignores "${rel}"; then
       die "${rel} is ignored by Git; allow it before installing"
     fi
     directory="${path%/*}"
@@ -1154,6 +1167,8 @@ PY
 temporary_directory_line() {
   if is_linked_worktree; then
     printf '%s\n' "${TEMPORARY_DIRECTORY_NOT_MADE_LINE}"
+  elif ! in_a_git_work_tree; then
+    printf '%s\n' "${TEMPORARY_DIRECTORY_OUTSIDE_GIT_LINE}"
   elif ribbon_owns_the_temporary_gitignore; then
     printf '%s\n' "${TEMPORARY_DIRECTORY_LINE}"
   else
@@ -1181,7 +1196,7 @@ commit_seed() {
       -- "${literal_specs[@]}"
     COMMIT_NOTE="committed as 'Seed the Ribbon Protocol, ${version}'"
   else
-    COMMIT_NOTE='not a git repository, nothing committed'
+    COMMIT_NOTE="${OUTSIDE_GIT_NOTE}"
   fi
 }
 
@@ -1378,7 +1393,7 @@ commit_amend() {
       -- "${literal_specs[@]}"
     COMMIT_NOTE="committed as 'Add Ribbon coding rules, ${version}'"
   else
-    COMMIT_NOTE='not a git repository, nothing committed'
+    COMMIT_NOTE="${OUTSIDE_GIT_NOTE}"
   fi
 }
 
@@ -1914,7 +1929,7 @@ commit_update() {
       -- "${literal_specs[@]}"
     COMMIT_NOTE="committed as 'Update the Ribbon Protocol, ${version}'"
   else
-    COMMIT_NOTE='not a git repository, nothing committed'
+    COMMIT_NOTE="${OUTSIDE_GIT_NOTE}"
   fi
 }
 
@@ -1927,6 +1942,7 @@ print_update_summary() {
     if ((RULES_KEPT > 0)); then
       printf '  rules/          %s\n' "${RULES_SUMMARY}"
     fi
+    in_a_git_work_tree || printf '  git:            %s\n' "${OUTSIDE_GIT_NOTE}"
     return 0
   fi
   # $(temporary_directory_line) in the text below: a summary line; the run's work is done.
