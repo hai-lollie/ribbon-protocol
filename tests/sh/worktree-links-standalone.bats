@@ -931,3 +931,49 @@ assert_acts_on_the_main_checkout() {
   assert_output --partial "Git tracks .claude/settings.local.json in ${WT}, a personal file"
   diff -r --no-dereference "${SANDBOX}/project-before" "${PROJ}"
 }
+
+# Refuse a run from the worktree WT, whose NAME links to one of the instance's step files.
+assert_refuses_the_worktree_link() {
+  local name="$1" message="$2" instance="${PROJECTS}/example-project"
+  mkdir -p "${WT}/docs"
+  ln -sfn "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md" "${WT}/${name}"
+  cp -a "${PROJ}" "${SANDBOX}/project-before"
+  cp -a "${instance}" "${SANDBOX}/instance-before"
+
+  run install "${@:3}" example-project "${WT}"
+
+  assert_failure 1
+  assert_output --partial "${message}"
+  diff -r --no-dereference "${SANDBOX}/project-before" "${PROJ}"
+  diff -r --no-dereference "${SANDBOX}/instance-before" "${instance}"
+}
+
+@test 'update refuses a document of the calling worktree that links to a step file' {
+  new_sandbox
+  install_and_commit_the_pointer
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b linked "${WT}"
+
+  assert_refuses_the_worktree_link docs/manual.md \
+    "SKILL.md would change existing project path: ${WT}/docs/manual.md" --update
+}
+
+@test 'update refuses an instruction file of the calling worktree that links to a step file' {
+  new_sandbox
+  install_and_commit_the_pointer
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b linked "${WT}"
+
+  assert_refuses_the_worktree_link CLAUDE.local.md \
+    "SKILL.md would change existing project path: ${WT}/CLAUDE.local.md" --update
+}
+
+@test 'force refuses a document of the calling worktree that links to a step file' {
+  new_sandbox
+  install_and_commit_the_pointer
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b linked "${WT}"
+
+  assert_refuses_the_worktree_link docs/manual.md \
+    "${WT}/docs/manual.md points inside the instance; refusing to seed or rebuild" --force
+}

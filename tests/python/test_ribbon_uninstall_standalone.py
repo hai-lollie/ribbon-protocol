@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -285,3 +286,25 @@ def test_a_record_over_1_mib_is_refused(program):
     assert str(refused.value) == (
         "ribbon-new-project: invalid settings record: record; nothing removed"
     )
+
+
+def test_a_record_of_any_size_is_refused_after_a_bounded_read(program, tmp_path):
+    folder = tmp_path / ".ribbon"
+    folder.mkdir()
+    record = folder / "settings-record"
+    with record.open("wb") as stream:
+        stream.truncate(4 * 1024 * 1024)
+    program.instance = str(tmp_path)
+
+    tracemalloc.start()
+    try:
+        with pytest.raises(SystemExit) as refused:
+            program.plan_settings([])
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    assert str(refused.value) == (
+        f"ribbon-new-project: invalid settings record: {record}; nothing removed"
+    )
+    assert peak < 8 * 1024 * 1024

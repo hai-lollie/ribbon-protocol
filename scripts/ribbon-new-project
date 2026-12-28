@@ -359,11 +359,20 @@ validate_instance_write_directories() {
   done
 }
 
+# The checkout, and the worktree that called for it: neither may read a file that the run writes.
 collect_existing_project_docs_and_rules() {
   local name path listing
-  local -a roots=()
-  for name in docs rules; do
-    path="${PROJECT_REPO}/${name}"
+  local -a roots=() paths=("${PROJECT_REPO}"/{docs,rules})
+  if [[ ! "${GIVEN_REPO}" -ef "${PROJECT_REPO}" ]]; then
+    paths+=("${GIVEN_REPO}"/{docs,rules})
+    for name in AGENTS.md AGENTS.local.md CLAUDE.md CLAUDE.local.md; do
+      path="${GIVEN_REPO}/${name}"
+      if [[ ! -L "${path}" ]] || path_uses_instance "${path}"; then
+        EXISTING_PROJECT_DOCS_AND_RULES+=("${path}")
+      fi
+    done
+  fi
+  for path in "${paths[@]}"; do
     if [[ -L "${path}" && -d "${path}" ]]; then
       die "unsafe project directory link: ${path}"
     fi
