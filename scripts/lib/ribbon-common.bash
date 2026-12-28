@@ -99,10 +99,19 @@ validate_existing_project_paths() {
 }
 
 # A bare repository answers 'false' with exit 0, and is no work tree (R6.4).
+# Git answers once for a project: a later failure of Git never reads as "outside Git".
 in_a_git_work_tree() {
-  local inside
-  inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2> /dev/null)" || return 1
-  [[ "${inside}" == true ]]
+  local answer
+  if [[ "${GIT_ANSWERED_FOR:-}" != "${PROJECT_REPO}" ]]; then
+    if ! answer="$(LC_ALL=C git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2>&1)" \
+      && [[ "${answer}" != 'fatal: not a git repository (or any '* ]]; then
+      printf '%s\n' "${answer}" >&2
+      die "cannot tell whether ${PROJECT_REPO} is in a Git repository: git rev-parse failed (its message is above)"
+    fi
+    GIT_ANSWERED_FOR="${PROJECT_REPO}"
+    GIT_ANSWER="${answer##*$'\n'}"
+  fi
+  [[ "${GIT_ANSWER}" == true ]]
 }
 
 # The worktree links need Git 2.56.1 or newer (H1); an unreadable version is refused, never guessed.

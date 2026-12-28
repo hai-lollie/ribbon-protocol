@@ -38,6 +38,8 @@ readonly TEMPORARY_DIRECTORY_NOT_MADE_LINE="  .ribbon/tmp/    not made: this is 
 readonly OUTSIDE_GIT_NOTE='not a git repository, nothing committed
   commit:         AGENTS.md, .claude/settings.json, .ribbon/skills/, docs/ with its two .ribbon-full-install records, rules/
   keep out:       .ribbon/tmp/, the scratch of this machine'
+readonly OUTSIDE_GIT_RULES_NOTE='not a git repository, nothing committed
+  commit:         rules/'
 
 # State set by parse_args and consumed by the pipeline below.
 RIBBON_HOME=''
@@ -1393,7 +1395,7 @@ commit_amend() {
       -- "${literal_specs[@]}"
     COMMIT_NOTE="committed as 'Add Ribbon coding rules, ${version}'"
   else
-    COMMIT_NOTE="${OUTSIDE_GIT_NOTE}"
+    COMMIT_NOTE="${OUTSIDE_GIT_RULES_NOTE}"
   fi
 }
 
@@ -1917,7 +1919,8 @@ commit_update() {
   if in_a_git_work_tree; then
     local -a literal_specs=()
     local p
-    for p in "${UPDATED_PATHS[@]}"; do
+    # The core reads the step files from a commit: one that no commit holds yet goes in too.
+    for p in "${UPDATED_PATHS[@]}" "${STEP_FILES[@]}"; do
       literal_specs+=(":(literal)${p}")
     done
     git -C "${PROJECT_REPO}" add -- "${literal_specs[@]}"

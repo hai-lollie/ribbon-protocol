@@ -208,14 +208,14 @@ only_the_temporary_directory_remains() {
   assert_files_equal "${BATS_TEST_TMPDIR}/gitignore-expected" "${temporary}/.gitignore"
 }
 
-# Every path below a folder with its own mode, a link's included, one a line.
+# A folder and every path below it with its own mode, a link's included, one a line.
 modes_of() {
   python3 - "$1" << 'PY'
 import os
 import sys
 
 os.chdir(sys.argv[1])
-paths = [os.path.join(top, name) for top, dirs, files in os.walk(".") for name in dirs + files]
+paths = ["."] + [os.path.join(top, name) for top, dirs, files in os.walk(".") for name in dirs + files]
 for path in sorted(paths):
     print(path, oct(os.lstat(path).st_mode & 0o7777))
 PY
@@ -225,7 +225,10 @@ PY
 project_unchanged_since() {
   run --separate-stderr diff -r "$1" "$2" || return 1
   assert_success || return 1
-  assert_equal "$(modes_of "$2")" "$(modes_of "$1")"
+  local before after || return 1
+  before="$(modes_of "$1")" || return 1
+  after="$(modes_of "$2")" || return 1
+  assert_equal "${after}" "${before}"
 }
 
 # The line after the first line starting with the text; match at EOF, empty, 0, else; NUL refused.

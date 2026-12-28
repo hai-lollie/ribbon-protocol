@@ -41,7 +41,8 @@ readonly OLD_WORKTREE_HOOK_DIGEST_RIBBON2='74821b0b6d525fa382265d29c6558075d38ed
 
 # Outside Git the summary says what the user puts under version control, and what stays out.
 readonly OUTSIDE_GIT_FILES='  commit:          AGENTS.md, docs/adrs/ and docs/diagrams/
-  keep out:        AGENTS.local.md and .claude/settings.local.json, and CLAUDE.md or CLAUDE.local.md when it is a link of yours'
+  keep out:        AGENTS.local.md and .claude/settings.local.json, and CLAUDE.md or CLAUDE.local.md when it is a link of yours
+  instance:        personal too; keep its folder out of any version control that covers it'
 
 # State set by parse_args and consumed by the pipeline below.
 FORCE=0
@@ -2169,7 +2170,13 @@ print_summary() {
     not_removed_separator=', '
   done
   local files_line='  gitignore:       add AGENTS.local.md and .claude/settings.local.json — they are personal to this machine'
-  in_a_git_work_tree || files_line="${OUTSIDE_GIT_FILES}"
+  if ! in_a_git_work_tree; then
+    files_line="${OUTSIDE_GIT_FILES}"
+    # The block is in the file that a linked AGENTS.local.md leads to.
+    if [[ "${LOCAL_BLOCK_TARGET}" == "${PROJECT_REPO}"/* && "${LOCAL_BLOCK_TARGET}" != "${PROJECT_REPO}/AGENTS.local.md" ]]; then
+      files_line="${files_line/keep out:        /keep out:        ${LOCAL_BLOCK_TARGET#"${PROJECT_REPO}"/}, }"
+    fi
+  fi
   [[ -z "${not_removed}" ]] \
     || rules_line+=$'\n'"  not removed:     ${not_removed} (each is in ${INSTANCE}/rules; remove it, then commit the removal)"
   cat << EOF

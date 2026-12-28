@@ -62,6 +62,7 @@ TEXT
   run cat "${REPO}/AGENTS.md"
 
   assert_output --partial "This project is not a Git repository"
+  assert_output --partial 'the generation is the files in the project'
   refute_output --partial 'git rev-parse main'
 }
 
@@ -82,6 +83,57 @@ TEXT
   refute_output --partial 'This project is not a Git repository'
 }
 
+@test 'an update after git init commits every step file that its core reads' {
+  run --separate-stderr seed "${REPO}" < /dev/null
+  assert_success
+  git init -q -b main "${REPO}"
+  git -C "${REPO}" config user.email test@example.com
+  git -C "${REPO}" config user.name test
+
+  run --separate-stderr seed --update "${REPO}" < /dev/null
+
+  assert_success
+  run git -C "${REPO}" ls-tree -r --name-only main -- .ribbon/skills
+  assert_output "$(cd "${REPO}" && find .ribbon/skills -type f | LC_ALL=C sort)"
+}
+
+@test 'a seed refuses a Git that fails once, before any write' {
+  git init -q "${REPO}"
+  git -C "${REPO}" config user.email test@example.com
+  git -C "${REPO}" config user.name test
+  git -C "${REPO}" add -A
+  git -C "${REPO}" commit -qm init
+  mkdir "${SANDBOX}/failing"
+  cat > "${SANDBOX}/failing/git" << SH
+#!/bin/sh
+case "\$*" in
+  *' rev-parse --is-inside-work-tree')
+    echo x >> "${SANDBOX}/asked"
+    [ "\$(grep -c x "${SANDBOX}/asked")" = 2 ] && { echo 'fatal: read error' >&2; exit 128; } ;;
+esac
+exec "$(command -v git)" "\$@"
+SH
+  chmod +x "${SANDBOX}/failing/git"
+  cp -a "${REPO}" "${SANDBOX}/project-before"
+
+  PATH="${SANDBOX}/failing:${PATH}" run --separate-stderr seed "${REPO}" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'cannot tell whether'
+  project_unchanged_since "${SANDBOX}/project-before" "${REPO}"
+}
+
+@test 'rules added outside Git to an older seed name only the rules' {
+  mkdir "${REPO}/docs"
+  printf 'Seeded from the Ribbon Protocol, ribbon 1.\n' > "${REPO}/docs/README.md"
+
+  run --separate-stderr seed --rule testing "${REPO}" < /dev/null
+
+  assert_success
+  assert_line '  commit:         rules/'
+  refute_output --partial '.ribbon'
+}
+
 @test 'a seed and an update outside Git only ask whether the folder is in Git' {
   mkdir "${SANDBOX}/logged"
   printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/git-calls"\nexec "%s" "$@"\n' \
@@ -92,7 +144,8 @@ TEXT
   PATH="${SANDBOX}/logged:${PATH}" run --separate-stderr seed --update "${REPO}" < /dev/null
   assert_success
 
-  run grep -vE "^-C ${REPO} rev-parse " "${SANDBOX}/git-calls"
+  run grep -vE "^-C ${REPO} rev-parse (--is-inside-work-tree|--path-format=absolute --git-(common-)?dir)$" \
+    "${SANDBOX}/git-calls"
 
   assert_failure 1
   assert_output ''

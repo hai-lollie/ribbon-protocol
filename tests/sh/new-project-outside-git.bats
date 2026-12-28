@@ -25,6 +25,7 @@ two_lists() {
   cat << 'TEXT'
   commit:          AGENTS.md, docs/adrs/ and docs/diagrams/
   keep out:        AGENTS.local.md and .claude/settings.local.json, and CLAUDE.md or CLAUDE.local.md when it is a link of yours
+  instance:        personal too; keep its folder out of any version control that covers it
 TEXT
 }
 
@@ -46,6 +47,17 @@ TEXT
   assert_output --partial "$(two_lists)"
 }
 
+@test 'an install outside Git keeps out the file that a linked AGENTS.local.md leads to' {
+  mkdir "${REPO}/local"
+  : > "${REPO}/local/AGENTS.local.md"
+  ln -s local/AGENTS.local.md "${REPO}/AGENTS.local.md"
+
+  run --separate-stderr install example-project "${REPO}"
+
+  assert_success
+  assert_output --partial '  keep out:        local/AGENTS.local.md, AGENTS.local.md and '
+}
+
 @test 'an install and an update outside Git only ask whether the folder is in Git' {
   mkdir "${SANDBOX}/logged"
   printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/git-calls"\nexec "%s" "$@"\n' \
@@ -56,7 +68,8 @@ TEXT
   PATH="${SANDBOX}/logged:${PATH}" run install --update example-project "${REPO}"
   assert_success
 
-  run grep -vE "^-C ${REPO} rev-parse " "${SANDBOX}/git-calls"
+  run grep -vE "^-C ${REPO} rev-parse (--is-inside-work-tree|--path-format=absolute --git-(common-)?dir)$" \
+    "${SANDBOX}/git-calls"
 
   assert_failure 1
   assert_output ''

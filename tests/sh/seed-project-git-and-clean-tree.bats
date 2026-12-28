@@ -573,7 +573,7 @@ setup() {
 
 @test 'seed refuses a scratch folder inside the project' {
   new_repo
-  local repo="${SANDBOX}/example-project" scratch destination refusal
+  local repo="${SANDBOX}/example-project" scratch destination refusal left
   mkdir -m 0755 "${repo}/scratch"
   chmod 0555 "${repo}/scratch"
   scratch="$("${HOST_GNU_REALPATH}" -m -- "${repo}/scratch")"
@@ -584,8 +584,10 @@ setup() {
 
   TMPDIR="${repo}/scratch" run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
     seed "${repo}" < /dev/null
-  # The mode goes back at once, before any assertion can stop the test.
+  # Read, then put back at once, before any assertion can stop the test.
+  left="$(file_mode "${repo}/scratch")"
   chmod 0755 "${repo}/scratch" "${SANDBOX}/project-before/scratch"
+  assert_equal "${left}" 555
 
   assert_failure 1
   # stderr's last line, read from the raw file: an extra line feed of its own fails here.
@@ -595,7 +597,7 @@ setup() {
 
 @test 'seed refuses a scratch folder inside the git folder' {
   new_repo
-  local repo="${SANDBOX}/example-project" scratch destination refusal
+  local repo="${SANDBOX}/example-project" scratch destination refusal left
   mkdir -m 0755 "${repo}/.git/scratch"
   chmod 0555 "${repo}/.git/scratch"
   scratch="$("${HOST_GNU_REALPATH}" -m -- "${repo}/.git/scratch")"
@@ -606,8 +608,10 @@ setup() {
 
   TMPDIR="${repo}/.git/scratch" run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
     seed "${repo}" < /dev/null
-  # The mode goes back at once, before any assertion can stop the test.
+  # Read, then put back at once, before any assertion can stop the test.
+  left="$(file_mode "${repo}/.git/scratch")"
   chmod 0755 "${repo}/.git/scratch" "${SANDBOX}/project-before/.git/scratch"
+  assert_equal "${left}" 555
 
   assert_failure 1
   # stderr's last line, read from the raw file.
@@ -617,7 +621,7 @@ setup() {
 
 @test 'update refuses a scratch folder inside the project' {
   new_repo
-  local repo="${SANDBOX}/example-project" scratch destination refusal
+  local repo="${SANDBOX}/example-project" scratch destination refusal left
   run --separate-stderr seed "${repo}" < /dev/null
   assert_success
   mkdir -m 0755 "${repo}/scratch"
@@ -630,8 +634,10 @@ setup() {
 
   TMPDIR="${repo}/scratch" run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
     seed --update "${repo}" < /dev/null
-  # The mode goes back at once, before any assertion can stop the test.
+  # Read, then put back at once, before any assertion can stop the test.
+  left="$(file_mode "${repo}/scratch")"
   chmod 0755 "${repo}/scratch" "${SANDBOX}/project-before/scratch"
+  assert_equal "${left}" 555
 
   assert_failure 1
   # stderr's last line, read from the raw file.

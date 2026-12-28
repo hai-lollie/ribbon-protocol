@@ -1715,6 +1715,7 @@ def test_the_core_outside_git_names_the_same_step_files(render_repository):
     inside = render_repository("--steps", "core-structure.md")
     outside = render_repository("--steps", "outside-git-core-structure.md")
 
+    assert (inside.returncode, outside.returncode) == (0, 0)
     assert outside.stdout == inside.stdout != b""
 
 
