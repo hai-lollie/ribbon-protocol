@@ -587,10 +587,11 @@ def plan_settings(plan: list[dict[str, object]]) -> list[str]:
         missing = tool.removed(settings, rules, marks)
         # A file the install made goes once it holds nothing.
         gone = made and settings == {}
-        new = None if gone else tool.rendered(settings, LOCAL_NAME)
+        found = seen != "absent" and len(missing) < len(rules) + len(marks)
+        new = tool.rendered(settings, LOCAL_NAME) if found and not gone else None
     except SystemExit as error:
         refuse(f"{str(error).removeprefix('ribbon-seed-project: ')}; nothing removed")
-    if seen != "absent" and (gone or len(missing) < len(rules) + len(marks)):
+    if found or (gone and seen != "absent"):
         part = "made by the install" if gone else "Ribbon's entries only"
         original, held = snapshot(LOCAL_SETTINGS)
         plan.append(

@@ -948,6 +948,26 @@ def test_main_checks_then_writes(program, root, tmp_path, capsysbinary):
     )
 
 
+@pytest.mark.parametrize("before", [None, "{}"], ids=["no file", "a file"])
+def test_main_previews_what_a_write_prints(
+    program, root, tmp_path, capsysbinary, before
+):
+    if before is not None:
+        (root / LOCAL).parent.mkdir()
+        (root / LOCAL).write_text(before)
+    plan, manifest = tmp_path / "plan", tmp_path / "manifest"
+    plan.write_bytes(a_plan(("deny", GATE)))
+    program.main(["check", str(root), LOCAL_NAME, str(plan)])
+    manifest.write_bytes(capsysbinary.readouterr().out)
+
+    program.main(["preview", str(root), LOCAL_NAME, str(manifest)])
+    previewed = capsysbinary.readouterr().out
+    after = (root / LOCAL).read_text() if (root / LOCAL).exists() else None
+
+    program.main(["write", str(root), LOCAL_NAME, str(manifest)])
+    assert (after, previewed) == (before, capsysbinary.readouterr().out)
+
+
 @pytest.mark.parametrize(
     "name",
     ["settings", "Settings.json", "settings.json/", "../settings.json", ".claude/x"],
@@ -980,11 +1000,11 @@ def test_main_refuses_a_project_folder_reached_through_a_link(
     [
         (
             ["put", "{root}", "settings.json", "{plan}"],
-            "usage: ribbon-settings.py check|write ROOT NAME LIST",
+            "usage: ribbon-settings.py check|preview|write ROOT NAME LIST",
         ),
         (
             ["check", "{root}", "{plan}"],
-            "usage: ribbon-settings.py check|write ROOT NAME LIST",
+            "usage: ribbon-settings.py check|preview|write ROOT NAME LIST",
         ),
         (
             ["check", "{missing}", "settings.json", "{plan}"],
