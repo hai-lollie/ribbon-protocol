@@ -585,7 +585,7 @@ setup() {
   TMPDIR="${repo}/scratch" run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
     seed "${repo}" < /dev/null
   # The mode goes back at once, before any assertion can stop the test.
-  chmod 0755 "${repo}/scratch"
+  chmod 0755 "${repo}/scratch" "${SANDBOX}/project-before/scratch"
 
   assert_failure 1
   # stderr's last line, read from the raw file: an extra line feed of its own fails here.
@@ -607,7 +607,7 @@ setup() {
   TMPDIR="${repo}/.git/scratch" run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
     seed "${repo}" < /dev/null
   # The mode goes back at once, before any assertion can stop the test.
-  chmod 0755 "${repo}/.git/scratch"
+  chmod 0755 "${repo}/.git/scratch" "${SANDBOX}/project-before/.git/scratch"
 
   assert_failure 1
   # stderr's last line, read from the raw file.
@@ -631,7 +631,7 @@ setup() {
   TMPDIR="${repo}/scratch" run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
     seed --update "${repo}" < /dev/null
   # The mode goes back at once, before any assertion can stop the test.
-  chmod 0755 "${repo}/scratch"
+  chmod 0755 "${repo}/scratch" "${SANDBOX}/project-before/scratch"
 
   assert_failure 1
   # stderr's last line, read from the raw file.

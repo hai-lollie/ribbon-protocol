@@ -186,3 +186,17 @@ added line'
 
   assert_failure
 }
+
+@test 'project_unchanged_since sees a mode that changed' {
+  load 'test_helper/seed-project'
+  mkdir "${BATS_TEST_TMPDIR}/before"
+  printf 'text\n' > "${BATS_TEST_TMPDIR}/before/file"
+  cp -a "${BATS_TEST_TMPDIR}/before" "${BATS_TEST_TMPDIR}/after"
+  chmod 0600 "${BATS_TEST_TMPDIR}/before/file"
+  chmod 0640 "${BATS_TEST_TMPDIR}/after/file"
+
+  run project_unchanged_since "${BATS_TEST_TMPDIR}/before" "${BATS_TEST_TMPDIR}/after"
+
+  assert_failure
+  assert_output --partial "./file 0o640"
+}
