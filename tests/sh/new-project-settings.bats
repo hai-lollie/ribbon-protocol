@@ -88,6 +88,43 @@ with open(record_path, "ab") as record:
 PY
 }
 
+# A hook that an older template wrote: in the settings file, and its digest in the record.
+record_an_older_hook() {
+  python3 - "$1/.claude/settings.local.json" "$2/.ribbon/settings-record" << 'PY'
+import hashlib
+import json
+import sys
+
+settings_path, record_path = sys.argv[1:3]
+settings = json.load(open(settings_path, encoding="utf-8"))
+entry = settings["hooks"]["PreToolUse"][0]
+
+
+def mark():
+    text = json.dumps(entry, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest().encode()
+
+
+new = mark()
+entry["hooks"][0]["command"] += " # older"
+json.dump(settings, open(settings_path, "w", encoding="utf-8"), indent=2)
+data = open(record_path, "rb").read()
+assert data.count(new) == 1
+open(record_path, "wb").write(data.replace(new, mark()))
+PY
+}
+
+# An install with an older hook, whose update stopped before it wrote the settings.
+stop_an_update_that_replaces_the_hook() {
+  run install example-project "$1"
+  assert_success || return 1
+  record_an_older_hook "$1" "$2" || return 1
+  make_a_template_that_stops ribbon-settings.py Skill || return 1
+  INSTALLER="${SANDBOX}/template/scripts/ribbon-new-project" run install example-project --update
+  assert_failure || return 1
+  assert_output --partial 'ribbon-new-project: stopped at Skill'
+}
+
 # A copy of the template whose PROGRAM stops at a write of a list that names WORD.
 make_a_template_that_stops() {
   local program="$1" word="$2" copy="${SANDBOX}/template"
@@ -260,6 +297,31 @@ run_the_hook() {
   run record_rows "${instance}"
 
   assert_line $'deny\tSkill(ribbon-retired)'
+}
+
+@test 'a retry after an update that stopped while it replaced the hook leaves one hook' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  stop_an_update_that_replaces_the_hook "${repo}" "${instance}"
+
+  run install example-project --update
+
+  assert_success
+  run hook_commands "${repo}"
+  assert_equal "${#lines[@]}" 1
+  refute_output --partial '# older'
+  assert_equal "$(record_rows "${instance}")" "$(fresh_record_rows "${instance}")"
+}
+
+@test 'an uninstall after an update that stopped while it replaced the hook removes the older hook' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  stop_an_update_that_replaces_the_hook "${repo}" "${instance}"
+
+  run uninstall example-project --remove-ribbon --yes
+
+  assert_success
+  assert_not_exists "${repo}/.claude"
 }
 
 @test 'install refuses a document that links to the settings file' {

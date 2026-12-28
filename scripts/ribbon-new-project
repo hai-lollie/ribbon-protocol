@@ -1155,9 +1155,11 @@ if len(data) > 1024 * 1024:
 rows, made, seen = [], "", set()
 for index in range(1, len(fields) - 1, 3):
     kind, name, mark = (field.decode("utf-8", "surrogateescape") for field in fields[index:index + 3])
-    if (kind, name) in seen or not re.fullmatch("[0-9a-f]{64}", mark):
+    # An update that stopped can leave two hooks: the older one and the new one.
+    row = (kind, mark if kind == "hook" else name)
+    if row in seen or not re.fullmatch("[0-9a-f]{64}", mark):
         refuse()
-    seen.add((kind, name))
+    seen.add(row)
     if kind == "deny":
         own = hashlib.sha256(json.dumps(name).encode()).hexdigest()
         if not name.isprintable() or own != mark:

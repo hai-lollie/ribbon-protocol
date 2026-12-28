@@ -540,7 +540,9 @@ def recorded_settings(data: bytes, name: str) -> tuple[list[str], list[str], boo
     fields = data.split(b"\0")
     rows = list(zip(*[iter(fields[1:-1])] * 3))
     sound = fields[0] == RECORD_VERSION and len(fields) == 3 * len(rows) + 2
-    sound = sound and len({row[:2] for row in rows}) == len(rows)
+    # An update that stopped can leave two hooks: the older one and the new one.
+    seen = {(kind, mark if kind == b"hook" else name) for kind, name, mark in rows}
+    sound = sound and len(seen) == len(rows)
     rules, marks, made = [], [], False
     for kind, value, mark in rows:
         entry, own = value.decode("utf-8", "surrogateescape"), mark.decode("latin-1")
