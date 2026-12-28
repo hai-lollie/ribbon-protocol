@@ -196,6 +196,18 @@ def planned(program, tmp_path):
     os.close(program.root_fd)
 
 
+def test_settings_that_hold_no_recorded_entry_need_no_room_to_grow(program, planned):
+    # At 1 MiB on one line, the file would pass the limit once indented.
+    _, settings = planned
+    empty = json.dumps({"env": {"PAD": ""}})
+    settings.write_text(empty.replace('""', f'"{"x" * (1024 * 1024 - len(empty))}"'))
+    plan = []
+
+    program.plan_settings(plan)
+
+    assert [entry["action"] for entry in plan] == ["unlink"]
+
+
 def test_the_settings_removal_stops_at_a_file_that_changed(program, planned):
     entry, settings = planned
     settings.write_text("{}")
@@ -307,4 +319,5 @@ def test_a_record_of_any_size_is_refused_after_a_bounded_read(program, tmp_path)
     assert str(refused.value) == (
         f"ribbon-new-project: invalid settings record: {record}; nothing removed"
     )
-    assert peak < 8 * 1024 * 1024
+    # Half the record's size: a read of the whole record passes it.
+    assert peak < 2 * 1024 * 1024

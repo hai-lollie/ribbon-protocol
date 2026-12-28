@@ -71,6 +71,39 @@ fresh_record_rows() {
   } | LC_ALL=C sort
 }
 
+# A rule that an older template denied: in the settings file and in the record.
+record_a_retired_rule() {
+  python3 - "$1/.claude/settings.local.json" "$2/.ribbon/settings-record" << 'PY'
+import hashlib
+import json
+import sys
+
+settings_path, record_path = sys.argv[1:3]
+settings = json.load(open(settings_path, encoding="utf-8"))
+settings["permissions"]["deny"].append("Skill(ribbon-retired)")
+json.dump(settings, open(settings_path, "w", encoding="utf-8"), indent=2)
+mark = hashlib.sha256(json.dumps("Skill(ribbon-retired)").encode()).hexdigest()
+with open(record_path, "ab") as record:
+    record.write(b"deny\0Skill(ribbon-retired)\0" + mark.encode() + b"\0")
+PY
+}
+
+# A copy of the template whose PROGRAM stops at a write of a list that names WORD.
+make_a_template_that_stops() {
+  local program="$1" word="$2" copy="${SANDBOX}/template"
+  mkdir "${copy}"
+  cp -R "${RIBBON_HOME}"/{docs,protocol,scripts,VERSION} "${copy}/"
+  mv "${copy}/scripts/${program}" "${copy}/scripts/whole-${program}"
+  cat > "${copy}/scripts/${program}" << PY
+import runpy
+import sys
+
+if sys.argv[1] == "write" and b"${word}" in open(sys.argv[-1], "rb").read():
+    sys.exit("ribbon-seed-project: stopped at ${word}")
+runpy.run_path(__file__.replace("${program}", "whole-${program}"), run_name="__main__")
+PY
+}
+
 # Run the settings file's one hook from the project folder, as Claude Code runs it.
 run_the_hook() {
   local command
@@ -189,25 +222,59 @@ run_the_hook() {
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   run install example-project "${repo}"
   assert_success
-  python3 - "${repo}/.claude/settings.local.json" "${instance}/.ribbon/settings-record" << 'PY'
-import hashlib
-import json
-import sys
-
-settings_path, record_path = sys.argv[1:3]
-settings = json.load(open(settings_path, encoding="utf-8"))
-settings["permissions"]["deny"].append("Skill(ribbon-retired)")
-json.dump(settings, open(settings_path, "w", encoding="utf-8"), indent=2)
-mark = hashlib.sha256(json.dumps("Skill(ribbon-retired)").encode()).hexdigest()
-with open(record_path, "ab") as record:
-    record.write(b"deny\0Skill(ribbon-retired)\0" + mark.encode() + b"\0")
-PY
+  record_a_retired_rule "${repo}" "${instance}"
 
   run install example-project --update
 
   assert_success
   assert_equal "$(deny_rules "${repo}")" "$(step_rules "${instance}")"
   assert_equal "$(record_rows "${instance}")" "$(fresh_record_rows "${instance}")"
+}
+
+@test 'a retry after a record that could not be written still records the entries' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  make_a_template_that_stops ribbon-bound-writes.py settings-record
+  INSTALLER="${SANDBOX}/template/scripts/ribbon-new-project" run install example-project "${repo}"
+  assert_failure
+  assert_output --partial 'ribbon-new-project: stopped at settings-record'
+  assert_not_exists "${repo}/.claude"
+
+  run install example-project --update
+
+  assert_success
+  assert_equal "$(record_rows "${instance}")" "$(fresh_record_rows "${instance}")"
+}
+
+@test 'an update that stops at the settings keeps a retired rule recorded' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  record_a_retired_rule "${repo}" "${instance}"
+  make_a_template_that_stops ribbon-settings.py Skill
+  INSTALLER="${SANDBOX}/template/scripts/ribbon-new-project" run install example-project --update
+  assert_failure
+  assert_output --partial 'ribbon-new-project: stopped at Skill'
+
+  run record_rows "${instance}"
+
+  assert_line $'deny\tSkill(ribbon-retired)'
+}
+
+@test 'install refuses a document that links to the settings file' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  mkdir -p "${repo}/.claude" "${repo}/docs"
+  printf '{}\n' > "${repo}/.claude/settings.local.json"
+  ln -s ../.claude/settings.local.json "${repo}/docs/manual.md"
+
+  run install example-project "${repo}"
+
+  assert_failure
+  assert_output --partial "/.claude/settings.local.json would change existing project path: docs/manual.md"
+  assert_equal "$(cat "${repo}/.claude/settings.local.json")" '{}'
+  assert_not_exists "${PROJECTS}/example-project"
 }
 
 @test 'update refuses settings in another shape before any write' {

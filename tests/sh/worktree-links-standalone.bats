@@ -977,3 +977,16 @@ assert_refuses_the_worktree_link() {
   assert_refuses_the_worktree_link docs/manual.md \
     "${WT}/docs/manual.md points inside the instance; refusing to seed or rebuild" --force
 }
+
+@test 'update from another worktree refuses a scratch folder inside the installed checkout' {
+  new_sandbox
+  install_and_commit_the_pointer
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b linked "${WT}"
+  mkdir "${PROJ}/scratch"
+
+  TMPDIR="${PROJ}/scratch" run install --update example-project "${WT}"
+
+  assert_failure 1
+  assert_output --partial "the run's scratch folder ${PROJ}/scratch (TMPDIR, or /tmp) is inside ${PROJ};"
+}

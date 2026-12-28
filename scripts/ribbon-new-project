@@ -457,7 +457,7 @@ read_path_keeping_trailing_newlines() {
 
 # A scratch folder equal to or inside a destination refuses, before the first mktemp (HC9, HC2.1).
 refuse_scratch_inside_a_destination() {
-  local scratch project='' instance='' git_dir='' git_common_dir='' destination
+  local scratch project='' instance='' installed='' git_dir='' git_common_dir='' destination
   local -a destinations=()
   if [[ -n "${TMPDIR:-}" && -d "${TMPDIR}" ]]; then
     scratch="${TMPDIR}"
@@ -470,9 +470,10 @@ refuse_scratch_inside_a_destination() {
   if [[ -n "${PROJECTS_DIR}" && -n "${PROJECT_NAME}" ]]; then
     instance="${PROJECTS_DIR}/${PROJECT_NAME}"
   fi
-  if [[ -z "${project}" && "${UPDATE}" -eq 1 && -n "${instance}"
-    && -f "${instance}/project-repo" && -r "${instance}/project-repo" ]]; then
-    project="$(cat "${instance}/project-repo")"
+  if [[ -n "${instance}" && -f "${instance}/project-repo" && -r "${instance}/project-repo" ]]; then
+    installed="$(cat "${instance}/project-repo")"
+    if [[ -z "${project}" && "${UPDATE}" -eq 1 ]]; then project="${installed}"; fi
+    if [[ -d "${installed}" ]]; then destinations+=("${installed}"); fi
   fi
   if [[ -n "${project}" && -d "${project}" ]]; then
     refuse_a_repository_git_cannot_read "${project}"
@@ -1111,7 +1112,7 @@ run_bound_writes() {
   run_program_beside ribbon-bound-writes.py "$1" "${INSTANCE}" "$2"
 }
 
-# Arguments: check or write, then the list; bound to the project.
+# Arguments: check, preview or write, then the list; bound to the project.
 run_settings() {
   run_program_beside ribbon-settings.py "$1" "${PROJECT_REPO}" settings.local.json "$2"
 }
@@ -1185,6 +1186,7 @@ refuse_tracked_local_settings() {
 # A deny rule per step, the hook on the instance's real path, then the record's rows; checked.
 check_settings_entries() {
   local installed instance
+  validate_refresh_destination "${PROJECT_REPO}/.claude/settings.local.json"
   for installed in "${STEP_FILES[@]}"; do
     [[ "${installed}" =~ ^[^/]+/SKILL\.md$ ]] || continue
     printf 'deny\0Skill(%s)\0' "${installed%/SKILL.md}"
@@ -1197,19 +1199,19 @@ check_settings_entries() {
 
 # The record's one row, checked in the instance: before any write on an update, else once made.
 plan_settings_record() {
-  local kind=create
-  ((UPDATE == 1)) && kind=put
+  local kind=put
+  path_present "${INSTANCE}/.ribbon/settings-record" || ((UPDATE == 1)) || kind=create
   printf '%s\0.ribbon/settings-record\0%s\0' "${kind}" "${RECORD_RENDER_FILE}" > "${RECORD_PLAN_FILE}"
   run_bound_writes check "${RECORD_PLAN_FILE}" > "${RECORD_MANIFEST_FILE}"
 }
 
-# Each entry added or kept, and the file when the install made it, after the record's version.
+# After the version: each entry added, kept or of the word given, and the file the install made.
 settings_record_rows() {
   local word kind name digest made="${SETTINGS_MADE}"
   printf 'ribbon-standalone-settings-record-v1\0'
   while IFS=$'\t' read -r word kind name digest; do
     case "${word}" in
-      added | kept) printf '%s\0%s\0%s\0' "${kind}" "${name}" "${digest}" ;;
+      added | kept | "${1:-added}") printf '%s\0%s\0%s\0' "${kind}" "${name}" "${digest}" ;;
       created) made="${name}" ;;
       written) [[ -z "${made}" ]] || made="${name}" ;;
       *) ;;
@@ -1218,11 +1220,15 @@ settings_record_rows() {
   [[ -z "${made}" ]] || printf 'created-settings\0.claude/settings.local.json\0%s\0' "${made}"
 }
 
-# After the step files and their sums: the entries, then the record of what the install added.
+# The record names each entry before the write too: a stop in between leaves none unrecorded.
 write_settings_entries() {
+  run_settings preview "${SETTINGS_MANIFEST_FILE}" > "${SETTINGS_CHANGES_FILE}"
+  settings_record_rows retired > "${RECORD_RENDER_FILE}"
+  ((UPDATE == 1)) || plan_settings_record
+  run_bound_writes write "${RECORD_MANIFEST_FILE}" > /dev/null
   run_settings write "${SETTINGS_MANIFEST_FILE}" > "${SETTINGS_CHANGES_FILE}"
   settings_record_rows > "${RECORD_RENDER_FILE}"
-  ((UPDATE == 1)) || plan_settings_record
+  plan_settings_record
   run_bound_writes write "${RECORD_MANIFEST_FILE}" > /dev/null
 }
 

@@ -373,7 +373,9 @@ def check(root_fd: int, plan: bytes, name: str = "settings.json") -> bytes:
     return os.fsencode(seen) + b"\0" + plan
 
 
-def write(root_fd: int, manifest: bytes, name: str = "settings.json") -> list[str]:
+def write(
+    root_fd: int, manifest: bytes, name: str = "settings.json", preview: bool = False
+) -> list[str]:
     """Write the plan's entries once the settings file is the one check saw."""
     seen_field, separator, plan = manifest.partition(b"\0")
     if not separator:
@@ -385,8 +387,9 @@ def write(root_fd: int, manifest: bytes, name: str = "settings.json") -> list[st
     changes, new = planned(seen, data, rows, name)
     if new is None:
         return changes
-    with refusing(name), claude_folder(root_fd, make=True, name=name) as fd:
-        replace(root_fd, fd, seen, new, name)
+    if not preview:
+        with refusing(name), claude_folder(root_fd, make=True, name=name) as fd:
+            replace(root_fd, fd, seen, new, name)
     word = "created" if seen == "absent" else "written"
     digest_of_new = hashlib.sha256(new).hexdigest()
     return [*changes, f"{word}\t{settings_path(name)}\t{digest_of_new}"]
@@ -409,9 +412,9 @@ def list_bytes(listing: str) -> bytes:
 
 
 def main(argv: list[str]) -> int:
-    """Run check or write on ROOT's settings NAME with the list; print what it gives."""
-    if len(argv) != 4 or argv[0] not in ("check", "write"):
-        refuse("usage: ribbon-settings.py check|write ROOT NAME LIST")
+    """Run a command on ROOT's settings NAME with the list; print what it gives."""
+    if len(argv) != 4 or argv[0] not in ("check", "preview", "write"):
+        refuse("usage: ribbon-settings.py check|preview|write ROOT NAME LIST")
     command, root, name, listing = argv
     if name not in NAMES:
         refuse(f"not a settings file of the protocol: {name}")
@@ -429,7 +432,7 @@ def main(argv: list[str]) -> int:
         if command == "check":
             sys.stdout.buffer.write(check(root_fd, data, name))
         else:
-            for change in write(root_fd, data, name):
+            for change in write(root_fd, data, name, command == "preview"):
                 print(change)
     finally:
         os.close(root_fd)
