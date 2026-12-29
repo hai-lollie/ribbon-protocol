@@ -5,4 +5,4 @@ newest ten entries in full and every older one in three lines under 200 characte
 everywhere; a YAML line is at most 150 characters, folded with `>-`. Only the architect revises a
 card and bumps its `revision`, on the story's contract branch, and merges it into the main branch
 before the coder is told: a coder whose branch has diverged reads it there (`git show
-main:docs/tasks/<task-id>.yaml`) and rebases only when the architect says so, after a gate.
+<main branch>:docs/tasks/<task-id>.yaml`) and rebases only when the architect says so, after a gate.

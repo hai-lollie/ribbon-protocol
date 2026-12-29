@@ -599,7 +599,7 @@ setup() {
   new_repo
   local repo="${SANDBOX}/example-project"
   rm -rf "${repo}/.git"
-  git -C "${repo}" init -q
+  git -C "${repo}" init -q -b main
   git -C "${repo}" config user.email test@example.com
   git -C "${repo}" config user.name test
 

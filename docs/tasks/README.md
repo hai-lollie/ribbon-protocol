@@ -156,7 +156,7 @@ not when its title needs the next step (move one of two).
 - **Revision:** the architect bumps `revision` when a card changes after a note, on the
   story's contract branch, and merges it into the main branch before the coder is told. The
   coder runs preflight again on a revised card, reading it from the main branch when its
-  own branch has diverged (`git show main:docs/tasks/<task-id>.yaml`). A hand-over (the
+  own branch has diverged (`git show <main branch>:docs/tasks/<task-id>.yaml`). A hand-over (the
   belt's routing rules) is such a revision: it sets the card's `role` and `repair_budget`,
   and the new session's report section names its seat; the earlier sections and
   evidence stay as they are.

@@ -181,7 +181,7 @@ newest ten entries in full and every older one in three lines under 200 characte
 everywhere; a YAML line is at most 150 characters, folded with `>-`. Only the architect revises a
 card and bumps its `revision`, on the story's contract branch, and merges it into the main branch
 before the coder is told: a coder whose branch has diverged reads it there (`git show
-main:docs/tasks/<task-id>.yaml`) and rebases only when the architect says so, after a gate.
+<main branch>:docs/tasks/<task-id>.yaml`) and rebases only when the architect says so, after a gate.
 
 In `docs/llm-context/`, `<brief id>-brief.md`, the architect's brief to each attempt of an
 assignment, is written from `_brief.md`, whose first line names the rule for the brief id; a brief
@@ -546,6 +546,7 @@ when the loop stops", which runs by the entry point that a person runs.
 Every story has a short prefix, and every branch of the story starts with it (`quiz/` in the
 examples below). The main branch takes merges only, and each merge is a state the senior
 architect validated, so the history of `main` reads as a list of decisions.
+These rules write `main` for it, whatever its name is.
 
 - **The contract branch, `<prefix>/adr-plan-cards`.** The architect writes the story's
   contract there: its ADRs and diagrams, its plans, acceptance files and cards, its
