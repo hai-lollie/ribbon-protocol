@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# The project's main branch, whatever its name: how the full installer finds it and the core names it.
+# The project's main branch, whatever its name: how the installer finds it and the core names it.
 # The gate reads the next line and runs the suite again with RIBBON_TEST_TOOLS=macos-coreutils.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
 
@@ -24,8 +24,18 @@ setup() {
 assert_core_reads() {
   # The single quotes are the point: the backticks are literal Markdown.
   # shellcheck disable=SC2016
-  run grep -o '^`git rev-parse [^`]*`' "${2:-${REPO}}/AGENTS.md"
-  assert_output "\`git rev-parse $1\`"
+  run grep -o '^`git show-ref [^`]*`' "${2:-${REPO}}/AGENTS.md"
+  assert_output "\`git show-ref --verify --hash $1\`"
+}
+
+# Runs the core's own command in the project, as an agent does.
+run_the_cores_command() {
+  local -a command
+  # The single quotes are the point: the backticks are literal Markdown.
+  # shellcheck disable=SC2016
+  read -r -a command < <(sed -n 's/^`\(git show-ref [^`]*\)`.*/\1/p' "${REPO}/AGENTS.md")
+  cd "${REPO}" || return 1
+  run --separate-stderr "${command[@]}"
 }
 
 # A run that stopped before any write, with one message that holds $1.
@@ -39,7 +49,7 @@ assert_refused_before_any_write() {
 name_main_as_an_older_core() {
   # The single quotes are the point: the backticks are literal Markdown.
   # shellcheck disable=SC2016
-  sed -i.bak 's|`git rev-parse refs/heads/[^`]*`.*|`git rev-parse main`; an|' "${REPO}/AGENTS.md"
+  sed -i.bak 's|`git show-ref --verify --hash refs/heads/[^`]*`.*|`git rev-parse main`; an|' "${REPO}/AGENTS.md"
   rm "${REPO}/AGENTS.md.bak"
   git -C "${REPO}" commit -qam 'An older core'
 }
@@ -191,7 +201,7 @@ name_main_as_an_older_core() {
   name_main_as_an_older_core
   # The single quotes are the point: the backticks are literal Markdown.
   # shellcheck disable=SC2016
-  sed -i.bak 's|^The gate: .*|`git rev-parse refs/heads/other`|' "${REPO}/AGENTS.md"
+  sed -i.bak 's|^The gate: .*|`git show-ref --verify --hash refs/heads/other`|' "${REPO}/AGENTS.md"
   rm "${REPO}/AGENTS.md.bak"
   git -C "${REPO}" commit -qam 'A gate that names a ref'
 
@@ -233,4 +243,91 @@ name_main_as_an_older_core() {
   run --separate-stderr seed --rule testing --main-branch main "${REPO}" < /dev/null
 
   assert_refused_before_any_write '--main-branch cannot be used with a rules amendment'
+}
+
+@test "the core's command gives the branch's commit, not that of a tag or a file of the same name" {
+  run --separate-stderr seed "${REPO}" < /dev/null
+  assert_success
+  git -C "${REPO}" tag main HEAD~1
+  git -C "${REPO}" update-ref refs/tags/refs/heads/main HEAD~1
+
+  run_the_cores_command
+
+  assert_success
+  assert_output "$(git -C "${REPO}" for-each-ref --format='%(objectname)' refs/heads/main)"
+}
+
+@test "the core's command fails when the branch is gone, whatever has its name" {
+  run --separate-stderr seed "${REPO}" < /dev/null
+  assert_success
+  git -C "${REPO}" branch -m trunk
+  git -C "${REPO}" update-ref refs/tags/refs/heads/main HEAD
+  mkdir -p "${REPO}/refs/heads"
+  echo a-file > "${REPO}/refs/heads/main"
+
+  run_the_cores_command
+
+  assert_failure
+  assert_output ''
+}
+
+@test 'a seed takes no name from an origin/HEAD that names no branch of origin' {
+  git -C "${REPO}" branch -m trunk
+  git -C "${REPO}" symbolic-ref refs/remotes/origin/HEAD refs/heads/trunk
+  cp -a "${REPO}" "${SANDBOX}/project-before"
+
+  run --separate-stderr seed "${REPO}" < /dev/null
+
+  assert_refused_before_any_write 'name it with --main-branch NAME'
+}
+
+@test 'a seed refuses a Git that cannot read HEAD, before any write' {
+  git -C "${REPO}" branch -m trunk
+  git -C "${REPO}" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+  cp -a "${REPO}" "${SANDBOX}/project-before"
+  git_with_a_step_at_call 1 'symbolic-ref --quiet HEAD' "echo 'fatal: read error' >&2; exit 128"
+
+  PATH="${SANDBOX}/stand-in:${PATH}" run --separate-stderr seed "${REPO}" < /dev/null
+
+  assert_refused_before_any_write 'Git cannot read HEAD of'
+}
+
+@test 'an update reads the name in a core that a person indented' {
+  git -C "${REPO}" branch trunk
+  run --separate-stderr seed --main-branch trunk "${REPO}" < /dev/null
+  assert_success
+  sed -i.bak 's|^`git show-ref|  &|' "${REPO}/AGENTS.md"
+  rm "${REPO}/AGENTS.md.bak"
+  git -C "${REPO}" commit -qam 'An indented line'
+
+  run --separate-stderr seed --update "${REPO}" < /dev/null
+
+  assert_success
+  assert_core_reads refs/heads/trunk
+}
+
+@test 'an update that cannot read the name in the core asks for the option before any write' {
+  git -C "${REPO}" branch trunk
+  run --separate-stderr seed --main-branch trunk "${REPO}" < /dev/null
+  assert_success
+  sed -i.bak 's|git show-ref --verify --hash refs|git log -1 refs|' "${REPO}/AGENTS.md"
+  rm "${REPO}/AGENTS.md.bak"
+  git -C "${REPO}" commit -qam 'Another command'
+  cp -a "${REPO}" "${SANDBOX}/project-before"
+
+  run --separate-stderr seed --update "${REPO}" < /dev/null
+
+  assert_refused_before_any_write 'cannot read the main branch in the core'
+}
+
+@test 'a seed refuses a template whose core names no branch, before any write' {
+  mkdir "${SANDBOX}/older-template"
+  cp -R "${RIBBON_HOME}"/{docs,protocol,scripts,VERSION} "${SANDBOX}/older-template"
+  sed -i.bak 's|git show-ref --verify --hash refs/heads/{{MAIN_BRANCH}}|git rev-parse main|' \
+    "${SANDBOX}/older-template/protocol/parts/core/01-the-steps.md"
+  cp -a "${REPO}" "${SANDBOX}/project-before"
+
+  run --separate-stderr seed --ribbon-home "${SANDBOX}/older-template" "${REPO}" < /dev/null
+
+  assert_refused_before_any_write 'does not name the main branch in its core'
 }

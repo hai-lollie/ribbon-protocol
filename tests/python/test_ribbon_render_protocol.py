@@ -2879,7 +2879,7 @@ def test_the_core_resolves_the_whole_ref_of_the_projects_main_branch(
     )
 
     lines = completed.stdout.decode("utf-8").splitlines()
-    command = "`git rev-parse refs/heads/release/2.x`;"
+    command = "`git show-ref --verify --hash refs/heads/release/2.x`;"
     assert [line for line in lines if line.startswith(command)]
 
 

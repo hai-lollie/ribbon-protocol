@@ -1188,6 +1188,19 @@ def test_the_readme_says_how_the_installer_finds_the_main_branch():
     assert order in flat_text("README.md")
 
 
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "protocol/parts/homes/03-plans-and-cards.md",
+        "docs/tasks/README.md",
+        "AGENTS.md",
+    ],
+)
+def test_a_revised_card_is_read_at_the_whole_ref_of_the_main_branch(relative):
+    command = "`git show refs/heads/<main branch>:docs/tasks/<task-id>.yaml`"
+    assert command in flat_text(relative)
+
+
 def test_the_readme_says_that_a_project_has_one_standalone_install():
     refusal = (
         "an install, an update or a `--force` of another one stops before any write "
