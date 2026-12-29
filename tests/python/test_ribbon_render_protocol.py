@@ -3047,24 +3047,35 @@ def test_coder_control_starts_no_card_without_a_size(phrase, render_repository):
     assert phrase in flat_step(render_repository, "ribbon-architect-coders")
 
 
-def test_coder_control_scans_before_the_launch_line_and_before_a_resume(
-    render_repository,
-):
+def test_coder_control_scans_before_the_launch_line(render_repository):
     step = flat_step(render_repository, "ribbon-architect-coders")
 
     assert "ribbon-launch-scan.py <the agent's folder>`" in step
     assert "Only exit 0 goes on; otherwise start and resume nothing" in step
     assert step.index("ribbon-launch-scan.py") < step.index("Write the launch line")
+
+
+def test_coder_control_scans_before_a_resume(render_repository):
+    step = flat_step(render_repository, "ribbon-architect-coders")
+
     assert "A resume runs the launch scan first" in step
 
 
 @pytest.mark.parametrize(
-    "step_id", ["ribbon-architect-launch", "ribbon-architect-watch"]
+    ("step_id", "order"),
+    [
+        (
+            "ribbon-architect-launch",
+            "run the launch scan of coder control's Start, then write the launch line",
+        ),
+        (
+            "ribbon-architect-watch",
+            "Before a stopped session resumes, run the launch scan of coder control's",
+        ),
+    ],
 )
-def test_a_herdr_step_runs_coder_controls_scan_first(step_id, render_repository):
-    step = flat_step(render_repository, step_id)
-
-    assert "run the launch scan of coder control's Start" in step
+def test_a_herdr_step_runs_coder_controls_scan_first(step_id, order, render_repository):
+    assert order in flat_step(render_repository, step_id)
 
 
 def test_a_card_without_a_size_reaches_the_plan_step(render_repository):

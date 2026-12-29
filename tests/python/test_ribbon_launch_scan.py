@@ -229,6 +229,12 @@ def test_scan_names_each_missing_rule_and_the_missing_hook(project, scan):
     ]
 
 
+def test_scan_asks_no_deny_rule_for_the_projects_own_skill(project, scan):
+    write(project / ".ribbon/skills/our-skill/SKILL.md", "our own\n")
+
+    assert scan(project) == (0, CLEAN)
+
+
 def test_scan_takes_the_entries_from_the_home_folders_settings_too(project, scan, home):
     (project / ".claude/settings.json").unlink()
     write(home / ".claude/settings.json", json.dumps(ENFORCED))
@@ -253,7 +259,7 @@ NOT_SETTINGS = {
     "hook": '{"hooks": {"PreToolUse": {}}}',
     "nan": '{"x": NaN}',
     "deep": "[" * 100_000,
-    "large": " " * (1024 * 1024 + 1),
+    "deny-member": json.dumps({"permissions": {"deny": [*RULES, 7]}}),
 }
 
 
@@ -269,6 +275,16 @@ def test_scan_cannot_tell_when_a_settings_file_is_not_readable_json(
     assert f"cannot tell: {project}/.claude/settings.local.json (" in output
 
 
+def test_scan_cannot_tell_when_a_settings_file_is_over_the_size_limit(project, scan):
+    write(project / ".claude/settings.local.json", "{}" + " " * (1024 * 1024 - 1))
+
+    code, output = scan(project)
+
+    assert code == 2
+    shown = f"{project}/.claude/settings.local.json"
+    assert output == f"cannot tell: {shown} (over 1 MiB)\n"
+
+
 def test_scan_cannot_tell_when_a_settings_file_is_not_a_regular_file(project, scan):
     os.mkfifo(project / ".claude/settings.local.json")
 
@@ -282,9 +298,8 @@ def test_scan_cannot_tell_when_a_settings_file_is_not_a_regular_file(project, sc
 def test_scan_of_an_install_with_no_hook_says_not_enforced(tmp_path, home, scan):
     folder = tmp_path / "outside-git"
     an_install(folder, hook=False)
-    write(
-        folder / ".claude/settings.json", json.dumps({"permissions": {"deny": RULES}})
-    )
+    local = folder / ".claude/settings.local.json"
+    write(local, json.dumps({"permissions": {"deny": RULES}}))
 
     code, output = scan(folder, install=folder)
 
@@ -302,6 +317,30 @@ def test_scan_of_a_standalone_install_reads_the_instances_record(
     (project / ".claude/settings.json").rename(project / ".claude/settings.local.json")
 
     assert scan(project, install=instance) == (0, CLEAN)
+
+
+@pytest.mark.parametrize(
+    ("name", "status"), [("settings.local.json", 0), ("settings.json", 1)]
+)
+def test_scan_below_the_root_takes_the_roots_local_settings_only(
+    project, scan, name, status
+):
+    seat = project / "packages/one"
+    seat.mkdir(parents=True)
+    (project / ".claude/settings.json").rename(project / ".claude" / name)
+
+    code, _ = scan(seat)
+
+    assert code == status
+
+
+def test_scan_takes_no_local_settings_of_a_folder_below_the_root(project, scan):
+    local = project / "packages/one/.claude/settings.local.json"
+    write(local, json.dumps(ENFORCED))
+
+    code, _ = scan(local.parents[1])
+
+    assert code == 1
 
 
 @pytest.mark.parametrize("record", ["gone", "version", "version\0hook\0"])

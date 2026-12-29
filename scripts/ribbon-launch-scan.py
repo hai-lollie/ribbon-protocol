@@ -99,6 +99,8 @@ class Scan:
             hooks = settings.get("hooks", {}).get("PreToolUse", [])
             if not isinstance(deny, list) or not isinstance(hooks, list):
                 raise TypeError
+            if not all(isinstance(rule, str) for rule in deny):
+                raise TypeError
             if settings.get("disableAllHooks", False) is not False:
                 self.findings.append(f"hooks turned off: {shown(path)}")
             return deny, hooks
@@ -131,10 +133,14 @@ class Scan:
     def enforcement(self, install: str, seat: str, home: str) -> None:
         """Name each deny rule and the hook that the seat's settings lack."""
         deny, hooks = [], []
+        # Claude Code reads the local file at the repository's root only.
+        root = folders_up(seat)[-1]
+        if not os.path.lexists(os.path.join(root, ".git")):
+            root = seat
         for path in (
             os.path.join(home, ".claude/settings.json"),
             os.path.join(seat, ".claude/settings.json"),
-            os.path.join(seat, ".claude/settings.local.json"),
+            os.path.join(root, ".claude/settings.local.json"),
         ):
             rules, entries = self.settings(path)
             deny += rules
@@ -148,7 +154,8 @@ class Scan:
         ids = [
             name
             for name in names
-            if os.path.isfile(os.path.join(steps, name, "SKILL.md"))
+            if name.startswith("ribbon-")
+            and os.path.isfile(os.path.join(steps, name, "SKILL.md"))
         ]
         if not ids:
             self.cannot_tell(steps, "no step file")
