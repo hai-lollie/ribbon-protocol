@@ -403,10 +403,11 @@ was installed in: `--update` and `--force` from another worktree of the reposito
 checkout and say so. The installer refuses a project whose Git tracks `.claude/settings.local.json`,
 since the hook names a folder of your machine.
 
-The installer writes the step files and then `SHA256SUMS` through directory descriptors bound to
-the instance; `--update` writes them again and retires each step file that the template no
-longer names and the seat files of an older install, under `.ribbon/protocol/`. It keeps every
-file of yours in the step folder, and stops before any write when one is at a step file's path.
+The installer writes `SHA256SUMS` and then the step files through directory descriptors bound to
+the instance; `--update` writes them again and retires each step file that the old `SHA256SUMS`
+lists and the template no longer names, and the seat files of an older install, under
+`.ribbon/protocol/`. It keeps every other file of yours in the step folder, and stops before any
+write when one is at a step file's path with other bytes than the step file's.
 `AGENTS.local.md` and `.claude/settings.local.json` are personal to your machine: add both to
 the project's `.gitignore`. In a Git work tree, the installer commits the pointer line as `Point
 AGENTS.md at the Ribbon block, ribbon N` when it is the file's only change, no Git filter
