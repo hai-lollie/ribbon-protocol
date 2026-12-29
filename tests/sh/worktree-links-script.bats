@@ -458,3 +458,182 @@ setup() {
   assert_files_equal "${BATS_TEST_TMPDIR}/expected" "${BATS_TEST_TMPDIR}/stderr"
   [[ ! -e "${WT}/AGENTS.local.md" && ! -L "${WT}/AGENTS.local.md" ]]
 }
+
+@test 'worktree gets a link to the settings that hold the standalone hook' {
+  new_sandbox
+  install example-project "${PROJ}"
+  WT="${SANDBOX}/wt"
+
+  gitc worktree add -q -b settings "${WT}"
+
+  assert_linked .claude/settings.local.json
+}
+
+@test 'worktree with its own claude folder gets the settings link in it' {
+  new_sandbox
+  install example-project "${PROJ}"
+  worktree_with_own_file claude-folder .claude/settings.json '{}'
+
+  run bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
+
+  assert_success
+  assert_linked .claude/settings.local.json
+  [[ "$(cat "${WT}/.claude/settings.json")" = '{}' ]]
+}
+
+@test 'worktree gets no link to personal settings without the standalone hook' {
+  new_sandbox
+  mkdir "${PROJ}/.claude"
+  printf '{"model": "opus"}\n' > "${PROJ}/.claude/settings.local.json"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b personal "${WT}"
+
+  run bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
+
+  assert_success
+  [[ ! -e "${WT}/.claude" ]]
+}
+
+@test 'worktree keeps its own local settings' {
+  new_sandbox
+  install example-project "${PROJ}"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q --no-checkout -b own "${WT}"
+  mkdir -p "${WT}/.claude"
+  rm -f "${WT}/.claude/settings.local.json"
+  printf '{}\n' > "${WT}/.claude/settings.local.json"
+
+  run bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
+
+  assert_success
+  [[ "$(cat "${WT}/.claude/settings.local.json")" = '{}' ]]
+}
+
+@test 'worktree whose claude folder is a link gets no settings link through it' {
+  new_sandbox
+  install example-project "${PROJ}"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q --no-checkout -b linked "${WT}"
+  rm -rf "${WT:?}/.claude"
+  mkdir "${SANDBOX}/shared"
+  ln -s "${SANDBOX}/shared" "${WT}/.claude"
+
+  run bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
+
+  assert_success
+  [[ -z "$(ls -A "${SANDBOX}/shared")" ]]
+}
+
+@test 'worktree gets no link to settings that only name the sums file' {
+  new_sandbox
+  mkdir "${PROJ}/.claude"
+  printf '{"model": ".ribbon/skills and SHA256SUMS"}\n' > "${PROJ}/.claude/settings.local.json"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b words "${WT}"
+
+  run bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
+
+  assert_success
+  [[ ! -e "${WT}/.claude" ]]
+}
+
+@test 'worktree whose claude folder is a file keeps it and gets no settings link' {
+  new_sandbox
+  install example-project "${PROJ}"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q --no-checkout -b file "${WT}"
+  rm -rf "${WT:?}/.claude"
+  printf 'mine\n' > "${WT}/.claude"
+
+  run bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
+
+  assert_success
+  [[ "$(cat "${WT}/.claude")" = mine ]]
+}
+
+@test 'worktree gets no settings link when the main claude folder is a link' {
+  new_sandbox
+  install example-project "${PROJ}"
+  mv "${PROJ}/.claude" "${SANDBOX}/shared"
+  ln -s "${SANDBOX}/shared" "${PROJ}/.claude"
+  WT="${SANDBOX}/wt"
+
+  gitc worktree add -q -b linked "${WT}"
+
+  [[ ! -e "${WT}/.claude" ]]
+}
+
+@test 'worktree settings link stays inside when its claude folder is swapped for a link' {
+  new_sandbox
+  install example-project "${PROJ}"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q --no-checkout -b swapped "${WT}"
+  rm -rf "${WT:?}/.claude"
+  mkdir "${WT}/.claude" "${SANDBOX}/shared" "${SANDBOX}/bin"
+  # The stand-in python3 swaps the folder at the last moment, then runs the real one.
+  REAL="$(command -v python3)"
+  cat > "${SANDBOX}/bin/python3" << 'SH'
+#!/bin/sh
+mv "${WT}/.claude" "${WT}/moved"
+ln -s "${SHARED}" "${WT}/.claude"
+exec "${REAL}" "$@"
+SH
+  chmod +x "${SANDBOX}/bin/python3"
+
+  run env WT="${WT}" REAL="${REAL}" SHARED="${SANDBOX}/shared" PATH="${SANDBOX}/bin:${PATH}" \
+    bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
+
+  assert_success
+  [[ -L "${WT}/.claude" && -z "$(ls -A "${SANDBOX}/shared")" ]]
+}
+
+# Run a Python statement on the main checkout's settings; $2 stands between a key and its value.
+edit_the_main_settings() {
+  python3 - "${PROJ}/.claude/settings.local.json" "$1" "${2:-: }" << 'PY'
+import json
+import sys
+
+path, statement, colon = sys.argv[1:4]
+settings = json.load(open(path, encoding="utf-8"))
+exec(statement)
+with open(path, "w", encoding="utf-8") as stream:
+    json.dump(settings, stream, separators=(",", colon))
+PY
+}
+
+@test 'worktree gets no link to settings whose hook runs at another event' {
+  new_sandbox
+  install example-project "${PROJ}"
+  edit_the_main_settings 'settings["hooks"]["PostToolUse"] = settings["hooks"].pop("PreToolUse")'
+  WT="${SANDBOX}/wt"
+
+  gitc worktree add -q -b event "${WT}"
+
+  [[ ! -e "${WT}/.claude" ]]
+}
+
+@test 'worktree gets a link to the settings in another JSON layout' {
+  new_sandbox
+  install example-project "${PROJ}"
+  edit_the_main_settings 'pass' $'\t:\n'
+  WT="${SANDBOX}/wt"
+
+  gitc worktree add -q -b layout "${WT}"
+
+  assert_linked .claude/settings.local.json
+}
+
+@test 'script fails when it cannot make the settings link in a real claude folder' {
+  new_sandbox
+  install example-project "${PROJ}"
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q --no-checkout -b closed "${WT}"
+  rm -rf "${WT:?}/.claude"
+  mkdir -m 0600 "${WT}/.claude"
+
+  run bash -c 'cd "$1" && exec "$2"' _ "${WT}" "${SCRIPT_DIR}/ribbon-worktree-links"
+
+  assert_failure 1
+  assert_output \
+    'ribbon-worktree-links: cannot link .claude/settings.local.json here: Permission denied'
+}

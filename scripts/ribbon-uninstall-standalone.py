@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import importlib.util
+import json
 import os
 import re
 import secrets
@@ -11,10 +13,15 @@ import stat
 import subprocess
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
-from pathlib import PurePosixPath
+from contextlib import contextmanager, suppress
+from pathlib import Path, PurePosixPath
+from types import ModuleType
 
 SECTION = "hook.ribbon-worktree-links"
+LOCAL_NAME = "settings.local.json"
+LOCAL_SETTINGS = f".claude/{LOCAL_NAME}"
+RECORD_VERSION = b"ribbon-standalone-settings-record-v1"
+RECORD_LIMIT = 1024 * 1024
 POINTER_COMMIT_SUBJECT = "Remove the Ribbon pointer from AGENTS.md"
 # The reason of a pointer line HEAD never holds: nothing to commit for it (h-32, R3).
 NEVER_COMMITTED = "never committed"
@@ -59,8 +66,10 @@ def bound_parent(name: str) -> Iterator[tuple[int, str]]:
         os.close(fd)
 
 
-def entry_state_in(fd: int, leaf: str) -> tuple[os.stat_result | None, bytes | None]:
-    """Return the stat and bytes of the regular file leaf in fd, no link followed."""
+def entry_state_in(
+    fd: int, leaf: str, limit: int = -1
+) -> tuple[os.stat_result | None, bytes | None]:
+    """Return the stat and at most limit bytes of the regular file leaf in fd."""
     try:
         before = os.stat(leaf, dir_fd=fd, follow_symlinks=False)
         if not stat.S_ISREG(before.st_mode):
@@ -71,7 +80,7 @@ def entry_state_in(fd: int, leaf: str) -> tuple[os.stat_result | None, bytes | N
             current = os.fstat(stream.fileno())
             if (current.st_dev, current.st_ino) != (before.st_dev, before.st_ino):
                 raise OSError(f"path changed during uninstall: {leaf}")
-            return before, stream.read()
+            return before, stream.read(limit)
     except FileNotFoundError:
         return None, b""
     except OSError as error:
@@ -80,11 +89,11 @@ def entry_state_in(fd: int, leaf: str) -> tuple[os.stat_result | None, bytes | N
         raise
 
 
-def snapshot(name: str) -> tuple[os.stat_result | None, bytes | None]:
+def snapshot(name: str, limit: int = -1) -> tuple[os.stat_result | None, bytes | None]:
     """Return the stat and bytes of the regular file; (None, b"") when absent."""
     try:
         with bound_parent(name) as (fd, leaf):
-            return entry_state_in(fd, leaf)
+            return entry_state_in(fd, leaf, limit)
     except FileNotFoundError:
         return None, b""
     except OSError as error:
@@ -346,10 +355,12 @@ def worktree_hook_section_present() -> bool:
     return git("--get-regexp", r"^hook\.ribbon-worktree-links\.").returncode == 0
 
 
-def entry_state(name: str) -> tuple[os.stat_result | None, bytes | None]:
+def entry_state(
+    name: str, limit: int = -1
+) -> tuple[os.stat_result | None, bytes | None]:
     """Return snapshot of a relative name, or entry_state_in of an absolute one."""
     if not os.path.isabs(name):
-        return snapshot(name)
+        return snapshot(name, limit)
     try:
         fd = os.open(
             os.path.dirname(name), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -361,7 +372,7 @@ def entry_state(name: str) -> tuple[os.stat_result | None, bytes | None]:
             return None, None
         raise
     try:
-        return entry_state_in(fd, os.path.basename(name))
+        return entry_state_in(fd, os.path.basename(name), limit)
     finally:
         os.close(fd)
 
@@ -521,8 +532,134 @@ def remove_folder(entry: dict[str, object]) -> None:
         os.close(parent_fd)
 
 
+def recorded_settings(data: bytes, name: str) -> tuple[list[str], list[str], bool]:
+    """Return the record's rules, its hooks' digests, and whether it made the file."""
+    # The update refuses a record over 1 MiB and a repeated row too.
+    if len(data) > RECORD_LIMIT:
+        refuse(f"invalid settings record: {name}; nothing removed")
+    fields = data.split(b"\0")
+    rows = list(zip(*[iter(fields[1:-1])] * 3))
+    sound = fields[0] == RECORD_VERSION and len(fields) == 3 * len(rows) + 2
+    # An update that stopped can leave two hooks: the older one and the new one.
+    seen = {(kind, mark if kind == b"hook" else name) for kind, name, mark in rows}
+    sound = sound and len(seen) == len(rows)
+    rules, marks, made = [], [], False
+    for kind, value, mark in rows:
+        entry, own = value.decode("utf-8", "surrogateescape"), mark.decode("latin-1")
+        digest = hashlib.sha256(json.dumps(entry).encode()).hexdigest()
+        if kind == b"deny" and entry.isprintable() and own == digest:
+            rules.append(entry)
+        elif not re.fullmatch("[0-9a-f]{64}", own):
+            sound = False
+        elif (kind, entry) == (b"hook", "PreToolUse"):
+            marks.append(own)
+        elif (kind, entry) == (b"created-settings", LOCAL_SETTINGS):
+            made = True
+        else:
+            sound = False
+    if not sound or fields[-1]:
+        refuse(f"invalid settings record: {name}; nothing removed")
+    return rules, marks, made
+
+
+def settings_program() -> ModuleType:
+    """Load ribbon-settings.py from beside this program."""
+    path = Path(__file__).resolve().parent / "ribbon-settings.py"
+    spec = importlib.util.spec_from_file_location("ribbon_settings", path)
+    module = importlib.util.module_from_spec(spec)
+    # A preview writes nothing: no bytecode beside the template's programs.
+    sys.dont_write_bytecode = True
+    spec.loader.exec_module(module)
+    return module
+
+
+def plan_settings(plan: list[dict[str, object]]) -> list[str]:
+    """Plan the recorded entries' removal, then the record's; return those gone."""
+    record = os.path.join(instance, ".ribbon", "settings-record")
+    record_stat, content = entry_state(record, RECORD_LIMIT + 1)
+    if record_stat is None:
+        if os.path.lexists(record):
+            refuse(f"invalid settings record: {record}; nothing removed")
+        return []
+    rules, marks, made = recorded_settings(content, record)
+    tool = settings_program()
+    try:
+        seen, data = tool.settings_at(root_fd, LOCAL_NAME)
+        settings = tool.parsed(data, LOCAL_NAME) if seen != "absent" else {}
+        missing = tool.removed(settings, rules, marks)
+        # A file the install made goes once it holds nothing.
+        gone = made and settings == {}
+        found = seen != "absent" and len(missing) < len(rules) + len(marks)
+        new = tool.rendered(settings, LOCAL_NAME) if found and not gone else None
+    except SystemExit as error:
+        refuse(f"{str(error).removeprefix('ribbon-seed-project: ')}; nothing removed")
+    if found or (gone and seen != "absent"):
+        part = "made by the install" if gone else "Ribbon's entries only"
+        original, held = snapshot(LOCAL_SETTINGS)
+        plan.append(
+            {
+                "action": "settings",
+                "label": f"{LOCAL_SETTINGS} ({part})",
+                "name": LOCAL_SETTINGS,
+                "path": os.path.join(root, LOCAL_SETTINGS),
+                "original": original,
+                "content": held,
+                "replacement": new,
+                "seen": seen,
+                "tool": tool,
+            }
+        )
+    plan.append(
+        {
+            "action": "unlink",
+            "label": record,
+            "name": record,
+            "path": record,
+            "original": record_stat,
+            "content": content,
+        }
+    )
+    return [" ".join(row.split("\t")[:2]) for row in missing]
+
+
+def rewrite_settings(entry: dict[str, object]) -> None:
+    """Write the settings without the recorded entries, or remove the file it made."""
+    tool, changed = entry["tool"], "path changed since preview"
+    with tool.claude_folder(root_fd, False, LOCAL_NAME) as fd:
+        if fd is None:
+            stop(entry["label"], changed)
+        if entry["replacement"] is not None:
+            tool.replace(root_fd, fd, entry["seen"], entry["replacement"], LOCAL_NAME)
+            return
+        # The open folder must still be the project's .claude, as replace checks.
+        bound = tool.identity_in(root_fd, ".claude") == tool.identity(os.fstat(fd))
+        if not bound or tool.identity_in(fd, LOCAL_NAME) != entry["seen"]:
+            stop(entry["label"], changed)
+        os.unlink(LOCAL_NAME, dir_fd=fd)
+        emptied = tool.identity(os.fstat(fd))
+    # .claude goes too when the settings were all that it held, and only that folder.
+    if tool.identity_in(root_fd, ".claude") == emptied:
+        with suppress(OSError):
+            os.rmdir(".claude", dir_fd=root_fd)
+
+
+def take_out_settings(entry: dict[str, object]) -> None:
+    """Rewrite the settings; a refusal of their program stops at their label."""
+    try:
+        rewrite_settings(entry)
+    except SystemExit as error:
+        prefix, _, reason = str(error).partition("ribbon-seed-project: ")
+        if prefix:
+            raise
+        stop(entry["label"], reason.removesuffix(f": {LOCAL_SETTINGS}"))
+    completed.append(entry["label"])
+
+
 def remove_entry(entry: dict[str, object]) -> None:
     """Remove one entry of the plan, or stop when it is not as the preview saw it."""
+    if entry["action"] == "settings":
+        take_out_settings(entry)
+        return
     if entry["action"] == "section":
         if not worktree_hook_section_present() or not section_still_planned(entry):
             stop(entry["label"], "path changed since preview")
@@ -560,6 +697,7 @@ def uninstall() -> None:  # noqa: C901
     """Preview a standalone install's removal, and apply it when asked and confirmed."""
     plan = []
     left = []
+    already_gone = plan_settings(plan)
 
     local_stat, local_content = snapshot("AGENTS.local.md")
     if local_stat is None and local_content is None:
@@ -681,13 +819,17 @@ def uninstall() -> None:  # noqa: C901
             left.append(f"{hook_path} (not Ribbon's hook)")
 
     pointer_entry = next(
-        (entry for entry in plan if entry["name"] == "AGENTS.md"), None
+        (entry for entry in plan if entry.get("name") == "AGENTS.md"), None
     )
     pointer_reason = pointer_commit_reason(pointer_entry)
 
     print("Would remove Ribbon-owned blocks, lines and files:")
     for entry in plan:
         print(f"  {entry['label']}")
+    if already_gone:
+        print(f"Already gone from {LOCAL_SETTINGS}:")
+    for row in already_gone:
+        print(f"  {row}")
     print("Left in place:")
     print(f"  {instance} (the instance: its plans, cards, reports and step files)")
     for label in left:

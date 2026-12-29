@@ -111,7 +111,8 @@ setup() {
   assert_success
   # The installer, its library, its program and a secrets.py holding only a docstring, together.
   mkdir -p "${copied}/scripts"
-  cp "${INSTALLER}" "${RIBBON_HOME}/scripts/ribbon-uninstall-standalone.py" "${copied}/scripts/"
+  cp "${INSTALLER}" "${RIBBON_HOME}/scripts/ribbon-uninstall-standalone.py" \
+    "${RIBBON_HOME}/scripts/ribbon-settings.py" "${copied}/scripts/"
   cp -R "${RIBBON_HOME}/scripts/lib" "${copied}/scripts/"
   printf '%s\n' '"""A file that shadows the standard module."""' > "${copied}/scripts/secrets.py"
 

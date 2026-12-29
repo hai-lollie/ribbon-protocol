@@ -189,10 +189,11 @@ and commit only the final artifacts — `docs/adrs/` and `docs/diagrams/` — to
 the coding rules live in the instance too. See "Standalone: Ribbon for me" below.
 
 **Requirements.** Both installers need bash 4.4 or newer, GNU `realpath`, python3 3.9 or newer
-and git, even for a project outside Git; in a Git project, git 2.56.1 or newer. Start them from
-any shell, zsh included: their first line runs them under bash. On macOS, `/bin/bash` is 3.2,
-`realpath` is BSD's and the git of Xcode's Command Line Tools is older; python3 comes with those
-tools. Install the other three once:
+and git, even for a project outside Git; in a Git project, git 2.56.1 or newer. A standalone
+install's checks also run `sha256sum`, which GNU coreutils has. Start them from any shell, zsh
+included: their first line runs them under bash. On macOS, `/bin/bash` is 3.2, `realpath` is
+BSD's and the git of Xcode's Command Line Tools is older; python3 comes with those tools.
+Install the other three once:
 
 ```sh
 brew install bash coreutils git
@@ -375,36 +376,49 @@ It unpacks `~/ribbon-projects/my-project/` holding `docs/tasks/`, `docs/llm-cont
 (the temporary directory that the architect and the coders share) and the step files under
 `.ribbon/skills/` with their `SHA256SUMS`, seeded from this template, records the seed version,
 and links the instance to the project repo. The coding rules you choose live in the instance's
-`rules/` (see "Coding rules"). Into the project it writes two small things: `AGENTS.local.md` —
-a marked block, the core, with the rules that bind every seat, where each file lives, and the
-step table that says which step file each seat reads; and a one-line pointer in `AGENTS.md` so
-agents find that block. An agent reads a step file only after `sha256sum -c SHA256SUMS` passes
-in the instance's `.ribbon/skills/`, so a step file changed by hand, or a run stopped before
-`SHA256SUMS` was written, is never read. The installer writes the step files and then
-`SHA256SUMS` through directory descriptors bound to the instance; `--update` writes them again
-and retires each step file that the template no longer names and the seat files of an older
-install, under `.ribbon/protocol/`. `AGENTS.local.md` is personal to your machine: add it to the
-project's `.gitignore`. In a Git work tree, the installer commits the pointer line as `Point
+`rules/` (see "Coding rules"). Into the project it writes three small things: `AGENTS.local.md`
+— a marked block, the core, with the rules that bind every seat, where each file lives, and the
+step table that says which step file each seat reads; a one-line pointer in `AGENTS.md` so
+agents find that block; and Claude Code's settings for you alone, below. An agent reads a step
+file only after `sha256sum -c SHA256SUMS` passes in the instance's `.ribbon/skills/`, so a step
+file changed by hand, or a run stopped before `SHA256SUMS` was written, is never read.
+
+The settings, `.claude/settings.local.json`, hold one `Skill(<id>)` deny rule for each step, and
+a `PreToolUse` hook that stops every tool call while a step file differs from `SHA256SUMS`, or
+while `sha256sum` is not on the `PATH`. The hook finds a changed or half-written step file;
+whoever can change `SHA256SUMS` too passes it. The install records its own entries in the
+instance's `.ribbon/settings-record`: a rule or a hook that was there before stays yours. An
+install, an update and an uninstall that change the file write it as two-space JSON: every value
+of yours stays, its layout may not, nor a list that the uninstall leaves empty. A project has one
+instance: uninstall the first before you install another. An instance belongs to the checkout it
+was installed in: `--update` and `--force` from another worktree of the repository act on that
+checkout and say so. The installer refuses a project whose Git tracks `.claude/settings.local.json`,
+since the hook names a folder of your machine.
+
+The installer writes the step files and then `SHA256SUMS` through directory descriptors bound to
+the instance; `--update` writes them again and retires each step file that the template no
+longer names and the seat files of an older install, under `.ribbon/protocol/`.
+`AGENTS.local.md` and `.claude/settings.local.json` are personal to your machine: add both to
+the project's `.gitignore`. In a Git work tree, the installer commits the pointer line as `Point
 AGENTS.md at the Ribbon block, ribbon N` when it is the file's only change, no Git filter
 applies to it, and a Git identity is set; otherwise the summary says why it is left for you to
 commit. That commit keeps the tree clean for the next run (see "Requirements").
 
 Each `git worktree` you add gets symlinks to this machine's untracked Ribbon files
-(`AGENTS.local.md`, `CLAUDE.md`, `CLAUDE.local.md`, each that the main checkout has and the
-worktree lacks) through a hook the installer sets in the repository's own Git config
-(`hook.ribbon-worktree-links`), when it installs, rebuilds or updates from the main checkout. The
-hook runs even
-when another tool owns `core.hooksPath`, and nothing is written into any hooks folder: an
-older install's Ribbon hook in `.git/hooks` is removed on the next run, any other file there
-is left alone, and a custom or shared hooks folder is never touched. A checkout whose Git
-folder lies outside it (`git init --separate-git-dir`) gets no hook, and the summary says so.
-A relative link such as `CLAUDE.md -> AGENTS.md` stays relative when its target is inside the
-worktree, so it reads the worktree's own `AGENTS.md`; any other is linked to the main
-checkout's file. A worktree added with `--no-checkout` gets its links from the hook when
-`git checkout`, `git switch` or `git restore --source=HEAD` fills it. One filled by
-`git reset --hard`, or added before the install, gets them from
-`scripts/ribbon-link-worktree <path>`, run once its files are there. The linked files belong
-in the project's `.gitignore`.
+(`AGENTS.local.md`, `CLAUDE.md`, `CLAUDE.local.md` and, with Ribbon's hook in it,
+`.claude/settings.local.json`, each that the main checkout has and the worktree lacks) through a
+hook the installer sets in the repository's own Git config (`hook.ribbon-worktree-links`), when
+it installs, rebuilds or updates from the main checkout. The hook runs even when another tool
+owns `core.hooksPath`, and nothing is written into any hooks folder: an older install's Ribbon
+hook in `.git/hooks` is removed on the next run, any other file there is left alone, and a
+custom or shared hooks folder is never touched. A checkout whose Git folder lies outside it
+(`git init --separate-git-dir`) gets no hook, and the summary says so. A relative link such as
+`CLAUDE.md -> AGENTS.md` stays relative when its target is inside the worktree, so it reads the
+worktree's own `AGENTS.md`; any other is linked to the main checkout's file. A worktree added
+with `--no-checkout` gets its links from the hook when `git checkout`, `git switch` or `git
+restore --source=HEAD` fills it. One filled by `git reset --hard`, or added before the install,
+gets them from `scripts/ribbon-link-worktree <path>`, run once its files are there. The linked
+files belong in the project's `.gitignore`.
 
 This project uses `AGENTS.md`. If you use Claude Code, connect its instruction
 files yourself once per project — either as symlinks in this direction:
@@ -440,19 +454,20 @@ To take a standalone install out of a project, preview first:
 ~/ribbon-protocol/scripts/ribbon-new-project --uninstall --remove-ribbon --projects ~/ribbon-projects my-project
 ```
 
-The second command removes the standalone block, the pointer line and Ribbon's own
-hook after a `[y/N]` (or with `--yes`). In a Git work tree it commits the pointer line's removal
-as `Remove the Ribbon pointer from AGENTS.md` when that is the file's only change, no Git filter
-applies to it, and a Git identity is set, and the preview says so first; otherwise it says why
-the removal is left for you to commit. It leaves the instance, with its plans, reports, step
-files and `tmp/`, and any `herdr-config.md`, and names them; a ribbon 1 `herdr-config.md` is no
-longer read, since the overlay's rules are in the architect's step files now. It removes an
-older (ribbon 1) install too, which is the way to ribbon 2: uninstall, then run
-`ribbon-new-project --update my-project --projects ~/ribbon-projects` on the instance that
-stays, which writes the new core and step files and keeps its plans and reports; fill the new
-block's roster and gate again, since they went with the old block. A plain install refuses the
-existing instance, and `--force` would discard its working files (it keeps the instance's
-`rules/` and `tmp/`).
+The second command removes the standalone block, the pointer line, the recorded entries of
+`.claude/settings.local.json` (and the file, when the install made it and nothing else is left
+in it) and Ribbon's own Git hook after a `[y/N]` (or with `--yes`). In a Git work tree it
+commits the pointer line's removal as `Remove the Ribbon pointer from AGENTS.md` when that is
+the file's only change, no Git filter applies to it, and a Git identity is set, and the preview
+says so first; otherwise it says why the removal is left for you to commit. It leaves the
+instance, with its plans, reports, step files and `tmp/`, and any `herdr-config.md`, and names
+them; a ribbon 1 `herdr-config.md` is no longer read, since the overlay's rules are in the
+architect's step files now. It removes an older (ribbon 1) install too, which is the way to
+ribbon 2: uninstall, then run `ribbon-new-project --update my-project --projects
+~/ribbon-projects` on the instance that stays, which writes the new core and step files and
+keeps its plans and reports; fill the new block's roster and gate again, since they went with
+the old block. A plain install refuses the existing instance, and `--force` would discard its
+working files (it keeps the instance's `rules/` and `tmp/`).
 
 ## Fill the belt 🎗️
 

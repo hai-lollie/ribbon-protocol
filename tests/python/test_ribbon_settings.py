@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -42,6 +43,10 @@ CHANGED_LOCAL = f"path changed after the check: {re.escape(LOCAL)}$"
 NOTICE = (
     "Ribbon: the step files differ from their SHA256SUMS; take no action and tell"
     " the senior architect\n"
+)
+NO_TOOL = (
+    "Ribbon: sha256sum is not on the PATH, so the step files cannot be checked; take no"
+    " action and tell the senior architect"
 )
 
 # A fresh interpreter imports the program by its path, then prints a sentinel line.
@@ -419,8 +424,11 @@ def test_check_names_the_local_settings_in_a_parser_refusal(
     (root / ".claude").mkdir()
     (root / LOCAL).write_bytes(data)
 
-    with pytest.raises(SystemExit, match=re.escape(f"{LOCAL} ({reason})") + "$"):
+    with pytest.raises(SystemExit) as refusal:
         program.check(root_fd, a_plan(("deny", GATE)), LOCAL_NAME)
+
+    shape = "the settings are not in the supported shape"
+    assert str(refusal.value) == f"ribbon-seed-project: {shape}: {LOCAL} ({reason})"
 
 
 def padded_settings(root, size):
@@ -438,28 +446,26 @@ def test_write_takes_settings_of_exactly_1_mib_once_written(program, root, root_
     assert (root / SETTINGS).stat().st_size == 1024 * 1024
 
 
-def test_write_refuses_settings_that_would_grow_over_1_mib(program, root, root_fd):
+def test_check_refuses_settings_that_would_grow_over_1_mib(program, root, root_fd):
     before = padded_settings(root, 1024 * 1024 + 1).read_bytes()
-    manifest = program.check(root_fd, a_plan(("deny", GATE)))
 
     reason = re.escape(f"{SETTINGS} (over 1 MiB once written)") + "$"
     with pytest.raises(SystemExit, match=reason):
-        program.write(root_fd, manifest)
+        program.check(root_fd, a_plan(("deny", GATE)))
     assert (root / SETTINGS).read_bytes() == before
 
 
-def test_write_refuses_deep_settings_over_1_mib_before_it_renders_them(
+def test_check_refuses_deep_settings_over_1_mib_before_it_renders_them(
     program, root, root_fd
 ):
     # About 40 KB of settings that render to about 20 MB of two-space JSON.
     deep = "[" * 500 + ",".join(["0"] * 20000) + "]" * 500
     installed_settings(root, f'{{"deep": {deep}}}'.encode())
-    manifest = program.check(root_fd, a_plan(("deny", GATE)))
     tracemalloc.start()
 
     try:
         with pytest.raises(SystemExit, match=re.escape("(over 1 MiB once written)")):
-            program.write(root_fd, manifest)
+            program.check(root_fd, a_plan(("deny", GATE)))
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
@@ -832,10 +838,39 @@ def test_the_standalone_hook_passes_while_the_step_files_match_their_sums(
     assert hook_outcome(hook, root) == (0, "", "")
 
 
-def test_the_standalone_hook_matches_every_tool(program, root, root_fd, tmp_path):
-    hook = standalone_hook(program, root, root_fd, an_instance(tmp_path))
+def test_the_standalone_hook_runs_one_quiet_check_for_every_tool(
+    program, root, root_fd, tmp_path
+):
+    instance = an_instance(tmp_path, "an instance")
 
-    assert (hook["matcher"], hook["hooks"][0]["type"]) == ("*", "command")
+    hook = standalone_hook(program, root, root_fd, instance)
+
+    command = (
+        f"command -v sha256sum >/dev/null 2>&1 || {{ echo '{NO_TOOL}' >&2; exit 2; }}; "
+        f"(cd -- '{instance}/.ribbon/skills'"
+        " && sha256sum -c --quiet --strict SHA256SUMS) >/dev/null 2>&1"
+        f" || {{ echo '{NOTICE.strip()}' >&2; exit 2; }}"
+    )
+    assert hook == {"matcher": "*", "hooks": [{"type": "command", "command": command}]}
+
+
+def test_the_standalone_hook_names_a_missing_sha256sum(
+    program, root, root_fd, tmp_path
+):
+    hook = standalone_hook(program, root, root_fd, an_instance(tmp_path))
+    (command,) = hook["hooks"]
+
+    completed = subprocess.run(
+        [shutil.which("sh"), "-c", command["command"]],
+        cwd=root,
+        env={"PATH": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+
+    assert (completed.returncode, completed.stderr) == (2, f"{NO_TOOL}\n")
 
 
 def test_the_standalone_hook_blocks_a_changed_step_file(
@@ -913,6 +948,26 @@ def test_main_checks_then_writes(program, root, tmp_path, capsysbinary):
     )
 
 
+@pytest.mark.parametrize("before", [None, "{}"], ids=["no file", "a file"])
+def test_main_previews_what_a_write_prints(
+    program, root, tmp_path, capsysbinary, before
+):
+    if before is not None:
+        (root / LOCAL).parent.mkdir()
+        (root / LOCAL).write_text(before)
+    plan, manifest = tmp_path / "plan", tmp_path / "manifest"
+    plan.write_bytes(a_plan(("deny", GATE)))
+    program.main(["check", str(root), LOCAL_NAME, str(plan)])
+    manifest.write_bytes(capsysbinary.readouterr().out)
+
+    program.main(["preview", str(root), LOCAL_NAME, str(manifest)])
+    previewed = capsysbinary.readouterr().out
+    after = (root / LOCAL).read_text() if (root / LOCAL).exists() else None
+
+    program.main(["write", str(root), LOCAL_NAME, str(manifest)])
+    assert (after, previewed) == (before, capsysbinary.readouterr().out)
+
+
 @pytest.mark.parametrize(
     "name",
     ["settings", "Settings.json", "settings.json/", "../settings.json", ".claude/x"],
@@ -945,11 +1000,11 @@ def test_main_refuses_a_project_folder_reached_through_a_link(
     [
         (
             ["put", "{root}", "settings.json", "{plan}"],
-            "usage: ribbon-settings.py check|write ROOT NAME LIST",
+            "usage: ribbon-settings.py check|preview|write ROOT NAME LIST",
         ),
         (
             ["check", "{root}", "{plan}"],
-            "usage: ribbon-settings.py check|write ROOT NAME LIST",
+            "usage: ribbon-settings.py check|preview|write ROOT NAME LIST",
         ),
         (
             ["check", "{missing}", "settings.json", "{plan}"],

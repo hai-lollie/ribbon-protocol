@@ -36,6 +36,11 @@ BLOCK = (
     "{ echo 'Ribbon: the step files differ from their SHA256SUMS; take no action and"
     " tell the senior architect' >&2; exit 2; }"
 )
+NEED_SHA256SUM = (
+    "command -v sha256sum >/dev/null 2>&1 || { echo 'Ribbon: sha256sum is not on the"
+    " PATH, so the step files cannot be checked; take no action and tell the senior"
+    " architect' >&2; exit 2; }; "
+)
 KINDS = ("deny", "hook", "recorded-deny", "recorded-hook")
 PLACES = {"deny": ("permissions", "deny"), "hook": ("hooks", "PreToolUse")}
 FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -70,7 +75,8 @@ def planned_hook(value: str) -> dict | None:
     if not instance.isprintable():
         return None
     skills = shlex.quote(instance + "/.ribbon/skills")
-    command = f"(cd -- {skills} && {CHECK_SUMS}) >/dev/null 2>&1 || {BLOCK}"
+    checked = f"(cd -- {skills} && {CHECK_SUMS}) >/dev/null 2>&1 || {BLOCK}"
+    command = NEED_SHA256SUM + checked
     return {"matcher": "*", "hooks": [{"type": "command", "command": command}]}
 
 
@@ -348,16 +354,28 @@ def replace(
                 os.unlink(temporary, dir_fd=fd)
 
 
+def planned(
+    seen: str, data: bytes, rows: list[tuple[str, str]], name: str
+) -> tuple[list[str], bytes | None]:
+    """Return each change that the rows make and the file's new bytes, if any."""
+    settings = parsed(data, name) if seen != "absent" else {}
+    changes = merged(settings, rows)
+    if not any(change.startswith(("added", "retired")) for change in changes):
+        return changes, None
+    return changes, rendered(settings, name)
+
+
 def check(root_fd: int, plan: bytes, name: str = "settings.json") -> bytes:
     """Return the manifest: the settings file's identity, then the plan's rows."""
-    plan_rows(plan)
+    rows = plan_rows(plan)
     seen, data = settings_at(root_fd, name)
-    if seen != "absent":
-        parsed(data, name)
+    planned(seen, data, rows, name)
     return os.fsencode(seen) + b"\0" + plan
 
 
-def write(root_fd: int, manifest: bytes, name: str = "settings.json") -> list[str]:
+def write(
+    root_fd: int, manifest: bytes, name: str = "settings.json", preview: bool = False
+) -> list[str]:
     """Write the plan's entries once the settings file is the one check saw."""
     seen_field, separator, plan = manifest.partition(b"\0")
     if not separator:
@@ -366,13 +384,12 @@ def write(root_fd: int, manifest: bytes, name: str = "settings.json") -> list[st
     seen, data = settings_at(root_fd, name)
     if seen != os.fsdecode(seen_field):
         refuse(f"path changed after the check: {settings_path(name)}")
-    settings = parsed(data, name) if seen != "absent" else {}
-    changes = merged(settings, rows)
-    if not any(change.startswith(("added", "retired")) for change in changes):
+    changes, new = planned(seen, data, rows, name)
+    if new is None:
         return changes
-    new = rendered(settings, name)
-    with refusing(name), claude_folder(root_fd, make=True, name=name) as fd:
-        replace(root_fd, fd, seen, new, name)
+    if not preview:
+        with refusing(name), claude_folder(root_fd, make=True, name=name) as fd:
+            replace(root_fd, fd, seen, new, name)
     word = "created" if seen == "absent" else "written"
     digest_of_new = hashlib.sha256(new).hexdigest()
     return [*changes, f"{word}\t{settings_path(name)}\t{digest_of_new}"]
@@ -395,9 +412,9 @@ def list_bytes(listing: str) -> bytes:
 
 
 def main(argv: list[str]) -> int:
-    """Run check or write on ROOT's settings NAME with the list; print what it gives."""
-    if len(argv) != 4 or argv[0] not in ("check", "write"):
-        refuse("usage: ribbon-settings.py check|write ROOT NAME LIST")
+    """Run a command on ROOT's settings NAME with the list; print what it gives."""
+    if len(argv) != 4 or argv[0] not in ("check", "preview", "write"):
+        refuse("usage: ribbon-settings.py check|preview|write ROOT NAME LIST")
     command, root, name, listing = argv
     if name not in NAMES:
         refuse(f"not a settings file of the protocol: {name}")
@@ -415,7 +432,7 @@ def main(argv: list[str]) -> int:
         if command == "check":
             sys.stdout.buffer.write(check(root_fd, data, name))
         else:
-            for change in write(root_fd, data, name):
+            for change in write(root_fd, data, name, command == "preview"):
                 print(change)
     finally:
         os.close(root_fd)

@@ -68,7 +68,7 @@ setup() {
     install example-project "${PROJ}"
   assert_success
   # The summary's worktrees line, whole on raw stdout: a NUL, a longer line or a stderr line fails.
-  grep -Fxq "  worktrees:       a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree" \
+  grep -Fxq "  worktrees:       a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md, CLAUDE.local.md and .claude/settings.local.json into each new worktree" \
     "${BATS_TEST_TMPDIR}/summary.out"
   assert_files_equal "${hook}" "${SANDBOX}/foreign-hook-copy"
   [[ "$(file_mode "${hook}")" = 700 ]]
@@ -354,7 +354,7 @@ EOF
   chmod u+w "${PROJ}/.git/hooks"
   assert_success
   # The summary's worktrees line is stdout's, and the note is one line, exactly, on stderr.
-  grep -Fxq "  worktrees:       a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md and CLAUDE.local.md into each new worktree" \
+  grep -Fxq "  worktrees:       a hook in this repository's Git config links AGENTS.local.md, CLAUDE.md, CLAUDE.local.md and .claude/settings.local.json into each new worktree" \
     "${BATS_TEST_TMPDIR}/stdout"
   # One line, exactly, and no traceback: the hook stays, the config hook is in place all the same.
   [[ "$(grep -cxF "note: Ribbon's old worktree hook could not be removed — left as is: ${hook}" \
@@ -533,7 +533,9 @@ EOF
     uninstall example-project
   assert_success
   # The preview's planned block, byte for byte from the raw stdout where the old test found it.
-  printf '%s\n' 'Would remove Ribbon-owned blocks, lines and files:' '  AGENTS.local.md' \
+  printf '%s\n' 'Would remove Ribbon-owned blocks, lines and files:' \
+    '  .claude/settings.local.json (made by the install)' \
+    "  ${PROJECTS}/example-project/.ribbon/settings-record" '  AGENTS.local.md' \
     '  AGENTS.md (Ribbon pointer line only)' \
     "  ${PROJ}/.git/config (hook.ribbon-worktree-links section)" 'Left in place:' \
     > "${SANDBOX}/expected"
@@ -847,4 +849,144 @@ EOF
   assert_file_exists "${target}"
   run --separate-stderr git config --file "${target}" --get-regexp '^hook\.ribbon-worktree-links\.'
   assert_failure 1
+}
+
+# Install in the main checkout, and commit the pointer line that the installer left for the user.
+install_and_commit_the_pointer() {
+  install example-project "${PROJ}"
+  gitc commit -qam 'Point AGENTS.md at the Ribbon block'
+}
+
+# Run the installer from the worktree WT; only the main checkout, where the install is, may change.
+assert_acts_on_the_main_checkout() {
+  local settings="${PROJ}/.claude/settings.local.json"
+  cp "${settings}" "${SANDBOX}/settings-before"
+  printf '{}\n' > "${settings}"
+  cp -a "${WT}" "${SANDBOX}/worktree-before"
+
+  run install "$@" example-project "${WT}"
+
+  assert_success
+  assert_line "The instance is installed in another worktree of this repository; using ${PROJ}"
+  assert_files_equal "${SANDBOX}/settings-before" "${settings}"
+  assert_equal "$(cat "${PROJECTS}/example-project/project-repo")" "${PROJ}"
+  diff -r --no-dereference "${SANDBOX}/worktree-before" "${WT}"
+}
+
+@test 'update from a linked worktree acts on the main checkout of the install' {
+  new_sandbox
+  install_and_commit_the_pointer
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b linked "${WT}"
+
+  assert_acts_on_the_main_checkout --update
+}
+
+@test 'update from a worktree older than the install acts on the main checkout' {
+  new_sandbox
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b older "${WT}"
+  install_and_commit_the_pointer
+
+  assert_acts_on_the_main_checkout --update
+}
+
+@test 'force from a linked worktree acts on the main checkout of the install' {
+  new_sandbox
+  install_and_commit_the_pointer
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b linked "${WT}"
+
+  assert_acts_on_the_main_checkout --force
+}
+
+@test 'uninstall after an update from a worktree without the pointer line leaves nothing in it' {
+  new_sandbox
+  gitc branch older
+  install_and_commit_the_pointer
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q "${WT}" older
+  install --update example-project "${WT}"
+
+  run uninstall example-project --remove-ribbon --yes
+
+  assert_success
+  [[ ! -e "${PROJ}/.claude" && -z "$(git -C "${WT}" status --porcelain --untracked-files=no)" ]]
+  run grep -F 'Ribbon Protocol (standalone):' "${WT}/AGENTS.md"
+  assert_failure 1
+}
+
+@test 'update refuses a worktree whose branch tracks the settings link' {
+  new_sandbox
+  install_and_commit_the_pointer
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b tracked "${WT}"
+  git -C "${WT}" add -f .claude/settings.local.json
+  git -C "${WT}" -c user.name=test -c user.email=test@example.com commit -qm 'Track the link'
+  cp -a "${PROJ}" "${SANDBOX}/project-before"
+
+  run install --update example-project "${WT}"
+
+  assert_failure 1
+  assert_output --partial "Git tracks .claude/settings.local.json in ${WT}, a personal file"
+  diff -r --no-dereference "${SANDBOX}/project-before" "${PROJ}"
+}
+
+# Refuse a run from the worktree WT, whose NAME links to one of the instance's step files.
+assert_refuses_the_worktree_link() {
+  local name="$1" message="$2" instance="${PROJECTS}/example-project"
+  mkdir -p "${WT}/docs"
+  ln -sfn "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md" "${WT}/${name}"
+  cp -a "${PROJ}" "${SANDBOX}/project-before"
+  cp -a "${instance}" "${SANDBOX}/instance-before"
+
+  run install "${@:3}" example-project "${WT}"
+
+  assert_failure 1
+  assert_output --partial "${message}"
+  diff -r --no-dereference "${SANDBOX}/project-before" "${PROJ}"
+  diff -r --no-dereference "${SANDBOX}/instance-before" "${instance}"
+}
+
+@test 'update refuses a document of the calling worktree that links to a step file' {
+  new_sandbox
+  install_and_commit_the_pointer
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b linked "${WT}"
+
+  assert_refuses_the_worktree_link docs/manual.md \
+    "SKILL.md would change existing project path: ${WT}/docs/manual.md" --update
+}
+
+@test 'update refuses an instruction file of the calling worktree that links to a step file' {
+  new_sandbox
+  install_and_commit_the_pointer
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b linked "${WT}"
+
+  assert_refuses_the_worktree_link CLAUDE.local.md \
+    "SKILL.md would change existing project path: ${WT}/CLAUDE.local.md" --update
+}
+
+@test 'force refuses a document of the calling worktree that links to a step file' {
+  new_sandbox
+  install_and_commit_the_pointer
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b linked "${WT}"
+
+  assert_refuses_the_worktree_link docs/manual.md \
+    "${WT}/docs/manual.md points inside the instance; refusing to seed or rebuild" --force
+}
+
+@test 'update from another worktree refuses a scratch folder inside the installed checkout' {
+  new_sandbox
+  install_and_commit_the_pointer
+  WT="${SANDBOX}/wt"
+  gitc worktree add -q -b linked "${WT}"
+  mkdir "${PROJ}/scratch"
+
+  TMPDIR="${PROJ}/scratch" run install --update example-project "${WT}"
+
+  assert_failure 1
+  assert_output --partial "the run's scratch folder ${PROJ}/scratch (TMPDIR, or /tmp) is inside ${PROJ};"
 }
