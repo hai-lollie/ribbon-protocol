@@ -56,11 +56,15 @@ MACOS_BREW = "        run: brew install bash coreutils git"
 CASE_PROBE_STEP = "      - name: Probe the volume's case"
 CASE_INSENSITIVE = "            echo 'case-insensitive volume'"
 CASE_SENSITIVE = "            echo 'case-sensitive volume'"
+MACOS_SUITES_STEP = "      - name: Run the installer suites"
 BASH_VERSIONS_SKIPPED = "              */bash-versions.bats) continue ;;"
 # The gate job's checkout: the whole history follows the lines every job has.
 GATE_CHECKOUT_STEP = CHECKOUT_STEP + ["          fetch-depth: 0"]
 # The line that runs the gate: the checks of the committed range follow it.
-GATE_RUN = "        run: tests/gate.sh --label ci --exclude-suite bash-versions"
+GATE_RUN = (
+    "        run: tests/gate.sh --label ci --exclude-suite bash-versions"
+    ' --tool-set "$TOOL_SET"'
+)
 # The committed range's two checks, one per event: its if, its env line, its command.
 RANGE_STEP_NAME = "      - name: Check the committed range for whitespace"
 # The push step's message when the event's earlier tip is not in the checkout.
@@ -264,7 +268,7 @@ def test_the_workflow_never_runs_on_pull_request_target():
 
 
 @pytest.mark.parametrize(
-    ("job", "minutes"), [("gate", 100), ("python-39", 30), ("macos", 60)]
+    ("job", "minutes"), [("gate", 75), ("python-39", 30), ("macos", 45)]
 )
 def test_each_job_stops_after_its_own_limit(job, minutes):
     lines = block(workflow_lines(), f"  {job}:")
@@ -307,7 +311,50 @@ def test_the_gate_job_checks_a_download_against_its_verified_pin(pin, check):
 
 def test_the_gate_job_runs_the_gate_without_the_bash_versions_suite():
     gate = block(workflow_lines(), "  gate:")
-    assert "        run: tests/gate.sh --label ci --exclude-suite bash-versions" in gate
+    assert GATE_RUN in gate
+
+
+def test_the_gate_job_runs_once_for_each_tool_set():
+    gate = block(workflow_lines(), "  gate:")
+    assert "        tool-set: [gnu, macos]" in gate
+    assert "          TOOL_SET: ${{ matrix.tool-set }}" in gate
+
+
+@pytest.mark.parametrize("job", ["gate", "macos"])
+def test_a_failed_half_does_not_stop_the_other(job):
+    assert "      fail-fast: false" in block(workflow_lines(), f"  {job}:")
+
+
+def test_the_macos_job_gives_each_half_its_number():
+    macos = block(workflow_lines(), "  macos:")
+    suites = macos[macos.index(MACOS_SUITES_STEP) :]
+    assert "        half: [0, 1]" in macos
+    assert block(suites, "        env:") == ["          HALF: ${{ matrix.half }}"]
+
+
+def test_the_two_halves_of_the_macos_job_run_every_suite_once(tmp_path):
+    suites = tmp_path / "tests" / "sh"
+    suites.mkdir(parents=True)
+    names = ["a", "b", "bash-versions", "c", "d", "e"]
+    for name in names:
+        (suites / f"{name}.bats").touch()
+    bats = tmp_path / "bin" / "bats"
+    bats.parent.mkdir()
+    bats.write_text('#!/bin/sh\necho "$2" >> ran\n')
+    bats.chmod(0o755)
+    steps = block(block(workflow_lines(), "  macos:"), "    steps:")
+    body = block(steps[steps.index(MACOS_SUITES_STEP) :], "        run: |")
+    script = "\n".join(line[10:] for line in body)
+    for half in ("0", "1"):
+        subprocess.run(
+            ["bash", "-e", "-c", script],
+            cwd=tmp_path,
+            env={**os.environ, "HALF": half, "PATH": f"{bats.parent}:/usr/bin:/bin"},
+            check=True,
+            timeout=20,
+        )
+    ran = (tmp_path / "ran").read_text().splitlines()
+    assert sorted(ran) == [f"tests/sh/{n}.bats" for n in names if n != "bash-versions"]
 
 
 def test_the_gate_job_checks_out_the_whole_history_for_the_range_check():
