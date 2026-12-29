@@ -325,6 +325,13 @@ def test_a_failed_half_does_not_stop_the_other(job):
     assert "      fail-fast: false" in block(workflow_lines(), f"  {job}:")
 
 
+def test_the_macos_job_gives_each_half_its_number():
+    macos = block(workflow_lines(), "  macos:")
+    suites = macos[macos.index(MACOS_SUITES_STEP) :]
+    assert "        half: [0, 1]" in macos
+    assert block(suites, "        env:") == ["          HALF: ${{ matrix.half }}"]
+
+
 def test_the_two_halves_of_the_macos_job_run_every_suite_once(tmp_path):
     suites = tmp_path / "tests" / "sh"
     suites.mkdir(parents=True)
