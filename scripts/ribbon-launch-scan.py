@@ -2,8 +2,9 @@
 
 Usage: ribbon-launch-scan.py [--root FOLDER]... [SEAT_FOLDER]; the seat's folder is the
 working directory by default, and each --root is a skill folder that the harness's
-configuration adds. It reads the install that holds it and writes nothing. It exits 0
-when clean, 1 with findings, and 2 when it cannot tell.
+configuration adds. It reads the install that holds it and Claude Code's settings, no
+other harness's, and writes nothing. It exits 0 when clean, 1 with findings, and 2 when
+it cannot tell.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import stat
 import sys
 from collections.abc import Iterator
@@ -30,8 +32,13 @@ HOME_ROOTS = (
     *(f".config/{name}/skills" for name in ("opencode", "devin")),
 )
 SYSTEM_ROOTS = ("/etc/codex/skills",)
-# A full install's record, then a standalone instance's, from the install's folder.
-RECORDS = ("docs/.ribbon-full-install-receipt", ".ribbon/settings-record")
+# A full install's record, then a standalone instance's: its version, its step list.
+RECEIPT = "docs/.ribbon-full-install-receipt"
+SUMS = ".ribbon/skills/SHA256SUMS"
+RECORDS = (
+    (RECEIPT, "ribbon-full-install-receipt-v2", RECEIPT),
+    (".ribbon/settings-record", "ribbon-standalone-settings-record-v1", SUMS),
+)
 LIMIT = 1024 * 1024
 
 
@@ -111,24 +118,28 @@ class Scan:
             self.cannot_tell(path, "not settings in JSON")
         return [], []
 
-    def recorded_hooks(self, install: str) -> set[str] | None:
-        """Return the digests of the hooks that the install's record names."""
-        for name in RECORDS:
+    def recorded(self, install: str) -> tuple[set[str] | None, set[str]]:
+        """Return the hooks' digests and the step ids that the install records."""
+        for name, version, listing in RECORDS:
             path = os.path.join(install, name)
             if not os.path.lexists(path):
                 continue
             try:
                 fields = content(path).decode("utf-8", "surrogateescape").split("\0")
+                if fields[0] != version or len(fields) % 3 != 2 or fields[-1]:
+                    raise OSError(0, "not an install's record")
+                path = os.path.join(install, listing)
+                steps = content(path).decode("utf-8", "surrogateescape")
+                ids = set(re.findall(r"(?<=[/ ])(ribbon-[^/\0\n]+)/SKILL\.md\b", steps))
+                if not ids:
+                    raise OSError(0, "names no step file")
             except OSError as error:
                 self.cannot_tell(path, error.strerror)
-                return None
-            if len(fields) % 3 != 2 or fields[-1]:
-                self.cannot_tell(path, "not an install's record")
-                return None
+                return None, set()
             rows = zip(fields[1:-1:3], fields[3:-1:3])
-            return {mark for kind, mark in rows if kind == "hook"}
+            return {mark for kind, mark in rows if kind == "hook"}, ids
         self.cannot_tell(install, "no install's record")
-        return None
+        return None, set()
 
     def enforcement(self, install: str, seat: str, home: str) -> None:
         """Name each deny rule and the hook that the seat's settings lack."""
@@ -145,24 +156,13 @@ class Scan:
             rules, entries = self.settings(path)
             deny += rules
             hooks += entries
-        steps = os.path.join(install, ".ribbon/skills")
-        try:
-            names = sorted(os.listdir(steps))
-        except OSError as error:
-            self.cannot_tell(steps, error.strerror)
-            return
-        ids = [
-            name
-            for name in names
-            if name.startswith("ribbon-")
-            and os.path.isfile(os.path.join(steps, name, "SKILL.md"))
-        ]
-        if not ids:
-            self.cannot_tell(steps, "no step file")
-        for rule in (f"Skill({name})" for name in ids):
-            if rule not in deny:
-                self.findings.append(f"missing deny rule: {shown(rule)}")
-        recorded = self.recorded_hooks(install)
+        recorded, ids = self.recorded(install)
+        for name in sorted(ids):
+            step = os.path.join(install, ".ribbon/skills", name, "SKILL.md")
+            if not os.path.isfile(step):
+                self.findings.append(f"missing step file: {shown(step)}")
+            if f"Skill({name})" not in deny:
+                self.findings.append(f"missing deny rule: {shown(f'Skill({name})')}")
         if recorded == set():
             self.findings.append("not enforced: the install's record names no hook")
         elif recorded and not recorded & {digest(entry) for entry in hooks}:
@@ -210,7 +210,9 @@ def main(argv: list[str]) -> int:
         scan.skill_root(os.path.abspath(root), named=True)
     scan.enforcement(install, seat, home)
     if not scan.findings and not scan.unread:
-        print("clean: no foreign ribbon- entry; the deny rules and the hook are set")
+        print(
+            "clean: no foreign ribbon- entry; Claude Code's deny rules and hook are set"
+        )
     # The home folder can be a parent of the project: each line once.
     for line in dict.fromkeys([*scan.findings, *scan.unread]):
         print(line)

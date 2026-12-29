@@ -15,7 +15,11 @@ HOOK = {"matcher": "*", "hooks": [{"type": "command", "command": "check"}]}
 ENFORCED = {"permissions": {"deny": RULES}, "hooks": {"PreToolUse": [HOOK]}}
 FULL_RECORD = "docs/.ribbon-full-install-receipt"
 STANDALONE_RECORD = ".ribbon/settings-record"
-CLEAN = "clean: no foreign ribbon- entry; the deny rules and the hook are set\n"
+VERSIONS = {
+    FULL_RECORD: "ribbon-full-install-receipt-v2",
+    STANDALONE_RECORD: "ribbon-standalone-settings-record-v1",
+}
+CLEAN = "clean: no foreign ribbon- entry; Claude Code's deny rules and hook are set\n"
 
 
 def digest(value):
@@ -30,10 +34,18 @@ def write(path, text=""):
 
 
 def an_install(folder, record=FULL_RECORD, hook=True):
-    """Make the step files and the record of an install in folder."""
-    for rule in RULES:
-        write(folder / ".ribbon/skills" / rule[6:-1] / "SKILL.md", "a step\n")
-    rows = ["version"]
+    """Make the step files, their list and the record of an install in folder."""
+    skills = folder / ".ribbon/skills"
+    steps = [f"{rule[6:-1]}/SKILL.md" for rule in RULES]
+    for step in steps:
+        write(skills / step, "a step\n")
+    rows = [VERSIONS[record]]
+    if record == FULL_RECORD:
+        for step in steps:
+            rows += ["file", f".ribbon/skills/{step}", digest(step)]
+    else:
+        listed = "".join(f"{digest(step)}  {step}\n" for step in steps)
+        write(skills / "SHA256SUMS", listed)
     for rule in RULES:
         rows += ["deny", rule, digest(rule)]
     if hook:
@@ -343,7 +355,55 @@ def test_scan_takes_no_local_settings_of_a_folder_below_the_root(project, scan):
     assert code == 1
 
 
-@pytest.mark.parametrize("record", ["gone", "version", "version\0hook\0"])
+@pytest.mark.parametrize("record", [FULL_RECORD, STANDALONE_RECORD])
+def test_scan_names_a_listed_step_file_that_is_missing(tmp_path, project, scan, record):
+    install = tmp_path / "install"
+    an_install(install, record=record)
+    step = install / ".ribbon/skills/ribbon-any-gate/SKILL.md"
+    step.unlink()
+
+    code, output = scan(project, install=install)
+
+    assert (code, output) == (1, f"missing step file: {step}\n")
+
+
+def test_scan_asks_the_deny_rule_of_a_missing_step_file(project, scan):
+    (project / ".ribbon/skills/ribbon-any-gate/SKILL.md").unlink()
+    settings = {**ENFORCED, "permissions": {"deny": RULES[1:]}}
+    write(project / ".claude/settings.json", json.dumps(settings))
+
+    _, output = scan(project)
+
+    assert "missing deny rule: Skill(ribbon-any-gate)\n" in output
+
+
+@pytest.mark.parametrize("listed", [None, "", "a note\n"])
+def test_scan_cannot_tell_when_the_sums_list_no_step(tmp_path, project, scan, listed):
+    install = tmp_path / "install"
+    an_install(install, record=STANDALONE_RECORD)
+    sums = install / ".ribbon/skills/SHA256SUMS"
+    sums.unlink()
+    if listed is not None:
+        write(sums, listed)
+
+    code, output = scan(project, install=install)
+
+    assert code == 2
+    assert f"cannot tell: {sums} (" in output
+
+
+def test_scan_cannot_tell_when_the_records_version_is_another(project, scan):
+    record = project / FULL_RECORD
+    write(record, record.read_text().replace("receipt-v2", "receipt-v9"))
+
+    code, output = scan(project)
+
+    assert (code, output) == (2, f"cannot tell: {record} (not an install's record)\n")
+
+
+@pytest.mark.parametrize(
+    "record", ["gone", VERSIONS[FULL_RECORD], f"{VERSIONS[FULL_RECORD]}\0hook\0"]
+)
 def test_scan_cannot_tell_when_the_record_is_missing_or_cut(project, scan, record):
     (project / FULL_RECORD).unlink()
     if record != "gone":
@@ -355,18 +415,8 @@ def test_scan_cannot_tell_when_the_record_is_missing_or_cut(project, scan, recor
     assert "cannot tell: " in output
 
 
-def test_scan_cannot_tell_when_the_install_holds_no_step_file(project, scan):
-    for rule in RULES:
-        (project / ".ribbon/skills" / rule[6:-1] / "SKILL.md").unlink()
-
-    code, output = scan(project)
-
-    assert code == 2
-    assert output == f"cannot tell: {project}/.ribbon/skills (no step file)\n"
-
-
-def test_scan_beside_no_step_folder_cannot_tell(project, scan, tmp_path):
+def test_scan_beside_no_record_cannot_tell(project, scan, tmp_path):
     code, output = scan(project, install=tmp_path / "template")
 
     assert code == 2
-    assert f"cannot tell: {tmp_path}/template/.ribbon/skills (No such" in output
+    assert output == f"cannot tell: {tmp_path}/template (no install's record)\n"
