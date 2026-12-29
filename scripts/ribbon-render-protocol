@@ -611,6 +611,15 @@ def reference_paths(step_id: str, rendered: str, root: str) -> list[str]:
         if not name.endswith(".md") or not os.path.isfile(os.path.join(real, name)):
             where = message_path(f"{references}/{name}")
             raise RenderError(f"an unsupported reference: {where}")
+    # A disk that ignores case, as the default one of macOS, holds one of the two.
+    first_with = {}
+    for name in names:
+        other = first_with.setdefault(name.casefold(), name)
+        if other != name:
+            both = [message_path(f"{references}/{each}") for each in (other, name)]
+            raise RenderError(
+                f"two references whose names differ only in case: {', '.join(both)}"
+            )
     named = set(REFERENCE_NAMED.findall(rendered))
     for name in sorted(named.symmetric_difference(names)):
         state = "missing" if name in named else "not named by its step"

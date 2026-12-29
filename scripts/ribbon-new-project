@@ -1333,6 +1333,7 @@ PY
 
 prepare_instruction_files() {
   prepare_local_block
+  refuse_the_block_of_another_instance
   if [[ "${BLOCK_MODE}" == replace ]]; then
     validate_existing_project_paths "${PROJECT_REPO}/AGENTS.local.md"
   else
@@ -1342,6 +1343,29 @@ prepare_instruction_files() {
     validate_agents_destination AGENTS.md
     AGENTS_POINTER_NEEDED=1
   fi
+}
+
+# The instance that the project's block names: the core's intro, or the table of an older block.
+instance_of_the_block() {
+  # The single quotes are the point: the backticks are literal Markdown.
+  # shellcheck disable=SC2016
+  LC_ALL=C sed -n -e '/a personal instance, `[^`]*`/{s/.*a personal instance, `\([^`]*\)`.*/\1/p;q;}' \
+    -e '/^| Plans, cards, acceptance files | `[^`]*\/docs\/tasks\/`/{s/^[^`]*`\([^`]*\)\/docs\/tasks\/`.*/\1/p;q;}' \
+    "${OLD_BLOCK_FILE}"
+}
+
+# Two installs would share one block, so the first one's uninstall would take the second one out.
+refuse_the_block_of_another_instance() {
+  [[ "${BLOCK_MODE}" == replace ]] || return 0
+  local other named installed
+  other="$(instance_of_the_block)"
+  [[ -n "${other}" ]] || return 0
+  named="$(canonical_path "${other}")"
+  installed="$(canonical_path "${INSTANCE}")"
+  [[ "${named}" != "${installed}" ]] || return 0
+  # A block that names a folder that is gone is of a moved instance, when this one exists.
+  if [[ -d "${INSTANCE}" && ! -e "${other}" ]]; then return 0; fi
+  die "${PROJECT_REPO} has the standalone install of another instance, ${other}; update that one, or uninstall it first; nothing changed"
 }
 
 # Before any write: the instance's needs, the seed version and every template file to copy.
@@ -2199,10 +2223,10 @@ print_summary() {
     not_removed_separator=', '
   done
   local files_line='  gitignore:       add AGENTS.local.md and .claude/settings.local.json — they are personal to this machine'
+  local shared_target outside='' target
+  shared_target="$(canonical_path "${PROJECT_REPO}/AGENTS.md")"
   if ! in_a_git_work_tree; then
     files_line="${OUTSIDE_GIT_FILES}"
-    local shared_target
-    shared_target="$(canonical_path "${PROJECT_REPO}/AGENTS.md")"
     # The block is in the file that a linked AGENTS.local.md leads to.
     if [[ "${LOCAL_BLOCK_TARGET}" == "${PROJECT_REPO}"/* && "${LOCAL_BLOCK_TARGET}" != "${PROJECT_REPO}/AGENTS.local.md" ]]; then
       # Joined, not substituted: Bash reads an & of the path as the matched text.
@@ -2213,6 +2237,10 @@ print_summary() {
       files_line="${files_line%%AGENTS.md*}${shared_target#"${PROJECT_REPO}"/}, AGENTS.md${files_line#*AGENTS.md}"
     fi
   fi
+  for target in "${LOCAL_BLOCK_TARGET}" "${shared_target}"; do
+    [[ "${target}" == "${PROJECT_REPO}"/* ]] || outside+="${outside:+, }${target}"
+  done
+  [[ -z "${outside}" ]] || files_line+=$'\n'"  outside:         ${outside}; no commit of the project holds them"
   [[ -z "${not_removed}" ]] \
     || rules_line+=$'\n'"  not removed:     ${not_removed} (each is in ${INSTANCE}/rules; remove it, then commit the removal)"
   cat << EOF
