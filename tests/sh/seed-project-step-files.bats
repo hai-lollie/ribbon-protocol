@@ -478,7 +478,7 @@ launch_scan() {
   assert_success
   run --separate-stderr launch_scan "${repo}"
   assert_success
-  assert_output 'clean: no foreign ribbon- entry; the deny rules and the hook are set'
+  assert_output "clean: no foreign ribbon- entry; Claude Code's deny rules and hook are set"
 }
 
 @test 'the launch scan of an install outside Git says not enforced' {

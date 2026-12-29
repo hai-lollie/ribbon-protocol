@@ -3055,6 +3055,12 @@ def test_coder_control_scans_before_the_launch_line(render_repository):
     assert step.index("ribbon-launch-scan.py") < step.index("Write the launch line")
 
 
+def test_coder_control_records_another_harness_as_prompt_only(render_repository):
+    step = flat_step(render_repository, "ribbon-architect-coders")
+
+    assert "Record any harness but Claude Code as `prompt-only`" in step
+
+
 def test_coder_control_scans_before_a_resume(render_repository):
     step = flat_step(render_repository, "ribbon-architect-coders")
 
@@ -3076,6 +3082,12 @@ def test_coder_control_scans_before_a_resume(render_repository):
 )
 def test_a_herdr_step_runs_coder_controls_scan_first(step_id, order, render_repository):
     assert order in flat_step(render_repository, step_id)
+
+
+def test_the_watch_resumes_on_exit_0_only(render_repository):
+    step = flat_step(render_repository, "ribbon-architect-watch")
+
+    assert "only its exit 0 resumes the session" in step
 
 
 def test_a_card_without_a_size_reaches_the_plan_step(render_repository):
