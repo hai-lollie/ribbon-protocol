@@ -27,6 +27,14 @@ install_first() {
   cp -a "${PROJECTS}" "${SANDBOX}/projects-before"
 }
 
+# The block, without the words that name its instance.
+forget_the_instance_in_the_block() {
+  # The single quotes are the point: the backticks are literal Markdown.
+  # shellcheck disable=SC2016
+  sed -i.bak 's#a personal instance, `[^`]*`#a personal instance#' "${REPO}/AGENTS.local.md" || return 1
+  rm "${REPO}/AGENTS.local.md.bak"
+}
+
 # The run stopped before any write, and named the instance $1.
 assert_refused_for() {
   assert_failure 1
@@ -52,7 +60,54 @@ assert_refused_for() {
 
   run --separate-stderr install second "${REPO}"
 
-  assert_refused_for "${PROJECTS}/first"
+  assert_failure 1
+  assert_stderr --partial "a standalone block of ${PROJECTS}/first, and ${PROJECTS}/second does not record this project"
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${REPO}"
+  assert_project_unchanged_since "${SANDBOX}/projects-before" "${PROJECTS}"
+}
+
+@test 'an update of an instance of another project stops at a block whose instance is gone' {
+  mkdir "${SANDBOX}/repos/other"
+  echo '# other' > "${SANDBOX}/repos/other/AGENTS.md"
+  install second "${SANDBOX}/repos/other"
+  install first "${REPO}"
+  mv "${PROJECTS}/first" "${SANDBOX}/gone"
+  cp -a "${REPO}" "${SANDBOX}/repo-before"
+  cp -a "${PROJECTS}" "${SANDBOX}/projects-before"
+
+  run --separate-stderr install --update second "${REPO}"
+
+  assert_failure 1
+  assert_stderr --partial "${PROJECTS}/second does not record this project"
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${REPO}"
+  assert_project_unchanged_since "${SANDBOX}/projects-before" "${PROJECTS}"
+}
+
+@test 'an install stops at a block that names no instance' {
+  install first "${REPO}"
+  forget_the_instance_in_the_block
+  cp -a "${REPO}" "${SANDBOX}/repo-before"
+  cp -a "${PROJECTS}" "${SANDBOX}/projects-before"
+
+  run --separate-stderr install second "${REPO}"
+
+  assert_failure 1
+  assert_stderr --partial 'a standalone block of an instance that it does not name'
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${REPO}"
+  assert_project_unchanged_since "${SANDBOX}/projects-before" "${PROJECTS}"
+}
+
+@test 'an update of the recorded instance names it again in a block that names none' {
+  install first "${REPO}"
+  forget_the_instance_in_the_block
+
+  run --separate-stderr install --update first "${REPO}"
+
+  assert_success
+  # The single quotes are the point: the backticks are literal Markdown.
+  # shellcheck disable=SC2016
+  run grep -c 'a personal instance, `'"${PROJECTS}/first"'`' "${REPO}/AGENTS.local.md"
+  assert_output 1
 }
 
 @test 'an update and a rebuild of an instance stop at the block of another one' {
@@ -131,4 +186,36 @@ assert_refused_for() {
 
   assert_success
   refute_output --partial '  outside:'
+}
+
+@test 'the summary names no linked file that is in the same repository as a project in a subfolder' {
+  mkdir -p "${SANDBOX}/tree/work" "${SANDBOX}/tree/instructions"
+  echo '# shared' > "${SANDBOX}/tree/instructions/AGENTS.md"
+  ln -s ../instructions/AGENTS.md "${SANDBOX}/tree/work/AGENTS.md"
+  git -C "${SANDBOX}/tree" init -q
+  git -C "${SANDBOX}/tree" add .
+  git -C "${SANDBOX}/tree" -c user.name=test -c user.email=test@example.com commit -qm init
+
+  run --separate-stderr install example-project "${SANDBOX}/tree/work"
+
+  assert_success
+  refute_output --partial '  outside:'
+}
+
+@test 'an install whose lookup of AGENTS.md fails stops before any write' {
+  cp -a "${REPO}" "${SANDBOX}/repo-before"
+  find_host_gnu_realpath
+  mkdir "${SANDBOX}/stand-in"
+  # The single quotes are the point: the stand-in reads its own arguments.
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\n[[ "${!#}" != %q ]] || exit 74\nexec %q "$@"\n' \
+    "${REPO}/AGENTS.md" "${HOST_GNU_REALPATH}" > "${SANDBOX}/stand-in/realpath"
+  chmod +x "${SANDBOX}/stand-in/realpath"
+  cp "${SANDBOX}/stand-in/realpath" "${SANDBOX}/stand-in/grealpath"
+
+  PATH="${SANDBOX}/stand-in:${PATH}" run --separate-stderr install first "${REPO}"
+
+  assert_failure 74
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${REPO}"
+  assert_not_exists "${PROJECTS}/first"
 }
