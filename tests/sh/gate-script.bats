@@ -5,7 +5,7 @@
 bats_require_minimum_version 1.5.0
 
 # The usage line of the gate: a label is one word of the characters the line names.
-GATE_USAGE="usage: tests/gate.sh [--label NAME] [--evidence DIR] [--exclude-suite NAME]; a label is letters, digits, '.', '_' or '-'"
+GATE_USAGE="usage: tests/gate.sh [--label NAME] [--evidence DIR] [--exclude-suite NAME] [--tool-set gnu|macos]; a label is letters, digits, '.', '_' or '-'"
 
 setup() {
   load 'test_helper/common'
@@ -302,6 +302,52 @@ bats-b excluded
 bats-b-macos excluded
 shellcheck exit 0 ok 1 FAIL 0
 OUTPUT
+}
+
+@test '--tool-set gnu: every check runs but the suites as a Mac' {
+  make_gate_tools "${TOOLS}"
+  gate_with_stand_ins --tool-set gnu
+  assert_success
+  assert_output --stdin << 'OUTPUT'
+tool set gnu: no suite runs as a Mac
+bats-a exit 0 ok 1 FAIL 0
+bats-b exit 0 ok 1 FAIL 0
+shellcheck exit 0 ok 1 FAIL 0
+shellcheck-sh exit 0 ok 1 FAIL 0
+shfmt exit 0 ok 1 FAIL 0
+py-compile exit 0 ok 1 FAIL 0
+pytest exit 0 ok 1 FAIL 0
+coverage exit 0 ok 1 FAIL 0
+test-lint exit 0 ok 1 FAIL 0
+ruff-check exit 0 ok 1 FAIL 0
+ruff-format exit 0 ok 1 FAIL 0
+diff-check exit 0 ok 0 FAIL 0
+gate gate: overall exit 0
+OUTPUT
+}
+
+@test '--tool-set macos: the suites run as a Mac, and no other check runs' {
+  make_gate_tools "${TOOLS}"
+  gate_with_stand_ins --tool-set macos
+  assert_success
+  assert_output --stdin << 'OUTPUT'
+tool set macos: only the suites that run as a Mac
+bats-b-macos exit 0 ok 1 FAIL 0
+gate gate: overall exit 0
+OUTPUT
+}
+
+@test '--tool-set macos with a suite that fails as a Mac: the gate exits 1' {
+  make_gate_tools "${TOOLS}" bats tests/sh/b.bats
+  gate_with_stand_ins --tool-set macos
+  assert_failure 1
+  assert_line 'bats-b-macos exit 1 ok 0 FAIL 1'
+}
+
+@test '--tool-set with a set that is none of the two: the gate exits 2, with the usage line on stderr' {
+  gate_with_stand_ins --tool-set stock
+  assert_equal "${status}" 2
+  assert_stderr "${GATE_USAGE}"
 }
 
 @test '--exclude-suite NAME, twice: both suites are excluded, and the gate still exits 0' {

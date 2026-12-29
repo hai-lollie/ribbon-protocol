@@ -622,13 +622,15 @@ suite a second time as a Mac with Homebrew coreutils; pytest on `tests/python/`;
 check, which fails when an uninstall program runs less than 95 percent of its lines in those
 suites and tests; a compile check of the Python scripts; ShellCheck; `shfmt -d`; ruff; the
 bats-trap lint; and `git diff --check HEAD`. It prints one line per check and the overall result,
-and with `--evidence DIR` it keeps each check's output there. `tests/sh/bash-versions.bats` runs
-both installers under bash 3.2 and 4.4 and needs podman: drop `--exclude-suite bash-versions` when
-you have it.
+and with `--evidence DIR` it keeps each check's output there. `--tool-set gnu` leaves out the runs
+as a Mac, and `--tool-set macos` runs them alone. `tests/sh/bash-versions.bats` runs both
+installers under bash 3.2 and 4.4 and needs podman: drop `--exclude-suite bash-versions` when you
+have it.
 
 CI (`.github/workflows/gate.yml`) runs on every pull request and every push to `main`: the gate
-and the range check on Linux, the Python suites on Python 3.9, and every bats suite but
-`bash-versions.bats` on macOS with Homebrew's bash, coreutils and git.
+and the range check on Linux, in one job for each tool set, the Python suites on Python 3.9, and
+every bats suite but `bash-versions.bats` on macOS with Homebrew's bash, coreutils and git, in two
+halves.
 
 ## Questions, bugs, ideas ❓
 

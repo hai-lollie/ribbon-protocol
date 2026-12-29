@@ -15,8 +15,12 @@ concurrency:
 jobs:
   gate:
     runs-on: ubuntu-26.04
-    # A slow runner needs about 84 minutes for the suites and the coverage.
-    timeout-minutes: 100
+    # Two halves: on a slow runner the whole gate needs about 105 minutes.
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        tool-set: [gnu, macos]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,7 +62,8 @@ jobs:
       - name: Run the gate
         env:
           PYTHON: python
-        run: tests/gate.sh --label ci --exclude-suite bash-versions
+          TOOL_SET: ${{ matrix.tool-set }}
+        run: tests/gate.sh --label ci --exclude-suite bash-versions --tool-set "$TOOL_SET"
       # A step takes one if: one per kind of event. An event's SHA reaches its command through env.
       - name: Check the committed range for whitespace
         if: github.event_name == 'pull_request'
@@ -107,8 +112,12 @@ jobs:
 
   macos:
     runs-on: macos-26
-    # A new installer suite took the macOS runner past 45 minutes.
-    timeout-minutes: 60
+    # Two halves, every second suite each: all the suites took 53 minutes.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [0, 1]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -135,12 +144,17 @@ jobs:
             echo 'case-sensitive volume'
           fi
       - name: Run the installer suites
+        env:
+          HALF: ${{ matrix.half }}
         run: |
           status=0
+          number=0
           for suite in tests/sh/*.bats; do
             case "${suite}" in
               */bash-versions.bats) continue ;;
             esac
+            number=$((number + 1))
+            [ $((number % 2)) = "$HALF" ] || continue
             bats --tap "${suite}" || status=1
           done
           exit "${status}"
