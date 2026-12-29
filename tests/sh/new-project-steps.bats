@@ -28,6 +28,14 @@ step_files_listed() {
   sed 's/^[0-9a-f]\{64\}  //' "$1/.ribbon/skills/SHA256SUMS" | LC_ALL=C sort
 }
 
+# A step file that an older template named: written in the instance, and listed in its sums.
+add_a_retired_step() {
+  local skills="$1/.ribbon/skills"
+  mkdir -p "${skills}/ribbon-retired"
+  printf 'retired step\n' > "${skills}/ribbon-retired/SKILL.md"
+  printf '%064d  ribbon-retired/SKILL.md\n' 0 >> "${skills}/SHA256SUMS"
+}
+
 # Each digest that SHA256SUMS lists, checked against its file, as a reader runs it.
 assert_sums_hold() {
   run python3 - "$1/.ribbon/skills" << 'PY'
@@ -109,14 +117,64 @@ file_identity() {
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   run install example-project "${repo}"
   assert_success
-  mkdir -p "${instance}/.ribbon/skills/ribbon-retired"
-  printf 'retired step\n' > "${instance}/.ribbon/skills/ribbon-retired/SKILL.md"
+  add_a_retired_step "${instance}"
 
   run install example-project --update
 
   assert_success
   assert_not_exists "${instance}/.ribbon/skills/ribbon-retired"
   assert_equal "$(step_files_listed "${instance}")" "$(step_files_on_disk "${instance}")"
+}
+
+@test 'update keeps each entry of the step folder that the sums do not list' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  local skills="${instance}/.ribbon/skills"
+  run install example-project "${repo}"
+  assert_success
+  mkdir "${skills}/our-skill"
+  printf 'our own\n' > "${skills}/our-skill/SKILL.md"
+  ln -s nowhere "${skills}/our-link"
+
+  run install example-project --update
+
+  assert_success
+  assert_equal "$(cat "${skills}/our-skill/SKILL.md")" 'our own'
+  assert_equal "$(readlink "${skills}/our-link")" nowhere
+}
+
+@test 'update refuses an unlisted file at a step path, before any write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  local step=programs/ribbon-launch-scan.py
+  run install example-project "${repo}"
+  assert_success
+  sed -i.bak "/  ${step//\//\\/}\$/d" "${instance}/.ribbon/skills/SHA256SUMS"
+  printf 'our own\n' > "${instance}/.ribbon/skills/${step}"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+  cp -a "${instance}" "${SANDBOX}/instance-before"
+
+  run --separate-stderr install example-project --update
+
+  assert_failure 1
+  assert_stderr_line \
+    "ribbon-new-project: step file exists and is not Ribbon's: ${instance}/.ribbon/skills/${step}; nothing changed"
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+}
+
+@test 'update takes the step files of an update that stopped before their sums' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  sed -i.bak '/  ribbon-coder-card\/SKILL.md$/d' "${instance}/.ribbon/skills/SHA256SUMS"
+
+  run install example-project --update
+
+  assert_success
+  assert_sums_hold "${instance}"
+  assert_file_contains "${instance}/.ribbon/skills/SHA256SUMS" '  ribbon-coder-card/SKILL.md$'
 }
 
 @test 'update rewrites a changed step file and its sums' {
@@ -389,8 +447,8 @@ make_a_template_with_an_unlisted_step() {
     repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
     run install example-project "${repo}"
     assert_success
-    mkdir -p "${repo}/docs" "${instance}/.ribbon/skills/ribbon-retired"
-    printf 'retired\n' > "${instance}/.ribbon/skills/ribbon-retired/SKILL.md"
+    mkdir -p "${repo}/docs"
+    add_a_retired_step "${instance}"
     ln -s "${instance}/.ribbon/${destination}" "${repo}/docs/manual.md"
     cp -a "${repo}" "${SANDBOX}/repo-before"
     cp -a "${instance}" "${SANDBOX}/instance-before"
