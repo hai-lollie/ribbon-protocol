@@ -68,6 +68,7 @@ AGENTS_BLOCK_KIND=''
 MAIN_BRANCH_OPTION=''
 # The renderer wants a value outside Git too, where no core names the branch.
 MAIN_BRANCH='main'
+SYMBOLIC_TARGET=''
 AGENTS_BLOCK_DIGEST=''
 DOC_SEEDS=()
 TEMPLATE_DOCS=()
@@ -787,6 +788,13 @@ run_renderer() {
   fi
 }
 
+# An older template takes the name and writes none, so its core would read another branch.
+check_the_core_names_the_main_branch() {
+  in_a_git_work_tree || return 0
+  grep -qF "\`git show-ref --verify --hash refs/heads/${MAIN_BRANCH}\`" "${BLOCK_FILE}" \
+    || die "the template of ${RIBBON_HOME} does not name the main branch in its core; use this installer's own template; nothing changed"
+}
+
 # The renderer's refusal of a kept line, as the line of the project's AGENTS.md that holds it.
 kept_region_line() {
   python3 -I - "$1" "${BLOCK_KEEP_FROM}" "${PROJECT_REPO}/AGENTS.md" "${START_MARK}" << 'PY'
@@ -820,11 +828,16 @@ prepare_render_dir() {
   fi
 }
 
-# The name in the installed core, after the gate that a person writes; an older core gives none.
-installed_main_branch() {
+# The name in the installed core, after the gate; an older core has at most the placeholder "<".
+read_the_installed_main_branch() {
+  local core
+  core="$(sed -n '/^<!-- ribbon:gate:end -->/,$p' "${BLOCK_KEEP_FROM}")"
+  [[ "${core}" == *refs/heads/[!\<]* ]] || return 0
   # The single quotes are the point: the backticks are literal Markdown.
   # shellcheck disable=SC2016
-  sed -n '/^<!-- ribbon:gate:end -->/,$ s|^`git rev-parse refs/heads/\([^`]*\)`.*|\1|p' "${BLOCK_KEEP_FROM}"
+  MAIN_BRANCH="$(sed -n 's|.*`git show-ref --verify --hash refs/heads/\([^`]*\)`.*|\1|p' <<< "${core}")"
+  [[ -n "${MAIN_BRANCH}" ]] \
+    || die "cannot read the main branch in the core of ${PROJECT_REPO}/AGENTS.md; name it with --main-branch NAME; nothing changed"
 }
 
 # Asked by the whole ref, since a tag may have the name; a failure of Git is no answer.
@@ -835,27 +848,35 @@ has_the_branch_main() {
   return "${status}"
 }
 
+# The ref that the symbolic ref $1 names, or nothing; a failure of Git is no answer.
+read_symbolic_ref() {
+  local status=0
+  SYMBOLIC_TARGET="$(git -C "${PROJECT_REPO}" symbolic-ref --quiet "$1")" || status=$?
+  ((status <= 1)) || die "Git cannot read $1 of ${PROJECT_REPO}; nothing changed"
+}
+
+# Before the first commit, HEAD names the branch that the seed's own commit makes.
+discover_the_main_branch() {
+  MAIN_BRANCH=main
+  if has_the_branch_main; then return 0; fi
+  read_symbolic_ref HEAD
+  if [[ "${SYMBOLIC_TARGET}" == refs/heads/main ]]; then return 0; fi
+  read_symbolic_ref refs/remotes/origin/HEAD
+  MAIN_BRANCH="${SYMBOLIC_TARGET#refs/remotes/origin/}"
+  [[ "${SYMBOLIC_TARGET}" == refs/remotes/origin/* ]] \
+    || die "cannot find the main branch of ${PROJECT_REPO}: no branch main, and no origin/HEAD that names a branch of origin; name it with --main-branch NAME; nothing changed"
+}
+
 # Never the current branch: a seed from a feature branch would make agents read that one.
 find_the_main_branch() {
-  local name="${MAIN_BRANCH_OPTION}" remote
   # A C locale, so that a letter of the pattern is one of ASCII.
   local LC_ALL=C
-  [[ -n "${name}" || -z "${BLOCK_KEEP_FROM}" ]] || name="$(installed_main_branch)"
-  if [[ -z "${name}" ]]; then
-    # Before the first commit, HEAD names the branch that the seed's own commit makes.
-    if has_the_branch_main \
-      || [[ "$(git -C "${PROJECT_REPO}" symbolic-ref --quiet HEAD || true)" == refs/heads/main ]]; then
-      name=main
-    elif remote="$(git -C "${PROJECT_REPO}" symbolic-ref --quiet refs/remotes/origin/HEAD)"; then
-      name="${remote#refs/remotes/origin/}"
-    else
-      die "cannot find the main branch of ${PROJECT_REPO}: no branch main, and no origin/HEAD; name it with --main-branch NAME; nothing changed"
-    fi
+  MAIN_BRANCH="${MAIN_BRANCH_OPTION}"
+  [[ -n "${MAIN_BRANCH}" || -z "${BLOCK_KEEP_FROM}" ]] || read_the_installed_main_branch
+  [[ -n "${MAIN_BRANCH}" ]] || discover_the_main_branch
+  if ! [[ "${MAIN_BRANCH}" =~ ^[A-Za-z0-9._/][A-Za-z0-9._/-]*$ ]] || ! git check-ref-format "refs/heads/${MAIN_BRANCH}"; then
+    die "the main branch needs a name of letters, digits, '.', '_', '-' and '/' that Git takes, not ${MAIN_BRANCH@Q}; nothing changed"
   fi
-  if ! [[ "${name}" =~ ^[A-Za-z0-9._/][A-Za-z0-9._/-]*$ ]] || ! git check-ref-format "refs/heads/${name}"; then
-    die "the main branch needs a name of letters, digits, '.', '_', '-' and '/' that Git takes, not ${name@Q}; nothing changed"
-  fi
-  MAIN_BRANCH="${name}"
 }
 
 render_protocol() {
@@ -875,6 +896,7 @@ render_protocol() {
   else
     run_renderer "${BLOCK_FILE}" --core "${core}"
   fi
+  check_the_core_names_the_main_branch
   run_renderer "${STEP_LIST_FILE}" --steps core-structure.md
   local path installed index=0 mode
   while IFS=$'\t' read -r path installed; do

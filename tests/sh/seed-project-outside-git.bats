@@ -79,7 +79,7 @@ TEXT
 
   assert_success
   run cat "${REPO}/AGENTS.md"
-  assert_output --partial 'git rev-parse refs/heads/main'
+  assert_output --partial 'git show-ref --verify --hash refs/heads/main'
   refute_output --partial 'This project is not a Git repository'
 }
 

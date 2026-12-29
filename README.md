@@ -209,11 +209,12 @@ under none: they write the same files, commit nothing, and their summary lists w
 what to keep out. A full install's agents then read the step files in the project's folder, and
 nothing blocks a call when one changes; a standalone install checks its own as everywhere. The
 protocol's rules on branches, worktrees and commits still need Git: an agent that meets one stops
-and asks you. When `AGENTS.md` or `AGENTS.local.md` is a link to a file outside the project, a
-standalone's summary names that file, since no commit of the project holds it.
+and asks you. When `AGENTS.md` or `AGENTS.local.md` is a link to a file outside the project's
+repository, or outside the project when it has none, a standalone's summary names that file, since
+no commit of the project holds it.
 
 **The main branch.** A full install's core names the branch that holds the approved step files, as
-`git rev-parse refs/heads/<name>`, and the summary prints the name. The installer takes the first
+`git show-ref --verify --hash refs/heads/<name>`, and the summary prints the name. The installer takes the first
 of these: `--main-branch NAME`; the name in the installed core; `main`, when that branch exists or
 the first commit makes it; the branch that `origin/HEAD` names. With none, it stops before any
 write and asks for the option: it never takes the current branch, whose step files nobody has
