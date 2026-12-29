@@ -17,3 +17,21 @@ make_git_stand_in_line() {
 make_git_stand_in() {
   make_git_stand_in_line "git version $1"
 }
+
+# In SANDBOX/stand-in, a git that runs $3 before its call number $1 that ends in $2; real is Git.
+git_with_a_step_at_call() {
+  local bin="${SANDBOX}/stand-in" real_git
+  mkdir "${bin}" || return 1
+  real_git="$(command -v git)" || return 1
+  cat > "${bin}/git" << SH || return 1
+#!/bin/sh
+real='${real_git}'
+case "\$*" in
+  *'$2')
+    echo x >> '${bin}/calls'
+    if [ "\$(grep -c x '${bin}/calls')" = $1 ]; then $3; fi ;;
+esac
+exec "\${real}" "\$@"
+SH
+  chmod +x "${bin}/git"
+}

@@ -60,6 +60,9 @@ def entries(data: bytes, width: int) -> list[list[str]]:
         retiring = kind == "retire"
         if kind not in KINDS or retiring == bool(source) or not safe_name(name):
             refuse("invalid step-file list")
+    # Two rows of one path would undo each other; some file systems fold case.
+    if len({row[1].casefold() for row in rows}) != len(rows):
+        refuse("invalid step-file list")
     return rows
 
 

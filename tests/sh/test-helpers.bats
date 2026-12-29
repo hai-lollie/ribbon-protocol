@@ -186,3 +186,38 @@ added line'
 
   assert_failure
 }
+
+@test 'project_unchanged_since sees a mode that changed' {
+  load 'test_helper/seed-project'
+  mkdir "${BATS_TEST_TMPDIR}/before"
+  printf 'text\n' > "${BATS_TEST_TMPDIR}/before/file"
+  cp -a "${BATS_TEST_TMPDIR}/before" "${BATS_TEST_TMPDIR}/after"
+  chmod 0600 "${BATS_TEST_TMPDIR}/before/file"
+  chmod 0640 "${BATS_TEST_TMPDIR}/after/file"
+
+  run project_unchanged_since "${BATS_TEST_TMPDIR}/before" "${BATS_TEST_TMPDIR}/after"
+
+  assert_failure
+  assert_output --partial "./file 0o640"
+}
+
+@test 'project_unchanged_since sees a mode of the folder itself that changed' {
+  load 'test_helper/seed-project'
+  mkdir -m 0755 "${BATS_TEST_TMPDIR}/before"
+  mkdir -m 0750 "${BATS_TEST_TMPDIR}/after"
+
+  run project_unchanged_since "${BATS_TEST_TMPDIR}/before" "${BATS_TEST_TMPDIR}/after"
+
+  assert_failure
+  assert_output --partial '. 0o750'
+}
+
+@test 'project_unchanged_since fails when the modes cannot be read' {
+  load 'test_helper/seed-project'
+  mkdir "${BATS_TEST_TMPDIR}/before" "${BATS_TEST_TMPDIR}/after"
+  python3() { return 23; }
+
+  run project_unchanged_since "${BATS_TEST_TMPDIR}/before" "${BATS_TEST_TMPDIR}/after"
+
+  assert_failure
+}

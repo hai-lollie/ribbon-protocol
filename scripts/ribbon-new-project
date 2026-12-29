@@ -39,6 +39,11 @@ readonly POINTER_COMMIT_HOLDS_MORE='but that commit holds more than the pointer 
 readonly OLD_WORKTREE_HOOK_DIGEST_RIBBON1='40beefad9e13ccb8fe45b05609a22aa03d1271ebf72d84bc3e5004bbab20eb68'
 readonly OLD_WORKTREE_HOOK_DIGEST_RIBBON2='74821b0b6d525fa382265d29c6558075d38ed1924e83df1b2844d57c24c4fbf2'
 
+# Outside Git the summary says what the user puts under version control, and what stays out.
+readonly OUTSIDE_GIT_FILES='  commit:          AGENTS.md, docs/adrs/ and docs/diagrams/
+  keep out:        AGENTS.local.md and .claude/settings.local.json, and CLAUDE.md or CLAUDE.local.md when it is a link of yours
+  instance:        personal too; keep its folder out of any version control that covers it'
+
 # State set by parse_args and consumed by the pipeline below.
 FORCE=0
 UPDATE=0
@@ -399,28 +404,13 @@ collect_existing_project_docs_and_rules() {
   done
 }
 
-# Any rev-parse failure but Git's own "not a repository" line refuses (HC2.1), before any write.
-refuse_a_repository_git_cannot_read() {
-  local project="$1" message status=0
-  message="$(LC_ALL=C git -C "${project}" rev-parse --is-inside-work-tree 2>&1 > /dev/null)" \
-    || status=$?
-  if ((status == 0)); then
-    return 0
-  fi
-  if [[ "${message}" != 'fatal: not a git repository (or any '* ]]; then
-    printf '%s\n' "${message}" >&2
-    die "cannot tell whether ${project} is in a Git repository: git rev-parse failed (its message is above)"
-  fi
-}
-
 # After the last question, so a tracked change while one waits is caught; no ignore file read (HC2).
 refuse_an_unclean_work_tree() {
   local inside status comparison
   local -a comparisons=('' '--cached')
-  inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2> /dev/null)" \
-    || {
-      refuse_a_repository_git_cannot_read "${PROJECT_REPO}"; return 0
-    }
+  inside="$(git_work_tree_answer "${PROJECT_REPO}")" || exit 1
+  refuse_a_changed_git_answer "${inside}"
+  [[ -n "${inside}" ]] || return 0
   [[ "${inside}" == true ]] \
     || die "${PROJECT_REPO} is a Git repository without a work tree; run the installer in a checkout of it"
   for comparison in "${comparisons[@]}"; do
@@ -476,7 +466,7 @@ refuse_scratch_inside_a_destination() {
     if [[ -d "${installed}" ]]; then destinations+=("${installed}"); fi
   fi
   if [[ -n "${project}" && -d "${project}" ]]; then
-    refuse_a_repository_git_cannot_read "${project}"
+    git_work_tree_answer "${project}" > /dev/null
     read_path_keeping_trailing_newlines git_dir git -C "${project}" rev-parse --path-format=absolute --git-dir 2> /dev/null \
       || git_dir=''
     read_path_keeping_trailing_newlines git_common_dir git -C "${project}" rev-parse --path-format=absolute --git-common-dir 2> /dev/null \
@@ -702,8 +692,15 @@ canonical_path() {
 # Only after validation and confirmation; rules/ and tmp/ stay, and find's failure stops first.
 rebuild_instance() {
   ((NEEDS_REBUILD == 1)) || return 0
-  local listing="${RENDER_WORK_DIR}/instance-entries"
-  if ! find "${INSTANCE}" -mindepth 1 -maxdepth 1 ! -name rules ! -name tmp -print0 > "${listing}"; then
+  local listing="${RENDER_WORK_DIR}/instance-entries" record="${INSTANCE}/.ribbon/settings-record"
+  local -a kept=(! -name rules ! -name tmp) inside=()
+  # A run that stops before the settings leaves the record, so an uninstall still knows its entries.
+  if [[ ! -L "${INSTANCE}/.ribbon" && -f "${record}" ]]; then
+    kept+=(! -name .ribbon)
+    inside=("${INSTANCE}/.ribbon" -mindepth 1 -maxdepth 1 ! -name settings-record -print0)
+  fi
+  if ! find "${INSTANCE}" -mindepth 1 -maxdepth 1 "${kept[@]}" -print0 > "${listing}" \
+    || { ((${#inside[@]} > 0)) && ! find "${inside[@]}" >> "${listing}"; }; then
     die "cannot list ${INSTANCE} for --force"
   fi
   local entry
@@ -2166,6 +2163,21 @@ print_summary() {
     not_removed+="${not_removed_separator}rules/${entry}"
     not_removed_separator=', '
   done
+  local files_line='  gitignore:       add AGENTS.local.md and .claude/settings.local.json — they are personal to this machine'
+  if ! in_a_git_work_tree; then
+    files_line="${OUTSIDE_GIT_FILES}"
+    local shared_target
+    shared_target="$(canonical_path "${PROJECT_REPO}/AGENTS.md")"
+    # The block is in the file that a linked AGENTS.local.md leads to.
+    if [[ "${LOCAL_BLOCK_TARGET}" == "${PROJECT_REPO}"/* && "${LOCAL_BLOCK_TARGET}" != "${PROJECT_REPO}/AGENTS.local.md" ]]; then
+      # Joined, not substituted: Bash reads an & of the path as the matched text.
+      files_line="${OUTSIDE_GIT_FILES%%AGENTS.local.md*}${LOCAL_BLOCK_TARGET#"${PROJECT_REPO}"/}, AGENTS.local.md${OUTSIDE_GIT_FILES#*AGENTS.local.md}"
+    fi
+    # The pointer line is in the file that a linked AGENTS.md leads to.
+    if [[ "${shared_target}" == "${PROJECT_REPO}"/* && "${shared_target}" != "${PROJECT_REPO}/AGENTS.md" ]]; then
+      files_line="${files_line%%AGENTS.md*}${shared_target#"${PROJECT_REPO}"/}, AGENTS.md${files_line#*AGENTS.md}"
+    fi
+  fi
   [[ -z "${not_removed}" ]] \
     || rules_line+=$'\n'"  not removed:     ${not_removed} (each is in ${INSTANCE}/rules; remove it, then commit the removal)"
   cat << EOF
@@ -2179,7 +2191,7 @@ ${mode} Ribbon Protocol instance for ${PROJECT_NAME}:
   AGENTS.local.md: ${local_note}
   AGENTS.md:       ${pointer_note}
   rules:           ${rules_line}
-  gitignore:       add AGENTS.local.md and .claude/settings.local.json — they are personal to this machine
+${files_line}
   herdr:           the overlay's rules are in the step files, ${INSTANCE}/.ribbon/skills
   settings:        a deny rule per step and the step files' hook, in .claude/settings.local.json
   worktrees:       ${WORKTREE_NOTE}

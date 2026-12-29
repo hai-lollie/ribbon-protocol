@@ -1695,6 +1695,30 @@ def test_the_standalone_core_renders_within_its_limits(render_repository):
     assert (completed.returncode, completed.stderr) == (0, b"")
 
 
+def test_the_core_outside_git_differs_only_in_its_reading_rule():
+    inside = (REPO / "protocol/core-structure.md").read_text(encoding="utf-8")
+    outside = REPO / "protocol/outside-git-core-structure.md"
+
+    expected = inside.replace("are committed with the", "live with the").replace(
+        "01-the-steps.md", "01-the-steps-outside-git.md"
+    )
+    assert outside.read_text(encoding="utf-8") == expected
+
+
+def test_the_core_outside_git_renders_within_its_limits(render_repository):
+    completed = render_repository("--core", "outside-git-core-structure.md")
+
+    assert (completed.returncode, completed.stderr) == (0, b"")
+
+
+def test_the_core_outside_git_names_the_same_step_files(render_repository):
+    inside = render_repository("--steps", "core-structure.md")
+    outside = render_repository("--steps", "outside-git-core-structure.md")
+
+    assert (inside.returncode, outside.returncode) == (0, 0)
+    assert outside.stdout == inside.stdout != b""
+
+
 def test_both_cores_name_the_same_step_files(render_repository):
     full = render_repository("--steps", "core-structure.md")
     standalone = render_repository(

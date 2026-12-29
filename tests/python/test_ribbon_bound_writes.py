@@ -131,6 +131,9 @@ def test_check_refuses_a_link_in_a_step_files_folder(program, root, root_fd, tmp
         b"put\0a\tb.md\0render\0",
         b"put\0a\x01b.md\0render\0",
         b"put\0a\x7fb.md\0render\0",
+        b"put\0a.md\0render\0put\0a.md\0other\0",
+        b"put\0a.md\0render\0retire\0a.md\0\0",
+        b"put\0a.md\0render\0put\0A.md\0other\0",
     ],
 )
 def test_the_plan_refuses_another_shape(program, data):
@@ -138,9 +141,17 @@ def test_the_plan_refuses_another_shape(program, data):
         program.entries(data, 3)
 
 
-def test_the_manifest_refuses_a_name_with_a_line_break(program):
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"put\0a\nb.md\0render\0absent\0",
+        b"put\0a.md\0render\0absent\0put\0A.md\0other\0absent\0",
+    ],
+    ids=["a line break", "one path twice"],
+)
+def test_the_manifest_refuses_another_shape(program, data):
     with pytest.raises(SystemExit, match="invalid step-file list$"):
-        program.entries(b"put\0a\nb.md\0render\0absent\0", 4)
+        program.entries(data, 4)
 
 
 @pytest.fixture

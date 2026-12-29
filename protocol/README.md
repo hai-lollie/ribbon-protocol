@@ -9,6 +9,8 @@ structure file and the pieces that it includes into one text:
   older install from it;
 - `core-structure.md` renders the core of a full install, the rules that bind every seat at
   every step and the step table, with `--core`; `--steps` names the step files that its install writes;
+- `outside-git-core-structure.md` renders the same core for a project that is not a Git repository,
+  where no commit can hold a step file;
 - `standalone-core-structure.md` renders the core of a standalone install in
   `AGENTS.local.md`, with `--core` and `--set INSTANCE=<instance>`; `--steps` names the same
   step files as the full core;
@@ -27,6 +29,7 @@ Edit a piece, never a rendering. Then render again, from the repository root, in
 | `belt.md` | the principle, the seven roles of the belt, the fresh-session and naming rules, the roster, the gate and the routing rules |
 | `seats.md` | which seat reads which installed file |
 | `parts/core/01-the-steps.md` | the core's rules for every step: the step files, the approved generation, the senior architect's word and the recovery after a compaction |
+| `parts/core/01-the-steps-outside-git.md` | the same rules for a project outside Git: the files in the project's folder are the generation |
 | `homes.md` | the homes: who writes where, and each home's own rules, which the step that writes it includes |
 | `guidance/memory.md` | who may write memory |
 | `guidance/file-removal.md` | who may remove files |

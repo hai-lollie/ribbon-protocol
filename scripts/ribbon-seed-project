@@ -30,8 +30,16 @@ readonly INSTALL_RECEIPT='docs/.ribbon-full-install-receipt'
 readonly SEED_STAMP_PATTERN='Seeded from the Ribbon Protocol, ribbon [0-9]+\.'
 # The temporary directory's lines in the summaries, as the contract words them.
 readonly TEMPORARY_DIRECTORY_LINE="  .ribbon/tmp/    the architect's and the coders' scratch, ignored by Git; kept by --uninstall"
+readonly TEMPORARY_DIRECTORY_OUTSIDE_GIT_LINE="  .ribbon/tmp/    the architect's and the coders' scratch; kept by --uninstall"
 readonly TEMPORARY_DIRECTORY_UNIGNORED_LINE="  .ribbon/tmp/    the architect's and the coders' scratch; Git may not ignore it: its .gitignore is not Ribbon's; kept by --uninstall"
 readonly TEMPORARY_DIRECTORY_NOT_MADE_LINE="  .ribbon/tmp/    not made: this is a linked worktree, and the temporary directory is the main checkout's"
+
+# Outside Git the summary says what the user puts under version control, and what stays out.
+readonly OUTSIDE_GIT_NOTE='not a git repository, nothing committed
+  commit:         AGENTS.md, .claude/settings.json, .ribbon/skills/, docs/ with its two .ribbon-full-install records, rules/
+  keep out:       .ribbon/tmp/, the scratch of this machine'
+readonly OUTSIDE_GIT_RULES_NOTE='not a git repository, nothing committed
+  commit:         rules/'
 
 # State set by parse_args and consumed by the pipeline below.
 RIBBON_HOME=''
@@ -351,25 +359,13 @@ confirm_target() {
   fi
 }
 
-# LC_ALL=C keeps Git's "not a git repository" message untranslated, so the match holds (HC2.1).
-refuse_a_repository_git_cannot_read() {
-  # Writes nothing, with no here-document or mktemp, so it may run before the scratch check (HC9).
-  local project="$1" message
-  message="$(LC_ALL=C git -C "${project}" rev-parse --is-inside-work-tree 2>&1 > /dev/null)" \
-    && return 0
-  [[ "${message}" == 'fatal: not a git repository (or any '* ]] && return 0
-  printf '%s\n' "${message}" >&2
-  die "cannot tell whether ${project} is in a Git repository: git rev-parse failed (its message is above)"
-}
-
 # After the last question, so a change while one waits is caught; untracked files never count (HC2).
 refuse_an_unclean_work_tree() {
   local inside status comparison
   local -a comparisons=('' '--cached')
-  inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2> /dev/null)" \
-    || {
-      refuse_a_repository_git_cannot_read "${PROJECT_REPO}"; return 0
-    }
+  inside="$(git_work_tree_answer "${PROJECT_REPO}")" || exit 1
+  refuse_a_changed_git_answer "${inside}"
+  [[ -n "${inside}" ]] || return 0
   [[ "${inside}" == true ]] \
     || die "${PROJECT_REPO} is a Git repository without a work tree; run the installer in a checkout of it"
   for comparison in "${comparisons[@]}"; do
@@ -396,7 +392,7 @@ refuse_scratch_inside_a_destination() {
   fi
   [[ -d "${scratch}" ]] || return 0
   [[ -n "${PROJECT_REPO}" && -d "${PROJECT_REPO}" ]] || return 0
-  refuse_a_repository_git_cannot_read "${PROJECT_REPO}"
+  git_work_tree_answer "${PROJECT_REPO}" > /dev/null
   scratch="$(canonical_path "${scratch}" && printf x)"
   scratch="${scratch%x}"
   scratch="${scratch%$'\n'}"
@@ -544,6 +540,11 @@ write_seed_record() {
   WRITTEN_PATHS+=("${SEED_RECORD}")
 }
 
+# Whether Git ignores the project's path; outside Git nothing is ignored, and Git is not asked.
+git_ignores() {
+  in_a_git_work_tree && git -C "${PROJECT_REPO}" check-ignore -q -- "$1" 2> /dev/null
+}
+
 prepare_seed_record() {
   local rel
   for rel in "${SEED_RECORD}" "${INSTALL_RECEIPT}"; do
@@ -551,7 +552,7 @@ prepare_seed_record() {
       die "reserved install metadata already exists: ${rel}"
     fi
     validate_instruction_destination "${rel}"
-    if git -C "${PROJECT_REPO}" check-ignore -q -- "${rel}" 2> /dev/null; then
+    if git_ignores "${rel}"; then
       die "seed record is ignored by Git: ${rel}; allow it before installing"
     fi
   done
@@ -809,13 +810,16 @@ prepare_render_dir() {
 }
 
 render_protocol() {
+  # Outside Git no commit holds a step file, so that core reads the project's own files.
+  local core="core-structure.md"
+  in_a_git_work_tree || core="outside-git-core-structure.md"
   prepare_render_dir
   BLOCK_FILE="${RENDER_DIR}/block"
   STEP_LIST_FILE="${RENDER_DIR}/steps"
   if [[ -n "${BLOCK_KEEP_FROM}" ]]; then
-    run_renderer "${BLOCK_FILE}" --core --keep-from "${BLOCK_KEEP_FROM}" core-structure.md
+    run_renderer "${BLOCK_FILE}" --core --keep-from "${BLOCK_KEEP_FROM}" "${core}"
   else
-    run_renderer "${BLOCK_FILE}" --core core-structure.md
+    run_renderer "${BLOCK_FILE}" --core "${core}"
   fi
   run_renderer "${STEP_LIST_FILE}" --steps core-structure.md
   local path installed index=0 mode
@@ -839,7 +843,7 @@ prepare_step_files() {
   local rel
   for rel in "${STEP_FILES[@]}"; do
     validate_instruction_destination "${rel}"
-    if git -C "${PROJECT_REPO}" check-ignore -q -- "${rel}" 2> /dev/null; then
+    if git_ignores "${rel}"; then
       die "step file is ignored by Git: ${rel}; allow it before installing"
     fi
   done
@@ -867,8 +871,7 @@ prepare_write_paths() {
   for rel in "$@"; do
     [[ -n "${rel}" ]] || continue
     path="${PROJECT_REPO}/${rel}"
-    if git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree > /dev/null 2>&1 \
-      && git -C "${PROJECT_REPO}" check-ignore -q -- "${rel}" 2> /dev/null; then
+    if git_ignores "${rel}"; then
       die "${rel} is ignored by Git; allow it before installing"
     fi
     directory="${path%/*}"
@@ -1154,6 +1157,8 @@ PY
 temporary_directory_line() {
   if is_linked_worktree; then
     printf '%s\n' "${TEMPORARY_DIRECTORY_NOT_MADE_LINE}"
+  elif ! in_a_git_work_tree; then
+    printf '%s\n' "${TEMPORARY_DIRECTORY_OUTSIDE_GIT_LINE}"
   elif ribbon_owns_the_temporary_gitignore; then
     printf '%s\n' "${TEMPORARY_DIRECTORY_LINE}"
   else
@@ -1181,7 +1186,7 @@ commit_seed() {
       -- "${literal_specs[@]}"
     COMMIT_NOTE="committed as 'Seed the Ribbon Protocol, ${version}'"
   else
-    COMMIT_NOTE='not a git repository, nothing committed'
+    COMMIT_NOTE="${OUTSIDE_GIT_NOTE}"
   fi
 }
 
@@ -1203,7 +1208,7 @@ Seeded the Ribbon Protocol (${version}) into ${PROJECT_REPO}:
 $(temporary_directory_line || true)
   worktrees:      ${WORKTREE_NOTE}
   Claude files   left unchanged
-  git:            ${COMMIT_NOTE}
+  git:            ${COMMIT_NOTE}$(missing_main_note || true)
 
 Next: fill the belt — open AGENTS.md, replace every TODO(belt) in the roster and
 the gate, between their ribbon:belt and ribbon:gate marks.
@@ -1378,7 +1383,7 @@ commit_amend() {
       -- "${literal_specs[@]}"
     COMMIT_NOTE="committed as 'Add Ribbon coding rules, ${version}'"
   else
-    COMMIT_NOTE='not a git repository, nothing committed'
+    COMMIT_NOTE="${OUTSIDE_GIT_RULES_NOTE}"
   fi
 }
 
@@ -1902,11 +1907,13 @@ commit_update() {
   if in_a_git_work_tree; then
     local -a literal_specs=()
     local p
-    for p in "${UPDATED_PATHS[@]}"; do
+    # The core reads the step files from a commit: one that no commit holds yet goes in too.
+    for p in "${UPDATED_PATHS[@]}" "${STEP_FILES[@]}"; do
       literal_specs+=(":(literal)${p}")
     done
     git -C "${PROJECT_REPO}" add -- "${literal_specs[@]}"
-    if git -C "${PROJECT_REPO}" diff --cached --quiet HEAD -- "${literal_specs[@]}"; then
+    if git -C "${PROJECT_REPO}" rev-parse --verify --quiet HEAD > /dev/null \
+      && git -C "${PROJECT_REPO}" diff --cached --quiet HEAD -- "${literal_specs[@]}"; then
       COMMIT_NOTE='nothing to commit, the files match HEAD'
       return 0
     fi
@@ -1914,12 +1921,24 @@ commit_update() {
       -- "${literal_specs[@]}"
     COMMIT_NOTE="committed as 'Update the Ribbon Protocol, ${version}'"
   else
-    COMMIT_NOTE='not a git repository, nothing committed'
+    COMMIT_NOTE="${OUTSIDE_GIT_NOTE}"
   fi
+}
+
+# A line of its own, for a repository where the core's `git rev-parse main` finds nothing.
+missing_main_note() {
+  in_a_git_work_tree || return 0
+  local status=0 found='no such branch here'
+  # The whole ref: a tag named main is not the branch.
+  git -C "${PROJECT_REPO}" show-ref --verify --quiet refs/heads/main || status=$?
+  ((status != 0)) || return 0
+  ((status == 1)) || found='Git could not say whether this branch is here'
+  printf '\n  main:           %s, and the core reads each step file from it' "${found}"
 }
 
 # The line order is the contract's (HB2.4, Q6): temporary directory, worktrees, rules, then docs.
 print_update_summary() {
+  local main_note
   if ((UPDATE_CHANGED == 0)); then
     printf 'Nothing to update: %s already holds the current rendering.\n' "${PROJECT_REPO}"
     temporary_directory_line
@@ -1927,6 +1946,9 @@ print_update_summary() {
     if ((RULES_KEPT > 0)); then
       printf '  rules/          %s\n' "${RULES_SUMMARY}"
     fi
+    in_a_git_work_tree || printf '  git:            %s\n' "${OUTSIDE_GIT_NOTE}"
+    main_note="$(missing_main_note)"
+    [[ -z "${main_note}" ]] || printf '%s\n' "${main_note#$'\n'}"
     return 0
   fi
   # $(temporary_directory_line) in the text below: a summary line; the run's work is done.
@@ -1939,7 +1961,7 @@ $(temporary_directory_line || true)
   worktrees:      ${WORKTREE_NOTE}
   rules/          ${RULES_SUMMARY}
   docs/           new templates added: ${#DOC_SEEDS[@]}
-  git:            ${COMMIT_NOTE}
+  git:            ${COMMIT_NOTE}$(missing_main_note || true)
 EOF
 }
 

@@ -98,11 +98,36 @@ validate_existing_project_paths() {
   done
 }
 
+# Prints Git's answer for the folder $1, nothing outside Git; every other failure refuses (HC2.1).
+# With no here-document and no mktemp, it may run before the scratch check (HC9).
+git_work_tree_answer() {
+  local answer
+  if answer="$(LC_ALL=C git -C "$1" rev-parse --is-inside-work-tree 2>&1)"; then
+    printf '%s\n' "${answer##*$'\n'}"
+    return 0
+  fi
+  # Git says "not a git repository" of a .git that it cannot open too.
+  if [[ "${answer}" != 'fatal: not a git repository (or any '* || -e "$1/.git" || -L "$1/.git" ]]; then
+    printf '%s\n' "${answer}" >&2
+    die "cannot tell whether $1 is in a Git repository: git rev-parse failed (its message is above)"
+  fi
+}
+
 # A bare repository answers 'false' with exit 0, and is no work tree (R6.4).
+# Git answers once for a project: a later failure of Git never reads as "outside Git".
 in_a_git_work_tree() {
-  local inside
-  inside="$(git -C "${PROJECT_REPO}" rev-parse --is-inside-work-tree 2> /dev/null)" || return 1
-  [[ "${inside}" == true ]]
+  if [[ "${GIT_ANSWERED_FOR:-}" != "${PROJECT_REPO}" ]]; then
+    GIT_ANSWER="$(git_work_tree_answer "${PROJECT_REPO}")" || exit 1
+    GIT_ANSWERED_FOR="${PROJECT_REPO}"
+  fi
+  [[ "${GIT_ANSWER}" == true ]]
+}
+
+# $1 is a fresh answer of Git; one that differs from the run's own refuses, before the first write.
+refuse_a_changed_git_answer() {
+  in_a_git_work_tree || true
+  [[ "$1" == "${GIT_ANSWER}" ]] \
+    || die "whether ${PROJECT_REPO} is in a Git repository changed during this run; run the installer again"
 }
 
 # The worktree links need Git 2.56.1 or newer (H1); an unreadable version is refused, never guessed.
