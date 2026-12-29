@@ -721,7 +721,7 @@ PY
   run --separate-stderr "${scan[@]}"
 
   assert_success
-  assert_output 'clean: no foreign ribbon- entry; the deny rules and the hook are set'
+  assert_output "clean: no foreign ribbon- entry; Claude Code's deny rules and hook are set"
   sed -i.bak 's/PreToolUse/PostToolUse/' "${repo}/.claude/settings.local.json"
   run --separate-stderr "${scan[@]}"
   assert_failure 1

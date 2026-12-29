@@ -1054,8 +1054,9 @@ read_the_listed_step_files() {
   LISTED_STEP_FILES=()
   [[ -f "${sums}" ]] || return 0
   [[ -r "${sums}" ]] || die "cannot read ${sums}; nothing changed"
-  while IFS= read -r row; do
-    [[ "${row}" != *'  '?* ]] || LISTED_STEP_FILES["${row#*  }"]=1
+  # A row of another shape lists nothing, so no file of the user's is retired for it.
+  while IFS= read -r row || [[ -n "${row}" ]]; do
+    [[ ! "${row}" =~ ^[0-9a-f]{64}\ \ (.+)$ ]] || LISTED_STEP_FILES["${BASH_REMATCH[1]}"]=1
   done < "${sums}"
 }
 
@@ -1089,20 +1090,20 @@ prepare_step_sweep() {
   done
 }
 
-# The step files, the retired files, then SHA256SUMS: one manifest, checked before any write.
+# Retired files, sums, step files: after a stop, the old or the new sums list each file of ours.
 plan_step_writes() {
   local kind=create index=0 installed path
   ((UPDATE == 1)) && kind=put
   {
+    while IFS= read -r -d '' path; do
+      printf 'retire\0%s\0\0' "${path}"
+    done < "${STEP_SWEEP_FILE}"
+    printf '%s\0%s\0%s\0' "${kind}" .ribbon/skills/SHA256SUMS "${SUMS_RENDER_FILE}"
     for installed in "${STEP_FILES[@]}"; do
       printf '%s\0%s\0%s\0' "${kind}" ".ribbon/skills/${installed}" \
         "${STEP_RENDER_DIR}/step-${index}"
       index=$((index + 1))
     done
-    while IFS= read -r -d '' path; do
-      printf 'retire\0%s\0\0' "${path}"
-    done < "${STEP_SWEEP_FILE}"
-    printf '%s\0%s\0%s\0' "${kind}" .ribbon/skills/SHA256SUMS "${SUMS_RENDER_FILE}"
   } > "${STEP_PLAN_FILE}"
   run_bound_writes check "${STEP_PLAN_FILE}" > "${STEP_MANIFEST_FILE}"
 }
