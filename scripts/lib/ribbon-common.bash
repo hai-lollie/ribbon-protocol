@@ -123,6 +123,13 @@ in_a_git_work_tree() {
   [[ "${GIT_ANSWER}" == true ]]
 }
 
+# $1 is a fresh answer of Git; one that differs from the run's own refuses, before the first write.
+refuse_a_changed_git_answer() {
+  in_a_git_work_tree || true
+  [[ "$1" == "${GIT_ANSWER}" ]] \
+    || die "whether ${PROJECT_REPO} is in a Git repository changed during this run; run the installer again"
+}
+
 # The worktree links need Git 2.56.1 or newer (H1); an unreadable version is refused, never guessed.
 refuse_an_old_git() {
   in_a_git_work_tree || return 0

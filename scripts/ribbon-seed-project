@@ -364,6 +364,7 @@ refuse_an_unclean_work_tree() {
   local inside status comparison
   local -a comparisons=('' '--cached')
   inside="$(git_work_tree_answer "${PROJECT_REPO}")" || exit 1
+  refuse_a_changed_git_answer "${inside}"
   [[ -n "${inside}" ]] || return 0
   [[ "${inside}" == true ]] \
     || die "${PROJECT_REPO} is a Git repository without a work tree; run the installer in a checkout of it"
@@ -1927,8 +1928,12 @@ commit_update() {
 # A line of its own, for a repository where the core's `git rev-parse main` finds nothing.
 missing_main_note() {
   in_a_git_work_tree || return 0
-  git -C "${PROJECT_REPO}" rev-parse --verify --quiet main > /dev/null \
-    || printf '\n  main:           no such branch here, and the core reads each step file from it'
+  local status=0 found='no such branch here'
+  # The whole ref: a tag named main is not the branch.
+  git -C "${PROJECT_REPO}" show-ref --verify --quiet refs/heads/main || status=$?
+  ((status != 0)) || return 0
+  ((status == 1)) || found='Git could not say whether this branch is here'
+  printf '\n  main:           %s, and the core reads each step file from it' "${found}"
 }
 
 # The line order is the contract's (HB2.4, Q6): temporary directory, worktrees, rules, then docs.

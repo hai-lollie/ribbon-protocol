@@ -188,6 +188,39 @@ SH
   project_unchanged_since "${SANDBOX}/project-before" "${REPO}"
 }
 
+@test 'a tag named main does not hide that the branch is missing' {
+  commit_on_trunk
+  git -C "${REPO}" tag main
+
+  run --separate-stderr seed "${REPO}" < /dev/null
+
+  assert_success
+  assert_line '  main:           no such branch here, and the core reads each step file from it'
+}
+
+@test 'a seed says when Git cannot tell whether the branch main is there' {
+  commit_on_trunk
+  git -C "${REPO}" branch -m main
+  git_with_a_step_at_call 1 'show-ref --verify --quiet refs/heads/main' "echo 'fatal: read error' >&2; exit 128"
+
+  PATH="${SANDBOX}/stand-in:${PATH}" run --separate-stderr seed "${REPO}" < /dev/null
+
+  assert_success
+  assert_line '  main:           Git could not say whether this branch is here, and the core reads each step file from it'
+}
+
+@test 'a seed refuses a project that becomes a repository during the run, before any write' {
+  cp -a "${REPO}" "${SANDBOX}/project-before"
+  git_with_a_step_at_call 3 'rev-parse --is-inside-work-tree' "\${real} init -q -b main '${REPO}'"
+
+  PATH="${SANDBOX}/stand-in:${PATH}" run --separate-stderr seed "${REPO}" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'changed during this run'
+  rm -rf "${REPO:?}/.git"
+  project_unchanged_since "${SANDBOX}/project-before" "${REPO}"
+}
+
 @test 'rules added outside Git to an older seed name only the rules' {
   mkdir "${REPO}/docs"
   printf 'Seeded from the Ribbon Protocol, ribbon 1.\n' > "${REPO}/docs/README.md"

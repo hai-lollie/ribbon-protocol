@@ -409,6 +409,7 @@ refuse_an_unclean_work_tree() {
   local inside status comparison
   local -a comparisons=('' '--cached')
   inside="$(git_work_tree_answer "${PROJECT_REPO}")" || exit 1
+  refuse_a_changed_git_answer "${inside}"
   [[ -n "${inside}" ]] || return 0
   [[ "${inside}" == true ]] \
     || die "${PROJECT_REPO} is a Git repository without a work tree; run the installer in a checkout of it"
@@ -2165,10 +2166,16 @@ print_summary() {
   local files_line='  gitignore:       add AGENTS.local.md and .claude/settings.local.json — they are personal to this machine'
   if ! in_a_git_work_tree; then
     files_line="${OUTSIDE_GIT_FILES}"
+    local shared_target
+    shared_target="$(canonical_path "${PROJECT_REPO}/AGENTS.md")"
     # The block is in the file that a linked AGENTS.local.md leads to.
     if [[ "${LOCAL_BLOCK_TARGET}" == "${PROJECT_REPO}"/* && "${LOCAL_BLOCK_TARGET}" != "${PROJECT_REPO}/AGENTS.local.md" ]]; then
       # Joined, not substituted: Bash reads an & of the path as the matched text.
       files_line="${OUTSIDE_GIT_FILES%%AGENTS.local.md*}${LOCAL_BLOCK_TARGET#"${PROJECT_REPO}"/}, AGENTS.local.md${OUTSIDE_GIT_FILES#*AGENTS.local.md}"
+    fi
+    # The pointer line is in the file that a linked AGENTS.md leads to.
+    if [[ "${shared_target}" == "${PROJECT_REPO}"/* && "${shared_target}" != "${PROJECT_REPO}/AGENTS.md" ]]; then
+      files_line="${files_line%%AGENTS.md*}${shared_target#"${PROJECT_REPO}"/}, AGENTS.md${files_line#*AGENTS.md}"
     fi
   fi
   [[ -z "${not_removed}" ]] \

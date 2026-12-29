@@ -16,6 +16,7 @@ setup_file() {
 setup() {
   load 'test_helper/common'
   load 'test_helper/new-project'
+  load 'test_helper/git-stand-in'
   new_sandbox
   REPO="${SANDBOX}/repos/example-project"
 }
@@ -105,6 +106,29 @@ SH
 
   assert_failure 1
   assert_stderr --partial 'cannot tell whether'
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${REPO}"
+}
+
+@test 'an install outside Git says to commit the file that a linked AGENTS.md leads to' {
+  mkdir "${REPO}/shared"
+  mv "${REPO}/AGENTS.md" "${REPO}/shared/AGENTS.md"
+  ln -s shared/AGENTS.md "${REPO}/AGENTS.md"
+
+  run --separate-stderr install example-project "${REPO}"
+
+  assert_success
+  assert_line '  commit:          shared/AGENTS.md, AGENTS.md, docs/adrs/ and docs/diagrams/'
+}
+
+@test 'an install refuses a project that becomes a repository during the run, before any write' {
+  cp -a "${REPO}" "${SANDBOX}/repo-before"
+  git_with_a_step_at_call 3 'rev-parse --is-inside-work-tree' "\${real} init -q -b main '${REPO}'"
+
+  PATH="${SANDBOX}/stand-in:${PATH}" run --separate-stderr install example-project "${REPO}"
+
+  assert_failure 1
+  assert_stderr --partial 'changed during this run'
+  rm -rf "${REPO:?}/.git"
   assert_project_unchanged_since "${SANDBOX}/repo-before" "${REPO}"
 }
 
