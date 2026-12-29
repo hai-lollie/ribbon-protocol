@@ -35,7 +35,7 @@ new_repo() {
   mkdir -p "${SANDBOX}/home" "${repo}"
   export HOME="${SANDBOX}/home"
   printf '# Our house rules\n' > "${repo}/AGENTS.md"
-  git -C "${repo}" init -q
+  git -C "${repo}" init -q -b main
   git -C "${repo}" config user.email test@example.com
   git -C "${repo}" config user.name test
   git -C "${repo}" add AGENTS.md
@@ -52,7 +52,8 @@ template_version() {
 
 # The template's renderer, the oracle for the block and the step files.
 render_protocol() {
-  "${RIBBON_HOME}/scripts/ribbon-render-protocol" --protocol "${RIBBON_HOME}/protocol" "$@"
+  "${RIBBON_HOME}/scripts/ribbon-render-protocol" --protocol "${RIBBON_HOME}/protocol" \
+    --set MAIN_BRANCH=main "$@"
 }
 
 # A full install's step plan: '<piece><TAB><installed path under .ribbon/skills/>' lines.
@@ -178,7 +179,8 @@ copy_template() {
 render_with_template() {
   local template="$1"
   shift
-  "${template}/scripts/ribbon-render-protocol" --protocol "${template}/protocol" "$@"
+  "${template}/scripts/ribbon-render-protocol" --protocol "${template}/protocol" \
+    --set MAIN_BRANCH=main "$@"
 }
 
 extract_block() {

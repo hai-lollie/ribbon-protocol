@@ -26,7 +26,7 @@ in_bash() {
   image="$(bash_image "$1")" || return 1
   repository_setup='printf "# example-project AGENTS\n" > /sandbox/repo/AGENTS.md'
   if [[ "$3" == git ]]; then
-    repository_setup+=$'\n      git -C /sandbox/repo init -q'
+    repository_setup+=$'\n      git -C /sandbox/repo init -q -b main'
     repository_setup+=$'\n      git -C /sandbox/repo config user.email test@example.com'
     repository_setup+=$'\n      git -C /sandbox/repo config user.name test'
     repository_setup+=$'\n      git -C /sandbox/repo add AGENTS.md'

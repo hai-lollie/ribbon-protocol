@@ -3,6 +3,7 @@
 Every story has a short prefix, and every branch of the story starts with it (`quiz/` in the
 examples below). The main branch takes merges only, and each merge is a state the senior
 architect validated, so the history of `main` reads as a list of decisions.
+These rules write `main` for it, whatever its name is.
 
 - **The contract branch, `<prefix>/adr-plan-cards`.** The architect writes the story's
   contract there: its ADRs and diagrams, its plans, acceptance files and cards, its
