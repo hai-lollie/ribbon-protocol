@@ -150,6 +150,7 @@ ribbon-protocol/
 ├── scripts/
 │   ├── ribbon-seed-project            the full install into a project repository, its update and its uninstall
 │   ├── ribbon-new-project             the standalone install: a per-project instance, its update, --force and uninstall
+│   ├── ribbon-launch-scan.py          names a foreign or unenforced protocol skill before a launch; both installs copy it
 │   ├── ribbon-uninstall-full.py       the full uninstall's program, which ribbon-seed-project runs
 │   ├── ribbon-uninstall-standalone.py the standalone uninstall's program, which ribbon-new-project runs
 │   ├── lib/ribbon-common.bash         the code that both installers share

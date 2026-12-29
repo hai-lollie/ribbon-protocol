@@ -444,7 +444,7 @@ PY
   run seed "${repo}" < /dev/null
 
   assert_success
-  assert_line "  .ribbon/        each step file under .ribbon/skills/ ($(($(wc -l < "${SANDBOX}/step-plan"))) files)"
+  assert_line "  .ribbon/        each step file under .ribbon/skills/ ($(($(wc -l < "${SANDBOX}/step-plan"))) files), and the launch scan"
   while IFS=$'\t' read -r path installed; do
     if [[ -z "${path}" ]]; then
       continue
@@ -457,7 +457,7 @@ PY
   done < "${SANDBOX}/step-plan"
   assert_not_equal 0 "${count}"
   assert_not_exists "${repo}/.ribbon/protocol"
-  cut -f2 "${SANDBOX}/step-plan" | LC_ALL=C sort > "${SANDBOX}/planned"
+  { cut -f2 "${SANDBOX}/step-plan" && printf 'programs/ribbon-launch-scan.py\n'; } | LC_ALL=C sort > "${SANDBOX}/planned"
   (cd "${repo}/.ribbon/skills" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) > "${SANDBOX}/written"
   assert_files_equal "${SANDBOX}/planned" "${SANDBOX}/written"
 }

@@ -985,7 +985,7 @@ render_the_protocol() {
   fi
   run_renderer "${BLOCK_RENDERING_FILE}" --core "${keep[@]}" standalone-core-structure.md
   run_renderer "${STEP_LIST_FILE}" --steps standalone-core-structure.md
-  local path installed mode index=0
+  local path installed mode program index=0
   while IFS=$'\t' read -r path installed; do
     mode=--reference
     [[ "${path}" =~ ^steps/[^/]+/SKILL\.md$ ]] && mode=--step
@@ -996,6 +996,11 @@ render_the_protocol() {
   # With no step file the sums would list nothing, and every reader would stop.
   ((${#STEP_FILES[@]} > 0)) || die "the template names no step file; nothing changed"
   refuse_a_core_that_names_other_steps
+  # The launch scan is no piece: its render is a copy of the program beside the installer.
+  program="$(canonical_path "${BASH_SOURCE[0]}")" || die "cannot find the installer's own folder"
+  program="${program%/*}/ribbon-launch-scan.py"
+  STEP_FILES+=(programs/ribbon-launch-scan.py)
+  cp "${program}" "${STEP_RENDER_DIR}/step-${index}" || die "cannot read ${program}"
   write_step_sums
 }
 

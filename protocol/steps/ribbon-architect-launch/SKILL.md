@@ -10,7 +10,7 @@ What the overlay covers is `references/herdr-scope.md`; the permissions to check
 
 <!-- ribbon:include parts/handlers/herdr/08-spawn-and-briefing.md -->
 
-Every agent's launch line is written with its start in one command, as coder control's Start does (a coder's already
-is). Then add the agent's session to the line; when the start fails, close the line as not started, with the failure.
+For every agent, run the launch scan of coder control's Start, then write the launch line and start the agent in one
+command, as it does. Then add the session to the line; when the start fails, close it as not started.
 
 Next step: watch the agent, ribbon-architect-watch.

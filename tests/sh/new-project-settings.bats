@@ -710,3 +710,20 @@ PY
   assert_success
   assert_not_exists "${repo}/AGENTS.local.md"
 }
+
+@test 'the launch scan of an instance finds its project enforced, then a missing hook' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  local -a scan=(env HOME="${SANDBOX}/home" python3 -I "${instance}/.ribbon/skills/programs/ribbon-launch-scan.py" "${repo}")
+
+  run --separate-stderr "${scan[@]}"
+
+  assert_success
+  assert_output 'clean: no foreign ribbon- entry; the deny rules and the hook are set'
+  sed -i.bak 's/PreToolUse/PostToolUse/' "${repo}/.claude/settings.local.json"
+  run --separate-stderr "${scan[@]}"
+  assert_failure 1
+  assert_output 'missing hook: no settings file holds the recorded one'
+}

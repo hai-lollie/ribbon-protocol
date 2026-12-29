@@ -200,7 +200,7 @@ PY
   run --separate-stderr seed --update "${repo}" < /dev/null
 
   assert_success
-  assert_line "  .ribbon/        $(($(step_plan | wc -l))) step files written, $(($(wc -l < "${SANDBOX}/seat-plan"))) removed"
+  assert_line "  .ribbon/        $(($(step_plan | wc -l) + 1)) step files written, $(($(wc -l < "${SANDBOX}/seat-plan"))) removed"
   while IFS=$'\t' read -r path installed; do
     render_step_file "${path}" > "${SANDBOX}/step-expected"
     assert_files_equal "${SANDBOX}/step-expected" "${repo}/.ribbon/skills/${installed}"
@@ -457,4 +457,56 @@ EOF
   assert_success
   run --separate-stderr file_mode "${repo}/.ribbon/skills/ribbon-any-gate/SKILL.md"
   assert_output '600'
+}
+
+# The launch scan of a project, with a home folder that holds no skill.
+launch_scan() {
+  mkdir -p "${SANDBOX}/home"
+  HOME="${SANDBOX}/home" python3 -I "$1/.ribbon/skills/programs/ribbon-launch-scan.py" "$1"
+}
+
+@test 'install commits the launch scan, and it finds the install enforced' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+
+  run --separate-stderr seed "${repo}" < /dev/null
+
+  assert_success
+  assert_files_equal "${RIBBON_HOME}/scripts/ribbon-launch-scan.py" \
+    "${repo}/.ribbon/skills/programs/ribbon-launch-scan.py"
+  run --separate-stderr git -C "${repo}" cat-file -e HEAD:.ribbon/skills/programs/ribbon-launch-scan.py
+  assert_success
+  run --separate-stderr launch_scan "${repo}"
+  assert_success
+  assert_output 'clean: no foreign ribbon- entry; the deny rules and the hook are set'
+}
+
+@test 'the launch scan of an install outside Git says not enforced' {
+  new_repo
+  local project="${SANDBOX}/outside-git"
+  mkdir "${project}"
+  run --separate-stderr seed "${project}" < /dev/null
+  assert_success
+
+  run --separate-stderr launch_scan "${project}"
+
+  assert_failure 1
+  assert_output "not enforced: the install's record names no hook"
+}
+
+@test 'update gives an older install the launch scan, and uninstall removes it' {
+  new_repo
+  local repo="${SANDBOX}/example-project" installed=.ribbon/skills/programs/ribbon-launch-scan.py
+  seed_with_seat_files "${repo}"
+  assert_not_exists "${repo}/${installed}"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+
+  assert_success
+  assert_file_exists "${repo}/${installed}"
+  run --separate-stderr receipt_names "${repo}" "${installed}"
+  assert_output 'receipt names it: True'
+  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
+  assert_success
+  assert_not_exists "${repo}/.ribbon/skills"
 }

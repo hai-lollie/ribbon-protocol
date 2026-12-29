@@ -28,8 +28,10 @@ def refuse(message: str) -> None:
 
 
 def step_file(path: PurePosixPath) -> bool:
-    """Return whether the path is a step file or a reference, as --steps lists them."""
+    """Return whether the path is a step file, its reference or the launch scan."""
     parts = path.parts
+    if parts == (".ribbon", "skills", "programs", "ribbon-launch-scan.py"):
+        return True
     if (
         len(parts) < 4
         or parts[:2] != (".ribbon", "skills")

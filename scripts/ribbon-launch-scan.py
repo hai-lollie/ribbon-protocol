@@ -1,17 +1,21 @@
-"""Scan, before a launch or a resume, for a foreign protocol skill.
+"""Scan, before a launch or a resume, for a foreign or unenforced protocol skill.
 
 Usage: ribbon-launch-scan.py [--root FOLDER]... [SEAT_FOLDER]; the seat's folder is the
 working directory by default, and each --root is a skill folder that the harness's
-configuration adds. It writes nothing. It exits 0 when clean, 1 with findings, and 2
-when it cannot tell.
+configuration adds. It reads the install that holds it and writes nothing. It exits 0
+when clean, 1 with findings, and 2 when it cannot tell.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
+import stat
 import sys
 from collections.abc import Iterator
+from pathlib import Path
 
 # Every harness's skill folder, and the old commands that Claude Code reads as skills.
 PROJECT_ROOTS = (
@@ -26,11 +30,26 @@ HOME_ROOTS = (
     *(f".config/{name}/skills" for name in ("opencode", "devin")),
 )
 SYSTEM_ROOTS = ("/etc/codex/skills",)
+# A full install's record, then a standalone instance's, from the install's folder.
+RECORDS = ("docs/.ribbon-full-install-receipt", ".ribbon/settings-record")
+LIMIT = 1024 * 1024
 
 
 def shown(path: str) -> str:
     """Return the path as a report line holds it: one line, printable."""
     return path if path.isprintable() else ascii(path)
+
+
+def content(path: str) -> bytes:
+    """Return the bytes of a regular file of at most 1 MiB; raise OSError otherwise."""
+    # O_NONBLOCK: a FIFO in the file's place reaches the type check, not a wait.
+    with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise OSError(0, "not a regular file")
+        data = stream.read(LIMIT + 1)
+    if len(data) > LIMIT:
+        raise OSError(0, "over 1 MiB")
+    return data
 
 
 class Scan:
@@ -72,6 +91,84 @@ class Scan:
             if folder != seat:
                 yield from (os.path.join(folder, root) for root in PROJECT_ROOTS)
 
+    def settings(self, path: str) -> tuple[list[object], list[object]]:
+        """Return a settings file's deny rules and PreToolUse hooks, if any."""
+        try:
+            settings = json.loads(content(path), parse_constant=int)
+            deny = settings.get("permissions", {}).get("deny", [])
+            hooks = settings.get("hooks", {}).get("PreToolUse", [])
+            if not isinstance(deny, list) or not isinstance(hooks, list):
+                raise TypeError
+            if settings.get("disableAllHooks", False) is not False:
+                self.findings.append(f"hooks turned off: {shown(path)}")
+            return deny, hooks
+        except OSError as error:
+            if not isinstance(error, FileNotFoundError) or os.path.lexists(path):
+                self.cannot_tell(path, error.strerror)
+        except (AttributeError, RecursionError, TypeError, ValueError):
+            self.cannot_tell(path, "not settings in JSON")
+        return [], []
+
+    def recorded_hooks(self, install: str) -> set[str] | None:
+        """Return the digests of the hooks that the install's record names."""
+        for name in RECORDS:
+            path = os.path.join(install, name)
+            if not os.path.lexists(path):
+                continue
+            try:
+                fields = content(path).decode("utf-8", "surrogateescape").split("\0")
+            except OSError as error:
+                self.cannot_tell(path, error.strerror)
+                return None
+            if len(fields) % 3 != 2 or fields[-1]:
+                self.cannot_tell(path, "not an install's record")
+                return None
+            rows = zip(fields[1:-1:3], fields[3:-1:3])
+            return {mark for kind, mark in rows if kind == "hook"}
+        self.cannot_tell(install, "no install's record")
+        return None
+
+    def enforcement(self, install: str, seat: str, home: str) -> None:
+        """Name each deny rule and the hook that the seat's settings lack."""
+        deny, hooks = [], []
+        for path in (
+            os.path.join(home, ".claude/settings.json"),
+            os.path.join(seat, ".claude/settings.json"),
+            os.path.join(seat, ".claude/settings.local.json"),
+        ):
+            rules, entries = self.settings(path)
+            deny += rules
+            hooks += entries
+        steps = os.path.join(install, ".ribbon/skills")
+        try:
+            names = sorted(os.listdir(steps))
+        except OSError as error:
+            self.cannot_tell(steps, error.strerror)
+            return
+        ids = [
+            name
+            for name in names
+            if os.path.isfile(os.path.join(steps, name, "SKILL.md"))
+        ]
+        if not ids:
+            self.cannot_tell(steps, "no step file")
+        for rule in (f"Skill({name})" for name in ids):
+            if rule not in deny:
+                self.findings.append(f"missing deny rule: {shown(rule)}")
+        recorded = self.recorded_hooks(install)
+        if recorded == set():
+            self.findings.append("not enforced: the install's record names no hook")
+        elif recorded and not recorded & {digest(entry) for entry in hooks}:
+            self.findings.append(
+                "missing hook: no settings file holds the recorded one"
+            )
+
+
+def digest(value: object) -> str:
+    """Return the SHA-256 of value's canonical JSON, as the record holds it."""
+    text = json.dumps(value, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()
+
 
 def folders_up(seat: str) -> list[str]:
     """Return the seat's folder and its parents, up to the repository's root."""
@@ -85,11 +182,12 @@ def folders_up(seat: str) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    """Scan the skill roots; print each finding."""
+    """Scan the skill roots and the seat's settings; print each finding."""
     parser = argparse.ArgumentParser(description="Scan before a launch or a resume.")
     parser.add_argument("--root", action="append", default=[], metavar="FOLDER")
     parser.add_argument("seat", nargs="?", default=".", metavar="SEAT_FOLDER")
     given = parser.parse_args(argv)
+    install = str(Path(__file__).absolute().parents[3])
     seat, home = os.path.realpath(given.seat), os.path.expanduser("~")
     scan = Scan()
     if not os.path.isdir(seat):
@@ -103,8 +201,9 @@ def main(argv: list[str]) -> int:
         scan.skill_root(root)
     for root in given.root:
         scan.skill_root(os.path.abspath(root), named=True)
+    scan.enforcement(install, seat, home)
     if not scan.findings and not scan.unread:
-        print("clean: no foreign ribbon- entry")
+        print("clean: no foreign ribbon- entry; the deny rules and the hook are set")
     # The home folder can be a parent of the project: each line once.
     for line in dict.fromkeys([*scan.findings, *scan.unread]):
         print(line)

@@ -1,6 +1,8 @@
-"""The launch scan, loaded by its path; main runs in this process."""
+"""The launch scan, loaded by its path; main runs in this process on a made install."""
 
+import hashlib
 import importlib.util
+import json
 import os
 from pathlib import Path
 
@@ -8,13 +10,35 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 PROGRAM = REPO / "scripts" / "ribbon-launch-scan.py"
-CLEAN = "clean: no foreign ribbon- entry\n"
+RULES = ["Skill(ribbon-any-gate)", "Skill(ribbon-coder-card)"]
+HOOK = {"matcher": "*", "hooks": [{"type": "command", "command": "check"}]}
+ENFORCED = {"permissions": {"deny": RULES}, "hooks": {"PreToolUse": [HOOK]}}
+FULL_RECORD = "docs/.ribbon-full-install-receipt"
+STANDALONE_RECORD = ".ribbon/settings-record"
+CLEAN = "clean: no foreign ribbon- entry; the deny rules and the hook are set\n"
+
+
+def digest(value):
+    text = json.dumps(value, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def write(path, text=""):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
     return path
+
+
+def an_install(folder, record=FULL_RECORD, hook=True):
+    """Make the step files and the record of an install in folder."""
+    for rule in RULES:
+        write(folder / ".ribbon/skills" / rule[6:-1] / "SKILL.md", "a step\n")
+    rows = ["version"]
+    for rule in RULES:
+        rows += ["deny", rule, digest(rule)]
+    if hook:
+        rows += ["hook", "PreToolUse", digest(HOOK)]
+    write(folder / record, "\0".join(rows) + "\0")
 
 
 @pytest.fixture
@@ -27,19 +51,23 @@ def home(tmp_path, monkeypatch):
 
 @pytest.fixture
 def project(tmp_path, home):
+    """A repository with a full install and its settings, enforced and clean."""
     folder = tmp_path / "repository"
     (folder / ".git").mkdir(parents=True)
+    an_install(folder)
+    write(folder / ".claude/settings.json", json.dumps(ENFORCED))
     return folder
 
 
 @pytest.fixture
-def scan(capsys):
-    """Run the scan; return its exit code and its output."""
+def scan(project, capsys):
+    """Run an install's scan, the project's by default; return its code and output."""
 
-    def run(*arguments):
+    def run(*arguments, install=project):
         spec = importlib.util.spec_from_file_location("ribbon_launch_scan", PROGRAM)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
+        module.__file__ = str(install / ".ribbon/skills/programs/ribbon-launch-scan.py")
         code = module.main([str(argument) for argument in arguments])
         return code, capsys.readouterr().out
 
@@ -81,7 +109,7 @@ def test_scan_reads_each_parent_up_to_the_repository_root_and_no_further(
     project, scan, tmp_path
 ):
     seat = project / "packages/one"
-    seat.mkdir(parents=True)
+    write(seat / ".claude/settings.json", json.dumps(ENFORCED))
     write(project / "packages/.agents/skills/ribbon-x/SKILL.md")
     write(project / ".agents/skills/ribbon-y/SKILL.md")
     write(tmp_path / ".agents/skills/ribbon-outside/SKILL.md")
@@ -184,3 +212,122 @@ def test_scan_cannot_tell_when_the_seat_folder_is_missing(project, scan, tmp_pat
 
     assert code == 2
     assert f"cannot tell: {tmp_path}/gone (not a folder)\n" in output
+
+
+def test_scan_names_each_missing_rule_and_the_missing_hook(project, scan):
+    write(
+        project / ".claude/settings.json",
+        json.dumps({"permissions": {"deny": [RULES[0]]}}),
+    )
+
+    code, output = scan(project)
+
+    assert code == 1
+    assert output.splitlines() == [
+        f"missing deny rule: {RULES[1]}",
+        "missing hook: no settings file holds the recorded one",
+    ]
+
+
+def test_scan_takes_the_entries_from_the_home_folders_settings_too(project, scan, home):
+    (project / ".claude/settings.json").unlink()
+    write(home / ".claude/settings.json", json.dumps(ENFORCED))
+
+    assert scan(project) == (0, CLEAN)
+
+
+def test_scan_names_the_settings_file_that_turns_the_hooks_off(project, scan, home):
+    write(home / ".claude/settings.json", '{"disableAllHooks": true}')
+
+    code, output = scan(project)
+
+    assert code == 1
+    assert output == f"hooks turned off: {home}/.claude/settings.json\n"
+
+
+NOT_SETTINGS = {
+    "json": "{",
+    "list": "[]",
+    "permissions": '{"permissions": []}',
+    "deny": '{"permissions": {"deny": "x"}}',
+    "hook": '{"hooks": {"PreToolUse": {}}}',
+    "nan": '{"x": NaN}',
+    "deep": "[" * 100_000,
+    "large": " " * (1024 * 1024 + 1),
+}
+
+
+@pytest.mark.parametrize("text", NOT_SETTINGS.values(), ids=NOT_SETTINGS)
+def test_scan_cannot_tell_when_a_settings_file_is_not_readable_json(
+    project, scan, text
+):
+    write(project / ".claude/settings.local.json", text)
+
+    code, output = scan(project)
+
+    assert code == 2
+    assert f"cannot tell: {project}/.claude/settings.local.json (" in output
+
+
+def test_scan_cannot_tell_when_a_settings_file_is_not_a_regular_file(project, scan):
+    os.mkfifo(project / ".claude/settings.local.json")
+
+    code, output = scan(project)
+
+    assert code == 2
+    shown = f"{project}/.claude/settings.local.json"
+    assert output == f"cannot tell: {shown} (not a regular file)\n"
+
+
+def test_scan_of_an_install_with_no_hook_says_not_enforced(tmp_path, home, scan):
+    folder = tmp_path / "outside-git"
+    an_install(folder, hook=False)
+    write(
+        folder / ".claude/settings.json", json.dumps({"permissions": {"deny": RULES}})
+    )
+
+    code, output = scan(folder, install=folder)
+
+    assert (code, output) == (
+        1,
+        "not enforced: the install's record names no hook\n",
+    )
+
+
+def test_scan_of_a_standalone_install_reads_the_instances_record(
+    tmp_path, project, scan
+):
+    instance = tmp_path / "instance"
+    an_install(instance, record=STANDALONE_RECORD)
+    (project / ".claude/settings.json").rename(project / ".claude/settings.local.json")
+
+    assert scan(project, install=instance) == (0, CLEAN)
+
+
+@pytest.mark.parametrize("record", ["gone", "version", "version\0hook\0"])
+def test_scan_cannot_tell_when_the_record_is_missing_or_cut(project, scan, record):
+    (project / FULL_RECORD).unlink()
+    if record != "gone":
+        write(project / FULL_RECORD, record)
+
+    code, output = scan(project)
+
+    assert code == 2
+    assert "cannot tell: " in output
+
+
+def test_scan_cannot_tell_when_the_install_holds_no_step_file(project, scan):
+    for rule in RULES:
+        (project / ".ribbon/skills" / rule[6:-1] / "SKILL.md").unlink()
+
+    code, output = scan(project)
+
+    assert code == 2
+    assert output == f"cannot tell: {project}/.ribbon/skills (no step file)\n"
+
+
+def test_scan_beside_no_step_folder_cannot_tell(project, scan, tmp_path):
+    code, output = scan(project, install=tmp_path / "template")
+
+    assert code == 2
+    assert f"cannot tell: {tmp_path}/template/.ribbon/skills (No such" in output
