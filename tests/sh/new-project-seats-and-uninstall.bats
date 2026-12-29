@@ -103,18 +103,16 @@ stale line inside the block'
   assert_success
 }
 
-@test 'update rewrites the step files and drops stray ones' {
+@test 'update rewrites an edited step file' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   run install example-project "${repo}"
   assert_success
   printf 'edited by hand\n' > "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"
-  printf 'stray\n' > "${instance}/.ribbon/skills/old.md"
 
   run install example-project --update
 
   assert_success
-  assert_not_exists "${instance}/.ribbon/skills/old.md"
   render_standalone --step steps/ribbon-coder-card/SKILL.md > "${SANDBOX}/expected-step"
   assert_files_equal "${SANDBOX}/expected-step" \
     "${instance}/.ribbon/skills/ribbon-coder-card/SKILL.md"

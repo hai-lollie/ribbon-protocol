@@ -73,6 +73,7 @@ STEP_RENDER_DIR=''
 RENDER_ERROR_FILE=''
 RENDER_WORK_DIR=''
 STEP_SWEEP_FILE=''
+declare -A LISTED_STEP_FILES=()
 STEP_PLAN_FILE=''
 STEP_MANIFEST_FILE=''
 SUMS_RENDER_FILE=''
@@ -1034,13 +1035,39 @@ PY
   fi
 }
 
-# The update retires every seat entry and each step file that the list no longer names.
+# A step path holds a file that the old sums list, the new bytes (a stopped update), or nothing.
+refuse_an_unlisted_step_file() {
+  local index=0 path file
+  for path in "${STEP_FILES[@]}"; do
+    file="${INSTANCE}/.ribbon/skills/${path}"
+    if path_present "${file}" && [[ -z "${LISTED_STEP_FILES["${path}"]+set}" ]] \
+      && ! { [[ -f "${file}" && ! -L "${file}" ]] && cmp -s "${file}" "${STEP_RENDER_DIR}/step-${index}"; }; then
+      die "step file exists and is not Ribbon's: ${file}; nothing changed"
+    fi
+    index=$((index + 1))
+  done
+}
+
+# The step files that the instance's sums list, before the update writes them again.
+read_the_listed_step_files() {
+  local sums="${INSTANCE}/.ribbon/skills/SHA256SUMS" row
+  LISTED_STEP_FILES=()
+  [[ -f "${sums}" ]] || return 0
+  [[ -r "${sums}" ]] || die "cannot read ${sums}; nothing changed"
+  while IFS= read -r row; do
+    [[ "${row}" != *'  '?* ]] || LISTED_STEP_FILES["${row#*  }"]=1
+  done < "${sums}"
+}
+
+# The update retires every seat entry and each listed step file that the template no longer names.
 prepare_step_sweep() {
   local folder path
-  local -A current=([SHA256SUMS]=1)
+  local -A current=()
   for path in "${STEP_FILES[@]}"; do
     current["${path}"]=1
   done
+  read_the_listed_step_files
+  refuse_an_unlisted_step_file
   for folder in .ribbon/protocol .ribbon/skills; do
     # A link or a file where the folder was is retired as itself, so the program refuses a link.
     if [[ -L "${INSTANCE}/${folder}" || (-e "${INSTANCE}/${folder}" && ! -d "${INSTANCE}/${folder}") ]]; then
@@ -1053,8 +1080,11 @@ prepare_step_sweep() {
       die "cannot list ${INSTANCE}/${folder}; nothing changed"
     fi
     while IFS= read -r -d '' path; do
-      [[ "${folder}" == .ribbon/skills && -n "${current["${path#.ribbon/skills/}"]+set}" ]] \
-        || printf '%s\0' "${path}"
+      if [[ "${folder}" == .ribbon/skills ]]; then
+        [[ -n "${LISTED_STEP_FILES["${path#.ribbon/skills/}"]+set}" ]] || continue
+        [[ -z "${current["${path#.ribbon/skills/}"]+set}" ]] || continue
+      fi
+      printf '%s\0' "${path}"
     done < "${STEP_SWEEP_FILE}.${folder##*/}" >> "${STEP_SWEEP_FILE}"
   done
 }
