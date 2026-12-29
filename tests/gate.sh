@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The gate: every check of the belt, in one order, from one script, for a person and for CI.
-# Usage: tests/gate.sh [--label NAME] [--evidence DIR] [--exclude-suite NAME]
+# Usage: tests/gate.sh [--label NAME] [--evidence DIR] [--exclude-suite NAME] [--tool-set gnu|macos]
 # The label is gate unless --label names one.
 # --exclude-suite NAME: tests/sh/NAME.bats is not run; in its place, a line says excluded.
+# --tool-set gnu leaves out the suites as a Mac; --tool-set macos runs them alone, for two CI jobs.
 # Each tool comes from its variable (BATS, SHELLCHECK, SHFMT, RUFF, PYTHON), or from PATH by name.
 # A check's output goes to DIR/<label>-<check>.txt, or to a folder the gate removes at its exit.
 # No range check here: the caller adds git diff --check BASE...HEAD with its base.
@@ -18,7 +19,7 @@ unset CDPATH
 
 set -u
 
-readonly USAGE="usage: tests/gate.sh [--label NAME] [--evidence DIR] [--exclude-suite NAME]; a label is letters, digits, '.', '_' or '-'"
+readonly USAGE="usage: tests/gate.sh [--label NAME] [--evidence DIR] [--exclude-suite NAME] [--tool-set gnu|macos]; a label is letters, digits, '.', '_' or '-'"
 readonly MACOS_LINE='# ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils'
 readonly BATS="${BATS:-bats}" SHELLCHECK="${SHELLCHECK:-shellcheck}" SHFMT="${SHFMT:-shfmt}" \
   RUFF="${RUFF:-ruff}" PYTHON="${PYTHON:-python3}"
@@ -85,6 +86,8 @@ is_name() {
 LABEL=gate
 EVIDENCE=''
 EXCLUDED_SUITES=()
+# The tool set of this run: gnu, macos, or empty for both.
+TOOL_SET=''
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --label)
@@ -100,6 +103,12 @@ while [[ $# -gt 0 ]]; do
     --exclude-suite)
       require_value "$@"
       EXCLUDED_SUITES+=("$2")
+      shift 2
+      ;;
+    --tool-set)
+      require_value "$@"
+      [[ "$2" == gnu || "$2" == macos ]] || refuse_arguments
+      TOOL_SET="$2"
       shift 2
       ;;
     *)
@@ -231,6 +240,11 @@ measured() {
     RIBBON_COVERAGE_REAL_PYTHON3="${REAL_PYTHON3}" "$@"
 }
 
+case "${TOOL_SET}" in
+  gnu) printf 'tool set gnu: no suite runs as a Mac\n' ;;
+  macos) printf 'tool set macos: only the suites that run as a Mac\n' ;;
+esac
+
 # Each suite runs under bats --tap, and one with the exact line again as a Mac with Homebrew tools.
 # An excluded suite is not run: in its place its line says excluded, and no exit code changes.
 for suite_file in tests/sh/*.bats; do
@@ -244,12 +258,17 @@ for suite_file in tests/sh/*.bats; do
     fi
     continue
   fi
-  check "bats-${suite}" measured "${BATS}" --tap "${suite_file}"
-  if holds_macos_line "${suite_file}"; then
+  [[ "${TOOL_SET}" == macos ]] || check "bats-${suite}" measured "${BATS}" --tap "${suite_file}"
+  if [[ "${TOOL_SET}" != gnu ]] && holds_macos_line "${suite_file}"; then
     check "bats-${suite}-macos" measured env RIBBON_TEST_TOOLS=macos-coreutils "${BATS}" --tap \
       "${suite_file}"
   fi
 done
+
+if [[ "${TOOL_SET}" == macos ]]; then
+  printf 'gate %s: overall exit %d\n' "${LABEL}" "${STATUS}"
+  exit "${STATUS}"
+fi
 
 check shellcheck "${SHELLCHECK}" "${BASH_FILES[@]}"
 check shellcheck-sh "${SHELLCHECK}" -s sh "${SH_FILES[@]}"
