@@ -7,9 +7,9 @@ description: "Use when this holds: a validated plan with a card that has no code
 # Coder control (the architect's step)
 
 Work on one card at one revision. It reads its entry artifacts, the plan, the card and the acceptance file, at the
-resolved commit. The record's launch lines and the card's report choose the phase, and exactly one applies:
+resolved commit. The record's launch lines and the card's report choose exactly one phase:
 
-- an open launch line, and the card's code commit already merged into the plan's branch: Check's last step, an
+- an open launch line, and the card's code commit merged into the plan's branch: Check's last step, an
   interrupted merge;
 - no launch line for this card at this revision, or only lines closed as not started: Start;
 - an open launch line, and the agent still running or no `status` in the report's Completion block: Watch;
@@ -24,19 +24,23 @@ A launch line closed as merged, stopped or superseded chooses no phase: the card
 
 1. At the resolved commit: the plan's `status` is `validated` or `in-progress`; its `validated_by` is not empty and its
    `tasks` list the card; the card names the plan at its revision and has a `size`; the acceptance file exists; the
-   plan's `branch` exists (`git rev-parse --verify refs/heads/<branch>`). When one fails, take no action: name it
-   and stop; for a missing `size`, record the card's next revision.
-2. The brief names the card, its revision and the resolved commit, so that the coder reads its card at that commit.
-3. Write the launch line and start the agent in one command, so that nothing starts when the line was not written:
+   plan's `branch` exists (`git rev-parse --verify refs/heads/<branch>`). When one fails, stop; for a missing
+   `size`, record the card's next revision.
+2. The brief names the card, its revision and the resolved commit.
+3. Run the launch scan, `python3 -I .ribbon/skills/programs/ribbon-launch-scan.py <the agent's folder>` (standalone:
+   the instance's), with `--root <folder>` for each skill folder that the harness adds. Only exit 0 goes
+   on; otherwise start and resume nothing, and bring its output to the senior architect. Record any
+   harness but Claude Code as `prompt-only`.
+4. Write the launch line and start the agent in one command:
    `printf '%s\n' '<the launch line>' >> <the record> && <the start command>`. When the start fails, close the line
-   as not started, with the failure; a later Start writes a new line. The line names the card, its revision,
+   as not started, with the failure. The line names the card, its revision,
    its branch, the resolved commit and the agent. Inside Herdr, the start is ribbon-architect-launch's.
 
 ## Watch
 
-Find the agent, by its harness state and its session record, and watch it; never start the card again. Inside Herdr,
-the watch is ribbon-architect-watch's. When the agent cannot be found, take no other action: tell the senior architect,
-and stop.
+Find the agent by its harness state and session record, and watch it; never start the card again. A resume
+runs the launch scan first. Inside Herdr, the watch is ribbon-architect-watch's. When the agent cannot be found, tell the
+senior architect and stop.
 
 ## Check
 
@@ -60,7 +64,6 @@ for ribbon-architect-plan.
 
 The repair budgets and the hand-over are `references/hand-over.md`.
 
-Inside Herdr, the overlay's rules for this step are `references/herdr-validation.md` (validation before execution and
-the repair budget) and `references/ownership.md` (exclusive ownership of files and parallel cards).
+Inside Herdr, the overlay's rules for this step are `references/herdr-validation.md` and `references/ownership.md`.
 
 Next step: when every card of the plan is merged, the review, ribbon-architect-review.

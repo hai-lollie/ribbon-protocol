@@ -6,11 +6,12 @@ description: "Use when this holds: inside Herdr, a brief on disk for an agent th
 
 # Launching an agent (the architect's step, inside Herdr)
 
-What the overlay covers is `references/herdr-scope.md`; the permissions to check before every start are `references/permissions.md`.
+Read `references/herdr-scope.md` and, before every start, `references/permissions.md`.
 
 <!-- ribbon:include parts/handlers/herdr/08-spawn-and-briefing.md -->
 
-Every agent's launch line is written with its start in one command, as coder control's Start does (a coder's already
-is). Then add the agent's session to the line; when the start fails, close the line as not started, with the failure.
+For every agent, run the launch scan, `python3 -I .ribbon/skills/programs/ribbon-launch-scan.py <the agent's folder>`
+(standalone: the instance's; `--root <folder>` for each added skill folder). Only on exit 0, write the launch line and
+start the agent in one command. Then add the session; when the start fails, close the line as not started.
 
-Next step: watch the agent, ribbon-architect-watch.
+Next step: ribbon-architect-watch.

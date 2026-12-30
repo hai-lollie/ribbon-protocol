@@ -63,6 +63,9 @@ def program():
         pytest.param(
             ".ribbon/skills/ribbon-" + "a" * 57 + "/SKILL.md", 2, id="an-id-of-64"
         ),
+        pytest.param(
+            ".ribbon/skills/programs/ribbon-launch-scan.py", 2, id="the-launch-scan"
+        ),
     ],
 )
 def test_permitted_accepts_a_path_the_receipt_may_own(program, name, version):

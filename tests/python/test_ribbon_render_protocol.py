@@ -3047,6 +3047,48 @@ def test_coder_control_starts_no_card_without_a_size(phrase, render_repository):
     assert phrase in flat_step(render_repository, "ribbon-architect-coders")
 
 
+def test_coder_control_scans_before_the_launch_line(render_repository):
+    step = flat_step(render_repository, "ribbon-architect-coders")
+
+    assert "ribbon-launch-scan.py <the agent's folder>`" in step
+    assert "Only exit 0 goes on; otherwise start and resume nothing" in step
+    assert step.index("ribbon-launch-scan.py") < step.index("Write the launch line")
+
+
+def test_coder_control_records_another_harness_as_prompt_only(render_repository):
+    step = flat_step(render_repository, "ribbon-architect-coders")
+
+    assert "Record any harness but Claude Code as `prompt-only`" in step
+
+
+def test_coder_control_scans_before_a_resume(render_repository):
+    step = flat_step(render_repository, "ribbon-architect-coders")
+
+    assert "A resume runs the launch scan first" in step
+
+
+@pytest.mark.parametrize("name", ["coders", "launch", "watch"])
+def test_a_step_that_starts_or_resumes_an_agent_holds_the_scans_command(
+    name, render_repository
+):
+    step = flat_step(render_repository, f"ribbon-architect-{name}")
+
+    command = "python3 -I .ribbon/skills/programs/ribbon-launch-scan.py"
+    assert f"`{command} <the agent's folder>` (standalone: the instance's" in step
+
+
+def test_the_launch_step_starts_an_agent_on_exit_0_only(render_repository):
+    step = flat_step(render_repository, "ribbon-architect-launch")
+
+    assert "Only on exit 0, write the launch line and start the agent" in step
+
+
+def test_the_watch_resumes_on_exit_0_only(render_repository):
+    step = flat_step(render_repository, "ribbon-architect-watch")
+
+    assert "only exit 0 resumes the session" in step
+
+
 def test_a_card_without_a_size_reaches_the_plan_step(render_repository):
     _, plan_starts_when = repository_seat_lists()["ribbon-architect-plan"]
     step = flat_step(render_repository, "ribbon-architect-coders")

@@ -28,6 +28,14 @@ step_files_listed() {
   sed 's/^[0-9a-f]\{64\}  //' "$1/.ribbon/skills/SHA256SUMS" | LC_ALL=C sort
 }
 
+# A step file that an older template named: written in the instance, and listed in its sums.
+add_a_retired_step() {
+  local skills="$1/.ribbon/skills"
+  mkdir -p "${skills}/ribbon-retired"
+  printf 'retired step\n' > "${skills}/ribbon-retired/SKILL.md"
+  printf '%064d  ribbon-retired/SKILL.md\n' 0 >> "${skills}/SHA256SUMS"
+}
+
 # Each digest that SHA256SUMS lists, checked against its file, as a reader runs it.
 assert_sums_hold() {
   run python3 - "$1/.ribbon/skills" << 'PY'
@@ -109,14 +117,64 @@ file_identity() {
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
   run install example-project "${repo}"
   assert_success
-  mkdir -p "${instance}/.ribbon/skills/ribbon-retired"
-  printf 'retired step\n' > "${instance}/.ribbon/skills/ribbon-retired/SKILL.md"
+  add_a_retired_step "${instance}"
 
   run install example-project --update
 
   assert_success
   assert_not_exists "${instance}/.ribbon/skills/ribbon-retired"
   assert_equal "$(step_files_listed "${instance}")" "$(step_files_on_disk "${instance}")"
+}
+
+@test 'update keeps each entry of the step folder that the sums do not list' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  local skills="${instance}/.ribbon/skills"
+  run install example-project "${repo}"
+  assert_success
+  mkdir "${skills}/our-skill"
+  printf 'our own\n' > "${skills}/our-skill/SKILL.md"
+  ln -s nowhere "${skills}/our-link"
+
+  run install example-project --update
+
+  assert_success
+  assert_equal "$(cat "${skills}/our-skill/SKILL.md")" 'our own'
+  assert_equal "$(readlink "${skills}/our-link")" nowhere
+}
+
+@test 'update refuses an unlisted file at a step path, before any write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  local step=programs/ribbon-launch-scan.py
+  run install example-project "${repo}"
+  assert_success
+  sed -i.bak "/  ${step//\//\\/}\$/d" "${instance}/.ribbon/skills/SHA256SUMS"
+  printf 'our own\n' > "${instance}/.ribbon/skills/${step}"
+  cp -a "${repo}" "${SANDBOX}/repo-before"
+  cp -a "${instance}" "${SANDBOX}/instance-before"
+
+  run --separate-stderr install example-project --update
+
+  assert_failure 1
+  assert_stderr_line \
+    "ribbon-new-project: step file exists and is not Ribbon's: ${instance}/.ribbon/skills/${step}; nothing changed"
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${repo}"
+  assert_project_unchanged_since "${SANDBOX}/instance-before" "${instance}"
+}
+
+@test 'update takes the step files of an update that stopped before their sums' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  run install example-project "${repo}"
+  assert_success
+  sed -i.bak '/  ribbon-coder-card\/SKILL.md$/d' "${instance}/.ribbon/skills/SHA256SUMS"
+
+  run install example-project --update
+
+  assert_success
+  assert_sums_hold "${instance}"
+  assert_file_contains "${instance}/.ribbon/skills/SHA256SUMS" '  ribbon-coder-card/SKILL.md$'
 }
 
 @test 'update rewrites a changed step file and its sums' {
@@ -208,39 +266,97 @@ PY
   assert_file_contains "${repo}/AGENTS.local.md" 'This block is an older core'
 }
 
-@test 'update keeps the old core when it stops after the step files, before their sums' {
-  new_sandbox
-  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
-  local scripts="${SANDBOX}/scripts" added=ribbon-coder-card/SKILL.md
-  run install example-project "${repo}"
-  assert_success
-  rm "${instance}/.ribbon/skills/${added}"
-  sed -i.bak "/  ${added//\//\\/}\$/d" "${instance}/.ribbon/skills/SHA256SUMS"
-  sed -i.bak 's/This block is the core of a standalone install/This block is an older core/' \
-    "${repo}/AGENTS.local.md"
-  cp -R "${RIBBON_HOME}/scripts" "${scripts}"
-  # A write that holds SHA256SUMS writes every other row, then stops: the interval before the sums.
-  cat > "${scripts}/ribbon-bound-writes.py" << PY
+# Copy the scripts into the folder $1; their update stops once it has written the step file $2.
+make_scripts_that_stop_after() {
+  cp -R "${RIBBON_HOME}/scripts" "$1"
+  cat > "$1/ribbon-bound-writes.py" << PY
 import os, subprocess, sys
 real = "${RIBBON_HOME}/scripts/ribbon-bound-writes.py"
 fields = open(sys.argv[3], "rb").read().split(b"\0")[:-1] if sys.argv[1] == "write" else []
 rows = [fields[i:i + 4] for i in range(0, len(fields), 4)]
-kept = [row for row in rows if row[1] != b".ribbon/skills/SHA256SUMS"]
-if len(kept) == len(rows):
+names = [row[1] for row in rows]
+if b".ribbon/skills/$2" not in names:
     os.execv(sys.executable, [sys.executable, "-I", real, *sys.argv[1:]])
-with open(sys.argv[3] + ".before-sums", "wb") as stream:
-    stream.write(b"".join(field + b"\0" for row in kept for field in row))
-subprocess.run([sys.executable, "-I", real, "write", sys.argv[2], sys.argv[3] + ".before-sums"], check=True)
-sys.exit("ribbon-seed-project: the write stops before SHA256SUMS")
+with open(sys.argv[3] + ".cut", "wb") as stream:
+    for row in rows[:names.index(b".ribbon/skills/$2") + 1]:
+        stream.write(b"".join(field + b"\0" for field in row))
+subprocess.run([sys.executable, "-I", real, "write", sys.argv[2], sys.argv[3] + ".cut"], check=True)
+sys.exit("ribbon-seed-project: the write stops after $2")
 PY
+}
 
-  run --separate-stderr "${scripts}/ribbon-new-project" --projects "${PROJECTS}" \
-    --ribbon-home "${RIBBON_HOME}" --update example-project < /dev/null
+@test 'update keeps the old core when it stops after a step file' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  local added=ribbon-coder-card/SKILL.md
+  run install example-project "${repo}"
+  assert_success
+  rm "${instance}/.ribbon/skills/${added}"
+  sed -i.bak 's/This block is the core of a standalone install/This block is an older core/' \
+    "${repo}/AGENTS.local.md"
+  make_scripts_that_stop_after "${SANDBOX}/scripts" "${added}"
+
+  INSTALLER="${SANDBOX}/scripts/ribbon-new-project" run install example-project --update \
+    --ribbon-home "${RIBBON_HOME}"
 
   assert_failure 1
   assert_file_exists "${instance}/.ribbon/skills/${added}"
-  assert_file_not_contains "${instance}/.ribbon/skills/SHA256SUMS" "  ${added}"
   assert_file_contains "${repo}/AGENTS.local.md" 'This block is an older core'
+}
+
+@test 'update with a newer template finishes an update that stopped' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  local added=programs/ribbon-launch-scan.py newer="${SANDBOX}/newer"
+  run install example-project "${repo}"
+  assert_success
+  add_a_retired_step "${instance}"
+  rm "${instance}/.ribbon/skills/${added}"
+  sed -i.bak "/  ${added//\//\\/}\$/d" "${instance}/.ribbon/skills/SHA256SUMS"
+  make_scripts_that_stop_after "${SANDBOX}/scripts" "${added}"
+  INSTALLER="${SANDBOX}/scripts/ribbon-new-project" run install example-project --update \
+    --ribbon-home "${RIBBON_HOME}"
+  assert_failure 1
+  assert_file_exists "${instance}/.ribbon/skills/${added}"
+  cp -R "${RIBBON_HOME}/scripts" "${newer}"
+  printf '# newer\n' >> "${newer}/ribbon-launch-scan.py"
+
+  INSTALLER="${newer}/ribbon-new-project" run install example-project --update \
+    --ribbon-home "${RIBBON_HOME}"
+
+  assert_success
+  assert_not_exists "${instance}/.ribbon/skills/ribbon-retired"
+  assert_files_equal "${newer}/ribbon-launch-scan.py" "${instance}/.ribbon/skills/${added}"
+}
+
+@test 'update keeps a file that a malformed row of the sums names' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" skills="${PROJECTS}/example-project/.ribbon/skills"
+  run install example-project "${repo}"
+  assert_success
+  printf 'our own\n' > "${skills}/our-note"
+  printf 'see  our-note\n' >> "${skills}/SHA256SUMS"
+
+  run install example-project --update
+
+  assert_success
+  assert_equal "$(cat "${skills}/our-note")" 'our own'
+}
+
+@test 'update reads the last row of sums that end with no new line' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" skills="${PROJECTS}/example-project/.ribbon/skills"
+  local last=programs/ribbon-launch-scan.py
+  run install example-project "${repo}"
+  assert_success
+  printf '%s' "$(cat "${skills}/SHA256SUMS")" > "${SANDBOX}/sums"
+  cp "${SANDBOX}/sums" "${skills}/SHA256SUMS"
+  printf '# changed\n' >> "${skills}/${last}"
+
+  run install example-project --update
+
+  assert_success
+  assert_files_equal "${RIBBON_HOME}/scripts/ribbon-launch-scan.py" "${skills}/${last}"
 }
 
 @test 'update refuses a fifo at a seat path before any write' {
@@ -389,8 +505,8 @@ make_a_template_with_an_unlisted_step() {
     repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
     run install example-project "${repo}"
     assert_success
-    mkdir -p "${repo}/docs" "${instance}/.ribbon/skills/ribbon-retired"
-    printf 'retired\n' > "${instance}/.ribbon/skills/ribbon-retired/SKILL.md"
+    mkdir -p "${repo}/docs"
+    add_a_retired_step "${instance}"
     ln -s "${instance}/.ribbon/${destination}" "${repo}/docs/manual.md"
     cp -a "${repo}" "${SANDBOX}/repo-before"
     cp -a "${instance}" "${SANDBOX}/instance-before"
