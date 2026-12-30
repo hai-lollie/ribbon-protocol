@@ -39,7 +39,7 @@ RECORDS = (
     (RECEIPT, "ribbon-full-install-receipt-v2", RECEIPT),
     (".ribbon/settings-record", "ribbon-standalone-settings-record-v1", SUMS),
 )
-RECORD_KINDS = {"file", "block", "created-block", "deny", "hook", "created-settings"}
+FILE_KINDS = ("file", "block", "created-block")
 STEP = re.compile(r"\.ribbon/skills/(ribbon-[^/]+)/SKILL\.md")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 LIMIT = 1024 * 1024
@@ -55,9 +55,21 @@ def record_rows(path: str, version: str) -> list[tuple[str, str, str]]:
     fields = content(path).decode("utf-8", "surrogateescape").split("\0")
     rows = list(zip(fields[1:-1:3], fields[2:-1:3], fields[3:-1:3]))
     sound = fields[0] == version and len(fields) % 3 == 2 and not fields[-1]
+    full = version == RECORDS[0][1]
+    # An update that stopped can leave a standalone record with two hooks.
+    by_mark = () if full else ("hook",)
+    keys = {(kind, mark if kind in by_mark else name) for kind, name, mark in rows}
+    sound &= len(keys) == len(rows)
+    settings = ".claude/settings.json" if full else ".claude/settings.local.json"
+    names = {"hook": "PreToolUse", "created-settings": settings}
     for kind, name, mark in rows:
-        sound &= kind in RECORD_KINDS and DIGEST.fullmatch(mark) is not None
-        sound &= kind != "hook" or name == "PreToolUse"
+        if kind == "deny":
+            sound &= name.isprintable() and mark == digest(name)
+        elif kind in names:
+            sound &= name == names[kind]
+        else:
+            sound &= full and kind in FILE_KINDS
+        sound &= DIGEST.fullmatch(mark) is not None
     if not sound:
         raise OSError(0, "not an install's record")
     return rows

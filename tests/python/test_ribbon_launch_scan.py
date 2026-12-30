@@ -435,8 +435,14 @@ def rewrite(path, old, new):
         ("hook\0PreToolUse", "hook\0PostToolUse"),
         ("deny\0", "future-deny\0"),
         (digest(HOOK), "no digest"),
+        (digest(RULES[0]), "0" * 64),
+        (RULES[1], RULES[0]),
+        (
+            f"deny\0{RULES[0]}\0",
+            f"created-settings\0another.json\0{'0' * 64}\0deny\0{RULES[0]}\0",
+        ),
     ],
-    ids=["hook name", "row kind", "digest"],
+    ids=["hook name", "row kind", "digest", "deny digest", "deny name", "settings"],
 )
 def test_scan_cannot_tell_when_a_row_of_the_record_is_malformed(
     tmp_path, project, scan, record, old, new
@@ -449,6 +455,40 @@ def test_scan_cannot_tell_when_a_row_of_the_record_is_malformed(
 
     assert code == 2
     assert f"cannot tell: {install / record} (not an install's record)" in output
+
+
+@pytest.mark.parametrize("record", [FULL_RECORD, STANDALONE_RECORD])
+def test_scan_cannot_tell_when_the_record_repeats_a_row(
+    tmp_path, project, scan, record
+):
+    install = tmp_path / "install"
+    an_install(install, record)
+    row = f"deny\0{RULES[0]}\0{digest(RULES[0])}\0"
+    rewrite(install / record, row, row * 2)
+
+    reason = f"cannot tell: {install / record} (not an install's record)\n"
+    assert scan(project, install=install) == (2, reason)
+
+
+def test_scan_cannot_tell_when_a_standalone_record_holds_a_file_row(
+    tmp_path, project, scan
+):
+    install = tmp_path / "instance"
+    an_install(install, STANDALONE_RECORD)
+    path = install / STANDALONE_RECORD
+    path.write_text(f"{path.read_text()}file\0a-file\0{'0' * 64}\0")
+
+    reason = f"cannot tell: {path} (not an install's record)\n"
+    assert scan(project, install=install) == (2, reason)
+
+
+def test_scan_takes_the_two_hooks_that_a_stopped_update_leaves(tmp_path, project, scan):
+    install = tmp_path / "instance"
+    an_install(install, STANDALONE_RECORD)
+    path = install / STANDALONE_RECORD
+    path.write_text(f"{path.read_text()}hook\0PreToolUse\0{'0' * 64}\0")
+
+    assert scan(project, install=install) == (0, CLEAN)
 
 
 def test_scan_takes_no_step_from_a_row_of_another_kind(project, scan):
@@ -476,6 +516,7 @@ def test_scan_cannot_tell_when_a_listed_step_file_is_a_link(project, scan, tmp_p
     assert scan(project) == (2, f"cannot tell: {step} (a link)\n")
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every file")
 def test_scan_cannot_tell_when_a_listed_step_file_is_unreadable(project, scan):
     step = project / ".ribbon/skills/ribbon-any-gate/SKILL.md"
     step.chmod(0)
