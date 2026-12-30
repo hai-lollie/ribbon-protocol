@@ -420,3 +420,72 @@ def test_scan_beside_no_record_cannot_tell(project, scan, tmp_path):
 
     assert code == 2
     assert output == f"cannot tell: {tmp_path}/template (no install's record)\n"
+
+
+def rewrite(path, old, new):
+    text = path.read_text()
+    assert old in text
+    path.write_text(text.replace(old, new))
+
+
+@pytest.mark.parametrize("record", [FULL_RECORD, STANDALONE_RECORD])
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("hook\0PreToolUse", "hook\0PostToolUse"),
+        ("deny\0", "future-deny\0"),
+        (digest(HOOK), "no digest"),
+    ],
+    ids=["hook name", "row kind", "digest"],
+)
+def test_scan_cannot_tell_when_a_row_of_the_record_is_malformed(
+    tmp_path, project, scan, record, old, new
+):
+    install = tmp_path / "install"
+    an_install(install, record)
+    rewrite(install / record, old, new)
+
+    code, output = scan(project, install=install)
+
+    assert code == 2
+    assert f"cannot tell: {install / record} (not an install's record)" in output
+
+
+def test_scan_takes_no_step_from_a_row_of_another_kind(project, scan):
+    rewrite(project / FULL_RECORD, "file\0", "block\0")
+
+    reason = f"cannot tell: {project / FULL_RECORD} (names no step file)\n"
+    assert scan(project) == (2, reason)
+
+
+def test_scan_cannot_tell_when_a_row_of_the_sums_is_malformed(tmp_path, project, scan):
+    install = tmp_path / "instance"
+    an_install(install, STANDALONE_RECORD)
+    sums = install / ".ribbon/skills/SHA256SUMS"
+    sums.write_text(sums.read_text() + "see ribbon-any-gate/SKILL.md\n")
+
+    reason = f"cannot tell: {sums} (not a list of sums)\n"
+    assert scan(project, install=install) == (2, reason)
+
+
+def test_scan_cannot_tell_when_a_listed_step_file_is_a_link(project, scan, tmp_path):
+    step = project / ".ribbon/skills/ribbon-any-gate/SKILL.md"
+    step.unlink()
+    step.symlink_to(write(tmp_path / "outside-step", "a step\n"))
+
+    assert scan(project) == (2, f"cannot tell: {step} (a link)\n")
+
+
+def test_scan_cannot_tell_when_a_listed_step_file_is_unreadable(project, scan):
+    step = project / ".ribbon/skills/ribbon-any-gate/SKILL.md"
+    step.chmod(0)
+
+    assert scan(project) == (2, f"cannot tell: {step} (Permission denied)\n")
+
+
+def test_scan_of_a_record_without_the_projects_own_deny_rules_is_clean(project, scan):
+    path = project / FULL_RECORD
+    for rule in RULES:
+        rewrite(path, f"deny\0{rule}\0{digest(rule)}\0", "")
+
+    assert scan(project) == (0, CLEAN)
