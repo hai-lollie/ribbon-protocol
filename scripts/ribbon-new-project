@@ -1268,6 +1268,10 @@ write_settings_entries() {
   ((UPDATE == 1)) || plan_settings_record
   run_bound_writes write "${RECORD_MANIFEST_FILE}" > /dev/null
   run_settings write "${SETTINGS_MANIFEST_FILE}" > "${SETTINGS_CHANGES_FILE}"
+}
+
+# Last: the record of what the settings file holds now.
+write_the_settings_record() {
   settings_record_rows > "${RECORD_RENDER_FILE}"
   plan_settings_record
   run_bound_writes write "${RECORD_MANIFEST_FILE}" > /dev/null
@@ -2374,8 +2378,10 @@ main() {
   write_instance_readme
   move_the_rules
   write_pointer
-  write_step_files
+  # The hook first: a run that stops at the step files leaves every call blocked.
   write_settings_entries
+  write_step_files
+  write_the_settings_record
   write_block
   ensure_pointer
   seed_rules

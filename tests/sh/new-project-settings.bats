@@ -283,6 +283,37 @@ run_the_hook() {
   assert_equal "$(record_rows "${instance}")" "$(fresh_record_rows "${instance}")"
 }
 
+# A first install whose template stopped at its step files, with the settings written.
+stop_a_first_install_at_the_step_files() {
+  make_a_template_that_stops ribbon-bound-writes.py SKILL.md || return 1
+  INSTALLER="${SANDBOX}/template/scripts/ribbon-new-project" run install example-project "$1"
+  assert_failure || return 1
+  assert_output --partial 'ribbon-new-project: stopped at SKILL.md'
+}
+
+@test 'a first install that stops at the step files leaves a hook that blocks every call' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  stop_a_first_install_at_the_step_files "${repo}"
+
+  run_the_hook "${repo}"
+
+  assert_failure 2
+}
+
+@test 'an update after a first install that stopped at the step files completes it' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  stop_a_first_install_at_the_step_files "${repo}"
+
+  run install example-project --update
+
+  assert_success
+  run_the_hook "${repo}"
+  assert_success
+  assert_equal "$(record_rows "${instance}")" "$(fresh_record_rows "${instance}")"
+}
+
 @test 'an update that stops at the settings keeps a retired rule recorded' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
@@ -482,7 +513,7 @@ PY
   assert_equal "$(record_rows "${instance}")" "$(fresh_record_rows "${instance}")"
 }
 
-@test 'a force that stops before the settings keeps the record of the entries' {
+@test 'a force that stops at the step files keeps the record of the entries' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" before
   run install example-project "${repo}"

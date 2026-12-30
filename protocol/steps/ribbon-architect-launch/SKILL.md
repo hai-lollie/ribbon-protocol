@@ -11,7 +11,8 @@ Read `references/herdr-scope.md` and, before every start, `references/permission
 <!-- ribbon:include parts/handlers/herdr/08-spawn-and-briefing.md -->
 
 For every agent, run the launch scan, `python3 -I .ribbon/skills/programs/ribbon-launch-scan.py <the agent's folder>`
-(standalone: the instance's; `--root <folder>` for each added skill folder). Only on exit 0, write the launch line and
-start the agent in one command. Then add the session; when the start fails, close the line as not started.
+(standalone: the instance's program, same folder; `--root <folder>` per added skill folder). Only on exit 0, write
+the launch line and start the agent in one command. Then add the session; when the start fails, close the line as not
+started.
 
 Next step: ribbon-architect-watch.

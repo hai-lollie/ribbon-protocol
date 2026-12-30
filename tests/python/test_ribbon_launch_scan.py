@@ -559,6 +559,15 @@ def test_scan_cannot_tell_when_a_standalone_record_holds_a_file_row(
     assert scan(project, install=install) == (2, reason)
 
 
+def test_scan_cannot_tell_when_the_record_repeats_the_projects_hook(project, scan):
+    an_install(project, hook="own-hook")
+    row = f"own-hook\0PreToolUse\0{digest(HOOK)}\0"
+    rewrite(project / FULL_RECORD, row, row * 2)
+
+    reason = f"cannot tell: {project / FULL_RECORD} (not an install's record)\n"
+    assert scan(project) == (2, reason)
+
+
 def test_scan_takes_the_two_hooks_that_a_stopped_update_leaves(tmp_path, project, scan):
     install = tmp_path / "instance"
     an_install(install, STANDALONE_RECORD)

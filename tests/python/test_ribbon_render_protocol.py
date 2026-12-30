@@ -3092,7 +3092,8 @@ def test_a_step_that_starts_or_resumes_an_agent_holds_the_scans_command(
     step = flat_step(render_repository, f"ribbon-architect-{name}")
 
     command = "python3 -I .ribbon/skills/programs/ribbon-launch-scan.py"
-    assert f"`{command} <the agent's folder>` (standalone: the instance's" in step
+    line = f"`{command} <the agent's folder>` (standalone: the instance's program,"
+    assert f"{line} same folder" in step
 
 
 def test_the_launch_step_starts_an_agent_on_exit_0_only(render_repository):
