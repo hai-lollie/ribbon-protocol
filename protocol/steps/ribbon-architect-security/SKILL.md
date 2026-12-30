@@ -13,4 +13,7 @@ The engineer's own procedure, which the brief follows, is ribbon-security-review
 Before the brief, make the run's snapshot: each draft ADR, diagram and reference that the engineer reads, with its path
 and its `sha256sum`, listed in the brief.
 
+Outside Herdr too, run the launch scan of coder control's Start (ribbon-architect-coders) before the engineer starts:
+only its exit 0 starts it.
+
 Next step: when the senior architect accepts the design, the plan, ribbon-architect-plan.

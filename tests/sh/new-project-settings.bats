@@ -727,3 +727,42 @@ PY
   assert_failure 1
   assert_output 'missing hook: no settings file holds the recorded one'
 }
+
+# Forgets each row of a hook in the record, as an install from before the project's own hook had one.
+forget_the_hook_rows() {
+  python3 - "$1/.ribbon/settings-record" << 'PY'
+import re
+import sys
+
+data = open(sys.argv[1], "rb").read()
+data, count = re.subn(rb"(?:own-)?hook\0PreToolUse\0[0-9a-f]{64}\0", b"", data)
+assert count == 1
+open(sys.argv[1], "wb").write(data)
+PY
+}
+
+@test 'the hook that the project had before the instance is its own, and stays after the uninstall' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project" command
+  local -a scan=(env HOME="${SANDBOX}/home" python3 -I "${instance}/.ribbon/skills/programs/ribbon-launch-scan.py" "${repo}")
+  run install example-project "${repo}"
+  assert_success
+  command="$(hook_commands "${repo}")"
+  forget_the_hook_rows "${instance}"
+  run --separate-stderr "${scan[@]}"
+  assert_failure 1
+  assert_output "not enforced: the install's record names no hook"
+
+  run install example-project --update
+
+  assert_success
+  run --separate-stderr record_rows "${instance}"
+  assert_line $'own-hook\tPreToolUse'
+  refute_line $'hook\tPreToolUse'
+  run --separate-stderr "${scan[@]}"
+  assert_success
+  run uninstall example-project --remove-ribbon --yes
+  assert_success
+  assert_equal "$(hook_commands "${repo}")" "${command}"
+  assert_equal "$(deny_rules "${repo}")" ''
+}

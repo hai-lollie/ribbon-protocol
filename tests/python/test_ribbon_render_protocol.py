@@ -3107,6 +3107,13 @@ def test_the_watch_resumes_on_exit_0_only(render_repository):
     assert "only exit 0 resumes the session" in step
 
 
+@pytest.mark.parametrize("step", ["review", "security"])
+def test_a_start_outside_herdr_runs_the_scan_too(step, render_repository):
+    text = flat_step(render_repository, f"ribbon-architect-{step}")
+
+    assert "Outside Herdr too, run the launch scan of coder control's Start" in text
+
+
 def test_coder_control_writes_the_launch_line_in_the_templates_form(render_repository):
     step = flat_step(render_repository, "ribbon-architect-coders")
 

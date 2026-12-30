@@ -255,9 +255,16 @@ def test_the_settings_removal_stops_at_a_refusal_of_the_settings_program(
         ("deny", RULE, "0" * 64),
         ("hook", "PreToolUse", "short"),
         ("hook", "PostToolUse", "0" * 64),
+        ("own-hook", "PostToolUse", "0" * 64),
         ("created-settings", ".claude/settings.json", "0" * 64),
     ],
-    ids=["a rule's other digest", "a short digest", "another hook", "another file"],
+    ids=[
+        "a rule's other digest",
+        "a short digest",
+        "another hook",
+        "own",
+        "another file",
+    ],
 )
 def test_a_record_with_an_unknown_row_is_refused(program, row):
     data = "\0".join((program.RECORD_VERSION.decode(), *row, "")).encode()
@@ -285,6 +292,13 @@ def test_a_record_with_a_repeated_row_is_refused(program, row):
     assert str(refused.value) == (
         "ribbon-new-project: invalid settings record: record; nothing removed"
     )
+
+
+def test_the_projects_own_recorded_hook_is_not_removed(program):
+    row = ("own-hook", "PreToolUse", "0" * 64, "")
+    data = "\0".join((program.RECORD_VERSION.decode(), *row)).encode()
+
+    assert program.recorded_settings(data, "record") == ([], [], False)
 
 
 def test_a_record_over_1_mib_is_refused(program):

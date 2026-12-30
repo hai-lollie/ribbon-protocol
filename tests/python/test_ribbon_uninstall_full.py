@@ -238,6 +238,20 @@ def test_uninstall_takes_the_recorded_entries_out_of_the_settings(program, tmp_p
     assert not (root / RECEIPT).exists()
 
 
+def test_uninstall_leaves_the_projects_own_recorded_hook(program, tmp_path):
+    root = installed_project(
+        tmp_path,
+        {"permissions": {"deny": [GATE]}, "hooks": {"PreToolUse": [HOOK]}},
+        a_row("deny", GATE, mark(GATE)),
+        a_row("own-hook", "PreToolUse", mark(HOOK)),
+    )
+
+    uninstalled(program, root)
+
+    assert on_disk(root) == {"hooks": {"PreToolUse": [HOOK]}}
+    assert not (root / RECEIPT).exists()
+
+
 def test_uninstall_removes_the_settings_it_made_once_they_are_empty(program, tmp_path):
     root = installed_project(
         tmp_path,
@@ -396,6 +410,10 @@ SETTINGS_ROW_CASES = {
     "hook-name": (
         (a_row("hook", "Stop", mark(HOOK)), b"v2"),
         (a_row("hook", "PreToolUse", mark(HOOK)), b"v2"),
+    ),
+    "own-hook-name": (
+        (a_row("own-hook", "Stop", mark(HOOK)), b"v2"),
+        (a_row("own-hook", "PreToolUse", mark(HOOK)), b"v2"),
     ),
     "hook-digest": (
         (a_row("hook", "PreToolUse", "A" * 64), b"v2"),

@@ -553,6 +553,8 @@ def recorded_settings(data: bytes, name: str) -> tuple[list[str], list[str], boo
             sound = False
         elif (kind, entry) == (b"hook", "PreToolUse"):
             marks.append(own)
+        elif (kind, entry) == (b"own-hook", "PreToolUse"):
+            continue
         elif (kind, entry) == (b"created-settings", LOCAL_SETTINGS):
             made = True
         else:

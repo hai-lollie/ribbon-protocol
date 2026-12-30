@@ -274,14 +274,15 @@ Code keeps to the rules that the install committed. It adds one `Skill(<id>)` de
 step, so that a skill of the same name from another source cannot take a step file's place, and,
 in a Git repository, a `PreToolUse` hook that stops every tool call while `.ribbon/skills/`
 differs from the commit. Every other key and value of the file stays. A rule or a hook entry that
-was there before is the project's own: the install never records it, and the uninstall never
-removes it. The settings are the first write of a run, and the receipt comes after every file
-that it records; the rules, the temporary directory and the worktree hook, which it does not
-record, can come after it. Outside Git the hook would stop every call, so the install writes the
-deny rules only, and its summary says that the install is not enforced. Git must not ignore the
-settings file, and a settings file that is a link, or that is not a JSON object in the shape that
-Claude Code reads, stops the install before any write. `--update` adds the entries that are
-missing and retires the rule of a step that the template no longer has.
+was there before is the project's own, and the uninstall never removes it; the install records
+only such a hook, as the project's own, for the launch scan. The settings are the first write of
+a run, and the receipt comes after every file that it records; the rules, the temporary directory
+and the worktree hook, which it does not record, can come after it. Outside Git the hook would
+stop every call, so the install writes the deny rules only, and its summary says that the install
+is not enforced. Git must not ignore the settings file, and a settings file that is a link, or
+that is not a JSON object in the shape that Claude Code reads, stops the install before any
+write. `--update` adds the entries that are missing and retires the rule of a step that the
+template no longer has.
 
 Each `git worktree` you add gets symlinks to this machine's untracked Ribbon files
 (`AGENTS.local.md`, `CLAUDE.md`, `CLAUDE.local.md`, each that the main checkout has and the
@@ -605,6 +606,8 @@ adds the templates that are new since the install: `docs/README.md`, the field g
 of `docs/tasks/` and `docs/llm-context/`, never one under `docs/adrs/` or `docs/diagrams/`. It
 never changes a file that the project holds, and never brings back a template that it installed
 and the project deleted. A standalone `--update` writes every template of the instance again.
+Update and uninstall a project only with the checkout that last updated it, or a newer one: an
+older one can refuse its record.
 Neither switches a project between the two modes, and neither changes a ribbon 1 install:
 uninstall it (see "Uninstall a full installation"), commit, then seed the full install again, or
 run the standalone `--update` on the instance that stays.

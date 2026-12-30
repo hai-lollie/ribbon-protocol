@@ -19,7 +19,8 @@ from types import ModuleType
 
 SECTION = "hook.ribbon-worktree-links"
 SETTINGS = ".claude/settings.json"
-SETTINGS_KINDS = (b"deny", b"hook", b"created-settings")
+HOOK_KINDS = (b"hook", b"own-hook")
+SETTINGS_KINDS = (b"deny", *HOOK_KINDS, b"created-settings")
 
 
 def refuse(message: str) -> None:
@@ -408,7 +409,7 @@ def settings_row(kind: bytes, name: str, digest: bytes) -> bool:
         text = json.dumps(name, sort_keys=True, separators=(",", ":"))
         own = hashlib.sha256(text.encode()).hexdigest().encode()
         return name != "" and name.isprintable() and own == digest
-    return name == ("PreToolUse" if kind == b"hook" else SETTINGS)
+    return name == ("PreToolUse" if kind in HOOK_KINDS else SETTINGS)
 
 
 def program_beside(name: str) -> ModuleType:
@@ -492,7 +493,7 @@ def uninstall() -> None:  # noqa: C901
         kind, raw_path, digest = fields[idx : idx + 3]
         name = os.fsdecode(raw_path)
         if version == 2 and kind in SETTINGS_KINDS:
-            # One row per rule, one hook and one created mark: keyed by kind.
+            # Keyed by kind; the project's own hook has a row and is never removed.
             key = f"{kind.decode()}\0{name}"
             if key in seen or not settings_row(kind, name, digest):
                 refuse(

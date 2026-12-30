@@ -33,7 +33,7 @@ def write(path, text=""):
     return path
 
 
-def an_install(folder, record=FULL_RECORD, hook=True):
+def an_install(folder, record=FULL_RECORD, hook="hook"):
     """Make the step files, their list and the record of an install in folder."""
     skills = folder / ".ribbon/skills"
     steps = [f"{rule[6:-1]}/SKILL.md" for rule in RULES]
@@ -49,7 +49,7 @@ def an_install(folder, record=FULL_RECORD, hook=True):
     for rule in RULES:
         rows += ["deny", rule, digest(rule)]
     if hook:
-        rows += ["hook", "PreToolUse", digest(HOOK)]
+        rows += [hook, "PreToolUse", digest(HOOK)]
     write(folder / record, "\0".join(rows) + "\0")
 
 
@@ -75,10 +75,11 @@ def project(tmp_path, home):
 def scan(project, capsys):
     """Run an install's scan, the project's by default; return its code and output."""
 
-    def run(*arguments, install=project):
+    def run(*arguments, install=project, **limits):
         spec = importlib.util.spec_from_file_location("ribbon_launch_scan", PROGRAM)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
+        vars(module).update(limits)
         module.__file__ = str(install / ".ribbon/skills/programs/ribbon-launch-scan.py")
         code = module.main([str(argument) for argument in arguments])
         return code, capsys.readouterr().out
@@ -157,6 +158,70 @@ def test_scan_reads_each_extra_root(project, scan, tmp_path):
     code, output = scan("--root", one, "--root", two, project)
 
     assert (code, output) == (1, f"foreign entry: {one}/ribbon-x\n")
+
+
+FOREIGN_SKILLS = {
+    "its-name": ("skills/x/SKILL.md", "---\nmodel: y\nname: ribbon-x\n---\n"),
+    "a-quoted-name": ("skills/x/skill.md", '---\r\n"name" : "Ribbon-x"\r\n---\r\n'),
+    "a-folded-name": ("skills/x/SKILL.md", "---\nname: >-\n  ribbon-x\n---\n"),
+    "an-open-front": ("skills/x/SKILL.md", "\ufeff---\n{name: ribbon-x"),
+    "deeper": ("skills/x/y/SKILL.md", "---\nname: ribbon-x\n---\n"),
+    "a-command": ("commands/x/y.md", "---\nname: ribbon-x\n---\n"),
+}
+
+
+@pytest.mark.parametrize(("path", "text"), FOREIGN_SKILLS.values(), ids=FOREIGN_SKILLS)
+def test_scan_names_a_skill_that_its_front_matter_calls_ribbon(
+    project, scan, path, text
+):
+    skill = write(project / ".claude" / path, text)
+
+    code, output = scan(project)
+
+    line = f"foreign entry: {skill} (its front matter names a ribbon- skill)\n"
+    assert (code, output) == (1, line)
+
+
+def test_scan_names_a_nested_skill_folder_and_a_nested_command(project, scan):
+    write(project / ".claude/skills/x/ribbon-y/SKILL.md")
+    write(project / ".claude/commands/x/ribbon-z.md")
+
+    code, output = scan(project)
+
+    assert code == 1
+    assert output.splitlines() == [
+        f"foreign entry: {project}/.claude/commands/x/ribbon-z.md",
+        f"foreign entry: {project}/.claude/skills/x/ribbon-y",
+    ]
+
+
+def test_scan_takes_no_other_file_of_a_skill_as_a_protocol_skill(project, scan):
+    text = "---\ndescription: not ribbon-x\n---\nname: ribbon-x\n"
+    root = write(project / ".agents/skills/x/SKILL.md", text).parent
+    write(root / "references/ribbon-colors.md", "---\nname: ribbon-x\n---\n")
+    (root / "loop").symlink_to(root)
+    (root.parent / "gone").symlink_to(project / "gone")
+
+    assert scan(project) == (0, CLEAN)
+
+
+def test_scan_cannot_tell_when_a_skill_is_not_a_regular_file(project, scan):
+    skill = project / ".agents/skills/x/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    os.mkfifo(skill)
+
+    code, output = scan(project)
+
+    assert (code, output) == (2, f"cannot tell: {skill} (not a regular file)\n")
+
+
+def test_scan_cannot_tell_when_an_entry_holds_too_many_folders(project, scan):
+    write(project / ".agents/skills/x/a/b/SKILL.md")
+
+    code, output = scan(project, FOLDERS=2)
+
+    line = f"cannot tell: {project}/.agents/skills/x (over 2 folders)\n"
+    assert (code, output) == (2, line)
 
 
 def test_scan_shows_a_control_character_of_a_name_as_its_escape(project, scan):
@@ -319,6 +384,18 @@ def test_scan_of_an_install_with_no_hook_says_not_enforced(tmp_path, home, scan)
         1,
         "not enforced: the install's record names no hook\n",
     )
+
+
+def test_scan_takes_a_recorded_hook_of_the_project_as_the_hook(project, scan):
+    an_install(project, hook="own-hook")
+
+    assert scan(project) == (0, CLEAN)
+
+    write(
+        project / ".claude/settings.json", json.dumps({"permissions": {"deny": RULES}})
+    )
+    line = "missing hook: no settings file holds the recorded one\n"
+    assert scan(project) == (1, line)
 
 
 def test_scan_of_a_standalone_install_reads_the_instances_record(

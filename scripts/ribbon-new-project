@@ -1197,6 +1197,8 @@ for index in range(1, len(fields) - 1, 3):
         rows.append(f"recorded-deny\0{name}\0")
     elif kind == "hook" and name == "PreToolUse":
         rows.append(f"recorded-hook\0{mark}\0")
+    elif kind == "own-hook" and name == "PreToolUse":
+        continue
     elif kind == "created-settings" and name == ".claude/settings.local.json":
         made = mark
     else:
@@ -1249,6 +1251,8 @@ settings_record_rows() {
   while IFS=$'\t' read -r word kind name digest; do
     case "${word}" in
       added | kept | "${1:-added}") printf '%s\0%s\0%s\0' "${kind}" "${name}" "${digest}" ;;
+      # The project's own hook: the launch scan reads its row, and no uninstall removes it.
+      own) [[ "${kind}" != hook ]] || printf 'own-hook\0%s\0%s\0' "${name}" "${digest}" ;;
       created) made="${name}" ;;
       written) [[ -z "${made}" ]] || made="${name}" ;;
       *) ;;

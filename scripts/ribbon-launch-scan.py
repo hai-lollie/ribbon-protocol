@@ -40,9 +40,19 @@ RECORDS = (
     (".ribbon/settings-record", "ribbon-standalone-settings-record-v1", SUMS),
 )
 FILE_KINDS = ("file", "block", "created-block")
+# The hook that the install added, and the one that the project had before it.
+HOOKS = ("hook", "own-hook")
 STEP = re.compile(r"\.ribbon/skills/(ribbon-[^/]+)/SKILL\.md")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 LIMIT = 1024 * 1024
+FOLDERS = 10_000
+FRONT = re.compile(
+    r"\A\ufeff?\s*---[ \t]*\r?\n(.*?)(?:^---|\Z)", re.DOTALL | re.MULTILINE
+)
+PROTOCOL_NAME = re.compile(
+    r"^\s*\{?\s*[\"']?name[\"']?\s*:\s*(?:[>|][+-]?\s*)?[\"']?ribbon-",
+    re.IGNORECASE | re.MULTILINE,
+)
 
 
 def shown(path: str) -> str:
@@ -61,7 +71,7 @@ def record_rows(path: str, version: str) -> list[tuple[str, str, str]]:
     keys = {(kind, mark if kind in by_mark else name) for kind, name, mark in rows}
     sound &= len(keys) == len(rows)
     settings = ".claude/settings.json" if full else ".claude/settings.local.json"
-    names = {"hook": "PreToolUse", "created-settings": settings}
+    names = {**dict.fromkeys(HOOKS, "PreToolUse"), "created-settings": settings}
     for kind, name, mark in rows:
         if kind == "deny":
             sound &= name.isprintable() and mark == digest(name)
@@ -85,6 +95,11 @@ def listed_files(path: str) -> list[str]:
             raise OSError(0, "not a list of sums")
         names.append(f".ribbon/skills/{name}")
     return names
+
+
+def protocol_name(name: str) -> bool:
+    """Return whether a name is the protocol's; some file systems ignore case."""
+    return name.casefold().startswith("ribbon-")
 
 
 def content(path: str) -> bytes:
@@ -120,20 +135,58 @@ class Scan:
             if named or not absent or os.path.lexists(root):
                 self.cannot_tell(root, error.strerror)
             return
+        commands = root.endswith("commands")
         for name in names:
-            # A file system that ignores case finds Ribbon-x under ribbon-x.
-            if name.casefold().startswith("ribbon-"):
-                self.findings.append(
-                    f"foreign entry: {shown(os.path.join(root, name))}"
-                )
+            entry = os.path.join(root, name)
+            if protocol_name(name):
+                self.findings.append(f"foreign entry: {shown(entry)}")
+            elif os.path.isdir(entry):
+                self.nested_skills(entry, commands)
+            elif commands and name.casefold().endswith(".md"):
+                self.front_matter(entry)
+
+    def unread_folder(self, error: OSError) -> None:
+        """Note a folder that a walk could not read."""
+        self.cannot_tell(error.filename, error.strerror)
+
+    def nested_skills(self, entry: str, commands: bool) -> None:
+        """Name each protocol skill, or command, at or below an entry; follow links."""
+        seen: set[str] = set()
+        walk = os.walk(entry, onerror=self.unread_folder, followlinks=True)
+        for folder, names, files in walk:
+            real = os.path.realpath(folder)
+            if real in seen:
+                names.clear()
+                continue
+            seen.add(real)
+            if len(seen) > FOLDERS:
+                self.cannot_tell(entry, f"over {FOLDERS} folders")
+                return
+            names.sort()
+            for file in sorted(files):
+                path, skill = os.path.join(folder, file), file.casefold() == "skill.md"
+                called = folder if skill else path
+                if not skill and not (commands and file.casefold().endswith(".md")):
+                    continue
+                if protocol_name(os.path.basename(called)):
+                    self.findings.append(f"foreign entry: {shown(called)}")
+                else:
+                    self.front_matter(path)
+
+    def front_matter(self, path: str) -> None:
+        """Name a skill or a command whose front matter gives it a protocol name."""
+        try:
+            front = FRONT.match(content(path).decode("utf-8", "replace"))
+        except OSError as error:
+            self.cannot_tell(path, error.strerror)
+            return
+        if front and PROTOCOL_NAME.search(front[1]):
+            reason = "its front matter names a ribbon- skill"
+            self.findings.append(f"foreign entry: {shown(path)} ({reason})")
 
     def nested_roots(self, seat: str) -> Iterator[str]:
         """Yield each project root below the seat's folder, links not followed."""
-
-        def unread(error: OSError) -> None:
-            self.cannot_tell(error.filename, error.strerror)
-
-        for folder, names, _ in os.walk(seat, onerror=unread):
+        for folder, names, _ in os.walk(seat, onerror=self.unread_folder):
             names[:] = sorted(name for name in names if name != ".git")
             if folder != seat:
                 yield from (os.path.join(folder, root) for root in PROJECT_ROOTS)
@@ -176,7 +229,7 @@ class Scan:
             except OSError as error:
                 self.cannot_tell(path, error.strerror)
                 return None, set()
-            return {mark for kind, _, mark in rows if kind == "hook"}, ids
+            return {mark for kind, _, mark in rows if kind in HOOKS}, ids
         self.cannot_tell(install, "no install's record")
         return None, set()
 
