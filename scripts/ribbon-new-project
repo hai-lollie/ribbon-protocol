@@ -65,6 +65,8 @@ WORKTREE_OLD_HOOK=''
 WORKTREE_REASON=''
 BLOCK_MODE=''
 LOCAL_BLOCK_TARGET=''
+SHARED_TARGET=''
+LINKED_FILES_OUTSIDE=''
 OLD_BLOCK_FILE=''
 BELT_ROWS_FILE=''
 BLOCK_RENDERING_FILE=''
@@ -1334,6 +1336,7 @@ PY
 
 prepare_instruction_files() {
   prepare_local_block
+  refuse_the_block_of_another_instance
   if [[ "${BLOCK_MODE}" == replace ]]; then
     validate_existing_project_paths "${PROJECT_REPO}/AGENTS.local.md"
   else
@@ -1343,6 +1346,57 @@ prepare_instruction_files() {
     validate_agents_destination AGENTS.md
     AGENTS_POINTER_NEEDED=1
   fi
+}
+
+# For the summary, and before any write: a lookup that fails after them would fail a finished run.
+find_the_linked_files_outside() {
+  local tree="${PROJECT_REPO}" target
+  SHARED_TARGET="$(canonical_path "${PROJECT_REPO}/AGENTS.md")"
+  if in_a_git_work_tree; then
+    tree="$(git -C "${PROJECT_REPO}" rev-parse --show-toplevel)"
+    tree="$(canonical_path "${tree}")"
+  fi
+  for target in "${LOCAL_BLOCK_TARGET}" "${SHARED_TARGET}"; do
+    [[ "${target}" == "${tree%/}"/* ]] || LINKED_FILES_OUTSIDE+="${LINKED_FILES_OUTSIDE:+, }${target}"
+  done
+}
+
+# The one instance that the block names, in the core's intro or an older table; nothing for two.
+instance_of_the_block() {
+  local named
+  # The single quotes are the point: the backticks are literal Markdown.
+  # shellcheck disable=SC2016
+  named="$(LC_ALL=C sed -n -e 's/^.*Its working files live in a personal instance, `\([^`]*\)`.*/\1/p' \
+    -e 's/^| Plans, cards, acceptance files | `\([^`]*\)\/docs\/tasks\/`.*/\1/p' "${OLD_BLOCK_FILE}" | LC_ALL=C sort -u)"
+  [[ "${named}" == *$'\n'* ]] || printf '%s\n' "${named}"
+}
+
+# The instance's own record of its project, which an install writes before the block.
+the_instance_records_this_project() {
+  local pointer="${INSTANCE}/project-repo" recorded
+  [[ -f "${pointer}" ]] || return 1
+  recorded="$(cat "${pointer}")"
+  [[ -n "${recorded}" ]] || return 1
+  recorded="$(canonical_path "${recorded}")"
+  [[ "${recorded}" == "${PROJECT_REPO}" ]]
+}
+
+# Two installs would share one block, so the first one's uninstall would take the second one out.
+refuse_the_block_of_another_instance() {
+  [[ "${BLOCK_MODE}" == replace ]] || return 0
+  local other named installed
+  other="$(instance_of_the_block)"
+  if [[ -n "${other}" ]]; then
+    named="$(canonical_path "${other}")"
+    installed="$(canonical_path "${INSTANCE}")"
+    [[ "${named}" != "${installed}" ]] || return 0
+  fi
+  # A block that names no folder, or one that is gone, is of the instance that records this project.
+  if [[ ! -e "${other}" ]]; then
+    if the_instance_records_this_project; then return 0; fi
+    die "${PROJECT_REPO} has a standalone block of ${other:-an instance that it does not name}, and ${INSTANCE} does not record this project; if it is that instance, moved, write ${PROJECT_REPO} in its project-repo file; if not, uninstall the other one first; nothing changed"
+  fi
+  die "${PROJECT_REPO} has the standalone install of another instance, ${other}; update that one, or uninstall it first; nothing changed"
 }
 
 # Before any write: the instance's needs, the seed version and every template file to copy.
@@ -2202,18 +2256,18 @@ print_summary() {
   local files_line='  gitignore:       add AGENTS.local.md and .claude/settings.local.json — they are personal to this machine'
   if ! in_a_git_work_tree; then
     files_line="${OUTSIDE_GIT_FILES}"
-    local shared_target
-    shared_target="$(canonical_path "${PROJECT_REPO}/AGENTS.md")"
     # The block is in the file that a linked AGENTS.local.md leads to.
     if [[ "${LOCAL_BLOCK_TARGET}" == "${PROJECT_REPO}"/* && "${LOCAL_BLOCK_TARGET}" != "${PROJECT_REPO}/AGENTS.local.md" ]]; then
       # Joined, not substituted: Bash reads an & of the path as the matched text.
       files_line="${OUTSIDE_GIT_FILES%%AGENTS.local.md*}${LOCAL_BLOCK_TARGET#"${PROJECT_REPO}"/}, AGENTS.local.md${OUTSIDE_GIT_FILES#*AGENTS.local.md}"
     fi
     # The pointer line is in the file that a linked AGENTS.md leads to.
-    if [[ "${shared_target}" == "${PROJECT_REPO}"/* && "${shared_target}" != "${PROJECT_REPO}/AGENTS.md" ]]; then
-      files_line="${files_line%%AGENTS.md*}${shared_target#"${PROJECT_REPO}"/}, AGENTS.md${files_line#*AGENTS.md}"
+    if [[ "${SHARED_TARGET}" == "${PROJECT_REPO}"/* && "${SHARED_TARGET}" != "${PROJECT_REPO}/AGENTS.md" ]]; then
+      files_line="${files_line%%AGENTS.md*}${SHARED_TARGET#"${PROJECT_REPO}"/}, AGENTS.md${files_line#*AGENTS.md}"
     fi
   fi
+  [[ -z "${LINKED_FILES_OUTSIDE}" ]] \
+    || files_line+=$'\n'"  outside:         ${LINKED_FILES_OUTSIDE}; no commit of the project holds them"
   [[ -z "${not_removed}" ]] \
     || rules_line+=$'\n'"  not removed:     ${not_removed} (each is in ${INSTANCE}/rules; remove it, then commit the removal)"
   cat << EOF
@@ -2299,6 +2353,7 @@ main() {
   validate_update_instruction_aliases
   prepare_step_writes
   validate_instruction_link_safety
+  find_the_linked_files_outside
   prepare_worktree_hook
   confirm_target
   confirm_the_move

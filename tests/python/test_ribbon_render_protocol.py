@@ -81,11 +81,11 @@ def render(protocol):
 
 @pytest.fixture
 def render_repository():
-    """Run the renderer against the repository's own protocol directory."""
+    """Run the renderer against the repository's own protocol directory, for main."""
 
     def render_in_repository(*arguments):
         return subprocess.run(
-            [sys.executable, str(RENDER), *arguments],
+            [sys.executable, str(RENDER), "--set", "MAIN_BRANCH=main", *arguments],
             capture_output=True,
             check=False,
         )
@@ -2869,6 +2869,24 @@ def test_the_route_step_leaves_the_brief_and_claims_no_other_record(
 )
 def test_a_step_leaves_what_its_other_end_makes(step_id, other_end, render_repository):
     assert other_end in leaves_line(render_repository, step_id)
+
+
+def test_the_core_resolves_the_whole_ref_of_the_projects_main_branch(
+    render_repository,
+):
+    completed = render_repository(
+        "--set", "MAIN_BRANCH=release/2.x", "--core", "core-structure.md"
+    )
+
+    lines = completed.stdout.decode("utf-8").splitlines()
+    command = "`git show-ref --verify --hash refs/heads/release/2.x`;"
+    assert [line for line in lines if line.startswith(command)]
+
+
+def test_the_branches_step_says_what_main_is(render_repository):
+    step = flat_step(render_repository, "ribbon-architect-branches")
+
+    assert "These rules write `main` for it, whatever its name is." in step
 
 
 def test_the_core_keeps_an_assignment_on_its_briefings_commit(render_repository):

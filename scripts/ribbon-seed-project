@@ -65,6 +65,10 @@ UPDATED_PATHS=()
 WRITTEN_PATHS=()
 OWNED_INSTALL_FILES=()
 AGENTS_BLOCK_KIND=''
+MAIN_BRANCH_OPTION=''
+# The renderer wants a value outside Git too, where no core names the branch.
+MAIN_BRANCH='main'
+SYMBOLIC_TARGET=''
 AGENTS_BLOCK_DIGEST=''
 DOC_SEEDS=()
 TEMPLATE_DOCS=()
@@ -97,9 +101,9 @@ die() {
 usage() {
   cat << 'EOF'
 Usage:
-  scripts/ribbon-seed-project [--ribbon-home DIR] [--yes] [--rule NAME]... \
-      [--import-rules F]... <project-repo-path>
-  scripts/ribbon-seed-project --update [--ribbon-home DIR] [--yes] \
+  scripts/ribbon-seed-project [--ribbon-home DIR] [--yes] [--main-branch NAME] \
+      [--rule NAME]... [--import-rules F]... <project-repo-path>
+  scripts/ribbon-seed-project --update [--ribbon-home DIR] [--yes] [--main-branch NAME] \
       [--rule NAME]... [--import-rules F]... <project-repo-path>
   scripts/ribbon-seed-project --uninstall [--remove-ribbon] [--yes] <project-repo-path>
 
@@ -122,6 +126,9 @@ Options:
   --ribbon-home DIR  The template checkout. Default: the repository that
                      contains this script (~/ribbon-protocol when cloned
                      there).
+  --main-branch NAME The project's main branch, where agents read the step files. Default:
+                     the name in the installed core, then main when it exists, then the
+                     branch that origin/HEAD names; with none, the run stops.
   --rule NAME        Write protocol/rules/NAME_rule.md as rules/NAME.md (repeatable).
   --import-rules F   Copy F from ~/.claude/rules into the project's rules/.
                      One file name per occurrence; repeat the flag for more.
@@ -169,6 +176,11 @@ parse_args() {
         ;;
       --remove-ribbon)
         REMOVE_RIBBON=1; shift
+        ;;
+      --main-branch)
+        shift
+        [[ $# -gt 0 && -n "$1" && "$1" != --* ]] || die "--main-branch takes exactly one branch name"
+        MAIN_BRANCH_OPTION="$1"; shift
         ;;
       --import-rules)
         shift
@@ -763,7 +775,7 @@ run_renderer() {
   local output="$1" error
   shift
   if ! python3 -I "${RIBBON_HOME}/scripts/ribbon-render-protocol" \
-    --protocol "${RIBBON_HOME}/protocol" "$@" > "${output}" 2> "${output}.error"; then
+    --protocol "${RIBBON_HOME}/protocol" --set "MAIN_BRANCH=${MAIN_BRANCH}" "$@" > "${output}" 2> "${output}.error"; then
     # The message is best effort; the render failed either way.
     error="$(cat "${output}.error" || true)"
     # The kept roster and gate are the project's text, and the core refuses this markup there too.
@@ -774,6 +786,34 @@ run_renderer() {
     fi
     die "cannot render the protocol: ${error}"
   fi
+}
+
+# The branch in the approved-generation line of the core $1; nothing for a core that names none.
+main_branch_of_the_core() {
+  python3 -I - "$1" << 'PY'
+import re
+import sys
+
+KEPT = rb"(?ms)^<!-- ribbon:(belt|gate):start -->\r?$.*?^<!-- ribbon:\1:end -->\r?$"
+STEP = rb"resolve\s+the\s+approved\s+generation\s+once:\s+the\s+architect,\s+`git show-ref"
+STEP += rb" --verify --hash refs/heads/([^`\s]+)`;\s+an\s+assignment\s"
+
+with open(sys.argv[1], "rb") as block:
+    core = re.sub(KEPT, b"", block.read())
+branches, names = re.findall(rb"refs/heads/(?!<)", core), re.findall(STEP, core)
+if len(branches) != len(names) or len(names) > 1:
+    sys.exit(1)
+sys.stdout.buffer.write(b"".join(names))
+PY
+}
+
+# An older template takes the name and writes none, so its core would read another branch.
+check_the_core_names_the_main_branch() {
+  local named
+  in_a_git_work_tree || return 0
+  named="$(main_branch_of_the_core "${BLOCK_FILE}")" || named=''
+  [[ "${named}" == "${MAIN_BRANCH}" ]] \
+    || die "the template of ${RIBBON_HOME} does not name the main branch in its core; use this installer's own template; nothing changed"
 }
 
 # The renderer's refusal of a kept line, as the line of the project's AGENTS.md that holds it.
@@ -809,10 +849,59 @@ prepare_render_dir() {
   fi
 }
 
+read_the_installed_main_branch() {
+  MAIN_BRANCH="$(main_branch_of_the_core "${BLOCK_KEEP_FROM}")" \
+    || die "cannot read the main branch in the core of ${PROJECT_REPO}/AGENTS.md; name it with --main-branch NAME; nothing changed"
+}
+
+# Asked by the whole ref, since a tag may have the name; a failure of Git is no answer.
+has_the_branch_main() {
+  local status=0
+  git -C "${PROJECT_REPO}" show-ref --verify --quiet refs/heads/main || status=$?
+  ((status <= 1)) || die "Git cannot say whether ${PROJECT_REPO} has a branch main; nothing changed"
+  return "${status}"
+}
+
+# The ref that the symbolic ref $1 names, or nothing; a failure of Git is no answer.
+read_symbolic_ref() {
+  local status=0
+  SYMBOLIC_TARGET="$(git -C "${PROJECT_REPO}" symbolic-ref --quiet "$1")" || status=$?
+  ((status <= 1)) || die "Git cannot read $1 of ${PROJECT_REPO}; nothing changed"
+}
+
+# Before the first commit, HEAD names the branch that the seed's own commit makes.
+discover_the_main_branch() {
+  MAIN_BRANCH=main
+  if has_the_branch_main; then return 0; fi
+  read_symbolic_ref HEAD
+  if [[ "${SYMBOLIC_TARGET}" == refs/heads/main ]]; then return 0; fi
+  read_symbolic_ref refs/remotes/origin/HEAD
+  MAIN_BRANCH="${SYMBOLIC_TARGET#refs/remotes/origin/}"
+  [[ "${SYMBOLIC_TARGET}" == refs/remotes/origin/* ]] \
+    || die "cannot find the main branch of ${PROJECT_REPO}: no branch main, and no origin/HEAD that names a branch of origin; name it with --main-branch NAME; nothing changed"
+}
+
+# Never the current branch: a seed from a feature branch would make agents read that one.
+find_the_main_branch() {
+  # A C locale, so that a letter of the pattern is one of ASCII.
+  local LC_ALL=C
+  MAIN_BRANCH="${MAIN_BRANCH_OPTION}"
+  [[ -n "${MAIN_BRANCH}" || -z "${BLOCK_KEEP_FROM}" ]] || read_the_installed_main_branch
+  [[ -n "${MAIN_BRANCH}" ]] || discover_the_main_branch
+  if ! [[ "${MAIN_BRANCH}" =~ ^[A-Za-z0-9._/][A-Za-z0-9._/-]*$ ]] || ! git check-ref-format "refs/heads/${MAIN_BRANCH}"; then
+    die "the main branch needs a name of letters, digits, '.', '_', '-' and '/' that Git takes, not ${MAIN_BRANCH@Q}; nothing changed"
+  fi
+}
+
 render_protocol() {
   # Outside Git no commit holds a step file, so that core reads the project's own files.
   local core="core-structure.md"
-  in_a_git_work_tree || core="outside-git-core-structure.md"
+  if in_a_git_work_tree; then
+    find_the_main_branch
+  else
+    [[ -z "${MAIN_BRANCH_OPTION}" ]] || die "--main-branch needs a Git repository: ${PROJECT_REPO}"
+    core="outside-git-core-structure.md"
+  fi
   prepare_render_dir
   BLOCK_FILE="${RENDER_DIR}/block"
   STEP_LIST_FILE="${RENDER_DIR}/steps"
@@ -821,6 +910,7 @@ render_protocol() {
   else
     run_renderer "${BLOCK_FILE}" --core "${core}"
   fi
+  check_the_core_names_the_main_branch
   run_renderer "${STEP_LIST_FILE}" --steps core-structure.md
   local path installed index=0 mode
   while IFS=$'\t' read -r path installed; do
@@ -1211,7 +1301,7 @@ Seeded the Ribbon Protocol (${version}) into ${PROJECT_REPO}:
 $(temporary_directory_line || true)
   worktrees:      ${WORKTREE_NOTE}
   Claude files   left unchanged
-  git:            ${COMMIT_NOTE}$(missing_main_note || true)
+  git:            ${COMMIT_NOTE}$(main_branch_line || true)
 
 Next: fill the belt — open AGENTS.md, replace every TODO(belt) in the roster and
 the gate, between their ribbon:belt and ribbon:gate marks.
@@ -1930,15 +2020,14 @@ commit_update() {
   fi
 }
 
-# A line of its own, for a repository where the core's `git rev-parse main` finds nothing.
-missing_main_note() {
+# The name that the core holds, and whether its command finds the branch: a line of its own.
+main_branch_line() {
   in_a_git_work_tree || return 0
-  local status=0 found='no such branch here'
-  # The whole ref: a tag named main is not the branch.
-  git -C "${PROJECT_REPO}" show-ref --verify --quiet refs/heads/main || status=$?
-  ((status != 0)) || return 0
-  ((status == 1)) || found='Git could not say whether this branch is here'
-  printf '\n  main:           %s, and the core reads each step file from it' "${found}"
+  local status=0 found=''
+  git -C "${PROJECT_REPO}" show-ref --verify --quiet "refs/heads/${MAIN_BRANCH}" || status=$?
+  ((status != 1)) || found='; no such branch here'
+  ((status <= 1)) || found='; Git could not say whether it is here'
+  printf '\n  main branch:    %s, which the core reads each step file from%s' "${MAIN_BRANCH}" "${found}"
 }
 
 # The line order is the contract's (HB2.4, Q6): temporary directory, worktrees, rules, then docs.
@@ -1952,7 +2041,7 @@ print_update_summary() {
       printf '  rules/          %s\n' "${RULES_SUMMARY}"
     fi
     in_a_git_work_tree || printf '  git:            %s\n' "${OUTSIDE_GIT_NOTE}"
-    main_note="$(missing_main_note)"
+    main_note="$(main_branch_line)"
     [[ -z "${main_note}" ]] || printf '%s\n' "${main_note#$'\n'}"
     return 0
   fi
@@ -1966,7 +2055,7 @@ $(temporary_directory_line || true)
   worktrees:      ${WORKTREE_NOTE}
   rules/          ${RULES_SUMMARY}
   docs/           new templates added: ${#DOC_SEEDS[@]}
-  git:            ${COMMIT_NOTE}$(missing_main_note || true)
+  git:            ${COMMIT_NOTE}$(main_branch_line || true)
 EOF
 }
 
@@ -2067,6 +2156,7 @@ main() {
   if ((UNINSTALL == 1)); then
     [[ "${#IMPORT_RULES[@]}" -eq 0 ]] || die "--import-rules cannot be used with --uninstall"
     [[ "${#TEMPLATE_RULES[@]}" -eq 0 ]] || die "--rule cannot be used with --uninstall"
+    [[ -z "${MAIN_BRANCH_OPTION}" ]] || die "--main-branch cannot be used with --uninstall"
     uninstall_full_install
     return
   fi
@@ -2085,6 +2175,8 @@ main() {
   collect_existing_project_docs_and_rules
   refuse_standalone_install
   refuse_existing_ribbon_path
+  ((AMEND == 0)) || [[ -z "${MAIN_BRANCH_OPTION}" ]] \
+    || die "--main-branch cannot be used with a rules amendment"
   if ((AMEND == 0)); then
     prepare_agents_md
     render_protocol

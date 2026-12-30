@@ -1179,6 +1179,39 @@ def test_the_docs_readme_reads_a_step_file_only_when_its_step_starts():
     assert step_files in flat_text("docs/README.md")
 
 
+def test_the_readme_says_how_the_installer_finds_the_main_branch():
+    order = (
+        "`--main-branch NAME`; the name in the installed core; `main`, when that "
+        "branch exists or the first commit makes it; the branch that `origin/HEAD` "
+        "names. With none, it stops before any write"
+    )
+    assert order in flat_text("README.md")
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "protocol/parts/homes/03-plans-and-cards.md",
+        "docs/tasks/README.md",
+        "AGENTS.md",
+    ],
+)
+def test_a_revised_card_is_read_at_the_commit_of_the_main_branch(relative):
+    recipe = (
+        "`git show <commit>:docs/tasks/<task-id>.yaml`, at the commit that "
+        "`git show-ref --verify --hash refs/heads/<main branch>` prints"
+    )
+    assert recipe in flat_text(relative)
+
+
+def test_the_readme_says_that_a_project_has_one_standalone_install():
+    refusal = (
+        "an install, an update or a `--force` of another one stops before any write "
+        "and names the first"
+    )
+    assert refusal in flat_text("README.md")
+
+
 def test_the_readme_reads_a_step_file_at_the_commit_of_its_step_or_briefing():
     commits = (
         "the architect reads its step file at the `main` commit that it resolves, "

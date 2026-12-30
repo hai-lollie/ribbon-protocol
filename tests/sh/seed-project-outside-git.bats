@@ -63,13 +63,13 @@ TEXT
 
   assert_output --partial "This project is not a Git repository"
   assert_output --partial 'the generation is the files in the project'
-  refute_output --partial 'git rev-parse main'
+  refute_output --partial 'git rev-parse'
 }
 
 @test 'an update after git init gives the core that reads a commit' {
   run --separate-stderr seed "${REPO}" < /dev/null
   assert_success
-  git init -q "${REPO}"
+  git init -q -b main "${REPO}"
   git -C "${REPO}" config user.email test@example.com
   git -C "${REPO}" config user.name test
   git -C "${REPO}" add -A
@@ -79,7 +79,7 @@ TEXT
 
   assert_success
   run cat "${REPO}/AGENTS.md"
-  assert_output --partial 'git rev-parse main'
+  assert_output --partial 'git show-ref --verify --hash refs/heads/main'
   refute_output --partial 'This project is not a Git repository'
 }
 
@@ -110,47 +110,6 @@ TEXT
   refute_stderr --partial 'fatal:'
 }
 
-# The project, committed on a branch that is not main.
-commit_on_trunk() {
-  git init -q -b trunk "${REPO}" || return 1
-  git -C "${REPO}" config user.email test@example.com || return 1
-  git -C "${REPO}" config user.name test || return 1
-  git -C "${REPO}" add -A || return 1
-  git -C "${REPO}" commit -qm init
-}
-
-@test 'a seed in a repository without main says that the core reads main' {
-  commit_on_trunk
-
-  run --separate-stderr seed "${REPO}" < /dev/null
-
-  assert_success
-  assert_line '  main:           no such branch here, and the core reads each step file from it'
-}
-
-@test 'an update that changes nothing in a repository without main says it too' {
-  commit_on_trunk
-  run --separate-stderr seed "${REPO}" < /dev/null
-  assert_success
-
-  run --separate-stderr seed --update "${REPO}" < /dev/null
-
-  assert_success
-  assert_output --partial 'Nothing to update'
-  assert_line '  main:           no such branch here, and the core reads each step file from it'
-}
-
-@test 'an update in a repository without main says that the core reads main' {
-  run --separate-stderr seed "${REPO}" < /dev/null
-  assert_success
-  commit_on_trunk
-
-  run --separate-stderr seed --update "${REPO}" < /dev/null
-
-  assert_success
-  assert_line '  main:           no such branch here, and the core reads each step file from it'
-}
-
 @test 'a seed refuses a .git that Git does not read as a repository, before any write' {
   mkdir "${REPO}/.git"
   cp -a "${REPO}" "${SANDBOX}/project-before"
@@ -163,7 +122,7 @@ commit_on_trunk() {
 }
 
 @test 'a seed refuses a Git that fails once, before any write' {
-  git init -q "${REPO}"
+  git init -q -b main "${REPO}"
   git -C "${REPO}" config user.email test@example.com
   git -C "${REPO}" config user.name test
   git -C "${REPO}" add -A
@@ -186,27 +145,6 @@ SH
   assert_failure 1
   assert_stderr --partial 'cannot tell whether'
   project_unchanged_since "${SANDBOX}/project-before" "${REPO}"
-}
-
-@test 'a tag named main does not hide that the branch is missing' {
-  commit_on_trunk
-  git -C "${REPO}" tag main
-
-  run --separate-stderr seed "${REPO}" < /dev/null
-
-  assert_success
-  assert_line '  main:           no such branch here, and the core reads each step file from it'
-}
-
-@test 'a seed says when Git cannot tell whether the branch main is there' {
-  commit_on_trunk
-  git -C "${REPO}" branch -m main
-  git_with_a_step_at_call 1 'show-ref --verify --quiet refs/heads/main' "echo 'fatal: read error' >&2; exit 128"
-
-  PATH="${SANDBOX}/stand-in:${PATH}" run --separate-stderr seed "${REPO}" < /dev/null
-
-  assert_success
-  assert_line '  main:           Git could not say whether this branch is here, and the core reads each step file from it'
 }
 
 @test 'a seed refuses a project that becomes a repository during the run, before any write' {

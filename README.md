@@ -209,7 +209,18 @@ under none: they write the same files, commit nothing, and their summary lists w
 what to keep out. A full install's agents then read the step files in the project's folder, and
 nothing blocks a call when one changes; a standalone install checks its own as everywhere. The
 protocol's rules on branches, worktrees and commits still need Git: an agent that meets one stops
-and asks you.
+and asks you. When `AGENTS.md` or `AGENTS.local.md` is a link to a file outside the project's
+repository, or outside the project when it has none, a standalone's summary names that file, since
+no commit of the project holds it.
+
+**The main branch.** A full install's core names the branch that holds the approved step files, as
+`git show-ref --verify --hash refs/heads/<name>`, and the summary prints the name. The installer takes the first
+of these: `--main-branch NAME`; the name in the installed core; `main`, when that branch exists or
+the first commit makes it; the branch that `origin/HEAD` names. With none, it stops before any
+write and asks for the option: it never takes the current branch, whose step files nobody has
+approved yet. After you rename the branch, run `--update --main-branch NAME`. A name holds letters,
+digits, `.`, `_`, `-` and `/`. The protocol's rules write `main` for that branch, whatever its
+name is. A standalone install reads its instance and names no branch.
 
 **A clean Git tree.** In a Git repository, a seed, a rules amendment, an update and a standalone
 install or `--force` need a work tree with no uncommitted change to a tracked file; untracked
@@ -398,7 +409,8 @@ whoever can change `SHA256SUMS` too passes it. The install records its own entri
 instance's `.ribbon/settings-record`: a rule or a hook that was there before stays yours. An
 install, an update and an uninstall that change the file write it as two-space JSON: every value
 of yours stays, its layout may not, nor a list that the uninstall leaves empty. A project has one
-instance: uninstall the first before you install another. An instance belongs to the checkout it
+instance: an install, an update or a `--force` of another one stops before any write and names the
+first, which you uninstall before you install another. An instance belongs to the checkout it
 was installed in: `--update` and `--force` from another worktree of the repository act on that
 checkout and say so. The installer refuses a project whose Git tracks `.claude/settings.local.json`,
 since the hook names a folder of your machine.
