@@ -301,6 +301,27 @@ stop_a_first_install_at_the_step_files() {
   assert_failure 2
 }
 
+@test 'an install that stops at the step files prints the commands that complete it and remove it' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+
+  stop_a_first_install_at_the_step_files "${repo}"
+
+  local installer="${SANDBOX}/template/scripts/ribbon-new-project"
+  assert_line "  ${installer} --update example-project --projects ${PROJECTS}"
+  assert_line "  ${installer} --uninstall example-project --projects ${PROJECTS}"
+}
+
+@test 'an install that stops before its hook names no way out of a block' {
+  new_sandbox
+  make_a_template_that_stops ribbon-bound-writes.py settings-record
+
+  INSTALLER="${SANDBOX}/template/scripts/ribbon-new-project" run install example-project "${SANDBOX}/repos/example-project"
+
+  assert_failure
+  refute_output --partial "Ribbon's hook"
+}
+
 @test 'an update after a first install that stopped at the step files completes it' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
@@ -759,7 +780,7 @@ PY
   assert_output 'missing hook: no settings file holds the recorded one'
 }
 
-# Forgets each row of a hook in the record, as an install from before the project's own hook had one.
+# Forgets the hook's row in the record, as an install from before the own-hook row did.
 forget_the_hook_rows() {
   python3 - "$1/.ribbon/settings-record" << 'PY'
 import re

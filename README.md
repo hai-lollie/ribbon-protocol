@@ -407,15 +407,18 @@ file changed by hand, or a run stopped before `SHA256SUMS` was written, is never
 The settings, `.claude/settings.local.json`, hold one `Skill(<id>)` deny rule for each step, and
 a `PreToolUse` hook that stops every tool call while a step file differs from `SHA256SUMS`, or
 while `sha256sum` is not on the `PATH`. The hook finds a changed or half-written step file;
-whoever can change `SHA256SUMS` too passes it. The install records its own entries in the
-instance's `.ribbon/settings-record`: a rule or a hook that was there before stays yours. An
-install, an update and an uninstall that change the file write it as two-space JSON: every value
-of yours stays, its layout may not, nor a list that the uninstall leaves empty. A project has one
-instance: an install, an update or a `--force` of another one stops before any write and names the
-first, which you uninstall before you install another. An instance belongs to the checkout it
-was installed in: `--update` and `--force` from another worktree of the repository act on that
-checkout and say so. The installer refuses a project whose Git tracks `.claude/settings.local.json`,
-since the hook names a folder of your machine.
+whoever can change `SHA256SUMS` too passes it. A run writes the hook before the step files: when
+it stops in between, the hook blocks every call on purpose, until `--update` completes the
+install or `--uninstall --remove-ribbon` removes it. The run prints both commands, unless the
+machine or a kill signal ended it. The install records its own entries in the instance's
+`.ribbon/settings-record`: a rule or a hook that was there before stays yours. An install, an
+update and an uninstall that change the file write it as two-space JSON: every value of yours
+stays, its layout may not, nor a list that the uninstall leaves empty. A project has one
+instance: an install, an update or a `--force` of another one stops before any write and names
+the first, which you uninstall before you install another. An instance belongs to the checkout
+it was installed in: `--update` and `--force` from another worktree of the repository act on
+that checkout and say so. The installer refuses a project whose Git tracks
+`.claude/settings.local.json`, since the hook names a folder of your machine.
 
 The installer writes `SHA256SUMS` and then the step files through directory descriptors bound to
 the instance; `--update` writes them again and retires each step file that the old `SHA256SUMS`

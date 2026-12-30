@@ -12,6 +12,8 @@ import stat
 
 START = "- Launch: "
 CLOSED = re.compile(r"; (?:merged|superseded|stopped: .+|not started: .+)\Z")
+# The mark that opens a fenced code block, or closes one when nothing follows it.
+FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*\Z)|~{3,})(.*)", re.DOTALL)
 LIMIT = 1024 * 1024
 
 
@@ -33,8 +35,31 @@ def shown(text: str) -> str:
     return text if text.isprintable() else ascii(text)
 
 
+def unfenced(text: str) -> list[str]:
+    """Return the lines outside a fenced code block; a fence never closed hides none."""
+    lines: list[str] = []
+    fenced: list[str] = []
+    mark = ""
+    for line in (line.rstrip(" \t\r") for line in text.split("\n")):
+        fence = FENCE.match(line)
+        if fenced:
+            fenced.append(line)
+            if fence and fence[1].startswith(mark) and not fence[2]:
+                fenced = []
+        elif fence:
+            mark, fenced = fence[1], [line]
+        else:
+            lines.append(line)
+    return lines + fenced
+
+
 def open_launches(folder: str) -> list[str]:
     """Return each open launch line of the folder's records, and each one not read."""
+    # The folder is a root's docs/llm-context, and neither part may be a link.
+    root = os.path.dirname(os.path.dirname(folder))
+    own = os.path.join(os.path.realpath(root), os.path.relpath(folder, root))
+    if os.path.realpath(folder) != own:
+        return [f"{shown(folder)}: not read (a link leads to another folder)"]
     try:
         names = sorted(os.listdir(folder))
     except FileNotFoundError:
@@ -46,11 +71,11 @@ def open_launches(folder: str) -> list[str]:
         if name.startswith("_") or not name.endswith(".md"):
             continue
         try:
-            lines = record_text(os.path.join(folder, name)).split("\n")
+            lines = unfenced(record_text(os.path.join(folder, name)))
         except OSError as error:
             rows.append(f"{shown(name)}: not read ({error.strerror})")
             continue
-        for line in (line.rstrip() for line in lines):
+        for line in lines:
             if line.startswith(START) and not CLOSED.search(line):
                 rows.append(f"{shown(name)}: {shown(line.removeprefix('- '))}")
     return rows

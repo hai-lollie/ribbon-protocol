@@ -49,10 +49,13 @@ FOLDERS = 10_000
 FRONT = re.compile(
     r"\A\ufeff?\s*---[ \t]*\r?\n(.*?)(?:^---|\Z)", re.DOTALL | re.MULTILINE
 )
-PROTOCOL_NAME = re.compile(
-    r"^\s*\{?\s*[\"']?name[\"']?\s*:\s*(?:[>|][+-]?\s*)?[\"']?ribbon-",
-    re.IGNORECASE | re.MULTILINE,
+# The top-level key, then its value after a block mark and a comment.
+NAME = re.compile(
+    r"[\"']?name[\"']?\s*:\s*(?:[>|][-+\d]*\s*)?(?:#[^\n]*\s*)?(.*)", re.DOTALL
 )
+# YAML that this scan does not resolve: a flow mapping, a `?` key, a tag, an escape...
+UNREAD_KEY = re.compile(r"[{?:&!]|<<|\"[^\"]*\\")
+UNREAD_NAME = re.compile(r"[&!*]|\"[^\"]*\\")
 
 
 def shown(path: str) -> str:
@@ -100,6 +103,29 @@ def listed_files(path: str) -> list[str]:
 def protocol_name(name: str) -> bool:
     """Return whether a name is the protocol's; some file systems ignore case."""
     return name.casefold().startswith("ribbon-")
+
+
+def top_level(front: str) -> Iterator[str]:
+    """Yield each top-level entry with its deeper lines, comment lines left out."""
+    lines = [line for line in front.splitlines() if line.split("#")[0].strip()]
+    margins = [len(line) - len(line.lstrip()) for line in lines]
+    starts = [i for i, margin in enumerate(margins) if margin <= margins[0]]
+    for start, end in zip(starts, [*starts[1:], len(lines)]):
+        yield "\n".join(line.strip() for line in lines[start:end])
+
+
+def names_a_protocol_skill(front: str) -> bool | None:
+    """Return whether the front matter's name is the protocol's; None when unclear."""
+    unclear = False
+    for entry in top_level(front):
+        name = NAME.match(entry)
+        if name and protocol_name(name[1].lstrip("\"' \t")):
+            return True
+        if name:
+            unclear |= bool(UNREAD_NAME.match(name[1]))
+        elif UNREAD_KEY.match(entry):
+            unclear |= "ribbon-" in entry.casefold() or "\\" in entry
+    return None if unclear else False
 
 
 def content(path: str) -> bytes:
@@ -180,7 +206,10 @@ class Scan:
         except OSError as error:
             self.cannot_tell(path, error.strerror)
             return
-        if front and PROTOCOL_NAME.search(front[1]):
+        named = names_a_protocol_skill(front[1]) if front else False
+        if named is None:
+            self.cannot_tell(path, "its front matter's name is not plain")
+        elif named:
             reason = "its front matter names a ribbon- skill"
             self.findings.append(f"foreign entry: {shown(path)} ({reason})")
 

@@ -164,9 +164,16 @@ FOREIGN_SKILLS = {
     "its-name": ("skills/x/SKILL.md", "---\nmodel: y\nname: ribbon-x\n---\n"),
     "a-quoted-name": ("skills/x/skill.md", '---\r\n"name" : "Ribbon-x"\r\n---\r\n'),
     "a-folded-name": ("skills/x/SKILL.md", "---\nname: >-\n  ribbon-x\n---\n"),
-    "an-open-front": ("skills/x/SKILL.md", "\ufeff---\n{name: ribbon-x"),
+    "a-folded-name-with-a-comment": (
+        "skills/x/SKILL.md",
+        "---\nname: >- # a comment\n  # another\n  ribbon-x\n---\n",
+    ),
+    "a-name-below-its-key": ("skills/x/SKILL.md", "---\nname: # c\n  ribbon-x\n---\n"),
+    "an-indented-front": ("skills/x/SKILL.md", "---\n  a: b\n  name: ribbon-x\n---\n"),
+    "an-open-front": ("skills/x/SKILL.md", "\ufeff---\nname: ribbon-x"),
     "deeper": ("skills/x/y/SKILL.md", "---\nname: ribbon-x\n---\n"),
-    "a-command": ("commands/x/y.md", "---\nname: ribbon-x\n---\n"),
+    "a-command": ("commands/y.md", "---\nname: ribbon-x\n---\n"),
+    "a-nested-command": ("commands/x/y.md", "---\nname: ribbon-x\n---\n"),
 }
 
 
@@ -182,17 +189,59 @@ def test_scan_names_a_skill_that_its_front_matter_calls_ribbon(
     assert (code, output) == (1, line)
 
 
-def test_scan_names_a_nested_skill_folder_and_a_nested_command(project, scan):
-    write(project / ".claude/skills/x/ribbon-y/SKILL.md")
-    write(project / ".claude/commands/x/ribbon-z.md")
+UNCLEAR_NAMES = {
+    "a-flow-mapping": "{description: demo, name: ribbon-x}",
+    "a-flow-mapping-with-an-escape": '{name: "\\x72ibbon-x"}',
+    "an-escape": 'name: "\\x72ibbon-x"',
+    "an-escape-in-the-key": '"n\\x61me": ribbon-x',
+    "a-tag": "name: !!str ribbon-x",
+    "an-anchor-before-the-key": "&a name: ribbon-x",
+    "an-alias": "a: &b ribbon-x\nname: *b",
+    "an-explicit-key": "? name\n: ribbon-x",
+    "a-merge-key": "<<: {name: ribbon-x}",
+}
+
+
+@pytest.mark.parametrize("front", UNCLEAR_NAMES.values(), ids=UNCLEAR_NAMES)
+def test_scan_cannot_tell_a_name_in_yaml_that_it_does_not_resolve(project, scan, front):
+    skill = write(project / ".agents/skills/x/SKILL.md", f"---\n{front}\n---\n")
 
     code, output = scan(project)
 
-    assert code == 1
-    assert output.splitlines() == [
-        f"foreign entry: {project}/.claude/commands/x/ribbon-z.md",
-        f"foreign entry: {project}/.claude/skills/x/ribbon-y",
-    ]
+    line = f"cannot tell: {skill} (its front matter's name is not plain)\n"
+    assert (code, output) == (2, line)
+
+
+OTHER_NAMES = {
+    "a-nested-key": "name: x\nmetadata:\n  name: ribbon-x",
+    "a-line-of-a-text": "name: x\ndescription: |\n  name: ribbon-x",
+    "a-later-part": "name: my-ribbon-x # not ribbon-y",
+    "a-comment": "# name: ribbon-x\nname: x",
+    "another-key": "nickname: ribbon-x\nname: x",
+    "a-flow-mapping": "{name: x}",
+    "nothing": "",
+}
+
+
+@pytest.mark.parametrize("front", OTHER_NAMES.values(), ids=OTHER_NAMES)
+def test_scan_takes_a_skill_with_another_name_as_clean(project, scan, front):
+    write(project / ".agents/skills/x/SKILL.md", f"---\n{front}\n---\n")
+
+    assert scan(project) == (0, CLEAN)
+
+
+@pytest.mark.parametrize(
+    ("file", "named"),
+    [
+        ("skills/x/ribbon-y/SKILL.md", "skills/x/ribbon-y"),
+        ("commands/x/ribbon-z.md",) * 2,
+    ],
+    ids=["a-skill-folder", "a-command"],
+)
+def test_scan_names_a_protocol_name_below_an_entry(project, scan, file, named):
+    write(project / ".claude" / file)
+
+    assert scan(project) == (1, f"foreign entry: {project}/.claude/{named}\n")
 
 
 def test_scan_takes_no_other_file_of_a_skill_as_a_protocol_skill(project, scan):

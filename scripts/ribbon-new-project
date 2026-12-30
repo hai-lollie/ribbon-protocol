@@ -108,13 +108,30 @@ MOVING_RULES_DIRECTORY_NOT_REMOVED=0
 RULES_MOVE_NOTE=''
 RULES_MOVE_STAGING_DIR=''
 GNU_REALPATH=''
+HOOK_WAITS_FOR_THE_STEPS=0
 
 # On every exit: remove the work dir and the rules move's staging directory.
 cleanup_work_dir() {
+  local status=$?
+  ((status == 0 || HOOK_WAITS_FOR_THE_STEPS == 0)) || say_how_to_recover
   [[ -z "${RULES_MOVE_STAGING_DIR}" ]] || rm -rf "${RULES_MOVE_STAGING_DIR}"
   [[ -z "${RENDER_WORK_DIR}" ]] || rm -rf "${RENDER_WORK_DIR}"
 }
 trap cleanup_work_dir EXIT
+
+# The way out of a run that stopped after its hook and before its last step file.
+say_how_to_recover() {
+  local installer projects
+  printf -v installer '%q' "${RIBBON_HOME}/scripts/ribbon-new-project"
+  printf -v projects '%q' "${PROJECTS_DIR}"
+  cat >&2 << EOF
+The run stopped before it wrote every step file. Ribbon's hook can now block every tool call of
+Claude Code in this project, on purpose. Complete the install, or preview its removal, which
+--remove-ribbon applies:
+  ${installer} --update ${PROJECT_NAME} --projects ${projects}
+  ${installer} --uninstall ${PROJECT_NAME} --projects ${projects}
+EOF
+}
 
 # Any other file under protocol/rules/ is not a rule, and the names come in byte order (Q1).
 template_rule_names() {
@@ -1267,6 +1284,7 @@ write_settings_entries() {
   settings_record_rows retired > "${RECORD_RENDER_FILE}"
   ((UPDATE == 1)) || plan_settings_record
   run_bound_writes write "${RECORD_MANIFEST_FILE}" > /dev/null
+  HOOK_WAITS_FOR_THE_STEPS=1
   run_settings write "${SETTINGS_MANIFEST_FILE}" > "${SETTINGS_CHANGES_FILE}"
 }
 
@@ -2381,6 +2399,7 @@ main() {
   # The hook first: a run that stops at the step files leaves every call blocked.
   write_settings_entries
   write_step_files
+  HOOK_WAITS_FOR_THE_STEPS=0
   write_the_settings_record
   write_block
   ensure_pointer
