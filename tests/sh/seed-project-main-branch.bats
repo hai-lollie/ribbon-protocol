@@ -54,6 +54,14 @@ name_main_as_an_older_core() {
   git -C "${REPO}" commit -qam 'An older core'
 }
 
+# A template from before this rule: its core takes no name.
+make_an_older_template() {
+  mkdir "${SANDBOX}/older-template"
+  cp -R "${RIBBON_HOME}"/{docs,protocol,scripts,VERSION} "${SANDBOX}/older-template"
+  sed -i.bak 's|git show-ref --verify --hash refs/heads/{{MAIN_BRANCH}}|git rev-parse main|' \
+    "${SANDBOX}/older-template/protocol/parts/core/01-the-steps.md"
+}
+
 @test 'a seed names the whole ref of main, from a feature branch too' {
   git -C "${REPO}" switch -qc feature
 
@@ -321,13 +329,27 @@ name_main_as_an_older_core() {
 }
 
 @test 'a seed refuses a template whose core names no branch, before any write' {
-  mkdir "${SANDBOX}/older-template"
-  cp -R "${RIBBON_HOME}"/{docs,protocol,scripts,VERSION} "${SANDBOX}/older-template"
-  sed -i.bak 's|git show-ref --verify --hash refs/heads/{{MAIN_BRANCH}}|git rev-parse main|' \
-    "${SANDBOX}/older-template/protocol/parts/core/01-the-steps.md"
+  make_an_older_template
   cp -a "${REPO}" "${SANDBOX}/project-before"
 
   run --separate-stderr seed --ribbon-home "${SANDBOX}/older-template" "${REPO}" < /dev/null
+
+  assert_refused_before_any_write 'does not name the main branch in its core'
+}
+
+@test 'an update takes no command of the kept gate for the name in the core' {
+  git -C "${REPO}" branch trunk
+  run --separate-stderr seed --main-branch trunk "${REPO}" < /dev/null
+  assert_success
+  # The single quotes are the point: the backticks are literal Markdown.
+  # shellcheck disable=SC2016
+  sed -i.bak 's|^The gate: .*|The gate: `git show-ref --verify --hash refs/heads/trunk`.|' "${REPO}/AGENTS.md"
+  rm "${REPO}/AGENTS.md.bak"
+  git -C "${REPO}" commit -qam 'A gate with the command'
+  make_an_older_template
+  cp -a "${REPO}" "${SANDBOX}/project-before"
+
+  run --separate-stderr seed --update --ribbon-home "${SANDBOX}/older-template" "${REPO}" < /dev/null
 
   assert_refused_before_any_write 'does not name the main branch in its core'
 }

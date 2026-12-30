@@ -788,10 +788,17 @@ run_renderer() {
   fi
 }
 
+# The core of the block $1 after its gate: a person writes the text before that mark.
+core_after_the_gate() {
+  sed -n '/^<!-- ribbon:gate:end -->/,$p' "$1"
+}
+
 # An older template takes the name and writes none, so its core would read another branch.
 check_the_core_names_the_main_branch() {
+  local core
   in_a_git_work_tree || return 0
-  grep -qF "\`git show-ref --verify --hash refs/heads/${MAIN_BRANCH}\`" "${BLOCK_FILE}" \
+  core="$(core_after_the_gate "${BLOCK_FILE}")"
+  [[ "${core}" == *"\`git show-ref --verify --hash refs/heads/${MAIN_BRANCH}\`"* ]] \
     || die "the template of ${RIBBON_HOME} does not name the main branch in its core; use this installer's own template; nothing changed"
 }
 
@@ -831,7 +838,7 @@ prepare_render_dir() {
 # The name in the installed core, after the gate; an older core has at most the placeholder "<".
 read_the_installed_main_branch() {
   local core
-  core="$(sed -n '/^<!-- ribbon:gate:end -->/,$p' "${BLOCK_KEEP_FROM}")"
+  core="$(core_after_the_gate "${BLOCK_KEEP_FROM}")"
   [[ "${core}" == *refs/heads/[!\<]* ]] || return 0
   # The single quotes are the point: the backticks are literal Markdown.
   # shellcheck disable=SC2016
