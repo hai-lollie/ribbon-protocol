@@ -122,19 +122,57 @@ assert_refused_for() {
   assert_refused_for "${PROJECTS}/first"
 }
 
-@test 'an older block with seat files names its instance too' {
-  install_first
+# The block of an install with seat files, which names its instance in a table row.
+name_the_instance_as_an_older_block() {
   # The single quotes are the point: the backticks are literal Markdown.
   # shellcheck disable=SC2016
   sed -i.bak 's#^.*a personal instance, `\([^`]*\)`.*#| Plans, cards, acceptance files | `\1/docs/tasks/` |#' \
-    "${REPO}/AGENTS.local.md"
+    "${REPO}/AGENTS.local.md" || return 1
   rm "${REPO}/AGENTS.local.md.bak"
+}
+
+# A person's note before the row, which names the instance $1 in the core's own words.
+note_the_instance() {
+  sed -i.bak "s#^| Plans, cards, acceptance files.*#Its working files live in a personal instance, \`$1\`, for example.\n\n&#" \
+    "${REPO}/AGENTS.local.md" || return 1
+  rm "${REPO}/AGENTS.local.md.bak"
+}
+
+@test 'an older block with seat files names its instance too' {
+  install_first
+  name_the_instance_as_an_older_block
   rm -rf "${SANDBOX:?}/repo-before"
   cp -a "${REPO}" "${SANDBOX}/repo-before"
 
   run --separate-stderr install second "${REPO}"
 
   assert_refused_for "${PROJECTS}/first"
+}
+
+@test 'an install takes no ownership from a note in the block that names its instance' {
+  install first "${REPO}"
+  name_the_instance_as_an_older_block
+  note_the_instance "${PROJECTS}/second"
+  cp -a "${REPO}" "${SANDBOX}/repo-before"
+  cp -a "${PROJECTS}" "${SANDBOX}/projects-before"
+
+  run --separate-stderr install second "${REPO}"
+
+  assert_failure 1
+  assert_stderr --partial "${PROJECTS}/second does not record this project"
+  assert_project_unchanged_since "${SANDBOX}/repo-before" "${REPO}"
+  assert_project_unchanged_since "${SANDBOX}/projects-before" "${PROJECTS}"
+}
+
+@test 'an update of the owner works when a note in the block names another instance' {
+  install first "${REPO}"
+  name_the_instance_as_an_older_block
+  mkdir "${PROJECTS}/second"
+  note_the_instance "${PROJECTS}/second"
+
+  run --separate-stderr install --update first "${REPO}"
+
+  assert_success
 }
 
 @test 'an update and a rebuild of the same instance work, through a link to its folder too' {

@@ -1361,13 +1361,14 @@ find_the_linked_files_outside() {
   done
 }
 
-# The instance that the project's block names: the core's intro, or the table of an older block.
+# The one instance that the block names, in the core's intro or an older table; nothing for two.
 instance_of_the_block() {
+  local named
   # The single quotes are the point: the backticks are literal Markdown.
   # shellcheck disable=SC2016
-  LC_ALL=C sed -n -e '/a personal instance, `[^`]*`/{s/.*a personal instance, `\([^`]*\)`.*/\1/p;q;}' \
-    -e '/^| Plans, cards, acceptance files | `[^`]*\/docs\/tasks\/`/{s/^[^`]*`\([^`]*\)\/docs\/tasks\/`.*/\1/p;q;}' \
-    "${OLD_BLOCK_FILE}"
+  named="$(LC_ALL=C sed -n -e 's/^.*Its working files live in a personal instance, `\([^`]*\)`.*/\1/p' \
+    -e 's/^| Plans, cards, acceptance files | `\([^`]*\)\/docs\/tasks\/`.*/\1/p' "${OLD_BLOCK_FILE}" | LC_ALL=C sort -u)"
+  [[ "${named}" == *$'\n'* ]] || printf '%s\n' "${named}"
 }
 
 # The instance's own record of its project, which an install writes before the block.

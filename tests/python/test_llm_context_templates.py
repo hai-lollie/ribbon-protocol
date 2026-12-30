@@ -1196,9 +1196,12 @@ def test_the_readme_says_how_the_installer_finds_the_main_branch():
         "AGENTS.md",
     ],
 )
-def test_a_revised_card_is_read_at_the_whole_ref_of_the_main_branch(relative):
-    command = "`git show refs/heads/<main branch>:docs/tasks/<task-id>.yaml`"
-    assert command in flat_text(relative)
+def test_a_revised_card_is_read_at_the_commit_of_the_main_branch(relative):
+    recipe = (
+        "`git show <commit>:docs/tasks/<task-id>.yaml`, at the commit that "
+        "`git show-ref --verify --hash refs/heads/<main branch>` prints"
+    )
+    assert recipe in flat_text(relative)
 
 
 def test_the_readme_says_that_a_project_has_one_standalone_install():

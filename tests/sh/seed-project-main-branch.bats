@@ -353,3 +353,67 @@ make_an_older_template() {
 
   assert_refused_before_any_write 'does not name the main branch in its core'
 }
+
+# A project whose core reads trunk, in a checkout that has a branch main too.
+seed_for_trunk() {
+  git -C "${REPO}" branch trunk || return 1
+  run --separate-stderr seed --main-branch trunk "${REPO}" < /dev/null
+  assert_success
+}
+
+# Edits the core with the sed program $1, commits it and keeps a copy of the project.
+edit_the_core() {
+  sed -i.bak "$1" "${REPO}/AGENTS.md" || return 1
+  rm "${REPO}/AGENTS.md.bak"
+  git -C "${REPO}" commit -qam 'An edited core' || return 1
+  cp -a "${REPO}" "${SANDBOX}/project-before"
+}
+
+@test 'a seed refuses a template that names the branch in an example, and not in its steps' {
+  make_an_older_template
+  # The single quotes are the point: the backticks are literal Markdown.
+  # shellcheck disable=SC2016
+  sed -i.bak 's|^## The steps$|For example `git show-ref --verify --hash refs/heads/{{MAIN_BRANCH}}`.\n\n&|' \
+    "${SANDBOX}/older-template/protocol/parts/core/01-the-steps.md"
+  cp -a "${REPO}" "${SANDBOX}/project-before"
+
+  run --separate-stderr seed --ribbon-home "${SANDBOX}/older-template" "${REPO}" < /dev/null
+
+  assert_refused_before_any_write 'does not name the main branch in its core'
+}
+
+@test 'an update takes no name from a kept region that comes after the gate' {
+  seed_for_trunk
+  # The single quotes are the point: the backticks are literal Markdown.
+  # shellcheck disable=SC2016
+  edit_the_core 's/^The gate: .*/The gate: `git show-ref --verify --hash refs\/heads\/release`./
+    s/^<!-- ribbon:belt:/<!-- ribbon:swapped:/
+    s/^<!-- ribbon:gate:/<!-- ribbon:belt:/
+    s/^<!-- ribbon:swapped:/<!-- ribbon:gate:/'
+
+  run --separate-stderr seed --update "${REPO}" < /dev/null
+
+  assert_success
+  assert_core_reads refs/heads/trunk
+}
+
+@test 'an update keeps the name in a core whose gate marks are gone' {
+  seed_for_trunk
+  edit_the_core '/^<!-- ribbon:gate:/d'
+
+  run --separate-stderr seed --update "${REPO}" < /dev/null
+
+  assert_success
+  assert_core_reads refs/heads/trunk
+}
+
+@test 'an update that reads two names on the line of the steps asks for the option before any write' {
+  seed_for_trunk
+  # The single quotes are the point: the backticks are literal Markdown.
+  # shellcheck disable=SC2016
+  edit_the_core 's|^`git show-ref --verify --hash refs/heads/trunk`|& (not `git show-ref --verify --hash refs/heads/release`)|'
+
+  run --separate-stderr seed --update "${REPO}" < /dev/null
+
+  assert_refused_before_any_write 'cannot read the main branch in the core'
+}
