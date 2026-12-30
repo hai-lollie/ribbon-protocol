@@ -546,7 +546,9 @@ def test_uninstall_keeps_a_claude_folder_put_in_place_after_its_removal(
 def test_the_preview_writes_no_bytecode_beside_the_programs(tmp_path):
     scripts = tmp_path / "template" / "scripts"
     scripts.mkdir(parents=True)
-    for name in ("ribbon-uninstall-full.py", "ribbon-settings.py"):
+    programs = ["ribbon-launch-lines.py", "ribbon-settings.py"]
+    programs.append("ribbon-uninstall-full.py")
+    for name in programs:
         (scripts / name).write_bytes((REPO / "scripts" / name).read_bytes())
     root = installed_project(
         tmp_path, {"permissions": {"deny": [GATE]}}, a_row("deny", GATE, mark(GATE))
@@ -573,10 +575,7 @@ def test_the_preview_writes_no_bytecode_beside_the_programs(tmp_path):
     )
 
     names = sorted(path.name for path in scripts.iterdir())
-    assert (completed.returncode, names) == (
-        0,
-        sorted(["ribbon-uninstall-full.py", "ribbon-settings.py"]),
-    )
+    assert (completed.returncode, names) == (0, programs)
 
 
 def test_uninstall_leaves_the_settings_as_they_are_when_every_entry_is_gone(

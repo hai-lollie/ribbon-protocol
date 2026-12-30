@@ -562,10 +562,10 @@ def recorded_settings(data: bytes, name: str) -> tuple[list[str], list[str], boo
     return rules, marks, made
 
 
-def settings_program() -> ModuleType:
-    """Load ribbon-settings.py from beside this program."""
-    path = Path(__file__).resolve().parent / "ribbon-settings.py"
-    spec = importlib.util.spec_from_file_location("ribbon_settings", path)
+def program_beside(name: str) -> ModuleType:
+    """Load a program from beside this one."""
+    path = Path(__file__).resolve().parent / name
+    spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
     module = importlib.util.module_from_spec(spec)
     # A preview writes nothing: no bytecode beside the template's programs.
     sys.dont_write_bytecode = True
@@ -582,7 +582,7 @@ def plan_settings(plan: list[dict[str, object]]) -> list[str]:
             refuse(f"invalid settings record: {record}; nothing removed")
         return []
     rules, marks, made = recorded_settings(content, record)
-    tool = settings_program()
+    tool = program_beside("ribbon-settings.py")
     try:
         seen, data = tool.settings_at(root_fd, LOCAL_NAME)
         settings = tool.parsed(data, LOCAL_NAME) if seen != "absent" else {}
@@ -834,6 +834,12 @@ def uninstall() -> None:  # noqa: C901
     print(f"  {instance} (the instance: its plans, cards, reports and step files)")
     for label in left:
         print(f"  {label}")
+    records = os.path.join(instance, "docs/llm-context")
+    launches = program_beside("ribbon-launch-lines.py").open_launches(records)
+    if launches:
+        print(f"Open launch lines of the records in {records}:")
+    for row in launches:
+        print(f"  {row}")
     if pointer_reason == "":
         print(f"Would commit the pointer line's removal as '{POINTER_COMMIT_SUBJECT}'.")
 

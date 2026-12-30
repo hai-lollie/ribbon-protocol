@@ -3107,6 +3107,12 @@ def test_the_watch_resumes_on_exit_0_only(render_repository):
     assert "only exit 0 resumes the session" in step
 
 
+def test_coder_control_writes_the_launch_line_in_the_templates_form(render_repository):
+    step = flat_step(render_repository, "ribbon-architect-coders")
+
+    assert 'in the one form of `_orchestration.md`, "Launch lines"' in step
+
+
 def test_a_card_without_a_size_reaches_the_plan_step(render_repository):
     _, plan_starts_when = repository_seat_lists()["ribbon-architect-plan"]
     step = flat_step(render_repository, "ribbon-architect-coders")

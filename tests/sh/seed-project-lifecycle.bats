@@ -827,7 +827,7 @@ a project line inside the block'
   mkdir -p "${physical}"
   ln -s "${physical}" "${SANDBOX}/entry"
   cp "${SEEDER}" "${RIBBON_HOME}/scripts/ribbon-uninstall-full.py" \
-    "${RIBBON_HOME}/scripts/ribbon-settings.py" "${physical}/"
+    "${RIBBON_HOME}/scripts/ribbon-settings.py" "${RIBBON_HOME}/scripts/ribbon-launch-lines.py" "${physical}/"
   cp -R "${RIBBON_HOME}/scripts/lib" "${physical}/"
 
   run run_saving_streams "${SANDBOX}/stdout" "${SANDBOX}/stderr" \
@@ -848,7 +848,7 @@ a project line inside the block'
   # The installer, its library, its program and a secrets.py holding only a docstring, together.
   mkdir -p "${copied}/scripts"
   cp "${SEEDER}" "${RIBBON_HOME}/scripts/ribbon-uninstall-full.py" \
-    "${RIBBON_HOME}/scripts/ribbon-settings.py" "${copied}/scripts/"
+    "${RIBBON_HOME}/scripts/ribbon-settings.py" "${RIBBON_HOME}/scripts/ribbon-launch-lines.py" "${copied}/scripts/"
   cp -R "${RIBBON_HOME}/scripts/lib" "${copied}/scripts/"
   printf '%s\n' '"""A file that shadows the standard module."""' > "${copied}/scripts/secrets.py"
 

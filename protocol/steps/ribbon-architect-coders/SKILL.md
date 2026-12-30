@@ -33,8 +33,8 @@ A launch line closed as merged, stopped or superseded chooses no phase: the card
    harness but Claude Code as `prompt-only`.
 4. Write the launch line and start the agent in one command:
    `printf '%s\n' '<the launch line>' >> <the record> && <the start command>`. When the start fails, close the line
-   as not started, with the failure. The line names the card, its revision,
-   its branch, the resolved commit and the agent. Inside Herdr, the start is ribbon-architect-launch's.
+   as not started, with the failure. The line is in the one form of
+   `_orchestration.md`, "Launch lines". Inside Herdr, the start is ribbon-architect-launch's.
 
 ## Watch
 
