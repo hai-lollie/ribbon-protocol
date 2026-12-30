@@ -199,6 +199,10 @@ UNCLEAR_NAMES = {
     "an-alias": "a: &b ribbon-x\nname: *b",
     "an-explicit-key": "? name\n: ribbon-x",
     "a-merge-key": "<<: {name: ribbon-x}",
+    "a-merged-alias": "a: &b\n  name: ribbon-x\n<<: *b",
+    "an-alias-as-the-key": "a: &b name\n*b : ribbon-x",
+    "an-explicit-key-of-an-alias": "a: &b ribbon-x\n? name\n: *b",
+    "a-merged-escape": 'a: &b\n  name: "\\x72ibbon-x"\n<<: *b',
 }
 
 
@@ -219,6 +223,7 @@ OTHER_NAMES = {
     "a-comment": "# name: ribbon-x\nname: x",
     "another-key": "nickname: ribbon-x\nname: x",
     "a-flow-mapping": "{name: x}",
+    "a-merged-alias": "a: &b\n  model: y\n<<: *b\nname: x",
     "nothing": "",
 }
 

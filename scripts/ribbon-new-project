@@ -112,8 +112,8 @@ HOOK_WAITS_FOR_THE_STEPS=0
 
 # On every exit: remove the work dir and the rules move's staging directory.
 cleanup_work_dir() {
-  local status=$?
-  ((status == 0 || HOOK_WAITS_FOR_THE_STEPS == 0)) || say_how_to_recover
+  # Not the exit status: it is 0 here when a signal ended the run.
+  ((HOOK_WAITS_FOR_THE_STEPS == 0)) || say_how_to_recover
   [[ -z "${RULES_MOVE_STAGING_DIR}" ]] || rm -rf "${RULES_MOVE_STAGING_DIR}"
   [[ -z "${RENDER_WORK_DIR}" ]] || rm -rf "${RENDER_WORK_DIR}"
 }

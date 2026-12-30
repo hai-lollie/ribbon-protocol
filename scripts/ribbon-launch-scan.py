@@ -54,7 +54,7 @@ NAME = re.compile(
     r"[\"']?name[\"']?\s*:\s*(?:[>|][-+\d]*\s*)?(?:#[^\n]*\s*)?(.*)", re.DOTALL
 )
 # YAML that this scan does not resolve: a flow mapping, a `?` key, a tag, an escape...
-UNREAD_KEY = re.compile(r"[{?:&!]|<<|\"[^\"]*\\")
+UNREAD_KEY = re.compile(r"[{?:&!*]|<<|\"[^\"]*\\")
 UNREAD_NAME = re.compile(r"[&!*]|\"[^\"]*\\")
 
 
@@ -124,7 +124,7 @@ def names_a_protocol_skill(front: str) -> bool | None:
         if name:
             unclear |= bool(UNREAD_NAME.match(name[1]))
         elif UNREAD_KEY.match(entry):
-            unclear |= "ribbon-" in entry.casefold() or "\\" in entry
+            unclear |= "ribbon-" in front.casefold() or "\\" in front
     return None if unclear else False
 
 

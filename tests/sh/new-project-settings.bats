@@ -128,15 +128,18 @@ stop_an_update_that_replaces_the_hook() {
 # A copy of the template whose PROGRAM stops at a write of a list that names WORD.
 make_a_template_that_stops() {
   local program="$1" word="$2" copy="${SANDBOX}/template"
+  local stop="${3:-sys.exit(\"ribbon-seed-project: stopped at ${word}\")}"
   mkdir "${copy}"
   cp -R "${RIBBON_HOME}"/{docs,protocol,scripts,VERSION} "${copy}/"
   mv "${copy}/scripts/${program}" "${copy}/scripts/whole-${program}"
   cat > "${copy}/scripts/${program}" << PY
+import os
 import runpy
+import signal
 import sys
 
 if sys.argv[1] == "write" and b"${word}" in open(sys.argv[-1], "rb").read():
-    sys.exit("ribbon-seed-project: stopped at ${word}")
+    ${stop}
 runpy.run_path(__file__.replace("${program}", "whole-${program}"), run_name="__main__")
 PY
 }
@@ -310,6 +313,17 @@ stop_a_first_install_at_the_step_files() {
   local installer="${SANDBOX}/template/scripts/ribbon-new-project"
   assert_line "  ${installer} --update example-project --projects ${PROJECTS}"
   assert_line "  ${installer} --uninstall example-project --projects ${PROJECTS}"
+}
+
+@test 'an install that a signal ends at the step files prints the command that completes it' {
+  new_sandbox
+  make_a_template_that_stops ribbon-bound-writes.py SKILL.md 'os.kill(os.getppid(), signal.SIGTERM)'
+  local installer="${SANDBOX}/template/scripts/ribbon-new-project"
+
+  INSTALLER="${installer}" run install example-project "${SANDBOX}/repos/example-project"
+
+  assert_failure 143
+  assert_line "  ${installer} --update example-project --projects ${PROJECTS}"
 }
 
 @test 'an install that stops before its hook names no way out of a block' {
