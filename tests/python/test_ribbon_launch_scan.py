@@ -420,3 +420,113 @@ def test_scan_beside_no_record_cannot_tell(project, scan, tmp_path):
 
     assert code == 2
     assert output == f"cannot tell: {tmp_path}/template (no install's record)\n"
+
+
+def rewrite(path, old, new):
+    text = path.read_text()
+    assert old in text
+    path.write_text(text.replace(old, new))
+
+
+@pytest.mark.parametrize("record", [FULL_RECORD, STANDALONE_RECORD])
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("hook\0PreToolUse", "hook\0PostToolUse"),
+        ("deny\0", "future-deny\0"),
+        (digest(HOOK), "no digest"),
+        (digest(RULES[0]), "0" * 64),
+        (RULES[1], RULES[0]),
+        (
+            f"deny\0{RULES[0]}\0",
+            f"created-settings\0another.json\0{'0' * 64}\0deny\0{RULES[0]}\0",
+        ),
+    ],
+    ids=["hook name", "row kind", "digest", "deny digest", "deny name", "settings"],
+)
+def test_scan_cannot_tell_when_a_row_of_the_record_is_malformed(
+    tmp_path, project, scan, record, old, new
+):
+    install = tmp_path / "install"
+    an_install(install, record)
+    rewrite(install / record, old, new)
+
+    code, output = scan(project, install=install)
+
+    assert code == 2
+    assert f"cannot tell: {install / record} (not an install's record)" in output
+
+
+@pytest.mark.parametrize("record", [FULL_RECORD, STANDALONE_RECORD])
+def test_scan_cannot_tell_when_the_record_repeats_a_row(
+    tmp_path, project, scan, record
+):
+    install = tmp_path / "install"
+    an_install(install, record)
+    row = f"deny\0{RULES[0]}\0{digest(RULES[0])}\0"
+    rewrite(install / record, row, row * 2)
+
+    reason = f"cannot tell: {install / record} (not an install's record)\n"
+    assert scan(project, install=install) == (2, reason)
+
+
+def test_scan_cannot_tell_when_a_standalone_record_holds_a_file_row(
+    tmp_path, project, scan
+):
+    install = tmp_path / "instance"
+    an_install(install, STANDALONE_RECORD)
+    path = install / STANDALONE_RECORD
+    path.write_text(f"{path.read_text()}file\0a-file\0{'0' * 64}\0")
+
+    reason = f"cannot tell: {path} (not an install's record)\n"
+    assert scan(project, install=install) == (2, reason)
+
+
+def test_scan_takes_the_two_hooks_that_a_stopped_update_leaves(tmp_path, project, scan):
+    install = tmp_path / "instance"
+    an_install(install, STANDALONE_RECORD)
+    path = install / STANDALONE_RECORD
+    path.write_text(f"{path.read_text()}hook\0PreToolUse\0{'0' * 64}\0")
+
+    assert scan(project, install=install) == (0, CLEAN)
+
+
+def test_scan_takes_no_step_from_a_row_of_another_kind(project, scan):
+    rewrite(project / FULL_RECORD, "file\0", "block\0")
+
+    reason = f"cannot tell: {project / FULL_RECORD} (names no step file)\n"
+    assert scan(project) == (2, reason)
+
+
+def test_scan_cannot_tell_when_a_row_of_the_sums_is_malformed(tmp_path, project, scan):
+    install = tmp_path / "instance"
+    an_install(install, STANDALONE_RECORD)
+    sums = install / ".ribbon/skills/SHA256SUMS"
+    sums.write_text(sums.read_text() + "see ribbon-any-gate/SKILL.md\n")
+
+    reason = f"cannot tell: {sums} (not a list of sums)\n"
+    assert scan(project, install=install) == (2, reason)
+
+
+def test_scan_cannot_tell_when_a_listed_step_file_is_a_link(project, scan, tmp_path):
+    step = project / ".ribbon/skills/ribbon-any-gate/SKILL.md"
+    step.unlink()
+    step.symlink_to(write(tmp_path / "outside-step", "a step\n"))
+
+    assert scan(project) == (2, f"cannot tell: {step} (a link)\n")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every file")
+def test_scan_cannot_tell_when_a_listed_step_file_is_unreadable(project, scan):
+    step = project / ".ribbon/skills/ribbon-any-gate/SKILL.md"
+    step.chmod(0)
+
+    assert scan(project) == (2, f"cannot tell: {step} (Permission denied)\n")
+
+
+def test_scan_of_a_record_without_the_projects_own_deny_rules_is_clean(project, scan):
+    path = project / FULL_RECORD
+    for rule in RULES:
+        rewrite(path, f"deny\0{rule}\0{digest(rule)}\0", "")
+
+    assert scan(project) == (0, CLEAN)

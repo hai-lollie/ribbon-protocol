@@ -39,12 +39,52 @@ RECORDS = (
     (RECEIPT, "ribbon-full-install-receipt-v2", RECEIPT),
     (".ribbon/settings-record", "ribbon-standalone-settings-record-v1", SUMS),
 )
+FILE_KINDS = ("file", "block", "created-block")
+STEP = re.compile(r"\.ribbon/skills/(ribbon-[^/]+)/SKILL\.md")
+DIGEST = re.compile(r"[0-9a-f]{64}")
 LIMIT = 1024 * 1024
 
 
 def shown(path: str) -> str:
     """Return the path as a report line holds it: one line, printable."""
     return path if path.isprintable() else ascii(path)
+
+
+def record_rows(path: str, version: str) -> list[tuple[str, str, str]]:
+    """Return a record's rows of kind, name and digest; raise OSError on any other."""
+    fields = content(path).decode("utf-8", "surrogateescape").split("\0")
+    rows = list(zip(fields[1:-1:3], fields[2:-1:3], fields[3:-1:3]))
+    sound = fields[0] == version and len(fields) % 3 == 2 and not fields[-1]
+    full = version == RECORDS[0][1]
+    # An update that stopped can leave a standalone record with two hooks.
+    by_mark = () if full else ("hook",)
+    keys = {(kind, mark if kind in by_mark else name) for kind, name, mark in rows}
+    sound &= len(keys) == len(rows)
+    settings = ".claude/settings.json" if full else ".claude/settings.local.json"
+    names = {"hook": "PreToolUse", "created-settings": settings}
+    for kind, name, mark in rows:
+        if kind == "deny":
+            sound &= name.isprintable() and mark == digest(name)
+        elif kind in names:
+            sound &= name == names[kind]
+        else:
+            sound &= full and kind in FILE_KINDS
+        sound &= DIGEST.fullmatch(mark) is not None
+    if not sound:
+        raise OSError(0, "not an install's record")
+    return rows
+
+
+def listed_files(path: str) -> list[str]:
+    """Return the paths that a SHA256SUMS lists; raise OSError on a malformed row."""
+    names = []
+    text = content(path).decode("utf-8", "surrogateescape").removesuffix("\n")
+    for row in text.split("\n"):
+        mark, gap, name = row.partition("  ")
+        if not DIGEST.fullmatch(mark) or not gap or not name:
+            raise OSError(0, "not a list of sums")
+        names.append(f".ribbon/skills/{name}")
+    return names
 
 
 def content(path: str) -> bytes:
@@ -125,21 +165,32 @@ class Scan:
             if not os.path.lexists(path):
                 continue
             try:
-                fields = content(path).decode("utf-8", "surrogateescape").split("\0")
-                if fields[0] != version or len(fields) % 3 != 2 or fields[-1]:
-                    raise OSError(0, "not an install's record")
-                path = os.path.join(install, listing)
-                steps = content(path).decode("utf-8", "surrogateescape")
-                ids = set(re.findall(r"(?<=[/ ])(ribbon-[^/\0\n]+)/SKILL\.md\b", steps))
+                rows = record_rows(path, version)
+                files = [file for kind, file, _ in rows if kind == "file"]
+                if listing != name:
+                    path = os.path.join(install, listing)
+                    files = listed_files(path)
+                ids = {step[1] for step in map(STEP.fullmatch, files) if step}
                 if not ids:
                     raise OSError(0, "names no step file")
             except OSError as error:
                 self.cannot_tell(path, error.strerror)
                 return None, set()
-            rows = zip(fields[1:-1:3], fields[3:-1:3])
-            return {mark for kind, mark in rows if kind == "hook"}, ids
+            return {mark for kind, _, mark in rows if kind == "hook"}, ids
         self.cannot_tell(install, "no install's record")
         return None, set()
+
+    def step_file(self, step: str, unlinked: str) -> None:
+        """Note a listed step file that is missing, reached by a link, or unreadable."""
+        if not os.path.lexists(step):
+            self.findings.append(f"missing step file: {shown(step)}")
+        elif os.path.realpath(step) != unlinked:
+            self.cannot_tell(step, "a link")
+        else:
+            try:
+                content(step)
+            except OSError as error:
+                self.cannot_tell(step, error.strerror)
 
     def enforcement(self, install: str, seat: str, home: str) -> None:
         """Name each deny rule and the hook that the seat's settings lack."""
@@ -158,9 +209,9 @@ class Scan:
             hooks += entries
         recorded, ids = self.recorded(install)
         for name in sorted(ids):
-            step = os.path.join(install, ".ribbon/skills", name, "SKILL.md")
-            if not os.path.isfile(step):
-                self.findings.append(f"missing step file: {shown(step)}")
+            step_name = f".ribbon/skills/{name}/SKILL.md"
+            step = os.path.join(install, step_name)
+            self.step_file(step, os.path.join(os.path.realpath(install), step_name))
             if f"Skill({name})" not in deny:
                 self.findings.append(f"missing deny rule: {shown(f'Skill({name})')}")
         if recorded == set():

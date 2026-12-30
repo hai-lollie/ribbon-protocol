@@ -3085,27 +3085,26 @@ def test_coder_control_scans_before_a_resume(render_repository):
     assert "A resume runs the launch scan first" in step
 
 
-@pytest.mark.parametrize(
-    ("step_id", "order"),
-    [
-        (
-            "ribbon-architect-launch",
-            "run the launch scan of coder control's Start, then write the launch line",
-        ),
-        (
-            "ribbon-architect-watch",
-            "Before a stopped session resumes, run the launch scan of coder control's",
-        ),
-    ],
-)
-def test_a_herdr_step_runs_coder_controls_scan_first(step_id, order, render_repository):
-    assert order in flat_step(render_repository, step_id)
+@pytest.mark.parametrize("name", ["coders", "launch", "watch"])
+def test_a_step_that_starts_or_resumes_an_agent_holds_the_scans_command(
+    name, render_repository
+):
+    step = flat_step(render_repository, f"ribbon-architect-{name}")
+
+    command = "python3 -I .ribbon/skills/programs/ribbon-launch-scan.py"
+    assert f"`{command} <the agent's folder>` (standalone: the instance's" in step
+
+
+def test_the_launch_step_starts_an_agent_on_exit_0_only(render_repository):
+    step = flat_step(render_repository, "ribbon-architect-launch")
+
+    assert "Only on exit 0, write the launch line and start the agent" in step
 
 
 def test_the_watch_resumes_on_exit_0_only(render_repository):
     step = flat_step(render_repository, "ribbon-architect-watch")
 
-    assert "only its exit 0 resumes the session" in step
+    assert "only exit 0 resumes the session" in step
 
 
 def test_a_card_without_a_size_reaches_the_plan_step(render_repository):
