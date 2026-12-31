@@ -3116,6 +3116,21 @@ def test_a_start_outside_herdr_runs_the_scan_too(step, render_repository):
     assert "starts: only its exit 0 starts it." in text
 
 
+@pytest.mark.parametrize(
+    ("step", "run", "end"),
+    [
+        ("review", "<plan-id>/review-<cycle>", "its verdict"),
+        ("security", "<adr-id>/security-<run>", "its report's status"),
+    ],
+)
+def test_a_review_start_writes_a_launch_line_too(step, run, end, render_repository):
+    text = flat_step(render_repository, f"ribbon-architect-{step}")
+
+    assert "Then write the run's launch line and start the" in text
+    assert f"as step 4 of that Start says, with `{run}` as its id." in text
+    assert f"close the line as `stopped: <{end}>`." in text
+
+
 def test_coder_control_writes_the_launch_line_in_the_templates_form(render_repository):
     step = flat_step(render_repository, "ribbon-architect-coders")
 

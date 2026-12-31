@@ -317,7 +317,7 @@ stop_a_first_install_at_the_step_files() {
 
 @test 'an install that a signal ends at the step files prints the command that completes it' {
   new_sandbox
-  make_a_template_that_stops ribbon-bound-writes.py SKILL.md 'os.kill(os.getppid(), signal.SIGTERM)'
+  make_a_template_that_stops ribbon-bound-writes.py SKILL.md 'sys.exit(os.kill(os.getppid(), signal.SIGTERM))'
   local installer="${SANDBOX}/template/scripts/ribbon-new-project"
 
   INSTALLER="${installer}" run install example-project "${SANDBOX}/repos/example-project"
@@ -326,13 +326,78 @@ stop_a_first_install_at_the_step_files() {
   assert_line "  ${installer} --update example-project --projects ${PROJECTS}"
 }
 
-@test 'an install that stops before its hook names no way out of a block' {
+@test 'an install that stops at the step files prints its coding rules in the command that completes it' {
   new_sandbox
-  make_a_template_that_stops ribbon-bound-writes.py settings-record
+  mkdir -p "${HOME}/.claude/rules"
+  printf '# Mine\n' > "${HOME}/.claude/rules/my rule.md"
+  make_a_template_that_stops ribbon-bound-writes.py SKILL.md
+  local installer="${SANDBOX}/template/scripts/ribbon-new-project"
 
-  INSTALLER="${SANDBOX}/template/scripts/ribbon-new-project" run install example-project "${SANDBOX}/repos/example-project"
+  INSTALLER="${installer}" run install example-project "${SANDBOX}/repos/example-project" \
+    --rule testing --import-rules 'my rule.md'
 
   assert_failure
+  assert_line "  ${installer} --update example-project --projects ${PROJECTS} --rule testing --import-rules my\\ rule.md"
+}
+
+@test 'a --force that stops before the settings record says that the kept hook blocks' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  install example-project "${repo}"
+  make_a_template_that_stops ribbon-bound-writes.py settings-record
+  local installer="${SANDBOX}/template/scripts/ribbon-new-project"
+
+  INSTALLER="${installer}" run install example-project "${repo}" --force
+
+  assert_failure
+  assert_line "  ${installer} --update example-project --projects ${PROJECTS}"
+}
+
+@test 'an update after a --force that stopped before the settings record completes it' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  install example-project "${repo}"
+  make_a_template_that_stops ribbon-bound-writes.py settings-record
+  INSTALLER="${SANDBOX}/template/scripts/ribbon-new-project" run install example-project "${repo}" --force
+  assert_failure
+
+  run install example-project --update
+
+  assert_success
+  run_the_hook "${repo}"
+  assert_success
+}
+
+# An install, or an update with no project path, that stops where the program and the word say.
+stop_a_run_whose_hook_blocks_nothing() {
+  make_a_template_that_stops "$1" "$2" || return 1
+  INSTALLER="${SANDBOX}/template/scripts/ribbon-new-project" run install example-project "$3"
+  assert_failure || return 1
+  assert_output --partial "ribbon-new-project: stopped at $2"
+}
+
+@test 'an install that stops before its hook names no way out of a block' {
+  new_sandbox
+
+  stop_a_run_whose_hook_blocks_nothing ribbon-bound-writes.py settings-record "${SANDBOX}/repos/example-project"
+
+  refute_output --partial "Ribbon's hook"
+}
+
+@test 'an install that stops at the settings file names no way out of a block' {
+  new_sandbox
+
+  stop_a_run_whose_hook_blocks_nothing ribbon-settings.py Skill "${SANDBOX}/repos/example-project"
+
+  refute_output --partial "Ribbon's hook"
+}
+
+@test 'an update that stops with every step file whole names no way out of a block' {
+  new_sandbox
+  install example-project "${SANDBOX}/repos/example-project"
+
+  stop_a_run_whose_hook_blocks_nothing ribbon-bound-writes.py SKILL.md --update
+
   refute_output --partial "Ribbon's hook"
 }
 

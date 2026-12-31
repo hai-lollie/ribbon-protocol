@@ -408,9 +408,10 @@ The settings, `.claude/settings.local.json`, hold one `Skill(<id>)` deny rule fo
 a `PreToolUse` hook that stops every tool call while a step file differs from `SHA256SUMS`, or
 while `sha256sum` is not on the `PATH`. The hook finds a changed or half-written step file;
 whoever can change `SHA256SUMS` too passes it. A run writes the hook before the step files: when
-it stops in between, the hook blocks every call on purpose, until `--update` completes the
-install or `--uninstall --remove-ribbon` removes it. The run prints both commands, unless the
-machine or a kill signal ended it. The install records its own entries in the instance's
+it stops and leaves a step file missing or changed, the hook blocks every call on purpose, until
+`--update` completes the install or `--uninstall --remove-ribbon` removes it. The run then prints
+both commands, the first with the coding rules you chose, unless the machine or a kill signal
+ended it. The install records its own entries in the instance's
 `.ribbon/settings-record`: a rule or a hook that was there before stays yours. An install, an
 update and an uninstall that change the file write it as two-space JSON: every value of yours
 stays, its layout may not, nor a list that the uninstall leaves empty. A project has one

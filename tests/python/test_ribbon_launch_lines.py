@@ -69,6 +69,7 @@ FENCES = {
     "tildes": "~~~\n{}\n~~~~\n",
     "a-shorter-mark-inside": "````\n```\n{}\n````\n",
     "an-info-string-inside": "```\n``` text\n{}\n```\r\n",
+    "after-an-item": "- a\n```\n{}\n```\n",
     "indented": "  ```\n{}\n   ```\n",
 }
 
@@ -83,6 +84,26 @@ def test_only_a_line_outside_a_fenced_example_is_named(named, fence):
 @pytest.mark.parametrize("start", ["```\n", "~~~\n```\n"])
 def test_a_fence_that_never_closes_hides_no_line(named, start):
     assert named(start + LINE + "open\n") == [f"x-orchestration.md: {LINE[2:]}open"]
+
+
+ITEMS = {
+    "a-fence-beside-the-mark": "- ```\n  a\n  ```\n",
+    "a-number": "1. a\n\n   ```\n   b\n",
+    "a-second-line": "- a\nb\n  ```\n  c\n",
+    "a-second-paragraph": "- a\n\n  b\n  ```\n  c\n",
+    "indented": " - a\n   ```\n   b\n",
+}
+
+
+@pytest.mark.parametrize("item", ITEMS.values(), ids=ITEMS)
+def test_a_fence_of_a_list_item_hides_no_line_after_the_item(named, item):
+    text = f"{item}\n{LINE}open\n\n```\na\n```\n"
+
+    assert named(text) == [f"x-orchestration.md: {LINE[2:]}open"]
+
+
+def test_an_indented_fence_after_the_list_hides_its_lines(named):
+    assert named(f"- a\n\nb\n  ```\n{LINE}open\n  ```\n") == []
 
 
 def test_an_inline_code_span_opens_no_fence(named):

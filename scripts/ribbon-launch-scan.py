@@ -47,14 +47,23 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 LIMIT = 1024 * 1024
 FOLDERS = 10_000
 FRONT = re.compile(
-    r"\A\ufeff?\s*---[ \t]*\r?\n(.*?)(?:^---|\Z)", re.DOTALL | re.MULTILINE
+    r"\A\ufeff?\s*---[ \t]*\r?\n(.*?)(?:^---[ \t]*\r?$|\Z)", re.DOTALL | re.MULTILINE
 )
+# What can stand before a key: the `?` mark, a tag, an anchor.
+MARKS = r"(?:\?\s+|[&!]\S*\s+)*"
 # The top-level key, then its value after a block mark and a comment.
 NAME = re.compile(
-    r"[\"']?name[\"']?\s*:\s*(?:[>|][-+\d]*\s*)?(?:#[^\n]*\s*)?(.*)", re.DOTALL
+    MARKS + r"[\"']?name[\"']?\s*:\s*(?:[>|][-+\d]*\s*)?(?:#[^\n]*\s*)?(.*)",
+    re.DOTALL,
 )
-# YAML that this scan does not resolve: a flow mapping, a `?` key, a tag, an escape...
-UNREAD_KEY = re.compile(r"[{?:&!*]|<<|\"[^\"]*\\")
+# A key that can be `name` and that this scan does not resolve: an alias, an escape...
+UNREAD_KEY = re.compile(MARKS + r"(?:[*{>|#]|\"[^\"]*\\)")
+FLOW = re.compile(r"(?:[&!]\S*\s+)*\{(.*)\}\s*(?:#[^\n]*)?", re.DOTALL)
+# A part of a flow mapping: a quoted text, a comment, or one character.
+FLOW_PART = re.compile(
+    r"(?<![^\s:,{\[])(?:\"(?:\\.|[^\"\\])*\"|'(?:''|[^'])*')|(?<!\S)#[^\n]*|.",
+    re.DOTALL,
+)
 UNREAD_NAME = re.compile(r"[&!*]|\"[^\"]*\\")
 
 
@@ -105,27 +114,48 @@ def protocol_name(name: str) -> bool:
     return name.casefold().startswith("ribbon-")
 
 
+def flow_entries(mapping: str) -> Iterator[str]:
+    """Yield each entry of a flow mapping, a nested one whole, comments left out."""
+    depth, entry = 0, ""
+    for part in FLOW_PART.findall(mapping):
+        depth += (part in "{[") - (part in "}]")
+        if part == "," and depth == 0:
+            yield entry.strip()
+            entry = ""
+        elif not part.startswith("#"):
+            entry += part
+    yield entry.strip()
+
+
 def top_level(front: str) -> Iterator[str]:
     """Yield each top-level entry with its deeper lines, comment lines left out."""
     lines = [line for line in front.splitlines() if line.split("#")[0].strip()]
+    flow = FLOW.fullmatch("\n".join(lines))
+    if flow:
+        yield from flow_entries(flow[1])
+        return
     margins = [len(line) - len(line.lstrip()) for line in lines]
-    starts = [i for i, margin in enumerate(margins) if margin <= margins[0]]
+    # A line that starts with a colon is the value of the `?` key above it.
+    keys = [line.split()[0] != ":" for line in lines]
+    starts = [i for i, key in enumerate(keys) if key and margins[i] <= margins[0]]
     for start, end in zip(starts, [*starts[1:], len(lines)]):
         yield "\n".join(line.strip() for line in lines[start:end])
 
 
 def names_a_protocol_skill(front: str) -> bool | None:
     """Return whether the front matter's name is the protocol's; None when unclear."""
-    unclear = False
+    if "ribbon-" not in front.casefold() and "\\" not in front:
+        return False
+    named = merged = unclear = False
     for entry in top_level(front):
         name = NAME.match(entry)
         if name and protocol_name(name[1].lstrip("\"' \t")):
             return True
-        if name:
-            unclear |= bool(UNREAD_NAME.match(name[1]))
-        elif UNREAD_KEY.match(entry):
-            unclear |= "ribbon-" in front.casefold() or "\\" in front
-    return None if unclear else False
+        named |= bool(name)
+        merged |= entry.startswith("<<")
+        unclear |= bool(UNREAD_NAME.match(name[1]) if name else UNREAD_KEY.match(entry))
+    # A merge gives a name only to a mapping that has none of its own.
+    return None if unclear or (merged and not named) else False
 
 
 def content(path: str) -> bytes:
@@ -161,7 +191,8 @@ class Scan:
             if named or not absent or os.path.lexists(root):
                 self.cannot_tell(root, error.strerror)
             return
-        commands = root.endswith("commands")
+        # A root that the caller names is a skill folder, whatever its own name is.
+        commands = not named and root.endswith("commands")
         for name in names:
             entry = os.path.join(root, name)
             if protocol_name(name):
@@ -181,9 +212,10 @@ class Scan:
         walk = os.walk(entry, onerror=self.unread_folder, followlinks=True)
         for folder, names, files in walk:
             real = os.path.realpath(folder)
-            if real in seen:
+            # A second path to a folder: only its own name is new.
+            again = real in seen
+            if again:
                 names.clear()
-                continue
             seen.add(real)
             if len(seen) > FOLDERS:
                 self.cannot_tell(entry, f"over {FOLDERS} folders")
@@ -196,7 +228,7 @@ class Scan:
                     continue
                 if protocol_name(os.path.basename(called)):
                     self.findings.append(f"foreign entry: {shown(called)}")
-                else:
+                elif not again:
                     self.front_matter(path)
 
     def front_matter(self, path: str) -> None:

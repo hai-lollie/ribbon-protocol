@@ -14,6 +14,8 @@ Before the brief, make the run's snapshot: each draft ADR, diagram and reference
 and its `sha256sum`, listed in the brief.
 
 Outside Herdr too, run the launch scan of coder control's Start (ribbon-architect-coders) before the engineer starts:
-only its exit 0 starts it.
+only its exit 0 starts it. Then write the run's launch line and start the engineer in one command, as step 4 of that
+Start says, with `<adr-id>/security-<run>` as its id. When the run ends, close the line as
+`stopped: <its report's status>`.
 
 Next step: when the senior architect accepts the design, the plan, ribbon-architect-plan.

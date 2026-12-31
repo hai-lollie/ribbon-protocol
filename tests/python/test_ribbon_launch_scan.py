@@ -172,6 +172,19 @@ FOREIGN_SKILLS = {
     "an-indented-front": ("skills/x/SKILL.md", "---\n  a: b\n  name: ribbon-x\n---\n"),
     "an-open-front": ("skills/x/SKILL.md", "\ufeff---\nname: ribbon-x"),
     "deeper": ("skills/x/y/SKILL.md", "---\nname: ribbon-x\n---\n"),
+    "a-flow-mapping": (
+        "skills/x/SKILL.md",
+        "---\n{description: 'a, }', # c, }\n name: ribbon-x, a: b}\n---\n",
+    ),
+    "an-anchor-before-the-key": (
+        "skills/x/SKILL.md",
+        "---\n&a name: ribbon-x\n---\n",
+    ),
+    "an-explicit-key": ("skills/x/SKILL.md", "---\n? name\n: ribbon-x\n---\n"),
+    "a-key-that-starts-as-the-end-mark": (
+        "skills/x/SKILL.md",
+        "---\n---a: b\nname: ribbon-x\n---\n",
+    ),
     "a-command": ("commands/y.md", "---\nname: ribbon-x\n---\n"),
     "a-nested-command": ("commands/x/y.md", "---\nname: ribbon-x\n---\n"),
 }
@@ -190,14 +203,12 @@ def test_scan_names_a_skill_that_its_front_matter_calls_ribbon(
 
 
 UNCLEAR_NAMES = {
-    "a-flow-mapping": "{description: demo, name: ribbon-x}",
     "a-flow-mapping-with-an-escape": '{name: "\\x72ibbon-x"}',
     "an-escape": 'name: "\\x72ibbon-x"',
     "an-escape-in-the-key": '"n\\x61me": ribbon-x',
     "a-tag": "name: !!str ribbon-x",
-    "an-anchor-before-the-key": "&a name: ribbon-x",
     "an-alias": "a: &b ribbon-x\nname: *b",
-    "an-explicit-key": "? name\n: ribbon-x",
+    "a-folded-key": "? >-\n  name\n: ribbon-x",
     "a-merge-key": "<<: {name: ribbon-x}",
     "a-merged-alias": "a: &b\n  name: ribbon-x\n<<: *b",
     "an-alias-as-the-key": "a: &b name\n*b : ribbon-x",
@@ -222,8 +233,12 @@ OTHER_NAMES = {
     "a-later-part": "name: my-ribbon-x # not ribbon-y",
     "a-comment": "# name: ribbon-x\nname: x",
     "another-key": "nickname: ribbon-x\nname: x",
-    "a-flow-mapping": "{name: x}",
-    "a-merged-alias": "a: &b\n  model: y\n<<: *b\nname: x",
+    "a-flow-mapping": "{name: x, description: ribbon-x} # c",
+    "a-nested-flow-mapping": "{name: x, metadata: {a: b, name: ribbon-x}}",
+    "a-merged-alias": "a: &b\n  description: ribbon-x\n<<: *b\nname: x",
+    "a-later-part-after-the-end-mark": "name: x\n--- \r\nname: ribbon-x",
+    "another-escape": 'name: x\ndescription: "\\x72ibbon-x"',
+    "an-alias-with-no-protocol-name": "a: &b x\nname: *b",
     "nothing": "",
 }
 
@@ -249,11 +264,34 @@ def test_scan_names_a_protocol_name_below_an_entry(project, scan, file, named):
     assert scan(project) == (1, f"foreign entry: {project}/.claude/{named}\n")
 
 
+def test_scan_names_a_second_path_to_a_folder_by_its_own_name(project, scan):
+    group = write(project / ".agents/skills/x/a/SKILL.md").parent.parent
+    (group / "ribbon-z").symlink_to(group / "a")
+
+    assert scan(project) == (1, f"foreign entry: {group}/ribbon-z\n")
+
+
+def test_scan_names_a_skill_once_when_a_link_leads_back_to_it(project, scan):
+    skill = write(project / ".agents/skills/x/SKILL.md", "---\nname: ribbon-x\n---\n")
+    (skill.parent / "loop").symlink_to(skill.parent)
+
+    code, output = scan(project)
+
+    assert (code, output.count("\n")) == (1, 1)
+
+
+def test_scan_takes_a_note_in_an_extra_root_as_no_command(project, scan, tmp_path):
+    write(tmp_path / "my-commands/note.md", "---\nname: ribbon-x\n---\n")
+
+    assert scan("--root", tmp_path / "my-commands", project) == (0, CLEAN)
+
+
 def test_scan_takes_no_other_file_of_a_skill_as_a_protocol_skill(project, scan):
     text = "---\ndescription: not ribbon-x\n---\nname: ribbon-x\n"
     root = write(project / ".agents/skills/x/SKILL.md", text).parent
     write(root / "references/ribbon-colors.md", "---\nname: ribbon-x\n---\n")
     (root / "loop").symlink_to(root)
+    (root / "another-loop").symlink_to(root)
     (root.parent / "gone").symlink_to(project / "gone")
 
     assert scan(project) == (0, CLEAN)

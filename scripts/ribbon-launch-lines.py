@@ -14,6 +14,7 @@ START = "- Launch: "
 CLOSED = re.compile(r"; (?:merged|superseded|stopped: .+|not started: .+)\Z")
 # The mark that opens a fenced code block, or closes one when nothing follows it.
 FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*\Z)|~{3,})(.*)", re.DOTALL)
+ITEM = re.compile(r" {0,3}(?:[-+*]|\d{1,9}[.)])(?:\s|\Z)")
 LIMIT = 1024 * 1024
 
 
@@ -40,16 +41,23 @@ def unfenced(text: str) -> list[str]:
     lines: list[str] = []
     fenced: list[str] = []
     mark = ""
+    listed, after_blank = False, True
     for line in (line.rstrip(" \t\r") for line in text.split("\n")):
         fence = FENCE.match(line)
         if fenced:
             fenced.append(line)
             if fence and fence[1].startswith(mark) and not fence[2]:
                 fenced = []
-        elif fence:
+        elif fence and not (listed and line.startswith(" ")):
             mark, fenced = fence[1], [line]
         else:
+            # An indented fence after a list item can be the item's own: it hides none.
+            if ITEM.match(line):
+                listed = True
+            elif after_blank and line and not line[0].isspace():
+                listed = False
             lines.append(line)
+        after_blank = not line
     return lines + fenced
 
 

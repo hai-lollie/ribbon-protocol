@@ -108,27 +108,44 @@ MOVING_RULES_DIRECTORY_NOT_REMOVED=0
 RULES_MOVE_NOTE=''
 RULES_MOVE_STAGING_DIR=''
 GNU_REALPATH=''
-HOOK_WAITS_FOR_THE_STEPS=0
+STEPS_ARE_BEING_WRITTEN=0
 
 # On every exit: remove the work dir and the rules move's staging directory.
 cleanup_work_dir() {
   # Not the exit status: it is 0 here when a signal ended the run.
-  ((HOOK_WAITS_FOR_THE_STEPS == 0)) || say_how_to_recover
+  ((STEPS_ARE_BEING_WRITTEN == 0)) || ! hook_blocks_every_call || say_how_to_recover
   [[ -z "${RULES_MOVE_STAGING_DIR}" ]] || rm -rf "${RULES_MOVE_STAGING_DIR}"
   [[ -z "${RENDER_WORK_DIR}" ]] || rm -rf "${RENDER_WORK_DIR}"
 }
 trap cleanup_work_dir EXIT
 
-# The way out of a run that stopped after its hook and before its last step file.
+# Whether the settings file holds the hook now and the hook's own check of the step files fails.
+hook_blocks_every_call() {
+  local now="${RENDER_WORK_DIR}/settings-now" entries
+  entries="$(
+    run_settings check "${SETTINGS_PLAN_FILE}" 2> /dev/null > "${now}"
+    run_settings preview "${now}" 2> /dev/null
+  )" || return 1
+  [[ "${entries}" =~ (kept|own|retired)$'\thook\t' ]] || return 1
+  ! (cd "${INSTANCE}/.ribbon/skills" && sha256sum -c --quiet --strict SHA256SUMS) > /dev/null 2>&1
+}
+
+# The way out of a run that stopped before its last step file, with the coding rules it was given.
 say_how_to_recover() {
-  local installer projects
+  local installer projects name rules=''
   printf -v installer '%q' "${RIBBON_HOME}/scripts/ribbon-new-project"
   printf -v projects '%q' "${PROJECTS_DIR}"
+  for name in "${SELECTED_TEMPLATE_RULES[@]}"; do
+    printf -v rules '%s --rule %q' "${rules}" "${name}"
+  done
+  for name in "${SELECTED_USER_RULES[@]}"; do
+    printf -v rules '%s --import-rules %q' "${rules}" "${name}"
+  done
   cat >&2 << EOF
-The run stopped before it wrote every step file. Ribbon's hook can now block every tool call of
+The run stopped before it wrote every step file. Ribbon's hook now blocks every tool call of
 Claude Code in this project, on purpose. Complete the install, or preview its removal, which
 --remove-ribbon applies:
-  ${installer} --update ${PROJECT_NAME} --projects ${projects}
+  ${installer} --update ${PROJECT_NAME} --projects ${projects}${rules}
   ${installer} --uninstall ${PROJECT_NAME} --projects ${projects}
 EOF
 }
@@ -1284,7 +1301,6 @@ write_settings_entries() {
   settings_record_rows retired > "${RECORD_RENDER_FILE}"
   ((UPDATE == 1)) || plan_settings_record
   run_bound_writes write "${RECORD_MANIFEST_FILE}" > /dev/null
-  HOOK_WAITS_FOR_THE_STEPS=1
   run_settings write "${SETTINGS_MANIFEST_FILE}" > "${SETTINGS_CHANGES_FILE}"
 }
 
@@ -2390,6 +2406,7 @@ main() {
   validate_write_destinations
   refuse_an_unclean_work_tree
   refuse_tracked_local_settings
+  STEPS_ARE_BEING_WRITTEN=1
   rebuild_instance
   unpack_docs
   create_temporary_directory
@@ -2399,7 +2416,7 @@ main() {
   # The hook first: a run that stops at the step files leaves every call blocked.
   write_settings_entries
   write_step_files
-  HOOK_WAITS_FOR_THE_STEPS=0
+  STEPS_ARE_BEING_WRITTEN=0
   write_the_settings_record
   write_block
   ensure_pointer
