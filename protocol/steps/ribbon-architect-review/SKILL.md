@@ -10,8 +10,8 @@ The reviewer's brief and procedure are ribbon-reviewer-review; the five of Done,
 
 Before the review starts, audit the sessions of the plan's coders, once per brief's commit: `python3 -I
 .ribbon/skills/programs/ribbon-step-audit.py --commit <the brief's commit> <session>...` (standalone: the instance's, with
-no `--commit`). A session is a Claude Code session file or an OpenCode session id; every other harness is a limit that
-the record names. Write each line with a finding, `unknown` or `cannot tell` in the record, for the senior architect.
+no `--commit`). A session is a Claude Code session file or an OpenCode session id; every other harness, and a full
+install outside Git, is a limit that the record names. Write each line with a finding, `unknown` or `cannot tell` in the record, for the senior architect.
 
 <!-- ribbon:include parts/handlers/herdr/12-good-enough-and-the-review-ceiling.md -->
 
