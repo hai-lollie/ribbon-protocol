@@ -200,7 +200,7 @@ PY
   run --separate-stderr seed --update "${repo}" < /dev/null
 
   assert_success
-  assert_line "  .ribbon/        $(($(step_plan | wc -l) + 1)) step files written, $(($(wc -l < "${SANDBOX}/seat-plan"))) removed"
+  assert_line "  .ribbon/        $(($(step_plan | wc -l) + 2)) step files written, $(($(wc -l < "${SANDBOX}/seat-plan"))) removed"
   while IFS=$'\t' read -r path installed; do
     render_step_file "${path}" > "${SANDBOX}/step-expected"
     assert_files_equal "${SANDBOX}/step-expected" "${repo}/.ribbon/skills/${installed}"
@@ -495,6 +495,25 @@ launch_scan() {
   run --separate-stderr launch_scan "${repo}"
   assert_success
   assert_output "clean: no foreign ribbon- entry; Claude Code's deny rules and hook are set"
+}
+
+@test 'install commits the step audit, and it reads a session at the commit' {
+  new_repo
+  local repo="${SANDBOX}/example-project" installed=.ribbon/skills/programs/ribbon-step-audit.py commit
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  assert_files_equal "${RIBBON_HOME}/scripts/ribbon-step-audit.py" "${repo}/${installed}"
+  commit="$(git -C "${repo}" log -1 --format=%H -- "${installed}")"
+  {
+    printf '{"type":"assistant","sessionId":"s","timestamp":"t","message":{"content":[{"type":"tool_use",'
+    printf '"id":"1","name":"Bash","input":{"command":"git show %s:.ribbon/skills/ribbon-any-gate/SKILL.md"}}]}}\n' "${commit}"
+    printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"1"}]}}\n'
+  } > "${SANDBOX}/session.jsonl"
+
+  run --separate-stderr python3 -I "${repo}/${installed}" --commit "${commit}" "${SANDBOX}/session.jsonl"
+
+  assert_success
+  assert_output "read: ribbon-any-gate/SKILL.md at ${commit}; session s; t; agent main"
 }
 
 @test 'the launch scan of an install outside Git says not enforced' {

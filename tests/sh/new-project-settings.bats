@@ -905,3 +905,18 @@ PY
   assert_equal "$(hook_commands "${repo}")" "${command}"
   assert_equal "$(deny_rules "${repo}")" ''
 }
+
+@test 'the step audit of an instance is in its sums, and takes no commit' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" programs="${PROJECTS}/example-project/.ribbon/skills/programs"
+  run install example-project "${repo}"
+  assert_success
+  printf '{}\n' > "${SANDBOX}/session.jsonl"
+
+  run --separate-stderr python3 -I "${programs}/ribbon-step-audit.py" "${SANDBOX}/session.jsonl"
+
+  assert_failure 2
+  assert_output 'cannot tell: session.jsonl (no tool event)'
+  run --separate-stderr grep -c 'programs/ribbon-step-audit.py$' "${programs}/../SHA256SUMS"
+  assert_output '1'
+}

@@ -1033,11 +1033,13 @@ render_the_protocol() {
   # With no step file the sums would list nothing, and every reader would stop.
   ((${#STEP_FILES[@]} > 0)) || die "the template names no step file; nothing changed"
   refuse_a_core_that_names_other_steps
-  # The launch scan is no piece: its render is a copy of the program beside the installer.
+  # The scan and the audit are no pieces: each render is a copy of the program beside the installer.
   program="$(canonical_path "${BASH_SOURCE[0]}")" || die "cannot find the installer's own folder"
-  program="${program%/*}/ribbon-launch-scan.py"
-  STEP_FILES+=(programs/ribbon-launch-scan.py)
-  cp "${program}" "${STEP_RENDER_DIR}/step-${index}" || die "cannot read ${program}"
+  for path in ribbon-launch-scan.py ribbon-step-audit.py; do
+    STEP_FILES+=("programs/${path}")
+    cp "${program%/*}/${path}" "${STEP_RENDER_DIR}/step-${index}" || die "cannot read ${program%/*}/${path}"
+    index=$((index + 1))
+  done
   write_step_sums
 }
 

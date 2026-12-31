@@ -152,7 +152,7 @@ ribbon-protocol/
 │   ├── ribbon-new-project             the standalone install: a per-project instance, its update, --force and uninstall
 │   ├── ribbon-launch-lines.py         names the open launch lines of the records, for both uninstall programs
 │   ├── ribbon-launch-scan.py          names a foreign or unenforced protocol skill before a launch; both installs copy it
-│   ├── ribbon-step-audit.py          names each step file read of an agent's session
+│   ├── ribbon-step-audit.py          names each step file read of an agent's session; both installs copy it
 │   ├── ribbon-uninstall-full.py       the full uninstall's program, which ribbon-seed-project runs
 │   ├── ribbon-uninstall-standalone.py the standalone uninstall's program, which ribbon-new-project runs
 │   ├── lib/ribbon-common.bash         the code that both installers share

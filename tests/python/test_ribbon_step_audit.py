@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -190,6 +191,92 @@ def test_audit_of_an_instance_reads_a_relative_path_beside_its_check(audit):
 
     assert code == 2
     assert [line.split(":")[0] for line in out.splitlines()] == ["read", "unknown"]
+
+
+def test_audit_takes_a_hook_approval_for_no_block(audit):
+    approval = {"permissionDecision": {"source": "hook", "decision": "accept"}}
+
+    code, out = audit([*bash("true", 1, **approval), *bash(SHOW)])
+
+    assert (code, out) == (0, f"read: {STEP} at {COMMIT}; {WHERE}\n")
+
+
+def opencode_message(tool, given, status="completed", **state):
+    """Return an OpenCode message with one tool call, beside a canary."""
+    state = {"status": status, "input": given, "content": [{"text": CANARY}], **state}
+    call = {"type": "tool", "id": "t", "name": tool, "state": state}
+    call["time"] = {"created": 1798538400000}
+    said = {"type": "text", "text": CANARY}
+    return {"type": "assistant", "agent": "coder", "content": [said, call]}
+
+
+@pytest.fixture
+def opencode(monkeypatch):
+    """Answer the API's requests with pages; return the requests seen."""
+    pages, asked = [], []
+
+    def answer(command, **_):
+        asked.append(command[-1])
+        page = pages.pop(0)
+        text = page if isinstance(page, str) else json.dumps(page)
+        return subprocess.CompletedProcess(command, int(page == ""), text, CANARY)
+
+    monkeypatch.setattr(subprocess, "run", answer)
+    return pages, asked
+
+
+def test_audit_reads_every_page_of_an_opencode_session(audit, opencode):
+    pages, asked = opencode
+    done, denied = {"metadata": {"exit": 0}}, {"error": {"type": "permission.rejected"}}
+    shell = {"command": SHOW}
+    pages += [
+        {
+            "data": [
+                opencode_message("shell", shell, **done),
+                opencode_message("shell", shell, metadata={"exit": 128}),
+                opencode_message("shell", shell, metadata={"status": "running"}),
+            ],
+            "cursor": {"next": "c-2"},
+        },
+        {
+            "data": [
+                opencode_message("read", {"path": FILE}, "error", **denied),
+                opencode_message("skill", {"id": "ribbon-any-gate"}),
+                opencode_message("read", "", "streaming"),
+            ],
+            "cursor": {"next": "c-3"},
+        },
+        {"data": [], "cursor": {}},
+    ]
+
+    code, out = audit("ses_1")
+
+    assert code == 2
+    assert [line.split(":")[0] for line in out.splitlines()] == [
+        "read",
+        "failed",
+        "unknown",
+        "refused",
+        "read",
+    ]
+    assert "; session ses_1; 2026-12-29T10:00:00Z; agent coder\n" in out
+    assert out.endswith("; finding: a skill-tool call\n")
+    assert [request.partition("?")[2] for request in asked] == [
+        "type=assistant&order=asc",
+        "type=assistant&cursor=c-2",
+        "type=assistant&cursor=c-3",
+    ]
+
+
+@pytest.mark.parametrize("page", ["", "no JSON", {"_tag": "SessionNotFoundError"}])
+def test_audit_cannot_tell_when_the_api_gives_no_session(audit, opencode, page):
+    pages, asked = opencode
+    pages.append(page)
+
+    code, out = audit("ses_1")
+
+    assert (code, len(asked)) == (2, 1)
+    assert out.startswith("cannot tell: ses_1 (")
 
 
 @pytest.mark.parametrize("commits", [(), ("main",)], ids=["none", "a-branch"])

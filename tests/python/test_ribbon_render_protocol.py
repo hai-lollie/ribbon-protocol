@@ -3137,6 +3137,12 @@ def test_coder_control_writes_the_launch_line_in_the_templates_form(render_repos
     assert 'in the one form of `_orchestration.md`, "Launch lines"' in step
 
 
+def test_the_review_step_audits_the_coders_sessions_first(render_repository):
+    step = flat_step(render_repository, "ribbon-architect-review")
+
+    assert "ribbon-step-audit.py --commit <the brief's commit>" in step
+
+
 def test_a_card_without_a_size_reaches_the_plan_step(render_repository):
     _, plan_starts_when = repository_seat_lists()["ribbon-architect-plan"]
     step = flat_step(render_repository, "ribbon-architect-coders")

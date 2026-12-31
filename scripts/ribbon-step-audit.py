@@ -1,10 +1,11 @@
-"""Audit the step file reads of agent sessions, in Claude Code.
+"""Audit the step file reads of agent sessions, in Claude Code and OpenCode.
 
 Usage: ribbon-step-audit.py [--commit COMMIT]... SESSION...; a SESSION is a Claude Code
-session file. A full install needs each commit that a step resolved, in full. It prints
-a line per read and never a message, a file body or a tool's output; it writes nothing.
-It exits 0 with no finding, 1 with findings, and 2 when it cannot tell. A read inside a
-script, a here-document or a folder's search is not seen.
+session file or an OpenCode session's id (ses_...), read through OpenCode's API. A full
+install needs each commit that a step resolved, in full. It prints a line per read and
+never a message, a file body or a tool's output; it writes nothing. It exits 0 with no
+finding, 1 with findings, and 2 when it cannot tell. A read inside a script, a
+here-document or a folder's search is not seen.
 """
 
 from __future__ import annotations
@@ -14,9 +15,11 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 STEP = re.compile(
@@ -28,8 +31,8 @@ HEREDOC = re.compile(
 )
 QUIET = re.compile(r"(?<!\S)2>\s*(?:&1|/dev/null)(?!\S)")
 ASSIGNED = re.compile(r"\w+=")
-SHELLS, SKILLS = ("Bash",), ("Skill",)
-READERS = ("Read", "Grep")
+SHELLS, SKILLS = ("Bash", "shell"), ("Skill", "skill")
+READERS = ("Read", "read", "Grep", "grep")
 # Commands that name a file and give none of its lines.
 NO_READ = ("[", "echo", "ls", "printf", "rm", "sha256sum", "stat", "test")
 
@@ -83,6 +86,46 @@ def claude_outcome(event: dict, block: dict) -> str:
     if isinstance(result, dict) and any(result.get(name) for name in unsure):
         return "unknown"
     return "failed" if block.get("is_error") else "read"
+
+
+def opencode_calls(session: str) -> list[Call]:
+    """Return the tool calls of an OpenCode session, from every page of its API."""
+    calls, position = [], "order=asc"
+    while position:
+        request = f"/api/session/{session}/message?type=assistant&{position}"
+        answer = subprocess.run(
+            ["opencode", "api", "get", request],
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=60,
+        )
+        page = json.loads(answer.stdout)
+        for message in page["data"]:
+            for part in message["content"]:
+                if part["type"] == "tool" and isinstance(part["state"]["input"], dict):
+                    state, made = part["state"], part["time"]["created"] / 1000
+                    moment = datetime.fromtimestamp(made, timezone.utc)
+                    time = moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+                    call = Call(part["name"], state["input"], session, time)
+                    call.agent, call.outcome = message["agent"], opencode_outcome(state)
+                    calls.append(call)
+        following = page["cursor"].get("next") if page["data"] else None
+        position = f"cursor={following}" if following else ""
+    return calls
+
+
+def opencode_outcome(state: dict) -> str:
+    """Return the outcome that a tool's state gives in its fields."""
+    if state["status"] == "error":
+        kinds = {"permission.rejected": "refused", "tool.execution": "failed"}
+        return kinds.get(state["error"]["type"], "unknown")
+    if state["status"] != "completed":
+        return "unknown"
+    if "command" not in state["input"]:
+        return "read"
+    code = (state.get("metadata") or {}).get("exit")
+    return "unknown" if code is None else "failed" if code else "read"
 
 
 def commands(line: str) -> Iterator[tuple[list[str], bool, bool]]:
@@ -199,11 +242,11 @@ class Audit:
                 for name in step_names(path):
                     self.read(call, name, call.outcome, beside=False)
             elif call.tool in SKILLS:
-                skill = str(call.given.get("skill"))
+                skill = str(call.given.get("skill") or call.given.get("id"))
                 if re.fullmatch(r"ribbon-[a-z0-9-]{1,57}", skill):
                     what = f"{skill} by the skill tool"
                     self.report(call, what, call.outcome, "a skill-tool call")
-            self.blocked |= call.hook
+            self.blocked |= call.hook and call.outcome == "refused"
 
 
 def step_names(text: str) -> Iterator[re.Match]:
@@ -231,10 +274,13 @@ def main(argv: list[str]) -> int:
         name, before = shown(os.path.basename(session)), len(audit.lines)
         reason = "no tool event"
         try:
-            calls = claude_calls(session)
+            opencode = re.fullmatch(r"ses_\w+", session)
+            calls = opencode_calls(session) if opencode else claude_calls(session)
             audit.session(calls)
         except (AttributeError, LookupError, OSError, TypeError, ValueError):
             calls, reason = [], "not read"
+        except subprocess.TimeoutExpired:
+            calls, reason = [], "no answer"
         if not calls:
             audit.lines.append(f"cannot tell: {name} ({reason})")
             unread = True
