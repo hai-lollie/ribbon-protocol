@@ -58,10 +58,13 @@ NAME = re.compile(
 )
 # A key that can be `name` and that this scan does not resolve: an alias, an escape...
 UNREAD_KEY = re.compile(MARKS + r"(?:[*{>|#]|\"[^\"]*\\)")
+# A merge key behind its marks, or a tag that can make one: any but a text's.
+MERGE = re.compile(r"(?:\?\s+|&\S*\s+)*(?:<<|!(?!!str\s))")
+MARKS_ALONE = re.compile(r"\s*(?:[&!]\S*(?:\s+|$))+(?:#.*)?")
 FLOW = re.compile(r"(?:[&!]\S*\s+)*\{(.*)\}\s*(?:#[^\n]*)?", re.DOTALL)
-# A part of a flow mapping: a quoted text, a comment, or one character.
+# A part of a flow mapping: a quoted text, a comment, a whole tag, or one character.
 FLOW_PART = re.compile(
-    r"(?<![^\s:,{\[])(?:\"(?:\\.|[^\"\\])*\"|'(?:''|[^'])*')|(?<!\S)#[^\n]*|.",
+    r"(?<![^\s:,{\[])(?:\"(?:\\.|[^\"\\])*\"|'(?:''|[^'])*')|(?<!\S)#[^\n]*|!<[^>\s]*>|.",
     re.DOTALL,
 )
 UNREAD_NAME = re.compile(r"[&!*]|\"[^\"]*\\")
@@ -134,6 +137,9 @@ def top_level(front: str) -> Iterator[str]:
     if flow:
         yield from flow_entries(flow[1])
         return
+    # A mark alone on the first lines is the whole mapping's.
+    while lines and MARKS_ALONE.fullmatch(lines[0]):
+        del lines[0]
     margins = [len(line) - len(line.lstrip()) for line in lines]
     # A line that starts with a colon is the value of the `?` key above it.
     keys = [line.split()[0] != ":" for line in lines]
@@ -151,8 +157,9 @@ def names_a_protocol_skill(front: str) -> bool | None:
         name = NAME.match(entry)
         if name and protocol_name(name[1].lstrip("\"' \t")):
             return True
-        named |= bool(name)
-        merged |= entry.startswith("<<")
+        merges = bool(MERGE.match(entry))
+        named |= bool(name) and not merges
+        merged |= merges
         unclear |= bool(UNREAD_NAME.match(name[1]) if name else UNREAD_KEY.match(entry))
     # A merge gives a name only to a mapping that has none of its own.
     return None if unclear or (merged and not named) else False

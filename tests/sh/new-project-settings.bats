@@ -315,6 +315,14 @@ stop_a_first_install_at_the_step_files() {
   assert_line "  ${installer} --uninstall example-project --projects ${PROJECTS}"
 }
 
+@test 'an install that stops at the step files says that the hook blocks only while hooks are on' {
+  new_sandbox
+
+  stop_a_first_install_at_the_step_files "${SANDBOX}/repos/example-project"
+
+  assert_line --partial 'Unless your settings turn hooks off, the'
+}
+
 @test 'an install that a signal ends at the step files prints the command that completes it' {
   new_sandbox
   make_a_template_that_stops ribbon-bound-writes.py SKILL.md 'sys.exit(os.kill(os.getppid(), signal.SIGTERM))'

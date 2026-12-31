@@ -142,9 +142,9 @@ say_how_to_recover() {
     printf -v rules '%s --import-rules %q' "${rules}" "${name}"
   done
   cat >&2 << EOF
-The run stopped before it wrote every step file. Ribbon's hook now blocks every tool call of
-Claude Code in this project, on purpose. Complete the install, or preview its removal, which
---remove-ribbon applies:
+The run stopped before it wrote every step file. Unless your settings turn hooks off, the
+Ribbon hook now blocks every tool call of Claude Code in this project, on purpose. Complete the
+install, or preview its removal, which --remove-ribbon applies:
   ${installer} --update ${PROJECT_NAME} --projects ${projects}${rules}
   ${installer} --uninstall ${PROJECT_NAME} --projects ${projects}
 EOF
