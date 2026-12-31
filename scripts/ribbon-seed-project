@@ -800,7 +800,7 @@ STEP += rb" --verify --hash refs/heads/([^`\s]+)`;\s+an\s+assignment\s"
 
 with open(sys.argv[1], "rb") as block:
     core = re.sub(KEPT, b"", block.read())
-branches, names = re.findall(rb"refs/heads/(?!<)", core), re.findall(STEP, core)
+branches, names = re.findall(rb"refs/heads/(?!<)[^`\s]*", core), re.findall(STEP, core)
 if len(branches) != len(names) or len(names) > 1:
     sys.exit(1)
 sys.stdout.buffer.write(b"".join(names))

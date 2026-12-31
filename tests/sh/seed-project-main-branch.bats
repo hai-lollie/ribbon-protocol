@@ -417,3 +417,15 @@ edit_the_core() {
 
   assert_refused_before_any_write 'cannot read the main branch in the core'
 }
+
+@test 'a branch whose own name holds refs/heads/ is one name, at the install and at an update' {
+  git -C "${REPO}" branch -m team/refs/heads/trunk
+
+  run --separate-stderr seed --main-branch team/refs/heads/trunk "${REPO}" < /dev/null
+  assert_success
+  assert_core_reads refs/heads/team/refs/heads/trunk
+
+  run --separate-stderr seed --update "${REPO}" < /dev/null
+  assert_success
+  assert_core_reads refs/heads/team/refs/heads/trunk
+}

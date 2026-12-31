@@ -1433,7 +1433,8 @@ refuse_the_block_of_another_instance() {
   if [[ -n "${other}" ]]; then
     named="$(canonical_path "${other}")"
     installed="$(canonical_path "${INSTANCE}")"
-    [[ "${named}" != "${installed}" ]] || return 0
+    # A volume that ignores case gives one folder two paths.
+    if [[ "${named}" == "${installed}" || "${named}" -ef "${installed}" ]]; then return 0; fi
   fi
   # A block that names no folder, or one that is gone, is of the instance that records this project.
   if [[ ! -e "${other}" ]]; then
