@@ -174,8 +174,8 @@ range. Returning to chat does not itself authorize a merge, a deployment or anot
 
 ## Launch lines
 
-One line per start, for a card or a review, in this one form, which the start command appends to
-the end of this file: `- Launch: <card or review id> r<revision>; <branch> at <commit>; <agent>;
+One line per start, by the card's or the review's id, in this one form, which the start command appends to
+the end of this file: `- Launch: <id> r<revision>; <branch> at <commit>; <agent>;
 session <id or none>; open`. To close the line, change its last field, `open`, to `merged`,
 `superseded`, `stopped: <the report's status or the review's verdict>` or
 `not started: <the failure>`. An open line stays in this file at each cap. An uninstall names each

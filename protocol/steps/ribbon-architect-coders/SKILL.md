@@ -7,7 +7,7 @@ description: "Use when this holds: a validated plan with a card that has no code
 # Coder control (the architect's step)
 
 Work on one card at one revision. It reads its entry artifacts, the plan, the card and the acceptance file, at the
-resolved commit. The record's launch lines and the card's report choose exactly one phase:
+resolved commit. The record's launch lines and the card's report choose one phase:
 
 - an open launch line, and the card's code commit merged into the plan's branch: Check's last step, an
   interrupted merge;
@@ -32,9 +32,9 @@ A launch line closed as merged, stopped or superseded chooses no phase: the card
    Only exit 0 goes on; otherwise start and resume nothing, and bring its output to the senior architect. Record any
    harness but Claude Code as `prompt-only`.
 4. Write the launch line and start the agent in one command:
-   `printf '%s\n' '<the launch line>' >> <the record> && <the start command>`. When the start fails, close the line
-   as not started, with the failure. The line is in the one form of
-   `_orchestration.md`, "Launch lines". Inside Herdr, the start is ribbon-architect-launch's.
+   `printf '%s\n' '<the launch line>' >> <the record> && <the start command>`. Its form:
+   `- Launch: <id> r<revision>; <branch> at <commit>; <agent>; session <id or none>; open`. To close it, replace
+   `open`: `merged`, `superseded`, `stopped: <status or verdict>` or `not started: <failure>`. Inside Herdr, the start is ribbon-architect-launch's.
 
 ## Watch
 
@@ -58,7 +58,7 @@ senior architect and stop.
 
 ## Stop
 
-Merge nothing and start no second coder. Close the launch line as stopped, with the report's status, and bring the
+Merge nothing and start no second coder. Close the launch line as stopped and bring the
 report to the senior architect, or answer its note by a revision of the card, a new assignment that the record names
 for ribbon-architect-plan.
 

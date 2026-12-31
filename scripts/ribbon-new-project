@@ -51,6 +51,7 @@ UNINSTALL=0
 REMOVE_RIBBON=0
 PROJECTS_DIR=''
 RIBBON_HOME=''
+INSTALLER_HOME=''
 PROJECT_NAME=''
 PROJECT_REPO=''
 GIVEN_REPO=''
@@ -133,8 +134,11 @@ hook_blocks_every_call() {
 # The way out of a run that stopped before its last step file, with the coding rules it was given.
 say_how_to_recover() {
   local installer projects name rules=''
-  printf -v installer '%q' "${RIBBON_HOME}/scripts/ribbon-new-project"
+  # The program that ran, which can read the record it wrote, and the template that it was given.
+  printf -v installer '%q' "${INSTALLER_HOME}/scripts/ribbon-new-project"
   printf -v projects '%q' "${PROJECTS_DIR}"
+  [[ "${RIBBON_HOME}" == "${INSTALLER_HOME}" ]] \
+    || printf -v projects '%s --ribbon-home %q' "${projects}" "${RIBBON_HOME}"
   for name in "${SELECTED_TEMPLATE_RULES[@]}"; do
     printf -v rules '%s --rule %q' "${rules}" "${name}"
   done
@@ -307,9 +311,8 @@ parse_args() {
         ;;
     esac
   done
-  local script_dir
-  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  RIBBON_HOME="${ribbon_home_override:-$(cd "${script_dir}/.." && pwd)}"
+  INSTALLER_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+  RIBBON_HOME="${ribbon_home_override:-${INSTALLER_HOME}}"
   PROJECT_NAME="${positional[0]:-}"
   PROJECT_REPO="${positional[1]:-}"
   [[ "${#positional[@]}" -le 2 ]] \
@@ -726,11 +729,11 @@ canonical_path() {
   "${GNU_REALPATH}" -m -- "$1"
 }
 
-# Only after validation and confirmation; rules/ and tmp/ stay, and find's failure stops first.
+# Only after validation and confirmation. rules/, tmp/ and the pointer stay; a failed find stops first.
 rebuild_instance() {
   ((NEEDS_REBUILD == 1)) || return 0
   local listing="${RENDER_WORK_DIR}/instance-entries" record="${INSTANCE}/.ribbon/settings-record"
-  local -a kept=(! -name rules ! -name tmp) inside=()
+  local -a kept=(! -name rules ! -name tmp ! -name project-repo) inside=()
   # A run that stops before the settings leaves the record, so an uninstall still knows its entries.
   if [[ ! -L "${INSTANCE}/.ribbon" && -f "${record}" ]]; then
     kept+=(! -name .ribbon)

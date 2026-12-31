@@ -14,7 +14,8 @@ START = "- Launch: "
 CLOSED = re.compile(r"; (?:merged|superseded|stopped: .+|not started: .+)\Z")
 # The mark that opens a fenced code block, or closes one when nothing follows it.
 FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*\Z)|~{3,})(.*)", re.DOTALL)
-ITEM = re.compile(r" {0,3}(?:[-+*]|\d{1,9}[.)])(?:\s|\Z)")
+# A list item's mark, with the blanks that put its text in a column.
+ITEM = re.compile(r" {0,3}(?:[-+*]|\d{1,9}[.)])(?:(?= {5}|\Z) ?| {1,4})")
 LIMIT = 1024 * 1024
 
 
@@ -41,21 +42,23 @@ def unfenced(text: str) -> list[str]:
     lines: list[str] = []
     fenced: list[str] = []
     mark = ""
-    listed, after_blank = False, True
+    column, after_blank = 0, True
     for line in (line.rstrip(" \t\r") for line in text.split("\n")):
-        fence = FENCE.match(line)
+        spaced = line.expandtabs(4)
+        fence, item = FENCE.match(line), ITEM.match(spaced)
+        indent = len(spaced) - len(spaced.lstrip(" "))
         if fenced:
             fenced.append(line)
             if fence and fence[1].startswith(mark) and not fence[2]:
                 fenced = []
-        elif fence and not (listed and line.startswith(" ")):
-            mark, fenced = fence[1], [line]
+        elif fence and not 0 < column <= indent:
+            column, mark, fenced = 0, fence[1], [line]
         else:
-            # An indented fence after a list item can be the item's own: it hides none.
-            if ITEM.match(line):
-                listed = True
-            elif after_blank and line and not line[0].isspace():
-                listed = False
+            # A fence from the outer item's column on is an item's own: it hides none.
+            if item and not 0 < column <= indent:
+                column = len(item[0])
+            elif after_blank and line and indent < column:
+                column = 0
             lines.append(line)
         after_blank = not line
     return lines + fenced

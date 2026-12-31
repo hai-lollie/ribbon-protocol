@@ -3134,7 +3134,10 @@ def test_a_review_start_writes_a_launch_line_too(step, run, end, render_reposito
 def test_coder_control_writes_the_launch_line_in_the_templates_form(render_repository):
     step = flat_step(render_repository, "ribbon-architect-coders")
 
-    assert 'in the one form of `_orchestration.md`, "Launch lines"' in step
+    record = (REPO / "docs/llm-context/_orchestration.md").read_text(encoding="utf-8")
+    (form,) = re.findall("`- Launch: .*?; open`", " ".join(record.split()))
+
+    assert f"Its form: {form}." in step
 
 
 def test_the_review_step_audits_the_coders_sessions_first(render_repository):

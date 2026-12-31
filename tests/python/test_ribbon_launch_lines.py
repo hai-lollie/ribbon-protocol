@@ -71,6 +71,12 @@ FENCES = {
     "an-info-string-inside": "```\n``` text\n{}\n```\r\n",
     "after-an-item": "- a\n```\n{}\n```\n",
     "indented": "  ```\n{}\n   ```\n",
+    "less-indented-than-the-item": "- a\n ```\n{}\n ```\n",
+    "less-indented-than-a-number": "10. a\n\n   ```\n{}\n   ```\n",
+    "after-a-less-indented-line": "1. a\n\n b\n   ```\n{}\n   ```\n",
+    "after-another-fence": "- a\n```\nb\n```\n  ```\n{}\n  ```\n",
+    "less-indented-than-a-wide-mark": "-   a\n  ```\n{}\n  ```\n",
+    "less-indented-than-a-tabs-text": "-\ta\n  ```\n{}\n  ```\n",
 }
 
 
@@ -92,6 +98,11 @@ ITEMS = {
     "a-second-line": "- a\nb\n  ```\n  c\n",
     "a-second-paragraph": "- a\n\n  b\n  ```\n  c\n",
     "indented": " - a\n   ```\n   b\n",
+    "a-tab-before-its-second-paragraph": "1. a\n\n\tb\n   ```\n   c\n",
+    "an-outer-item": "- a\n  1. b\n  ```\n  c\n",
+    "a-later-item": "10. a\n- b\n  ```\n  c\n",
+    "a-wide-mark": "-   a\n\n    b\n    ```\n    c\n",
+    "a-code-beside-the-mark": "-      a\n\n  ```\n  c\n",
 }
 
 
