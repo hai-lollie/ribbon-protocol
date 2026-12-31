@@ -341,3 +341,60 @@ PY
   assert_equal "$(git -C "${repo}" rev-parse HEAD)" "${head}"
   assert_equal "$(file_sha256 "${repo}/${SETTINGS}")" "${settings}"
 }
+
+# Commits settings that already hold the protocol's hook, as the project's own.
+settings_with_the_hook() {
+  project_settings "$1" "$(python3 -B - "${RIBBON_HOME}/scripts/ribbon-settings.py" << 'PY'
+import json
+import runpy
+import sys
+
+hook = runpy.run_path(sys.argv[1])["planned_hook"]("full")
+print(json.dumps({"hooks": {"PreToolUse": [hook]}, "model": "ours"}))
+PY
+  )"
+}
+
+# Takes the row of the project's own hook out of the receipt: an install from before the row.
+forget_the_own_hook() {
+  python3 - "$1/docs/.ribbon-full-install-receipt" << 'PY'
+import re
+import sys
+
+data = open(sys.argv[1], "rb").read()
+data, count = re.subn(rb"own-hook\0PreToolUse\0[0-9a-f]{64}\0", b"", data)
+assert count == 1
+open(sys.argv[1], "wb").write(data)
+PY
+  git -C "$1" commit -qam "an install from before the row"
+}
+
+@test 'the hook that the project had is recorded as its own, and stays after the uninstall' {
+  new_repo
+  local repo="${SANDBOX}/example-project" before
+  local -a scan=(python3 -I "${repo}/.ribbon/skills/programs/ribbon-launch-scan.py" "${repo}")
+  settings_with_the_hook "${repo}"
+  before="$(settings_value "${repo}" hooks)"
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  run --separate-stderr "${scan[@]}"
+  assert_success
+  forget_the_own_hook "${repo}"
+  run --separate-stderr "${scan[@]}"
+  assert_failure 1
+  assert_output "not enforced: the install's record names no hook"
+
+  run --separate-stderr seed --update "${repo}" < /dev/null
+
+  assert_success
+  run --separate-stderr receipt_rows "${repo}" own-hook
+  assert_equal "${#lines[@]}" 1
+  run --separate-stderr receipt_rows "${repo}" hook
+  assert_output ''
+  run --separate-stderr "${scan[@]}"
+  assert_success
+  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
+  assert_success
+  assert_equal "$(settings_value "${repo}" hooks)" "${before}"
+  assert_equal "$(settings_value "${repo}" permissions)" null
+}

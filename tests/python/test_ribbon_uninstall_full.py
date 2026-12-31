@@ -238,6 +238,20 @@ def test_uninstall_takes_the_recorded_entries_out_of_the_settings(program, tmp_p
     assert not (root / RECEIPT).exists()
 
 
+def test_uninstall_leaves_the_projects_own_recorded_hook(program, tmp_path):
+    root = installed_project(
+        tmp_path,
+        {"permissions": {"deny": [GATE]}, "hooks": {"PreToolUse": [HOOK]}},
+        a_row("deny", GATE, mark(GATE)),
+        a_row("own-hook", "PreToolUse", mark(HOOK)),
+    )
+
+    uninstalled(program, root)
+
+    assert on_disk(root) == {"hooks": {"PreToolUse": [HOOK]}}
+    assert not (root / RECEIPT).exists()
+
+
 def test_uninstall_removes_the_settings_it_made_once_they_are_empty(program, tmp_path):
     root = installed_project(
         tmp_path,
@@ -397,6 +411,10 @@ SETTINGS_ROW_CASES = {
         (a_row("hook", "Stop", mark(HOOK)), b"v2"),
         (a_row("hook", "PreToolUse", mark(HOOK)), b"v2"),
     ),
+    "own-hook-name": (
+        (a_row("own-hook", "Stop", mark(HOOK)), b"v2"),
+        (a_row("own-hook", "PreToolUse", mark(HOOK)), b"v2"),
+    ),
     "hook-digest": (
         (a_row("hook", "PreToolUse", "A" * 64), b"v2"),
         (a_row("hook", "PreToolUse", "a" * 64), b"v2"),
@@ -546,7 +564,9 @@ def test_uninstall_keeps_a_claude_folder_put_in_place_after_its_removal(
 def test_the_preview_writes_no_bytecode_beside_the_programs(tmp_path):
     scripts = tmp_path / "template" / "scripts"
     scripts.mkdir(parents=True)
-    for name in ("ribbon-uninstall-full.py", "ribbon-settings.py"):
+    programs = ["ribbon-launch-lines.py", "ribbon-settings.py"]
+    programs.append("ribbon-uninstall-full.py")
+    for name in programs:
         (scripts / name).write_bytes((REPO / "scripts" / name).read_bytes())
     root = installed_project(
         tmp_path, {"permissions": {"deny": [GATE]}}, a_row("deny", GATE, mark(GATE))
@@ -573,10 +593,7 @@ def test_the_preview_writes_no_bytecode_beside_the_programs(tmp_path):
     )
 
     names = sorted(path.name for path in scripts.iterdir())
-    assert (completed.returncode, names) == (
-        0,
-        sorted(["ribbon-uninstall-full.py", "ribbon-settings.py"]),
-    )
+    assert (completed.returncode, names) == (0, programs)
 
 
 def test_uninstall_leaves_the_settings_as_they_are_when_every_entry_is_gone(

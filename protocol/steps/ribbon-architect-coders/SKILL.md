@@ -28,13 +28,13 @@ A launch line closed as merged, stopped or superseded chooses no phase: the card
    `size`, record the card's next revision.
 2. The brief names the card, its revision and the resolved commit.
 3. Run the launch scan, `python3 -I .ribbon/skills/programs/ribbon-launch-scan.py <the agent's folder>` (standalone:
-   the instance's), with `--root <folder>` for each skill folder that the harness adds. Only exit 0 goes
-   on; otherwise start and resume nothing, and bring its output to the senior architect. Record any
+   the instance's program, same folder), with `--root <folder>` for each skill folder that the harness adds.
+   Only exit 0 goes on; otherwise start and resume nothing, and bring its output to the senior architect. Record any
    harness but Claude Code as `prompt-only`.
 4. Write the launch line and start the agent in one command:
    `printf '%s\n' '<the launch line>' >> <the record> && <the start command>`. When the start fails, close the line
-   as not started, with the failure. The line names the card, its revision,
-   its branch, the resolved commit and the agent. Inside Herdr, the start is ribbon-architect-launch's.
+   as not started, with the failure. The line is in the one form of
+   `_orchestration.md`, "Launch lines". Inside Herdr, the start is ribbon-architect-launch's.
 
 ## Watch
 

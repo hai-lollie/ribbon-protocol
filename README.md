@@ -150,6 +150,7 @@ ribbon-protocol/
 ├── scripts/
 │   ├── ribbon-seed-project            the full install into a project repository, its update and its uninstall
 │   ├── ribbon-new-project             the standalone install: a per-project instance, its update, --force and uninstall
+│   ├── ribbon-launch-lines.py         names the open launch lines of the records, for both uninstall programs
 │   ├── ribbon-launch-scan.py          names a foreign or unenforced protocol skill before a launch; both installs copy it
 │   ├── ribbon-uninstall-full.py       the full uninstall's program, which ribbon-seed-project runs
 │   ├── ribbon-uninstall-standalone.py the standalone uninstall's program, which ribbon-new-project runs
@@ -273,14 +274,15 @@ Code keeps to the rules that the install committed. It adds one `Skill(<id>)` de
 step, so that a skill of the same name from another source cannot take a step file's place, and,
 in a Git repository, a `PreToolUse` hook that stops every tool call while `.ribbon/skills/`
 differs from the commit. Every other key and value of the file stays. A rule or a hook entry that
-was there before is the project's own: the install never records it, and the uninstall never
-removes it. The settings are the first write of a run, and the receipt comes after every file
-that it records; the rules, the temporary directory and the worktree hook, which it does not
-record, can come after it. Outside Git the hook would stop every call, so the install writes the
-deny rules only, and its summary says that the install is not enforced. Git must not ignore the
-settings file, and a settings file that is a link, or that is not a JSON object in the shape that
-Claude Code reads, stops the install before any write. `--update` adds the entries that are
-missing and retires the rule of a step that the template no longer has.
+was there before is the project's own, and the uninstall never removes it; the install records
+only such a hook, as the project's own, for the launch scan. The settings are the first write of
+a run, and the receipt comes after every file that it records; the rules, the temporary directory
+and the worktree hook, which it does not record, can come after it. Outside Git the hook would
+stop every call, so the install writes the deny rules only, and its summary says that the install
+is not enforced. Git must not ignore the settings file, and a settings file that is a link, or
+that is not a JSON object in the shape that Claude Code reads, stops the install before any
+write. `--update` adds the entries that are missing and retires the rule of a step that the
+template no longer has.
 
 Each `git worktree` you add gets symlinks to this machine's untracked Ribbon files
 (`AGENTS.local.md`, `CLAUDE.md`, `CLAUDE.local.md`, each that the main checkout has and the
@@ -405,15 +407,19 @@ file changed by hand, or a run stopped before `SHA256SUMS` was written, is never
 The settings, `.claude/settings.local.json`, hold one `Skill(<id>)` deny rule for each step, and
 a `PreToolUse` hook that stops every tool call while a step file differs from `SHA256SUMS`, or
 while `sha256sum` is not on the `PATH`. The hook finds a changed or half-written step file;
-whoever can change `SHA256SUMS` too passes it. The install records its own entries in the
-instance's `.ribbon/settings-record`: a rule or a hook that was there before stays yours. An
-install, an update and an uninstall that change the file write it as two-space JSON: every value
-of yours stays, its layout may not, nor a list that the uninstall leaves empty. A project has one
-instance: an install, an update or a `--force` of another one stops before any write and names the
-first, which you uninstall before you install another. An instance belongs to the checkout it
-was installed in: `--update` and `--force` from another worktree of the repository act on that
-checkout and say so. The installer refuses a project whose Git tracks `.claude/settings.local.json`,
-since the hook names a folder of your machine.
+whoever can change `SHA256SUMS` too passes it. A run writes the hook before the step files:
+when it stops and leaves a step file missing or changed, the hook, unless your settings turn
+hooks off, blocks every call on purpose, until `--update` completes the install or `--uninstall
+--remove-ribbon` removes it. The run then prints both commands, the first with the coding rules
+you chose, unless the machine or a kill signal ended it. The install records its own entries in
+the instance's `.ribbon/settings-record`: a rule or a hook that was there before stays yours.
+An install, an update and an uninstall that change the file write it as two-space JSON: every
+value of yours stays, its layout may not, nor a list that the uninstall leaves empty. A project
+has one instance: an install, an update or a `--force` of another one stops before any write
+and names the first, which you uninstall before you install another. An instance belongs to the
+checkout it was installed in: `--update` and `--force` from another worktree of the repository
+act on that checkout and say so. The installer refuses a project whose Git tracks
+`.claude/settings.local.json`, since the hook names a folder of your machine.
 
 The installer writes `SHA256SUMS` and then the step files through directory descriptors bound to
 the instance; `--update` writes them again and retires each step file that the old `SHA256SUMS`
@@ -604,6 +610,8 @@ adds the templates that are new since the install: `docs/README.md`, the field g
 of `docs/tasks/` and `docs/llm-context/`, never one under `docs/adrs/` or `docs/diagrams/`. It
 never changes a file that the project holds, and never brings back a template that it installed
 and the project deleted. A standalone `--update` writes every template of the instance again.
+Update and uninstall a project only with the checkout that last updated it, or a newer one: an
+older one can refuse its record.
 Neither switches a project between the two modes, and neither changes a ribbon 1 install:
 uninstall it (see "Uninstall a full installation"), commit, then seed the full install again, or
 run the standalone `--update` on the instance that stays.

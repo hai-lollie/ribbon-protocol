@@ -33,7 +33,7 @@ def write(path, text=""):
     return path
 
 
-def an_install(folder, record=FULL_RECORD, hook=True):
+def an_install(folder, record=FULL_RECORD, hook="hook"):
     """Make the step files, their list and the record of an install in folder."""
     skills = folder / ".ribbon/skills"
     steps = [f"{rule[6:-1]}/SKILL.md" for rule in RULES]
@@ -49,7 +49,7 @@ def an_install(folder, record=FULL_RECORD, hook=True):
     for rule in RULES:
         rows += ["deny", rule, digest(rule)]
     if hook:
-        rows += ["hook", "PreToolUse", digest(HOOK)]
+        rows += [hook, "PreToolUse", digest(HOOK)]
     write(folder / record, "\0".join(rows) + "\0")
 
 
@@ -75,10 +75,11 @@ def project(tmp_path, home):
 def scan(project, capsys):
     """Run an install's scan, the project's by default; return its code and output."""
 
-    def run(*arguments, install=project):
+    def run(*arguments, install=project, **limits):
         spec = importlib.util.spec_from_file_location("ribbon_launch_scan", PROGRAM)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
+        vars(module).update(limits)
         module.__file__ = str(install / ".ribbon/skills/programs/ribbon-launch-scan.py")
         code = module.main([str(argument) for argument in arguments])
         return code, capsys.readouterr().out
@@ -157,6 +158,183 @@ def test_scan_reads_each_extra_root(project, scan, tmp_path):
     code, output = scan("--root", one, "--root", two, project)
 
     assert (code, output) == (1, f"foreign entry: {one}/ribbon-x\n")
+
+
+FOREIGN_SKILLS = {
+    "its-name": ("skills/x/SKILL.md", "---\nmodel: y\nname: ribbon-x\n---\n"),
+    "a-quoted-name": ("skills/x/skill.md", '---\r\n"name" : "Ribbon-x"\r\n---\r\n'),
+    "a-folded-name": ("skills/x/SKILL.md", "---\nname: >-\n  ribbon-x\n---\n"),
+    "a-folded-name-with-a-comment": (
+        "skills/x/SKILL.md",
+        "---\nname: >- # a comment\n  # another\n  ribbon-x\n---\n",
+    ),
+    "a-name-below-its-key": ("skills/x/SKILL.md", "---\nname: # c\n  ribbon-x\n---\n"),
+    "an-indented-front": ("skills/x/SKILL.md", "---\n  a: b\n  name: ribbon-x\n---\n"),
+    "an-open-front": ("skills/x/SKILL.md", "\ufeff---\nname: ribbon-x"),
+    "deeper": ("skills/x/y/SKILL.md", "---\nname: ribbon-x\n---\n"),
+    "a-flow-mapping": (
+        "skills/x/SKILL.md",
+        "---\n{description: 'a, }', # c, }\n name: ribbon-x, a: b}\n---\n",
+    ),
+    "an-anchor-before-the-key": (
+        "skills/x/SKILL.md",
+        "---\n&a name: ribbon-x\n---\n",
+    ),
+    "an-explicit-key": ("skills/x/SKILL.md", "---\n? name\n: ribbon-x\n---\n"),
+    "a-whole-tag-in-a-flow-mapping": (
+        "skills/x/SKILL.md",
+        "---\n{!<tag:yaml.org,2002:str> name: ribbon-x}\n---\n",
+    ),
+    "a-mark-above-an-indented-front": (
+        "skills/x/SKILL.md",
+        "---\n &a # c\n  b: c\n  name: ribbon-x\n---\n",
+    ),
+    "a-key-that-starts-as-the-end-mark": (
+        "skills/x/SKILL.md",
+        "---\n---a: b\nname: ribbon-x\n---\n",
+    ),
+    "a-command": ("commands/y.md", "---\nname: ribbon-x\n---\n"),
+    "a-nested-command": ("commands/x/y.md", "---\nname: ribbon-x\n---\n"),
+}
+
+
+@pytest.mark.parametrize(("path", "text"), FOREIGN_SKILLS.values(), ids=FOREIGN_SKILLS)
+def test_scan_names_a_skill_that_its_front_matter_calls_ribbon(
+    project, scan, path, text
+):
+    skill = write(project / ".claude" / path, text)
+
+    code, output = scan(project)
+
+    line = f"foreign entry: {skill} (its front matter names a ribbon- skill)\n"
+    assert (code, output) == (1, line)
+
+
+UNCLEAR_NAMES = {
+    "a-flow-mapping-with-an-escape": '{name: "\\x72ibbon-x"}',
+    "an-escape": 'name: "\\x72ibbon-x"',
+    "an-escape-in-the-key": '"n\\x61me": ribbon-x',
+    "a-tag": "name: !!str ribbon-x",
+    "an-alias": "a: &b ribbon-x\nname: *b",
+    "a-folded-key": "? >-\n  name\n: ribbon-x",
+    "a-merge-key": "<<: {name: ribbon-x}",
+    "a-merged-alias": "a: &b\n  name: ribbon-x\n<<: *b",
+    "a-merge-key-with-an-anchor": "&a <<: {name: ribbon-x}",
+    "a-merge-key-with-a-tag": "!!merge <<: {name: ribbon-x}",
+    "a-tag-that-merges": "!!merge x: {name: ribbon-x}",
+    "a-whole-merge-tag": "!<tag:yaml.org,2002:merge> x: {name: ribbon-x}",
+    "a-name-key-with-a-merge-tag": "!!merge name: {name: ribbon-x}",
+    "an-explicit-merge-key": "? <<\n: {name: ribbon-x}",
+    "a-flow-merge-key-with-an-anchor": "{&a <<: {name: ribbon-x}}",
+    "an-explicit-flow-merge-key": "{? <<: {name: ribbon-x}}",
+    "an-alias-as-the-key": "a: &b name\n*b : ribbon-x",
+    "an-explicit-key-of-an-alias": "a: &b ribbon-x\n? name\n: *b",
+    "a-merged-escape": 'a: &b\n  name: "\\x72ibbon-x"\n<<: *b',
+}
+
+
+@pytest.mark.parametrize("front", UNCLEAR_NAMES.values(), ids=UNCLEAR_NAMES)
+def test_scan_cannot_tell_a_name_in_yaml_that_it_does_not_resolve(project, scan, front):
+    skill = write(project / ".agents/skills/x/SKILL.md", f"---\n{front}\n---\n")
+
+    code, output = scan(project)
+
+    line = f"cannot tell: {skill} (its front matter's name is not plain)\n"
+    assert (code, output) == (2, line)
+
+
+OTHER_NAMES = {
+    "a-nested-key": "name: x\nmetadata:\n  name: ribbon-x",
+    "a-line-of-a-text": "name: x\ndescription: |\n  name: ribbon-x",
+    "a-later-part": "name: my-ribbon-x # not ribbon-y",
+    "a-comment": "# name: ribbon-x\nname: x",
+    "another-key": "nickname: ribbon-x\nname: x",
+    "a-flow-mapping": "{name: x, description: ribbon-x} # c",
+    "a-nested-flow-mapping": "{name: x, metadata: {a: b, name: ribbon-x}}",
+    "a-merged-alias": "a: &b\n  description: ribbon-x\n<<: *b\nname: x",
+    "a-marked-merge-key": "&a <<: {name: ribbon-x}\nname: x",
+    "a-nested-name-below-a-mark": "!!map\n  name: x\n  b:\n    name: ribbon-x",
+    "a-mark-alone": "&ribbon-x",
+    "a-long-run-of-marks": "&" * 40 + " x: ribbon-x",
+    "a-text-tag": "!!str description: ribbon-x",
+    "a-later-part-after-the-end-mark": "name: x\n--- \r\nname: ribbon-x",
+    "another-escape": 'name: x\ndescription: "\\x72ibbon-x"',
+    "an-alias-with-no-protocol-name": "a: &b x\nname: *b",
+    "nothing": "",
+}
+
+
+@pytest.mark.parametrize("front", OTHER_NAMES.values(), ids=OTHER_NAMES)
+def test_scan_takes_a_skill_with_another_name_as_clean(project, scan, front):
+    write(project / ".agents/skills/x/SKILL.md", f"---\n{front}\n---\n")
+
+    assert scan(project) == (0, CLEAN)
+
+
+@pytest.mark.parametrize(
+    ("file", "named"),
+    [
+        ("skills/x/ribbon-y/SKILL.md", "skills/x/ribbon-y"),
+        ("commands/x/ribbon-z.md",) * 2,
+    ],
+    ids=["a-skill-folder", "a-command"],
+)
+def test_scan_names_a_protocol_name_below_an_entry(project, scan, file, named):
+    write(project / ".claude" / file)
+
+    assert scan(project) == (1, f"foreign entry: {project}/.claude/{named}\n")
+
+
+def test_scan_names_a_second_path_to_a_folder_by_its_own_name(project, scan):
+    group = write(project / ".agents/skills/x/a/SKILL.md").parent.parent
+    (group / "ribbon-z").symlink_to(group / "a")
+
+    assert scan(project) == (1, f"foreign entry: {group}/ribbon-z\n")
+
+
+def test_scan_names_a_skill_once_when_a_link_leads_back_to_it(project, scan):
+    skill = write(project / ".agents/skills/x/SKILL.md", "---\nname: ribbon-x\n---\n")
+    (skill.parent / "loop").symlink_to(skill.parent)
+
+    code, output = scan(project)
+
+    assert (code, output.count("\n")) == (1, 1)
+
+
+def test_scan_takes_a_note_in_an_extra_root_as_no_command(project, scan, tmp_path):
+    write(tmp_path / "my-commands/note.md", "---\nname: ribbon-x\n---\n")
+
+    assert scan("--root", tmp_path / "my-commands", project) == (0, CLEAN)
+
+
+def test_scan_takes_no_other_file_of_a_skill_as_a_protocol_skill(project, scan):
+    text = "---\ndescription: not ribbon-x\n---\nname: ribbon-x\n"
+    root = write(project / ".agents/skills/x/SKILL.md", text).parent
+    write(root / "references/ribbon-colors.md", "---\nname: ribbon-x\n---\n")
+    (root / "loop").symlink_to(root)
+    (root / "another-loop").symlink_to(root)
+    (root.parent / "gone").symlink_to(project / "gone")
+
+    assert scan(project) == (0, CLEAN)
+
+
+def test_scan_cannot_tell_when_a_skill_is_not_a_regular_file(project, scan):
+    skill = project / ".agents/skills/x/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    os.mkfifo(skill)
+
+    code, output = scan(project)
+
+    assert (code, output) == (2, f"cannot tell: {skill} (not a regular file)\n")
+
+
+def test_scan_cannot_tell_when_an_entry_holds_too_many_folders(project, scan):
+    write(project / ".agents/skills/x/a/b/SKILL.md")
+
+    code, output = scan(project, FOLDERS=2)
+
+    line = f"cannot tell: {project}/.agents/skills/x (over 2 folders)\n"
+    assert (code, output) == (2, line)
 
 
 def test_scan_shows_a_control_character_of_a_name_as_its_escape(project, scan):
@@ -321,6 +499,18 @@ def test_scan_of_an_install_with_no_hook_says_not_enforced(tmp_path, home, scan)
     )
 
 
+def test_scan_takes_a_recorded_hook_of_the_project_as_the_hook(project, scan):
+    an_install(project, hook="own-hook")
+
+    assert scan(project) == (0, CLEAN)
+
+    write(
+        project / ".claude/settings.json", json.dumps({"permissions": {"deny": RULES}})
+    )
+    line = "missing hook: no settings file holds the recorded one\n"
+    assert scan(project) == (1, line)
+
+
 def test_scan_of_a_standalone_install_reads_the_instances_record(
     tmp_path, project, scan
 ):
@@ -480,6 +670,15 @@ def test_scan_cannot_tell_when_a_standalone_record_holds_a_file_row(
 
     reason = f"cannot tell: {path} (not an install's record)\n"
     assert scan(project, install=install) == (2, reason)
+
+
+def test_scan_cannot_tell_when_the_record_repeats_the_projects_hook(project, scan):
+    an_install(project, hook="own-hook")
+    row = f"own-hook\0PreToolUse\0{digest(HOOK)}\0"
+    rewrite(project / FULL_RECORD, row, row * 2)
+
+    reason = f"cannot tell: {project / FULL_RECORD} (not an install's record)\n"
+    assert scan(project) == (2, reason)
 
 
 def test_scan_takes_the_two_hooks_that_a_stopped_update_leaves(tmp_path, project, scan):

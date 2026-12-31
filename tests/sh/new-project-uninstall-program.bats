@@ -103,6 +103,22 @@ setup() {
   assert_output 'Dry run only; use --uninstall --remove-ribbon to apply.'
 }
 
+@test 'uninstall names each open launch line of the instance'\''s records' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" instance="${PROJECTS}/example-project"
+  local line='- Launch: x-01 r1; x-card-01 at 1a2b3c4; Lyn-chan; session none'
+  run install example-project "${repo}"
+  assert_success
+  printf '%s\n' "${line}; merged" "${line/01 r1/02 r1}; open" > "${instance}/docs/llm-context/x-orchestration.md"
+
+  run --separate-stderr install example-project --uninstall
+
+  assert_success
+  assert_line "Open launch lines of the records in ${instance}/docs/llm-context:"
+  assert_line '  x-orchestration.md: Launch: x-02 r1; x-card-01 at 1a2b3c4; Lyn-chan; session none; open'
+  refute_line --partial 'x-01 r1'
+}
+
 # A secrets.py beside the installer would shadow a standard module: the uninstall runs isolated.
 @test 'a secrets.py beside the installer changes no uninstall' {
   new_sandbox
@@ -112,7 +128,7 @@ setup() {
   # The installer, its library, its program and a secrets.py holding only a docstring, together.
   mkdir -p "${copied}/scripts"
   cp "${INSTALLER}" "${RIBBON_HOME}/scripts/ribbon-uninstall-standalone.py" \
-    "${RIBBON_HOME}/scripts/ribbon-settings.py" "${copied}/scripts/"
+    "${RIBBON_HOME}/scripts/ribbon-settings.py" "${RIBBON_HOME}/scripts/ribbon-launch-lines.py" "${copied}/scripts/"
   cp -R "${RIBBON_HOME}/scripts/lib" "${copied}/scripts/"
   printf '%s\n' '"""A file that shadows the standard module."""' > "${copied}/scripts/secrets.py"
 

@@ -9,7 +9,7 @@ description: "Use when this holds: inside Herdr, a launch line that is open."
 The overlay's rules for watching are `references/monitor.md`.
 
 Before a stopped session resumes, run the launch scan again,
-`python3 -I .ribbon/skills/programs/ribbon-launch-scan.py <the agent's folder>` (standalone: the instance's), with the
-`--root` options of its launch: only exit 0 resumes the session.
+`python3 -I .ribbon/skills/programs/ribbon-launch-scan.py <the agent's folder>` (standalone: the instance's
+program, same folder), with the `--root` options of its launch: only exit 0 resumes the session.
 
 Next step: a coder's report goes to coder control, ribbon-architect-coders, where it chooses Check or Stop; a review to ribbon-architect-review; a security report to ribbon-architect-security.

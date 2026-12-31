@@ -108,13 +108,47 @@ MOVING_RULES_DIRECTORY_NOT_REMOVED=0
 RULES_MOVE_NOTE=''
 RULES_MOVE_STAGING_DIR=''
 GNU_REALPATH=''
+STEPS_ARE_BEING_WRITTEN=0
 
 # On every exit: remove the work dir and the rules move's staging directory.
 cleanup_work_dir() {
+  # Not the exit status: it is 0 here when a signal ended the run.
+  ((STEPS_ARE_BEING_WRITTEN == 0)) || ! hook_blocks_every_call || say_how_to_recover
   [[ -z "${RULES_MOVE_STAGING_DIR}" ]] || rm -rf "${RULES_MOVE_STAGING_DIR}"
   [[ -z "${RENDER_WORK_DIR}" ]] || rm -rf "${RENDER_WORK_DIR}"
 }
 trap cleanup_work_dir EXIT
+
+# Whether the settings file holds the hook now and the hook's own check of the step files fails.
+hook_blocks_every_call() {
+  local now="${RENDER_WORK_DIR}/settings-now" entries
+  entries="$(
+    run_settings check "${SETTINGS_PLAN_FILE}" 2> /dev/null > "${now}"
+    run_settings preview "${now}" 2> /dev/null
+  )" || return 1
+  [[ "${entries}" =~ (kept|own|retired)$'\thook\t' ]] || return 1
+  ! (cd "${INSTANCE}/.ribbon/skills" && sha256sum -c --quiet --strict SHA256SUMS) > /dev/null 2>&1
+}
+
+# The way out of a run that stopped before its last step file, with the coding rules it was given.
+say_how_to_recover() {
+  local installer projects name rules=''
+  printf -v installer '%q' "${RIBBON_HOME}/scripts/ribbon-new-project"
+  printf -v projects '%q' "${PROJECTS_DIR}"
+  for name in "${SELECTED_TEMPLATE_RULES[@]}"; do
+    printf -v rules '%s --rule %q' "${rules}" "${name}"
+  done
+  for name in "${SELECTED_USER_RULES[@]}"; do
+    printf -v rules '%s --import-rules %q' "${rules}" "${name}"
+  done
+  cat >&2 << EOF
+The run stopped before it wrote every step file. Unless your settings turn hooks off, the
+Ribbon hook now blocks every tool call of Claude Code in this project, on purpose. Complete the
+install, or preview its removal, which --remove-ribbon applies:
+  ${installer} --update ${PROJECT_NAME} --projects ${projects}${rules}
+  ${installer} --uninstall ${PROJECT_NAME} --projects ${projects}
+EOF
+}
 
 # Any other file under protocol/rules/ is not a rule, and the names come in byte order (Q1).
 template_rule_names() {
@@ -1197,6 +1231,8 @@ for index in range(1, len(fields) - 1, 3):
         rows.append(f"recorded-deny\0{name}\0")
     elif kind == "hook" and name == "PreToolUse":
         rows.append(f"recorded-hook\0{mark}\0")
+    elif kind == "own-hook" and name == "PreToolUse":
+        continue
     elif kind == "created-settings" and name == ".claude/settings.local.json":
         made = mark
     else:
@@ -1249,6 +1285,8 @@ settings_record_rows() {
   while IFS=$'\t' read -r word kind name digest; do
     case "${word}" in
       added | kept | "${1:-added}") printf '%s\0%s\0%s\0' "${kind}" "${name}" "${digest}" ;;
+      # The project's own hook: the launch scan reads its row, and no uninstall removes it.
+      own) [[ "${kind}" != hook ]] || printf 'own-hook\0%s\0%s\0' "${name}" "${digest}" ;;
       created) made="${name}" ;;
       written) [[ -z "${made}" ]] || made="${name}" ;;
       *) ;;
@@ -1264,6 +1302,10 @@ write_settings_entries() {
   ((UPDATE == 1)) || plan_settings_record
   run_bound_writes write "${RECORD_MANIFEST_FILE}" > /dev/null
   run_settings write "${SETTINGS_MANIFEST_FILE}" > "${SETTINGS_CHANGES_FILE}"
+}
+
+# Last: the record of what the settings file holds now.
+write_the_settings_record() {
   settings_record_rows > "${RECORD_RENDER_FILE}"
   plan_settings_record
   run_bound_writes write "${RECORD_MANIFEST_FILE}" > /dev/null
@@ -2364,14 +2406,18 @@ main() {
   validate_write_destinations
   refuse_an_unclean_work_tree
   refuse_tracked_local_settings
+  STEPS_ARE_BEING_WRITTEN=1
   rebuild_instance
   unpack_docs
   create_temporary_directory
   write_instance_readme
   move_the_rules
   write_pointer
-  write_step_files
+  # The hook first: a run that stops at the step files leaves every call blocked.
   write_settings_entries
+  write_step_files
+  STEPS_ARE_BEING_WRITTEN=0
+  write_the_settings_record
   write_block
   ensure_pointer
   seed_rules

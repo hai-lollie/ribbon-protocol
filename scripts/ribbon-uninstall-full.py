@@ -19,7 +19,8 @@ from types import ModuleType
 
 SECTION = "hook.ribbon-worktree-links"
 SETTINGS = ".claude/settings.json"
-SETTINGS_KINDS = (b"deny", b"hook", b"created-settings")
+HOOK_KINDS = (b"hook", b"own-hook")
+SETTINGS_KINDS = (b"deny", *HOOK_KINDS, b"created-settings")
 
 
 def refuse(message: str) -> None:
@@ -408,18 +409,23 @@ def settings_row(kind: bytes, name: str, digest: bytes) -> bool:
         text = json.dumps(name, sort_keys=True, separators=(",", ":"))
         own = hashlib.sha256(text.encode()).hexdigest().encode()
         return name != "" and name.isprintable() and own == digest
-    return name == ("PreToolUse" if kind == b"hook" else SETTINGS)
+    return name == ("PreToolUse" if kind in HOOK_KINDS else SETTINGS)
 
 
-def settings_program() -> ModuleType:
-    """Load ribbon-settings.py from beside this program (decision 13)."""
-    path = Path(__file__).resolve().parent / "ribbon-settings.py"
-    spec = importlib.util.spec_from_file_location("ribbon_settings", path)
+def program_beside(name: str) -> ModuleType:
+    """Load a program from beside this one (decision 13)."""
+    path = Path(__file__).resolve().parent / name
+    spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
     module = importlib.util.module_from_spec(spec)
     # A preview writes nothing: no bytecode beside the template's programs.
     sys.dont_write_bytecode = True
     spec.loader.exec_module(module)
     return module
+
+
+def settings_program() -> ModuleType:
+    """Load the settings program."""
+    return program_beside("ribbon-settings.py")
 
 
 def settings_change(
@@ -487,7 +493,7 @@ def uninstall() -> None:  # noqa: C901
         kind, raw_path, digest = fields[idx : idx + 3]
         name = os.fsdecode(raw_path)
         if version == 2 and kind in SETTINGS_KINDS:
-            # One row per rule, one hook and one created mark: keyed by kind.
+            # Keyed by kind; the project's own hook has a row and is never removed.
             key = f"{kind.decode()}\0{name}"
             if key in seen or not settings_row(kind, name, digest):
                 refuse(
@@ -623,6 +629,14 @@ def uninstall() -> None:  # noqa: C901
         "Live assignments keep the rules of their briefing's commit until they end;"
         " the architect's record names them."
     )
+    records = "docs/llm-context"
+    launches = program_beside("ribbon-launch-lines.py").open_launches(
+        os.path.join(root, records)
+    )
+    if launches:
+        print(f"Open launch lines of the records in {records}:")
+    for row in launches:
+        print(f"  {row}")
     if not apply:
         print("Dry run only; use --uninstall --remove-ribbon to apply.")
     elif not yes:

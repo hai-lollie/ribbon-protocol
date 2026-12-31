@@ -11,6 +11,7 @@ from coverage import Coverage, CoverageData
 
 PROGRAMS = (
     "scripts/ribbon-bound-writes.py",
+    "scripts/ribbon-launch-lines.py",
     "scripts/ribbon-launch-scan.py",
     "scripts/ribbon-settings.py",
     "scripts/ribbon-uninstall-full.py",

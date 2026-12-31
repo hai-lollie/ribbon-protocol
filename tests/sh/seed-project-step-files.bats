@@ -361,6 +361,22 @@ EOF
   assert_line "Live assignments keep the rules of their briefing's commit until they end; the architect's record names them."
 }
 
+@test 'uninstall names each open launch line of the records' {
+  new_repo
+  local repo="${SANDBOX}/example-project" line='- Launch: x-01 r1; x-card-01 at 1a2b3c4; Lyn-chan; session none'
+  run --separate-stderr seed "${repo}" < /dev/null
+  assert_success
+  printf '%s\n' "${line}; merged" "${line/01 r1/02 r1}; open" > "${repo}/docs/llm-context/x-orchestration.md"
+
+  run --separate-stderr seed --uninstall --remove-ribbon --yes "${repo}" < /dev/null
+
+  assert_success
+  assert_line --index 0 'Would remove Ribbon-owned paths or blocks:'
+  assert_line 'Open launch lines of the records in docs/llm-context:'
+  assert_line '  x-orchestration.md: Launch: x-02 r1; x-card-01 at 1a2b3c4; Lyn-chan; session none; open'
+  refute_line --partial 'x-01 r1'
+}
+
 @test 'update refuses a step file replaced after its check, before any write' {
   new_repo
   local repo="${SANDBOX}/example-project" template="${SANDBOX}/template"

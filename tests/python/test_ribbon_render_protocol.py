@@ -3092,7 +3092,8 @@ def test_a_step_that_starts_or_resumes_an_agent_holds_the_scans_command(
     step = flat_step(render_repository, f"ribbon-architect-{name}")
 
     command = "python3 -I .ribbon/skills/programs/ribbon-launch-scan.py"
-    assert f"`{command} <the agent's folder>` (standalone: the instance's" in step
+    line = f"`{command} <the agent's folder>` (standalone: the instance's program,"
+    assert f"{line} same folder" in step
 
 
 def test_the_launch_step_starts_an_agent_on_exit_0_only(render_repository):
@@ -3105,6 +3106,35 @@ def test_the_watch_resumes_on_exit_0_only(render_repository):
     step = flat_step(render_repository, "ribbon-architect-watch")
 
     assert "only exit 0 resumes the session" in step
+
+
+@pytest.mark.parametrize("step", ["review", "security"])
+def test_a_start_outside_herdr_runs_the_scan_too(step, render_repository):
+    text = flat_step(render_repository, f"ribbon-architect-{step}")
+
+    assert "Outside Herdr too, run the launch scan of coder control's Start" in text
+    assert "starts: only its exit 0 starts it." in text
+
+
+@pytest.mark.parametrize(
+    ("step", "run", "end"),
+    [
+        ("review", "<plan-id>/review-<cycle>", "its verdict"),
+        ("security", "<adr-id>/security-<run>", "its report's status"),
+    ],
+)
+def test_a_review_start_writes_a_launch_line_too(step, run, end, render_repository):
+    text = flat_step(render_repository, f"ribbon-architect-{step}")
+
+    assert "Then write the run's launch line and start the" in text
+    assert f"as step 4 of that Start says, with `{run}` as its id." in text
+    assert f"close the line as `stopped: <{end}>`." in text
+
+
+def test_coder_control_writes_the_launch_line_in_the_templates_form(render_repository):
+    step = flat_step(render_repository, "ribbon-architect-coders")
+
+    assert 'in the one form of `_orchestration.md`, "Launch lines"' in step
 
 
 def test_a_card_without_a_size_reaches_the_plan_step(render_repository):
