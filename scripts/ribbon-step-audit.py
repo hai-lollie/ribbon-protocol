@@ -4,8 +4,9 @@ Usage: ribbon-step-audit.py [--commit COMMIT]... SESSION...; a SESSION is a Clau
 session file or an OpenCode session's id (ses_...), read through OpenCode's API. A full
 install needs each commit that a step resolved, in full. It prints a line per read and
 never a message, a file body or a tool's output; it writes nothing. It exits 0 with no
-finding, 1 with findings, and 2 when it cannot tell. A read inside a script, a
-here-document or a folder's search is not seen.
+finding, 1 with findings, and 2 when it cannot tell. It does not see a read inside a
+script, a here-document or a pipe's list, or by a search that names no step folder. In
+an instance, one passed check counts until a check fails or the session ends.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from itertools import dropwhile
 from pathlib import Path
 
 STEP = re.compile(
@@ -35,6 +37,15 @@ SHELLS, SKILLS = ("Bash", "shell"), ("Skill", "skill")
 READERS = ("Read", "read", "Grep", "grep")
 # Commands that name a file and give none of its lines.
 NO_READ = ("[", "echo", "ls", "printf", "rm", "sha256sum", "stat", "test")
+GIT_READ = ("blame", "diff", "grep", "log", "show")
+# After one of these, the rest of the line may not run, or may print nowhere.
+ENDS = ("break", "continue", "exec", "exit", "return", "trap")
+# A step folder, or a pattern or variable in its place, with no whole step file.
+STEP_FOLDER = re.compile(
+    r"(?:\.ribbon/|(?:^|:)(?:\./)?)skills/+(?:ribbon-|[*?\[{$.])"
+    r"|^(?:\./)?ribbon-[a-z0-9-]+/(?:SKILL|references|[*?\[{$])"
+)
+LINE_END = ";;;"
 
 
 @dataclass
@@ -131,7 +142,8 @@ def opencode_outcome(state: dict) -> str:
 def commands(line: str) -> Iterator[tuple[list[str], bool, bool]]:
     """Yield each command's words, if the line's success is its own, and if alone."""
     line = QUIET.sub("", HEREDOC.sub(r"\3", line)).replace("\\\n", " ").strip()
-    lexer = shlex.shlex(line.replace("\n", " ; "), posix=True, punctuation_chars=True)
+    line = line.replace("\n", f" {LINE_END} ")
+    lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
     lexer.whitespace_split, lexer.commenters = True, ""
     try:
         tokens = list(lexer)
@@ -143,29 +155,47 @@ def commands(line: str) -> Iterator[tuple[list[str], bool, bool]]:
     for token in tokens:
         if token.strip("();<>|&"):
             found[-1].append(token)
-        else:
-            joints.append(token)
+        elif token != LINE_END or found[-1]:
+            joints.append(";" if token == LINE_END else token)
             found.append([])
+    ended = False
     for index, words in enumerate(found):
+        ended |= "<<" in joints[:index]
         before = joints[:index]
         while before and before[-1] == "&&":
             before.pop()
         own = not before or before[-1] == ";"
         own = own and all(joint == "&&" for joint in joints[index:])
-        while words and ASSIGNED.match(words[0]):
-            words = words[1:]
-        yield words, own, not joints
+        ran = list(dropwhile(ASSIGNED.match, words))
+        yield ran or words, own and not ended and bool(ran), not joints
+        ended |= any(word in ENDS or word.startswith("#") for word in words)
 
 
-def git_show(words: list[str]) -> bool:
-    """Return whether the words are a git show, after git's own options."""
-    rest = iter(words[1:])
+def names_a_step_folder(words: list[str]) -> bool:
+    """Return whether a word is, or a command enters, a step folder."""
+    inside = words[:1] == ["cd"] and re.match(r"(?:\./)?ribbon-", words[-1])
+    return bool(inside) or any(STEP_FOLDER.search(word) for word in words)
+
+
+def git_command(words: list[str]) -> str:
+    """Return the git command of the words, after git's own options."""
+    rest = iter(words[1:] if words[:1] == ["git"] else [])
     for word in rest:
         if word in ("-C", "-c"):
             next(rest, None)
         elif not word.startswith("-"):
-            return words[0] == "git" and word == "show"
-    return False
+            return word
+    return ""
+
+
+def reads_nothing(words: list[str]) -> bool:
+    """Return whether the command gives no line of a file that it names."""
+    if any("$(" in word or "`" in word for word in words):
+        return False
+    if words[:1] == ["git"]:
+        named = any(name["commit"] for word in words for name in step_names(word))
+        return not named and git_command(words) not in GIT_READ
+    return not words or words[0] in NO_READ
 
 
 class Audit:
@@ -212,24 +242,42 @@ class Audit:
             outcome = "unknown"
         self.report(call, f"{name['step']} at {place}", outcome, finding)
 
+    def passed_check(self, listed: str, words: list[str], folder: str) -> bool:
+        """Return whether the words check the instance's list, from the folder."""
+        place = os.path.join(folder, os.path.dirname(listed))
+        whole = os.path.realpath(place) == os.path.realpath(self.steps)
+        known = whole or not os.path.isabs(place)
+        return known and bool({"-c", "--check"} & set(words))
+
     def shell(self, call: Call) -> None:
         """Judge each command of a shell call."""
-        beside = False
+        beside, folder = False, ""
         for words, own, alone in commands(call.given.get("command", "")):
             outcome = call.outcome
-            if outcome == "read" and not own or outcome == "failed" and not alone:
+            sure = alone and git_command(words) == "show"
+            if outcome == "read" and not own or outcome == "failed" and not sure:
                 outcome = "unknown"
-            if words[:1] == ["sha256sum"] and words[-1].endswith("SHA256SUMS"):
-                self.checked = beside = outcome == "read"
-            if not words or words[0] in NO_READ:
-                continue
-            for word in words:
-                for name in step_names(word):
-                    if words[0] == "git" and not name["commit"]:
-                        continue
-                    if name["commit"] and not git_show(words) and outcome == "read":
-                        outcome = "unknown"
-                    self.read(call, name, outcome, beside)
+            if words[:1] == ["cd"]:
+                folder = os.path.join(folder, words[-1])
+            listed = [word for word in words if word.endswith("SHA256SUMS")]
+            if words[:1] == ["sha256sum"] and listed:
+                passed = self.passed_check(listed[0], words, folder)
+                self.checked = beside = outcome == "read" and passed
+            if not reads_nothing(words):
+                self.command(call, words, outcome, beside)
+
+    def command(self, call: Call, words: list[str], outcome: str, beside: bool) -> None:
+        """Judge each step file that a command names, or the step folder it names."""
+        git, unnamed = words[:1] == ["git"], outcome != "refused"
+        names = [name for word in words for name in step_names(word)]
+        names = [name for name in names if name["commit"] or not git]
+        for name in names:
+            if name["commit"] and git_command(words) != "show" and outcome == "read":
+                outcome = "unknown"
+            self.read(call, name, outcome, beside)
+        if not names and names_a_step_folder(words):
+            what = "a step file that the command does not name"
+            self.report(call, what, "unknown" if unnamed else outcome, "")
 
     def session(self, calls: list[Call]) -> None:
         """Judge each call of one session, in order."""
