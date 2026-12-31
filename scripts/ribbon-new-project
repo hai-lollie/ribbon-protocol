@@ -51,7 +51,6 @@ UNINSTALL=0
 REMOVE_RIBBON=0
 PROJECTS_DIR=''
 RIBBON_HOME=''
-INSTALLER_HOME=''
 PROJECT_NAME=''
 PROJECT_REPO=''
 GIVEN_REPO=''
@@ -133,11 +132,13 @@ hook_blocks_every_call() {
 
 # The way out of a run that stopped before its last step file, with the coding rules it was given.
 say_how_to_recover() {
-  local installer projects name rules=''
+  local installer home projects name rules=''
   # The program that ran, which can read the record it wrote, and the template that it was given.
-  printf -v installer '%q' "${INSTALLER_HOME}/scripts/ribbon-new-project"
+  installer="$(canonical_path "${BASH_SOURCE[0]}")"
+  home="${installer%/scripts/*}"
+  printf -v installer '%q' "${installer}"
   printf -v projects '%q' "${PROJECTS_DIR}"
-  [[ "${RIBBON_HOME}" == "${INSTALLER_HOME}" ]] \
+  [[ "${RIBBON_HOME}" == "${home}" ]] \
     || printf -v projects '%s --ribbon-home %q' "${projects}" "${RIBBON_HOME}"
   for name in "${SELECTED_TEMPLATE_RULES[@]}"; do
     printf -v rules '%s --rule %q' "${rules}" "${name}"
@@ -311,8 +312,9 @@ parse_args() {
         ;;
     esac
   done
-  INSTALLER_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-  RIBBON_HOME="${ribbon_home_override:-${INSTALLER_HOME}}"
+  local script_dir
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  RIBBON_HOME="${ribbon_home_override:-$(cd "${script_dir}/.." && pwd)}"
   PROJECT_NAME="${positional[0]:-}"
   PROJECT_REPO="${positional[1]:-}"
   [[ "${#positional[@]}" -le 2 ]] \

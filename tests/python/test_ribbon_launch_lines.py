@@ -77,6 +77,11 @@ FENCES = {
     "after-another-fence": "- a\n```\nb\n```\n  ```\n{}\n  ```\n",
     "less-indented-than-a-wide-mark": "-   a\n  ```\n{}\n  ```\n",
     "less-indented-than-a-tabs-text": "-\ta\n  ```\n{}\n  ```\n",
+    "after-a-heading": "- a\n# b\n  ```\n{}\n  ```\n",
+    "after-a-break": "- a\n***\n  ```\n{}\n  ```\n",
+    "after-a-heading-in-an-item": "- # a\nb\n  ```\n{}\n  ```\n",
+    "after-a-fence-in-an-item": "- ```\nb\n  ```\n{}\n  ```\n",
+    "after-a-comment": "<!-- a -->\n```\n{}\n```\n",
 }
 
 
@@ -115,6 +120,12 @@ def test_a_fence_of_a_list_item_hides_no_line_after_the_item(named, item):
 
 def test_an_indented_fence_after_the_list_hides_its_lines(named):
     assert named(f"- a\n\nb\n  ```\n{LINE}open\n  ```\n") == []
+
+
+def test_a_fence_mark_inside_raw_html_hides_no_line(named):
+    text = f"<div>\n```\n{LINE}open\n```\n</div>\n"
+
+    assert named(text) == [f"x-orchestration.md: {LINE[2:]}open"]
 
 
 def test_an_inline_code_span_opens_no_fence(named):

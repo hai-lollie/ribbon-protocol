@@ -34,12 +34,13 @@ A launch line closed as merged, stopped or superseded chooses no phase: the card
 4. Write the launch line and start the agent in one command:
    `printf '%s\n' '<the launch line>' >> <the record> && <the start command>`. Its form:
    `- Launch: <id> r<revision>; <branch> at <commit>; <agent>; session <id or none>; open`. To close it, replace
-   `open`: `merged`, `superseded`, `stopped: <status or verdict>` or `not started: <failure>`. Inside Herdr, the start is ribbon-architect-launch's.
+   `open`: `merged`, `superseded`, `stopped: <status or verdict>`, or, at once when the start fails,
+   `not started: <failure>`. Inside Herdr, the start is ribbon-architect-launch's.
 
 ## Watch
 
-Find the agent by its harness state and session record, and watch it; never start the card again. A resume
-runs the launch scan first. Inside Herdr, the watch is ribbon-architect-watch's. When the agent cannot be found, tell the
+Watch the agent by its harness state and session record; never start the card again. A resume
+runs the launch scan first. Inside Herdr, the watch is ribbon-architect-watch's. When it cannot be found, tell the
 senior architect and stop.
 
 ## Check
@@ -51,7 +52,7 @@ senior architect and stop.
    with the path (Stop).
 3. Only then merge that commit, not the branch's name: in a detached worktree at the plan's head, merge it (a
    fast-forward when the head is its base, otherwise `--no-ff`), then move the branch with `git update-ref
-   refs/heads/<plan branch> <result> <plan head>`. A refusal means that the branch moved: check again from fresh refs.
+   refs/heads/<plan branch> <result> <plan head>`. When it is refused, check again from fresh refs.
 4. Close the launch line: merged, or superseded by a new revision.
 
 <!-- ribbon:include parts/homes/09-the-measured-cost.md -->

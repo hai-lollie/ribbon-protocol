@@ -3140,6 +3140,12 @@ def test_coder_control_writes_the_launch_line_in_the_templates_form(render_repos
     assert f"Its form: {form}." in step
 
 
+def test_coder_control_closes_a_failed_start_at_once(render_repository):
+    step = flat_step(render_repository, "ribbon-architect-coders")
+
+    assert "at once when the start fails, `not started: <failure>`." in step
+
+
 def test_the_review_step_audits_the_coders_sessions_first(render_repository):
     step = flat_step(render_repository, "ribbon-architect-review")
 

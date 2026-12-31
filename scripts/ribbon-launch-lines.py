@@ -16,6 +16,12 @@ CLOSED = re.compile(r"; (?:merged|superseded|stopped: .+|not started: .+)\Z")
 FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*\Z)|~{3,})(.*)", re.DOTALL)
 # A list item's mark, with the blanks that put its text in a column.
 ITEM = re.compile(r" {0,3}(?:[-+*]|\d{1,9}[.)])(?:(?= {5}|\Z) ?| {1,4})")
+# A heading, a break, a quote or raw HTML: a list item's text does not go on with it.
+BLOCK = re.compile(
+    r" {0,3}(?:#{1,6}(?: |\Z)|([-*_])(?: *\1){2,} *\Z|>|</?[a-zA-Z]|<[!?])"
+)
+# Raw HTML, up to a blank line; a comment that ends on its line is none.
+RAW = re.compile(r" {0,3}<(?!!--.*-->\Z)")
 LIMIT = 1024 * 1024
 
 
@@ -42,25 +48,27 @@ def unfenced(text: str) -> list[str]:
     lines: list[str] = []
     fenced: list[str] = []
     mark = ""
-    column, after_blank = 0, True
+    column, apart, raw = 0, True, False
     for line in (line.rstrip(" \t\r") for line in text.split("\n")):
         spaced = line.expandtabs(4)
-        fence, item = FENCE.match(line), ITEM.match(spaced)
+        fence, item, block = FENCE.match(line), ITEM.match(spaced), BLOCK.match(spaced)
+        raw = bool(line) and (raw or bool(RAW.match(line)))
         indent = len(spaced) - len(spaced.lstrip(" "))
         if fenced:
             fenced.append(line)
             if fence and fence[1].startswith(mark) and not fence[2]:
                 fenced = []
-        elif fence and not 0 < column <= indent:
+        elif fence and not raw and not 0 < column <= indent:
             column, mark, fenced = 0, fence[1], [line]
         else:
             # A fence from the outer item's column on is an item's own: it hides none.
-            if item and not 0 < column <= indent:
+            if item and not (block and block[1]) and not 0 < column <= indent:
                 column = len(item[0])
-            elif after_blank and line and indent < column:
+            elif (apart or block) and line and indent < column:
                 column = 0
             lines.append(line)
-        after_blank = not line
+        rest = spaced[len(item[0]) if item else 0 :]
+        apart = not rest or bool(BLOCK.match(rest) or FENCE.match(rest))
     return lines + fenced
 
 
