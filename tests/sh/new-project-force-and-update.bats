@@ -816,7 +816,39 @@ EOF
   assert_not_exists "${PROJECTS}/example-project"
 }
 
-@test 'an update and a --force refuse without sha256sum' {
+@test 'refuses a sha256sum whose check accepts a wrong sum' {
+  new_sandbox
+  local real
+  real="$(command -v sha256sum)"
+  mkdir "${SANDBOX}/yes-check"
+  # shellcheck disable=SC2016
+  printf '#!/bin/sh\n[ "$#" -eq 0 ] || exit 0\nexec "%s"\n' "${real}" > "${SANDBOX}/yes-check/sha256sum"
+  chmod +x "${SANDBOX}/yes-check/sha256sum"
+
+  run --separate-stderr env PATH="${SANDBOX}/yes-check:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" \
+    example-project "${SANDBOX}/repos/example-project" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'needs sha256sum'
+  assert_not_exists "${PROJECTS}/example-project"
+}
+
+@test 'an update refuses without sha256sum' {
+  new_sandbox
+  run install example-project "${SANDBOX}/repos/example-project"
+  assert_success
+  mkdir "${SANDBOX}/no-sums"
+  printf '#!/bin/sh\nexit 127\n' > "${SANDBOX}/no-sums/sha256sum"
+  chmod +x "${SANDBOX}/no-sums/sha256sum"
+
+  run --separate-stderr env PATH="${SANDBOX}/no-sums:${PATH}" "${INSTALLER}" --update example-project \
+    --projects "${PROJECTS}" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'needs sha256sum'
+}
+
+@test 'a --force refuses without sha256sum' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project"
   run install example-project "${repo}"
@@ -825,13 +857,9 @@ EOF
   printf '#!/bin/sh\nexit 127\n' > "${SANDBOX}/no-sums/sha256sum"
   chmod +x "${SANDBOX}/no-sums/sha256sum"
 
-  run --separate-stderr env PATH="${SANDBOX}/no-sums:${PATH}" "${INSTALLER}" --update example-project \
-    --projects "${PROJECTS}" < /dev/null
-  assert_failure 1
-  assert_stderr --partial 'needs sha256sum'
-
   run --separate-stderr env PATH="${SANDBOX}/no-sums:${PATH}" "${INSTALLER}" --force --yes \
     --projects "${PROJECTS}" example-project "${repo}" < /dev/null
+
   assert_failure 1
   assert_stderr --partial 'needs sha256sum'
 }
