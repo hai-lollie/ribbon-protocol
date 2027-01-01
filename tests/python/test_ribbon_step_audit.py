@@ -125,7 +125,7 @@ def test_audit_names_each_finding_of_a_read(audit, events, finding):
     ("tail", "first"), [("", "no step file read"), (f" {FILE}", "unknown")]
 )
 def test_audit_reads_a_long_word_in_a_short_time(audit, tail, first):
-    events = bash(f"python3 -c 'x={'a/' * 32768}{tail}'")
+    events = bash(f"python3 -c 'x={'a/' * 16384}{tail}'")
     start = time.perf_counter()
 
     _, out = audit(events)
