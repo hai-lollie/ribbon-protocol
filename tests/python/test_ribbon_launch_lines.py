@@ -82,6 +82,25 @@ FENCES = {
     "after-a-heading-in-an-item": "- # a\nb\n  ```\n{}\n  ```\n",
     "after-a-fence-in-an-item": "- ```\nb\n  ```\n{}\n  ```\n",
     "after-a-comment": "<!-- a -->\n```\n{}\n```\n",
+    "after-an-autolink": "<https://example.invalid>\n```\n{}\n```\n",
+    "after-a-long-comment": "<!-- a\nb -->\n```\n{}\n```\n",
+    "after-an-instruction": "<?a\nb?>\n```\n{}\n```\n",
+    "after-a-declaration": "<!DOCTYPE\nhtml>\n```\n{}\n```\n",
+    "after-character-data": "<![CDATA[\na\n]]>\n```\n{}\n```\n",
+    "after-a-script": "<script>\na\n</script>\n```\n{}\n```\n",
+    "after-a-tag-in-a-paragraph": "a\n<b>\n```\n{}\n```\n",
+    "after-raw-html-in-an-item": "- a\n  <div>\nb\n```\n{}\n```\n",
+    "after-code-in-an-item": "*     a\nb\n  ```\n{}\n  ```\n",
+    "after-an-item-that-stays-empty": "-\n\n  ```\n{}\n  ```\n",
+    "after-a-break-of-stars": "* * *\n  ```\n{}\n  ```\n",
+    "after-a-number-in-a-paragraph": "a\n2. b\n   ```\n{}\n   ```\n",
+    "after-a-mark-in-a-paragraph": "a\n*\n  ```\n{}\n  ```\n",
+    "less-indented-than-an-empty-item": "-\n ```\n{}\n ```\n",
+    "after-an-empty-item": "-\n```\n{}\n```\n",
+    "after-a-quote-in-a-new-item": "> ```\n- > a\n<b>\n```\n{}\n```\n",
+    "after-a-quote-behind-an-item": "- > ```\n> a\n<b>\n```\n{}\n```\n",
+    "after-a-paragraph-behind-a-quote": ">\na\n2. b\n   ```\n{}\n   ```\n",
+    "before-a-fence-that-never-closes": "```\n{}\n```\n```\n",
 }
 
 
@@ -108,6 +127,11 @@ ITEMS = {
     "a-later-item": "10. a\n- b\n  ```\n  c\n",
     "a-wide-mark": "-   a\n\n    b\n    ```\n    c\n",
     "a-code-beside-the-mark": "-      a\n\n  ```\n  c\n",
+    "an-empty-item-after-a-quote": "> a\n-\n  ```\n  c\n",
+    "a-number-after-a-quote": "> a\n2. b\n   ```\n   c\n",
+    "an-empty-item-after-an-item": "- a\n-\n  ```\n  c\n",
+    "an-item-with-an-empty-first-line": "-\n  a\n\n  ```\n  c\n",
+    "a-quote-that-goes-on": "- > a\nb\n  ```\n  c\n",
 }
 
 
@@ -122,10 +146,30 @@ def test_an_indented_fence_after_the_list_hides_its_lines(named):
     assert named(f"- a\n\nb\n  ```\n{LINE}open\n  ```\n") == []
 
 
-def test_a_fence_mark_inside_raw_html_hides_no_line(named):
-    text = f"<div>\n```\n{LINE}open\n```\n</div>\n"
+@pytest.mark.parametrize(
+    "start",
+    [
+        "<div>",
+        "<b>",
+        "</b>",
+        "<!--",
+        "<pre>\n",
+        "- a\n<div>",
+        "> ```\n> a\n<b>",
+        "a\n-\n<b>",
+    ],
+)
+def test_a_fence_mark_inside_raw_html_hides_no_line(named, start):
+    text = f"{start}\n```\n{LINE}open\n```\n"
 
     assert named(text) == [f"x-orchestration.md: {LINE[2:]}open"]
+
+
+@pytest.mark.parametrize("mark", ["- ", "> "])
+def test_a_line_of_many_marks_ends_no_reading(named, mark):
+    assert named(f"{mark * 5000}\n\n{LINE}open\n") == [
+        f"x-orchestration.md: {LINE[2:]}open"
+    ]
 
 
 def test_an_inline_code_span_opens_no_fence(named):

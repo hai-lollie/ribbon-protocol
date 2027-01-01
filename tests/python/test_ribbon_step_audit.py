@@ -413,6 +413,42 @@ def test_audit_of_an_instance_wants_the_check_to_end_before_the_read(audit, tmp_
     assert out.endswith(f"; finding: {UNCHECKED}\n")
 
 
+def test_audit_of_an_instance_trusts_a_check_that_passed_after_a_failed_one(instance):
+    check, failed = {"command": CHECK}, {"error": True}
+
+    code, out = instance(
+        ("Bash", check, failed), ("Bash", check), ("Bash", {"command": f"cat {STEP}"})
+    )
+
+    assert (code, out) == (0, f"read: {STEP} at the instance; {WHERE}\n")
+
+
+TOGETHER = {
+    "both-passed": (CHECK, False, "read", 0),
+    "one-failed": (CHECK, True, "unknown", 2),
+    "one-not-known": (f"{CHECK}; true", False, "unknown", 2),
+}
+
+
+@pytest.mark.parametrize("order", [1, -1], ids=["passed-first", "passed-last"])
+@pytest.mark.parametrize(
+    ("other", "error", "outcome", "end"), TOGETHER.values(), ids=TOGETHER
+)
+def test_audit_of_an_instance_trusts_checks_that_end_together_when_all_passed(
+    audit, tmp_path, other, error, outcome, end, order
+):
+    steps = str(tmp_path / "install/.ribbon/skills")
+    passed, both = bash(CHECK, 1, cwd=steps)
+    second, result = bash(other, 2, cwd=steps, error=error)
+    results = both["message"]["content"] + result["message"]["content"]
+    both["message"]["content"] = results[::order]
+
+    events = [passed, second, both, *bash(f"cat {STEP}", 3, cwd=steps)]
+    code, out = audit(events, commits=(), standalone=True)
+
+    assert (code, out) == (end, f"{outcome}: {STEP} at the instance; {WHERE}\n")
+
+
 def test_audit_takes_a_hook_approval_for_no_block(audit):
     approval = {"permissionDecision": {"source": "hook", "decision": "accept"}}
 
@@ -503,6 +539,20 @@ def test_audit_resolves_the_folder_of_an_opencode_call(audit, opencode):
 
     assert code == 1
     assert out.startswith(f"read: {STEP} at the working tree; session ses_1; ")
+
+
+def test_audit_reads_the_page_behind_an_empty_one(audit, opencode):
+    pages, _ = opencode
+    skill = opencode_message("skill", {"id": "ribbon-any-gate"})
+    pages += [
+        {"data": [], "cursor": {"next": "c-2"}},
+        {"data": [skill], "cursor": {}},
+    ]
+
+    code, out = audit("ses_1")
+
+    assert code == 1
+    assert out.startswith("read: ribbon-any-gate by the skill tool; session ses_1; ")
 
 
 @pytest.mark.parametrize("page", ["", "no JSON", {"_tag": "SessionNotFoundError"}])

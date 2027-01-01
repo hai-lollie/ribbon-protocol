@@ -182,7 +182,7 @@ def opencode_calls(session: str) -> list[Call]:
                     call.started = time["created"]
                     call.ended = time.get("completed") or math.inf
                     calls.append(call)
-        following = page["cursor"].get("next") if page["data"] else None
+        following = page["cursor"].get("next")
         position = f"cursor={quote(following, safe='')}" if following else ""
     return calls
 
@@ -322,7 +322,10 @@ class Audit:
     def checked(self, call: Call) -> bool | None:
         """Return whether the last check that ended before the call passed, if known."""
         before = [check for check in self.checks if check[0] <= call.started]
-        return max(before, key=lambda check: check[0])[1] if before else False
+        end = max((ended for ended, _ in before), default=0)
+        last = {passed for ended, passed in before if ended == end}
+        # Checks that ended together and do not agree give no answer.
+        return last.pop() if len(last) == 1 else None if last else False
 
     def place(
         self, name: re.Match, path: str | None, checked: bool | None
