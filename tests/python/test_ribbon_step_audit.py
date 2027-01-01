@@ -47,7 +47,7 @@ def bash(command, number=0, **fields):
 
 
 @pytest.fixture
-def audit(tmp_path, capsys):
+def audit(tmp_path, capsys, monkeypatch):
     """Run the audit of an install on events or session ids; no canary comes out."""
     install = tmp_path / "install"
     (install / ".ribbon/skills").mkdir(parents=True, exist_ok=True)
@@ -55,6 +55,8 @@ def audit(tmp_path, capsys):
     def run(*sessions, commits=(COMMIT,), standalone=False):
         spec = importlib.util.spec_from_file_location("ribbon_step_audit", PROGRAM)
         module = importlib.util.module_from_spec(spec)
+        # A dataclass of Python 3.9 looks its module up by name.
+        monkeypatch.setitem(sys.modules, spec.name, module)
         spec.loader.exec_module(module)
         module.__file__ = str(install / ".ribbon/skills/programs/ribbon-step-audit.py")
         if not standalone:
