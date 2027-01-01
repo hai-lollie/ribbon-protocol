@@ -33,6 +33,8 @@ STEP = re.compile(
     r"(?:(?P<commit>[\w./~^@{}$-]{1,64}):)?(?P<folder>(?:[^\s:'\"]*/)?)"
     r"(?P<step>ribbon-[a-z0-9-]{1,57}/(?:SKILL|references/[\w-]{1,64})\.md)(?![\w./~-])"
 )
+# A word of a text: only one that holds 'ribbon-' is worth the slow search for a step.
+NAMED = re.compile(r"[^\s'\"]+")
 # A whole operand or path that is one step file, by the installers' rule for names.
 LITERAL = re.compile(
     r"(?:(?P<commit>[\w./~^@{}$-]{1,64}):)?(?P<folder>(?:.*/)?)"
@@ -323,7 +325,11 @@ def git_command(words: list[str]) -> str:
 def step_names(text: str, literal: bool) -> list[tuple[re.Match, bool]]:
     """Return each step file that a text names, and whether the text is only that."""
     whole = LITERAL.fullmatch(text) if literal else None
-    found = [(whole, True)] if whole else [(one, False) for one in STEP.finditer(text)]
+    found = [(whole, True)] if whole else []
+    words = [] if whole else NAMED.finditer(text)
+    for word in words:
+        if "ribbon-" in word[0]:
+            found += [(one, False) for one in STEP.finditer(text, *word.span())]
     return [(name, only) for name, only in found if in_steps_folder(name)]
 
 
@@ -406,14 +412,11 @@ class Audit:
         commit = name["commit"]
         if commit:
             # What a name or a short commit meant at the time of the read is not told.
+            hashed = re.fullmatch(r"[0-9a-f]{7,64}", commit)
             short = any(whole.startswith(commit) for whole in self.commits)
-            other = commit not in self.commits and "$" not in commit
-            known = commit in self.commits or other and not short
-            place = (
-                commit if re.fullmatch(r"[0-9a-f]{7,64}", commit) else "a commit name"
-            )
-            finding = "a read at another commit" if other and not short else ""
-            return place, known, finding
+            finding = "a read at another commit" if hashed and not short else ""
+            known = commit in self.commits or bool(finding)
+            return commit if hashed else "a commit name", known, finding
         real = None if path is None else settled(path)
         if self.commits and (path is None or real):
             return "the working tree", True, "a working-tree read"
@@ -459,7 +462,11 @@ class Audit:
         sure = whole and settled(whole) == f"{self.steps}/SHA256SUMS"
         passed = None
         if sure and own and options <= CHECKS | QUIETLY:
-            passed = {"read": True, "failed": False}.get(call.outcome)
+            *before, last = plain_commands(call.given["command"])
+            # The failure of a line with another command may not be the check's.
+            alone = last[0] == words and all(one[0] == "cd" for one, _ in before)
+            failed = False if alone else None
+            passed = {"read": True, "failed": failed}.get(call.outcome)
         return [passed]
 
     def commands(self, call: Call) -> Iterator[tuple[list[str], bool, int, str | None]]:

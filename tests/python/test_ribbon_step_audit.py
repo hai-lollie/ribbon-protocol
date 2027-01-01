@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -98,7 +99,10 @@ def test_audit_verifies_a_read_at_the_commit(audit, command):
 
 FINDINGS = {
     "another-commit": (bash(SHOW.replace(COMMIT, OTHER)), "a read at another commit"),
-    "a-name": (bash(SHOW.replace(COMMIT, "CANARY")), "a read at another commit"),
+    "another-short-commit": (
+        bash(SHOW.replace(COMMIT, OTHER[:8])),
+        "a read at another commit",
+    ),
     "working-tree": (bash(f"sed -n 1,80p {FILE}"), "a working-tree read"),
     "read-tool": (claude_events("Read", {"file_path": FILE}), "a working-tree read"),
     "after-a-hook-block": (
@@ -115,6 +119,19 @@ def test_audit_names_each_finding_of_a_read(audit, events, finding):
     assert code == 1
     assert out.startswith(f"read: {STEP} at ")
     assert out.endswith(f"; {WHERE}; finding: {finding}\n")
+
+
+@pytest.mark.parametrize(
+    ("tail", "first"), [("", "no step file read"), (f" {FILE}", "unknown")]
+)
+def test_audit_reads_a_long_word_in_a_short_time(audit, tail, first):
+    events = bash(f"python3 -c 'x={'a/' * 32768}{tail}'")
+    start = time.perf_counter()
+
+    _, out = audit(events)
+
+    assert time.perf_counter() - start < 3
+    assert out.startswith(f"{first}: ")
 
 
 def test_audit_names_a_skill_tool_call_of_a_protocol_id_and_no_other(audit):
@@ -159,6 +176,8 @@ OUTCOMES = {
     "another-path": (bash(f"PATH=/gone; {SHOW}"), "unknown", 2),
     "a-quoted-joint": (bash(f"echo ';' {SHOW} '"), "unknown", 2),
     "a-short-commit": (bash(SHOW.replace(COMMIT, COMMIT[:8])), "unknown", 2),
+    "a-commit-name": (bash(SHOW.replace(COMMIT, "CANARY")), "unknown", 2),
+    "a-commit-before-another": (bash(SHOW.replace(COMMIT, f"{OTHER}~1")), "unknown", 2),
 }
 
 
@@ -400,6 +419,24 @@ def test_audit_of_an_instance_counts_a_check_where_it_ran(instance, fields, code
     calls = [("Bash", {"command": CHECK}, fields), ("Bash", {"command": f"cat {STEP}"})]
 
     assert instance(*calls)[0] == code
+
+
+@pytest.mark.parametrize(
+    ("command", "code"),
+    [
+        (f"cd / && cd STEPS && {CHECK}", 1),
+        (f"{CHECK} && cat absent", 2),
+        (f"{CHECK} && cd absent", 2),
+        (f"cat absent && {CHECK}", 2),
+    ],
+    ids=["after-a-cd", "before-a-command", "before-a-cd", "after-a-command"],
+)
+def test_audit_of_an_instance_blames_a_check_only_when_it_failed(
+    instance, command, code
+):
+    failed = ("Bash", {"command": command}, {"error": True})
+
+    assert instance(failed, ("Bash", {"command": f"cat {STEP}"}))[0] == code
 
 
 def test_audit_of_an_instance_keeps_a_check_after_a_refused_one(instance):
