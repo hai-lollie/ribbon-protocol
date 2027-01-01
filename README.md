@@ -304,7 +304,7 @@ the coding rules live in the instance too. See "Standalone: Ribbon for me" below
 
 **Requirements.** Both installers need bash 4.4 or newer, GNU `realpath` and `sha256sum`, python3
 3.9 or newer and git, even for a project outside Git; in a Git project, git 2.56.1 or newer. They
-stop before they write anything when one is missing; an uninstall does not need `sha256sum`. Start
+stop before they change the project when one is missing; an uninstall does not need `sha256sum`. Start
 them from any shell, zsh included: their first line runs them under bash. On macOS, `/bin/bash` is
 3.2, `realpath` is BSD's and the git of Xcode's Command Line Tools is older; python3 comes with those tools.
 Install the other three once:

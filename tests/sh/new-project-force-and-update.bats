@@ -802,7 +802,21 @@ EOF
   assert_not_exists "${PROJECTS}/example-project"
 }
 
-@test 'an update refuses without sha256sum and an uninstall does not need it' {
+@test 'refuses a sha256sum that prints no sum and reports success' {
+  new_sandbox
+  mkdir "${SANDBOX}/silent"
+  printf '#!/bin/sh\nexit 0\n' > "${SANDBOX}/silent/sha256sum"
+  chmod +x "${SANDBOX}/silent/sha256sum"
+
+  run --separate-stderr env PATH="${SANDBOX}/silent:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" \
+    example-project "${SANDBOX}/repos/example-project" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'needs sha256sum'
+  assert_not_exists "${PROJECTS}/example-project"
+}
+
+@test 'an update and a --force refuse without sha256sum' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project"
   run install example-project "${repo}"
@@ -816,10 +830,30 @@ EOF
   assert_failure 1
   assert_stderr --partial 'needs sha256sum'
 
-  run --separate-stderr env PATH="${SANDBOX}/no-sums:${PATH}" "${INSTALLER}" --uninstall --remove-ribbon \
+  run --separate-stderr env PATH="${SANDBOX}/no-sums:${PATH}" "${INSTALLER}" --force --yes \
+    --projects "${PROJECTS}" example-project "${repo}" < /dev/null
+  assert_failure 1
+  assert_stderr --partial 'needs sha256sum'
+}
+
+@test 'an uninstall never runs sha256sum' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  run install example-project "${repo}"
+  assert_success
+  mkdir "${SANDBOX}/spy"
+  printf '#!/bin/sh\ntouch "%s"\nexit 127\n' "${SANDBOX}/asked" > "${SANDBOX}/spy/sha256sum"
+  chmod +x "${SANDBOX}/spy/sha256sum"
+
+  run --separate-stderr env PATH="${SANDBOX}/spy:${PATH}" "${INSTALLER}" --uninstall example-project \
+    --projects "${PROJECTS}" < /dev/null
+  assert_success
+  run --separate-stderr env PATH="${SANDBOX}/spy:${PATH}" "${INSTALLER}" --uninstall --remove-ribbon \
     --yes example-project --projects "${PROJECTS}" < /dev/null
   assert_success
+
   assert_not_exists "${repo}/AGENTS.local.md"
+  assert_not_exists "${SANDBOX}/asked"
 }
 
 @test 'import rules usage order works' {
