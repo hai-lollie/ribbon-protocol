@@ -84,7 +84,7 @@ in its instance instead; the ADRs and diagrams stay in the project.
 | Senior architect, a person | brings the problem, the constraints, what success looks like, when to stop; validates ADRs and plans | decisions |
 | Architect | resolves semantics and risk; writes one ADR per design problem; cuts a plan into cards with contracts and dependency order | ADRs, plans, cards |
 | Security engineer | questions the draft ADR's security, attack surface and design gaps; returns labelled findings to the architect, each a question with where to look | a security report, not ADR approval |
-| Independent reviewer | reads the commit range against the plan and the cards; writes findings with counterexamples | a review with verdicts |
+| Independent reviewer | reads the commit range against the plan and the cards, then the whole diff again; writes findings with counterexamples, and what would unblock each blocking one | a review with verdicts |
 | General coder | implements one card per session, inside its scope; leaves evidence for its card | patches, reports |
 | Entry-level coder | small mechanical patches inside an allowlist | small patches, reports |
 | Trusted verifier | runs the gate outside the coder's control | machine PASS or FAIL |
