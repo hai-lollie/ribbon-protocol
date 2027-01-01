@@ -42,6 +42,87 @@ It is probably too much for:
 - a pipeline where agents merge, deploy or release with no person in the loop: Ribbon
   keeps those decisions with you.
 
+## One small example 🔎
+
+You ask for a health check on a small web service. The architect writes the plan, and one row of
+it is one card:
+
+```yaml
+tasks:
+  - {id: health-01, title: "Answer GET /health with the build's version", size: 40, status: todo}
+```
+
+The card tells the coder what must be true, what it may touch and when to stop (shortened here):
+
+```yaml
+task_id: health-01
+role: entry-coder
+behavior:
+  - given: "the service runs"
+    expect: "GET /health answers 200 with {\"version\": \"<the build's version>\"}"
+scope:
+  writable: [src/health.py, tests/test_health.py]
+stop_line:
+  - "the build's version is not in the settings: a note, not a guess"
+```
+
+The coder commits the change with its report, where each claim is a command and its exit code:
+
+```yaml
+status: PASS
+changed_files: [src/health.py, tests/test_health.py]
+checks:
+  - {command: "pytest tests/test_health.py", exit_code: 0, artifact: "2 passed"}
+repair_attempts: 0
+next_owner: reviewer
+```
+
+Then your gate runs outside the coder's control, a different model reviews the commits against
+the card, and you merge.
+
+## Quick start 🚀
+
+You need bash 4.4 or newer, GNU `realpath`, `sha256sum`, python3 3.9 or newer and git, 2.56.1 or
+newer in a Git project. On macOS, run `brew install bash coreutils git` once. "Two ways to wear the belt" has the details.
+
+**The whole team wears it.** Everything is committed with the project:
+
+```sh
+git clone https://github.com/hai-lollie/ribbon-protocol.git ~/ribbon-protocol
+~/ribbon-protocol/scripts/ribbon-seed-project ~/dev/my-project
+
+# later: get the newer version, and update the project
+git -C ~/ribbon-protocol pull
+~/ribbon-protocol/scripts/ribbon-seed-project --update ~/dev/my-project
+
+# to leave: the first command only shows the plan, the second one applies it
+~/ribbon-protocol/scripts/ribbon-seed-project --uninstall ~/dev/my-project
+~/ribbon-protocol/scripts/ribbon-seed-project --uninstall --remove-ribbon ~/dev/my-project
+```
+
+The last command commits nothing: commit its deletions yourself.
+
+**Ribbon for me.** The working files stay out of the project's repository, in an instance.
+The project needs an `AGENTS.md` first, which this install does not create:
+
+```sh
+git clone https://github.com/hai-lollie/ribbon-protocol.git ~/ribbon-protocol
+mkdir -p ~/ribbon-projects
+~/ribbon-protocol/scripts/ribbon-new-project --projects ~/ribbon-projects my-project ~/dev/my-project
+
+# later: get the newer version, and update the instance
+git -C ~/ribbon-protocol pull
+~/ribbon-protocol/scripts/ribbon-new-project --update my-project --projects ~/ribbon-projects
+
+# to leave: the first command only shows the plan, the second one applies it
+~/ribbon-protocol/scripts/ribbon-new-project --uninstall my-project --projects ~/ribbon-projects
+~/ribbon-protocol/scripts/ribbon-new-project --uninstall --remove-ribbon my-project --projects ~/ribbon-projects
+```
+
+After either install, name your models and your gate where the block says `TODO(belt)`: in
+`AGENTS.md` for the whole team, in `AGENTS.local.md` for you alone (see
+"Fill the belt"). Then tell your architect to read that file.
+
 ## The flow at a glance
 
 ![Ribbon Protocol flow: you frame the problem, the architect drafts the ADR and diagrams, the security engineer challenges the design, you sign off on the ADR and the plan, the architect plans into cards, coders build card by card with evidence, the trusted verifier checks at the gate, an independent reviewer checks the commits against the plan, and you merge.](assets/ribbon-protocol-flow.png)
@@ -137,6 +218,20 @@ affiliated with this project. **Tailscale** reaches the handler from anywhere, a
 **Moshi** follows the agents from a phone: spawn, watch, and answer a question
 while away.
 
+**Did an agent read its rules?** Both installs copy a small program that reads the record of a
+Claude Code or OpenCode session and names each step file that the agent read. Run it from the
+project's root, or from the instance's folder for a standalone install, which takes no `--commit`:
+
+```sh
+python3 -I .ribbon/skills/programs/ribbon-step-audit.py --commit <commit> <session>
+```
+
+`<commit>` is the full hash of the commit that the agent's brief names. `<session>` is the path of a
+Claude Code session file, or the id of an OpenCode session (`ses_...`). The program prints no message
+and no file text, and it writes nothing. It exits 0 with no finding, 1 with findings, and 2 when it
+cannot tell, even if it also has findings. It cannot audit a full install outside Git. The
+architect runs it at each review.
+
 ## What is in this repository
 
 ```
@@ -150,6 +245,8 @@ ribbon-protocol/
 ├── scripts/
 │   ├── ribbon-seed-project            the full install into a project repository, its update and its uninstall
 │   ├── ribbon-new-project             the standalone install: a per-project instance, its update, --force and uninstall
+│   ├── ribbon-settings.py             writes and removes the installers' entries in Claude Code's settings file
+│   ├── ribbon-bound-writes.py         writes and retires the step files for both installers
 │   ├── ribbon-launch-lines.py         names the open launch lines of the records, for both uninstall programs
 │   ├── ribbon-launch-scan.py          names a foreign or unenforced protocol skill before a launch; both installs copy it
 │   ├── ribbon-step-audit.py           names each step file read of an agent's session; both installs copy it
@@ -162,8 +259,9 @@ ribbon-protocol/
 ├── tests/
 │   ├── gate.sh                        the gate: the repository's checks in one command, for a person and for CI
 │   ├── sh/                            the bats suites: each installer's, the worktree links', the gate's and the helpers'
-│   ├── python/                        the pytest suites: the renderer, both uninstall programs, the CI workflow, the docs
-│   │                                  templates and the lint
+│   ├── python/                        the pytest suites: the renderer, the Python programs of scripts/, the coverage report,
+│   │                                  the CI workflow, the docs templates, this file's links and the lint
+│   ├── coverage/                      the gate's coverage launcher and report
 │   ├── lint/bats_traps.py             flags the known traps of the bats suites
 │   └── requirements-gate*.txt         the gate's Python tools for CI, pinned with their hashes (Python 3.15 and 3.9)
 ├── .github/workflows/gate.yml         CI (see "Run the repository's checks")
@@ -175,8 +273,8 @@ ribbon-protocol/
 │   ├── adrs/                          README.md and _template.md: one ADR per design problem
 │   ├── diagrams/                      README.md: <adr-id>-<name>.mmd, mermaid first
 │   ├── tasks/                         README.md and the templates of a plan, a card and an acceptance file
-│   └── llm-context/                   README.md and the templates of the records: report, note, handoff, done, review,
-│                                      security report, orchestration report and lessons index
+│   └── llm-context/                   README.md and the templates of the records: brief, report, note, handoff, done,
+│                                      review, security report, orchestration report and lessons index
 └── VERSION, pyproject.toml, requirements-dev.txt, .editorconfig, .gitignore
 ```
 
@@ -191,9 +289,9 @@ project to `~/ribbon-protocol`, unpack a per-project instance to `~/ribbon-proje
 and commit only the final artifacts — `docs/adrs/` and `docs/diagrams/` — to the project;
 the coding rules live in the instance too. See "Standalone: Ribbon for me" below.
 
-**Requirements.** Both installers need bash 4.4 or newer, GNU `realpath`, python3 3.9 or newer
-and git, even for a project outside Git; in a Git project, git 2.56.1 or newer. A standalone
-install's checks also run `sha256sum`, which GNU coreutils has. Start them from any shell, zsh
+**Requirements.** Both installers need bash 4.4 or newer, GNU `realpath` and `sha256sum`, python3
+3.9 or newer and git, even for a project outside Git; in a Git project, git 2.56.1 or newer. They
+stop before the first write when one is missing. Start them from any shell, zsh
 included: their first line runs them under bash. On macOS, `/bin/bash` is 3.2, `realpath` is
 BSD's and the git of Xcode's Command Line Tools is older; python3 comes with those tools.
 Install the other three once:
@@ -220,7 +318,9 @@ no commit of the project holds it.
 of these: `--main-branch NAME`; the name in the installed core; `main`, when that branch exists or
 the first commit makes it; the branch that `origin/HEAD` names. With none, it stops before any
 write and asks for the option: it never takes the current branch, whose step files nobody has
-approved yet. After you rename the branch, run `--update --main-branch NAME`. A name holds letters,
+approved yet. After you rename the branch, run `--update --main-branch NAME`. An install from before
+the name was recorded, in a repository whose main branch has another name, needs that option at its
+first update. A name holds letters,
 digits, `.`, `_`, `-` and `/`. The protocol's rules write `main` for that branch, whatever its
 name is. A standalone install reads its instance and names no branch.
 
@@ -331,7 +431,7 @@ config, its script copy, and the Git folder's `ribbon/` when that folder holds n
 `ribbon/` folder that holds other files, or that is a link or not a folder, stays and is named.
 
 The uninstall also takes the deny rules and the hook that its receipt records out of
-`.claude/settings.json`, first, and keeps every other entry. An entry that is already gone is
+`.claude/settings.json` before it removes any file, and keeps every other entry. An entry that is already gone is
 named in the preview, not refused. When the install made the file and nothing else is left in it,
 the file goes, and `.claude/` too when it is then empty.
 
@@ -431,7 +531,7 @@ write when one is at a step file's path with other bytes than the step file's.
 the project's `.gitignore`. In a Git work tree, the installer commits the pointer line as `Point
 AGENTS.md at the Ribbon block, ribbon N` when it is the file's only change, no Git filter
 applies to it, and a Git identity is set; otherwise the summary says why it is left for you to
-commit. That commit keeps the tree clean for the next run (see "Requirements").
+commit. That commit keeps the tree clean for the next run (see "A clean Git tree").
 
 Each `git worktree` you add gets symlinks to this machine's untracked Ribbon files
 (`AGENTS.local.md`, `CLAUDE.md`, `CLAUDE.local.md` and, with Ribbon's hook in it,
@@ -629,7 +729,7 @@ implement routing. Organisational security policy always overrides personal work
 
 ## Run the repository's checks 🧪
 
-One command runs the gate, as CI's Linux job runs it; the range check follows it:
+One command runs the gate that CI's two Linux jobs share; the range check follows it:
 
 ```sh
 python3 -m venv .venv
@@ -641,8 +741,8 @@ git diff --check main...HEAD
 The gate needs what the installers need, bats-core 1.5 or newer, ShellCheck and shfmt (on macOS:
 `brew install bats-core shellcheck shfmt`). It runs the bats suites of `tests/sh/`, each installer
 suite a second time as a Mac with Homebrew coreutils; pytest on `tests/python/`; the coverage
-check, which fails when an uninstall program runs less than 95 percent of its lines in those
-suites and tests; a compile check of the Python scripts; ShellCheck; `shfmt -d`; ruff; the
+check, which fails when a Python program of `scripts/` (each `.py` file) runs less than 95 percent
+of its lines in those suites and tests; a compile check of the renderer; ShellCheck; `shfmt -d`; ruff; the
 bats-trap lint; and `git diff --check HEAD`. It prints one line per check and the overall result,
 and with `--evidence DIR` it keeps each check's output there. `--tool-set gnu` leaves out the runs
 as a Mac, and `--tool-set macos` runs them alone. `tests/sh/bash-versions.bats` runs both

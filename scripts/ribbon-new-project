@@ -2387,6 +2387,7 @@ main() {
     uninstall_standalone
     return
   fi
+  refuse_without_sha256sum
   validate_template
   validate_rule_names
   resolve_repo
