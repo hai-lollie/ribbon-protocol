@@ -480,12 +480,13 @@ class Audit:
         """Return what a check of the instance's list gave, or nothing for no check."""
         options = {word for word in words[1:] if word.startswith("-")}
         lists = [word for word in words[1:] if word.endswith("SHA256SUMS")]
-        here = folder is None or settled(folder) in (None, self.steps)
+        real = None if folder is None else settled(folder)
         check = words[:1] == ["sha256sum"] and lists and options & CHECKS
-        if not check or not here or call.outcome == "refused":
+        if not check or real not in (None, self.steps) or call.outcome == "refused":
             return []
         whole = joined(folder, lists[0])
-        sure = whole and settled(whole) == f"{self.steps}/SHA256SUMS"
+        # The names in the list are read from the folder where the check runs.
+        sure = real and whole and settled(whole) == f"{self.steps}/SHA256SUMS"
         passed = None
         if sure and own and options <= CHECKS | QUIETLY:
             *before, last = plain_commands(call.given["command"])
@@ -536,7 +537,9 @@ class Audit:
             path = None if git else joined(folder, word)
             for name, only in self.names(word, path, literal):
                 if name["commit"] or not git:
-                    sure = only or outcome == "refused"
+                    # Only git takes a commit: to another program, it is a file's name.
+                    told = only and (git or not name["commit"])
+                    sure = told or outcome == "refused"
                     self.read(call, name, outcome if sure else "unknown", path, checked)
                     named = True
             # Behind a link, only the call's own folder can show that it is a step file.
@@ -558,7 +561,8 @@ class Audit:
         for name, only in names:
             # A search, or a read from a later line, can succeed and show no line.
             shows = not searches and given.get("offset") in (None, 0, 1)
-            sure = only and shows or call.outcome != "read"
+            told = only and shows and not name["commit"]
+            sure = told or call.outcome != "read"
             read = call.outcome if sure else "unknown"
             self.read(call, name, read, whole, self.checked(call))
         if (

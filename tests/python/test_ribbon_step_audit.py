@@ -373,6 +373,17 @@ def test_audit_cannot_tell_a_read_that_began_as_a_hook_block_came(audit):
     assert (code, out) == (2, f"unknown: {STEP} at {COMMIT}; {WHERE}\n")
 
 
+@pytest.mark.parametrize("commit", [COMMIT, OTHER])
+@pytest.mark.parametrize("tool", ["Bash", "Read"])
+def test_audit_takes_a_commit_from_a_git_command_only(audit, tool, commit):
+    file = f"{commit}:{FILE}"
+    given = {"command": f"cat {file}"} if tool == "Bash" else {"file_path": file}
+
+    code, out = audit(claude_events(tool, given))
+
+    assert (code, out.split(":")[0]) == (2, "unknown")
+
+
 @pytest.mark.parametrize("cwd", [None, "/work"])
 def test_audit_does_not_say_that_a_search_showed_the_file(audit, cwd):
     code, out = audit(claude_events("Grep", {"pattern": "a", "path": FILE}, cwd=cwd))
@@ -510,6 +521,22 @@ def test_audit_of_an_instance_does_not_guess_where_a_cd_led(instance, move):
 
     assert code == 2
     assert out.startswith(f"unknown: {STEP} at a folder not known; ")
+
+
+@pytest.mark.parametrize(
+    ("move", "cwd"),
+    [("", None), ("cd - && ", "/"), ("cd && ", "/")],
+    ids=["no-folder", "after-a-cd-back", "after-a-cd-home"],
+)
+def test_audit_of_an_instance_wants_to_know_where_a_list_was_checked(
+    instance, move, cwd
+):
+    check = {"command": f"{move}sha256sum -c STEPS/SHA256SUMS"}
+    read = ("Bash", {"command": f"cat STEPS/{STEP}"})
+
+    code, out = instance(("Bash", check, {"cwd": cwd}), read)
+
+    assert (code, out) == (2, f"unknown: {STEP} at the instance; {WHERE}\n")
 
 
 def test_audit_of_an_instance_reads_a_relative_path_beside_its_check(instance):
