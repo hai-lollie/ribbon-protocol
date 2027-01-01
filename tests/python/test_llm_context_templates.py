@@ -406,9 +406,16 @@ def test_the_review_template_holds_the_second_round_after_the_findings():
 
 def test_the_review_template_names_a_way_out_in_its_finding():
     review = (LLM_CONTEXT / "_review.md").read_text(encoding="utf-8")
-    finding = review.split("\n### F1. ")[1].split("\n## ")[0]
+    finding = review.split("\n### F1. ")[1].split("\n##")[0]
 
     assert "\n- To unblock: " in finding
+
+
+def test_the_review_template_says_that_its_verdicts_come_last():
+    review = (LLM_CONTEXT / "_review.md").read_text(encoding="utf-8")
+    order = " ".join(review.split("\n## Verdicts\n")[0].split())
+
+    assert "first Findings and Round 2, then Done, and the Verdicts last" in order
 
 
 def test_the_readme_entries_section_comes_before_its_rules():

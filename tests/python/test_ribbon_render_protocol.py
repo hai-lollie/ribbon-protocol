@@ -3051,7 +3051,10 @@ def test_the_reviewer_step_goes_on_to_done_before_its_verdict(render_repository)
 @pytest.mark.parametrize(
     "phrase",
     [
-        "the reviewer reads the plan's whole diff again, hunk by hunk",
+        "in the same session, the reviewer reads the plan's whole diff again",
+        "and adds only new findings",
+        'under a heading "Round 2: the diff", with their count',
+        'on a line "To unblock"',
         "The verdict counts both rounds, which are one review cycle",
         "in words and never as a patch, the smallest change that would unblock it",
     ],
@@ -3060,6 +3063,13 @@ def test_the_reviewer_step_holds_the_second_round_and_its_way_out(
     phrase, render_repository
 ):
     assert phrase in flat_step(render_repository, "ribbon-reviewer-review")
+
+
+def test_the_loop_ends_by_no_cycle_without_findings(render_repository):
+    step = flat_step(render_repository, "ribbon-any-done")
+
+    assert "never by a cycle that finds nothing" in step
+    assert not re.search(r"\brounds?\b", step)
 
 
 def test_coder_control_states_the_measured_cost_before_stop(render_repository):

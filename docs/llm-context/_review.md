@@ -8,6 +8,9 @@ Range: <base commit>..<head commit>
 Read: the plan at revision N, cards 01 to NN, their reports, ADRs NNNN and NNNN
 Date: <YYYY-MM-DD>
 
+Fill in this file in the order of the review: first Findings and Round 2, then Done, and the
+Verdicts last, which count both rounds.
+
 ## Verdicts
 
 | Card | Verdict | Findings |

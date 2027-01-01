@@ -7,9 +7,10 @@ path, never praise; a test that restates its implementation is a finding.
 
 A review has two rounds. After the first, in the same session, the reviewer reads the plan's
 whole diff again, hunk by hunk, for what each change can break or let through, and adds only new
-findings. The verdict counts both rounds, which are one review cycle. Each finding that breaks
-one of the five of Done also says, in words and never as a patch, the smallest change that would
-unblock it; the architect decides the repair.
+findings, under a heading "Round 2: the diff", with their count. The verdict counts both rounds,
+which are one review cycle. Each finding that breaks one of the five of Done also says, on a line
+"To unblock", in words and never as a patch, the smallest change that would unblock it; the
+architect decides the repair.
 
 The plan's verdict measures the range with the unit against the cards' `size`, a measure
 over 900 a finding of class SIZE on the plan and never on the coder, and says in one
