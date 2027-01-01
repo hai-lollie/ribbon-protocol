@@ -2167,7 +2167,6 @@ main() {
     return
   fi
   ((REMOVE_RIBBON == 0)) || die "--remove-ribbon requires --uninstall"
-  refuse_without_sha256sum
   refuse_scratch_inside_a_destination
   if ((UPDATE == 1)); then
     update_full_install

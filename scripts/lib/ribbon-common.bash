@@ -156,12 +156,6 @@ refuse_an_old_git() {
   fi
 }
 
-# An install records the sums of its files, and its hook checks those of the step files.
-refuse_without_sha256sum() {
-  sha256sum < /dev/null > /dev/null 2>&1 \
-    || die "needs sha256sum for the sums of its files; on macOS: brew install coreutils"
-}
-
 validate_refresh_destination() {
   local destination="$1" name instruction resolved_destination resolved_instruction
   validate_existing_project_paths "${destination}"

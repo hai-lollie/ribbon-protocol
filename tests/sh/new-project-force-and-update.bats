@@ -764,22 +764,6 @@ EOF
   assert_stderr_line --partial 'brew install coreutils'
 }
 
-@test 'refuses without sha256sum before its first write' {
-  new_sandbox
-  local repo="${SANDBOX}/repos/example-project"
-  mkdir "${SANDBOX}/no-sums"
-  printf '#!/bin/sh\nexit 127\n' > "${SANDBOX}/no-sums/sha256sum"
-  chmod +x "${SANDBOX}/no-sums/sha256sum"
-
-  run --separate-stderr env PATH="${SANDBOX}/no-sums:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" \
-    example-project "${repo}" < /dev/null
-
-  assert_failure 1
-  assert_stderr --partial 'needs sha256sum'
-  assert_not_exists "${PROJECTS}/example-project"
-  assert_not_exists "${repo}/AGENTS.local.md"
-}
-
 @test 'import rules usage order works' {
   new_sandbox
   mkdir -p "${HOME}/.claude/rules"

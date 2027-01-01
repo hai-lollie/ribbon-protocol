@@ -83,45 +83,56 @@ the card, and you merge.
 ## Quick start 🚀
 
 You need bash 4.4 or newer, GNU `realpath`, `sha256sum`, python3 3.9 or newer and git, 2.56.1 or
-newer in a Git project. On macOS, run `brew install bash coreutils git` once. "Two ways to wear the belt" has the details.
+newer in a Git project. On macOS, run `brew install bash coreutils git` once. "Two ways to wear the
+belt" has the details.
 
-**The whole team wears it.** Everything is committed with the project:
+In a Git project, the installers make a commit. So first commit or stash your own changes, and give
+Git your name and email (`git config user.name` and `git config user.email`).
+
+**The whole team wears it.** Ribbon's files are committed with the project:
 
 ```sh
 git clone https://github.com/hai-lollie/ribbon-protocol.git ~/ribbon-protocol
 ~/ribbon-protocol/scripts/ribbon-seed-project ~/dev/my-project
 
+# now fill the belt in AGENTS.md (see below) and commit it: an update needs a clean tree
+
 # later: get the newer version, and update the project
 git -C ~/ribbon-protocol pull
 ~/ribbon-protocol/scripts/ribbon-seed-project --update ~/dev/my-project
 
-# to leave: the first command only shows the plan, the second one applies it
+# to leave: the first command only shows the plan, the second one asks, then applies it
 ~/ribbon-protocol/scripts/ribbon-seed-project --uninstall ~/dev/my-project
 ~/ribbon-protocol/scripts/ribbon-seed-project --uninstall --remove-ribbon ~/dev/my-project
 ```
 
-The last command commits nothing: commit its deletions yourself.
+If your main branch is not `main`, add `--main-branch NAME` to the first `ribbon-seed-project`
+command; the updates remember it. The last command commits nothing: commit its deletions yourself.
 
 **Ribbon for me.** The working files stay out of the project's repository, in an instance.
-The project needs an `AGENTS.md` first, which this install does not create:
+The project needs a committed `AGENTS.md` first, which this install does not create:
 
 ```sh
 git clone https://github.com/hai-lollie/ribbon-protocol.git ~/ribbon-protocol
 mkdir -p ~/ribbon-projects
 ~/ribbon-protocol/scripts/ribbon-new-project --projects ~/ribbon-projects my-project ~/dev/my-project
 
+# now fill the belt in the project's AGENTS.local.md (see below)
+
 # later: get the newer version, and update the instance
 git -C ~/ribbon-protocol pull
 ~/ribbon-protocol/scripts/ribbon-new-project --update my-project --projects ~/ribbon-projects
 
-# to leave: the first command only shows the plan, the second one applies it
+# to leave: the first command only shows the plan, the second one asks, then applies it
 ~/ribbon-protocol/scripts/ribbon-new-project --uninstall my-project --projects ~/ribbon-projects
 ~/ribbon-protocol/scripts/ribbon-new-project --uninstall --remove-ribbon my-project --projects ~/ribbon-projects
 ```
 
-After either install, name your models and your gate where the block says `TODO(belt)`: in
-`AGENTS.md` for the whole team, in `AGENTS.local.md` for you alone (see
-"Fill the belt"). Then tell your architect to read that file.
+This install commits one line in the project's `AGENTS.md`. If its summary says that it left that
+line to you, commit it before an update. The uninstall keeps the instance, with your work in it.
+
+To fill the belt, name your models and your gate where the block says `TODO(belt)` (see "Fill the
+belt"). Then tell your architect to read that file.
 
 ## The flow at a glance
 
@@ -229,7 +240,9 @@ python3 -I .ribbon/skills/programs/ribbon-step-audit.py --commit <commit> <sessi
 `<commit>` is the full hash of the commit that the agent's brief names. `<session>` is the path of a
 Claude Code session file, or the id of an OpenCode session (`ses_...`). The program prints no message
 and no file text, and it writes nothing. It exits 0 with no finding, 1 with findings, and 2 when it
-cannot tell, even if it also has findings. It cannot audit a full install outside Git. The
+cannot tell, even if it also has findings. It cannot audit a full install outside Git, and it does
+not see a read inside a script, a here-document or a pipe's list, or by a search that names no step
+folder; so an exit of 0 means that it found nothing wrong in the reads that it can see. The
 architect runs it at each review.
 
 ## What is in this repository
@@ -291,8 +304,9 @@ the coding rules live in the instance too. See "Standalone: Ribbon for me" below
 
 **Requirements.** Both installers need bash 4.4 or newer, GNU `realpath` and `sha256sum`, python3
 3.9 or newer and git, even for a project outside Git; in a Git project, git 2.56.1 or newer. They
-stop before the first write when one is missing. Start them from any shell, zsh
-included: their first line runs them under bash. On macOS, `/bin/bash` is 3.2, `realpath` is
+stop before the first write when one is missing, but they do not check `sha256sum`: run
+`sha256sum --version` first, since a full install without it stops halfway. Start them from any
+shell, zsh included: their first line runs them under bash. On macOS, `/bin/bash` is 3.2, `realpath` is
 BSD's and the git of Xcode's Command Line Tools is older; python3 comes with those tools.
 Install the other three once:
 
