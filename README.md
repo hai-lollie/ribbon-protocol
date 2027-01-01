@@ -87,15 +87,18 @@ newer in a Git project. On macOS, run `brew install bash coreutils git` once. "T
 belt" has the details.
 
 In a Git project, the installers make a commit. So first commit or stash your own changes, and give
-Git your name and email (`git config user.name` and `git config user.email`).
+Git your name and email (`git config user.name` and `git config user.email`). In a project without
+Git, skip each "commit" below.
 
-**The whole team wears it.** Ribbon's files are committed with the project:
+**The whole team wears it.** The files that the team shares are committed with the project. If your
+main branch is not `main`, add `--main-branch NAME` to the first `ribbon-seed-project` command; the
+updates remember it:
 
 ```sh
 git clone https://github.com/hai-lollie/ribbon-protocol.git ~/ribbon-protocol
 ~/ribbon-protocol/scripts/ribbon-seed-project ~/dev/my-project
 
-# now fill the belt in AGENTS.md (see below) and commit it: an update needs a clean tree
+# now fill the belt in AGENTS.md (see below); in a Git project, commit it before an update
 
 # later: get the newer version, and update the project
 git -C ~/ribbon-protocol pull
@@ -106,18 +109,19 @@ git -C ~/ribbon-protocol pull
 ~/ribbon-protocol/scripts/ribbon-seed-project --uninstall --remove-ribbon ~/dev/my-project
 ```
 
-If your main branch is not `main`, add `--main-branch NAME` to the first `ribbon-seed-project`
-command; the updates remember it. The last command commits nothing: commit its deletions yourself.
+The last command commits nothing: commit its deletions yourself.
 
 **Ribbon for me.** The working files stay out of the project's repository, in an instance.
-The project needs a committed `AGENTS.md` first, which this install does not create:
+The project needs an `AGENTS.md` first, which this install does not create; in a Git project, commit
+it. The install adds one line to that file and commits it:
 
 ```sh
 git clone https://github.com/hai-lollie/ribbon-protocol.git ~/ribbon-protocol
 mkdir -p ~/ribbon-projects
 ~/ribbon-protocol/scripts/ribbon-new-project --projects ~/ribbon-projects my-project ~/dev/my-project
 
-# now fill the belt in the project's AGENTS.local.md (see below)
+# now fill the belt in the project's AGENTS.local.md (see below); if the summary says that the line
+# in AGENTS.md is left uncommitted, commit it before an update
 
 # later: get the newer version, and update the instance
 git -C ~/ribbon-protocol pull
@@ -128,8 +132,7 @@ git -C ~/ribbon-protocol pull
 ~/ribbon-protocol/scripts/ribbon-new-project --uninstall --remove-ribbon my-project --projects ~/ribbon-projects
 ```
 
-This install commits one line in the project's `AGENTS.md`. If its summary says that it left that
-line to you, commit it before an update. The uninstall keeps the instance, with your work in it.
+The uninstall keeps the instance, with your work in it.
 
 To fill the belt, name your models and your gate where the block says `TODO(belt)` (see "Fill the
 belt"). Then tell your architect to read that file.
