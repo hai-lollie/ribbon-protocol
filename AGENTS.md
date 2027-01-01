@@ -371,7 +371,7 @@ those contracts. Archive the reports with the closed work under the ordinary his
 
 ## Done, and when the loop stops
 
-A review finds something every round, so the loop converges by a rule, never by a round
+A review finds something every cycle, so the loop converges by a rule, never by a cycle
 that finds nothing; the deliverable is a working product, not a perfect one. A plan is
 done when five things hold on its head, each proven by a command, its exit code and its
 output on disk, never by a sentence:
@@ -425,7 +425,7 @@ merges on debt; only recorded non-blocking debt may start a new plan on the same
 5. **Verify.** The gate runs outside the coder's control; the reviewer reads the commit
    range against the plan and the cards; the senior architect reads verdicts, not diffs.
    The plan is done by the five of "Done, and when the loop stops" above, never by a
-   round that finds nothing.
+   cycle that finds nothing.
 
 ## The decision budget
 
@@ -757,10 +757,12 @@ writes `docs/llm-context/<plan-id>-review.md`: a verdict per card and one for th
 (`APPROVE`, `CHANGES` or `ESCALATE`), every finding with a counterexample or a concrete
 path, never praise; a test that restates its implementation is a finding.
 
-A review has two rounds. After the first, in the same session, the reviewer reads the plan's
-whole diff again, hunk by hunk, for what each change can break or let through, and adds only new
-findings. The verdict counts both rounds, which are one review cycle. Each finding that breaks
-one of the five of Done also says, in words and never as a patch, the smallest change that would
+A review has two rounds, in the same session and with no question or wait between them. In the
+second, the reviewer reads the plan's whole diff again, hunk by hunk, for what each change can
+break or let through, and adds only new findings, under a heading "Round 2: the diff", with their
+count. The verdict counts both rounds, which are one review cycle. Write the findings, round 2,
+Done and then the verdicts, in this order. Each finding that breaks one of the five of Done also
+says, on a line "To unblock", in words and never as a patch, the smallest change that would
 unblock it; the architect decides the repair.
 
 The plan's verdict measures the range with the unit against the cards' `size`, a measure

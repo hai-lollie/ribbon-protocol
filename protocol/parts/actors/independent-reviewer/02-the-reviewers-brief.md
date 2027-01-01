@@ -5,10 +5,12 @@ writes `docs/llm-context/<plan-id>-review.md`: a verdict per card and one for th
 (`APPROVE`, `CHANGES` or `ESCALATE`), every finding with a counterexample or a concrete
 path, never praise; a test that restates its implementation is a finding.
 
-A review has two rounds. After the first, in the same session, the reviewer reads the plan's
-whole diff again, hunk by hunk, for what each change can break or let through, and adds only new
-findings. The verdict counts both rounds, which are one review cycle. Each finding that breaks
-one of the five of Done also says, in words and never as a patch, the smallest change that would
+A review has two rounds, in the same session and with no question or wait between them. In the
+second, the reviewer reads the plan's whole diff again, hunk by hunk, for what each change can
+break or let through, and adds only new findings, under a heading "Round 2: the diff", with their
+count. The verdict counts both rounds, which are one review cycle. Write the findings, round 2,
+Done and then the verdicts, in this order. Each finding that breaks one of the five of Done also
+says, on a line "To unblock", in words and never as a patch, the smallest change that would
 unblock it; the architect decides the repair.
 
 The plan's verdict measures the range with the unit against the cards' `size`, a measure
