@@ -156,6 +156,16 @@ refuse_an_old_git() {
   fi
 }
 
+# An install records the sums of its files; the hook of an instance checks them with these options.
+refuse_without_sha256sum() {
+  local sum
+  if ! sum="$(printf '' | sha256sum 2> /dev/null)" \
+    || ! printf '%s  /dev/null\n' "${sum%% *}" \
+    | sha256sum -c --quiet --strict /dev/stdin > /dev/null 2>&1; then
+    die "needs sha256sum, of GNU coreutils, for the sums of its files; on macOS: brew install coreutils"
+  fi
+}
+
 validate_refresh_destination() {
   local destination="$1" name instruction resolved_destination resolved_instruction
   validate_existing_project_paths "${destination}"

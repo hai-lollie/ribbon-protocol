@@ -373,6 +373,42 @@ setup() {
   assert_output '1'
 }
 
+# A seed that stops halfway leaves a project that neither a seed nor an uninstall takes.
+@test 'refuses without sha256sum before its first write' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  mkdir "${SANDBOX}/no-sums"
+  printf '#!/bin/sh\nexit 127\n' > "${SANDBOX}/no-sums/sha256sum"
+  chmod +x "${SANDBOX}/no-sums/sha256sum"
+
+  run --separate-stderr env PATH="${SANDBOX}/no-sums:${PATH}" "${SEEDER}" "${repo}" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'needs sha256sum'
+  run --separate-stderr git -C "${repo}" status --short --ignored
+  assert_success
+  assert_output ''
+}
+
+@test 'an update refuses without sha256sum and an uninstall does not need it' {
+  new_repo
+  local repo="${SANDBOX}/example-project"
+  run "${SEEDER}" "${repo}" < /dev/null
+  assert_success
+  mkdir "${SANDBOX}/no-sums"
+  printf '#!/bin/sh\nexit 127\n' > "${SANDBOX}/no-sums/sha256sum"
+  chmod +x "${SANDBOX}/no-sums/sha256sum"
+
+  run --separate-stderr env PATH="${SANDBOX}/no-sums:${PATH}" "${SEEDER}" --update "${repo}" < /dev/null
+  assert_failure 1
+  assert_stderr --partial 'needs sha256sum'
+
+  run --separate-stderr env PATH="${SANDBOX}/no-sums:${PATH}" "${SEEDER}" --uninstall --remove-ribbon --yes \
+    "${repo}" < /dev/null
+  assert_success
+  assert_not_exists "${repo}/.ribbon/skills"
+}
+
 @test 'seed commit includes docs subdirs' {
   new_repo
 
