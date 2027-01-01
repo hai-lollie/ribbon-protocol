@@ -2,6 +2,7 @@
 # The standalone installer's settings entries in .claude/settings.local.json, and their record.
 # The gate reads the next line and runs the suite again with RIBBON_TEST_TOOLS=macos-coreutils.
 # ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils
+# shellcheck disable=SC2030,SC2031
 
 setup_file() {
   bats_require_minimum_version 1.5.0
@@ -361,6 +362,59 @@ stop_a_first_install_at_the_step_files() {
   assert_line "  ${installer} --update example-project --projects ${PROJECTS}"
 }
 
+# Stop a --force of the installer at its first write; run the two commands that it prints.
+run_the_commands_of_a_stopped_force() {
+  local repo="${SANDBOX}/repos/example-project" shim="${SANDBOX}/shim" command
+  install example-project "${repo}" "$@"
+  mkdir "${shim}"
+  cat > "${shim}/cp" << SH
+#!/bin/sh
+[ "\$1" != -R ] || exit 1
+exec "$(command -v cp)" "\$@"
+SH
+  chmod +x "${shim}/cp"
+  PATH="${shim}:${PATH}" run install example-project "${repo}" --force "$@"
+  assert_failure
+  local -a commands
+  mapfile -t commands < <(grep '^  /' <<< "${output}")
+  assert_equal "${#commands[@]}" 2
+
+  for command in "${commands[1]}" "${commands[0]}"; do
+    run bash -c "${command}"
+    assert_success
+  done
+}
+
+@test 'a --force that stops at its first write prints two commands that work' {
+  new_sandbox
+
+  run_the_commands_of_a_stopped_force
+}
+
+@test 'a stopped --force through a link and with another template prints two commands that work' {
+  new_sandbox
+  local copy="${SANDBOX}/a template"
+  mkdir "${copy}" "${SANDBOX}/bin"
+  cp -R "${RIBBON_HOME}"/{docs,protocol,scripts,VERSION} "${copy}/"
+  ln -s "${copy}/scripts/ribbon-new-project" "${SANDBOX}/bin/ribbon"
+
+  INSTALLER="${SANDBOX}/bin/ribbon" run_the_commands_of_a_stopped_force --ribbon-home "${RIBBON_HOME}"
+}
+
+@test 'a stopped install from another template prints the installer that ran and that template' {
+  new_sandbox
+  make_a_template_that_stops ribbon-bound-writes.py SKILL.md
+
+  local copy="${SANDBOX}/template"
+
+  INSTALLER="${copy}/scripts/ribbon-new-project" run install example-project "${SANDBOX}/repos/example-project" \
+    --ribbon-home "${RIBBON_HOME}"
+
+  assert_failure
+  assert_line "  ${copy}/scripts/ribbon-new-project --update example-project --projects ${PROJECTS} --ribbon-home ${RIBBON_HOME}"
+  assert_line "  ${copy}/scripts/ribbon-new-project --uninstall example-project --projects ${PROJECTS} --ribbon-home ${RIBBON_HOME}"
+}
+
 @test 'an update after a --force that stopped before the settings record completes it' {
   new_sandbox
   local repo="${SANDBOX}/repos/example-project"
@@ -389,7 +443,7 @@ stop_a_run_whose_hook_blocks_nothing() {
 
   stop_a_run_whose_hook_blocks_nothing ribbon-bound-writes.py settings-record "${SANDBOX}/repos/example-project"
 
-  refute_output --partial "Ribbon's hook"
+  refute_output --partial 'now blocks every tool call'
 }
 
 @test 'an install that stops at the settings file names no way out of a block' {
@@ -397,7 +451,7 @@ stop_a_run_whose_hook_blocks_nothing() {
 
   stop_a_run_whose_hook_blocks_nothing ribbon-settings.py Skill "${SANDBOX}/repos/example-project"
 
-  refute_output --partial "Ribbon's hook"
+  refute_output --partial 'now blocks every tool call'
 }
 
 @test 'an update that stops with every step file whole names no way out of a block' {
@@ -406,7 +460,7 @@ stop_a_run_whose_hook_blocks_nothing() {
 
   stop_a_run_whose_hook_blocks_nothing ribbon-bound-writes.py SKILL.md --update
 
-  refute_output --partial "Ribbon's hook"
+  refute_output --partial 'now blocks every tool call'
 }
 
 @test 'an update after a first install that stopped at the step files completes it' {
@@ -904,4 +958,19 @@ PY
   assert_success
   assert_equal "$(hook_commands "${repo}")" "${command}"
   assert_equal "$(deny_rules "${repo}")" ''
+}
+
+@test 'the step audit of an instance is in its sums, and takes no commit' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project" programs="${PROJECTS}/example-project/.ribbon/skills/programs"
+  run install example-project "${repo}"
+  assert_success
+  printf '{}\n' > "${SANDBOX}/session.jsonl"
+
+  run --separate-stderr python3 -I "${programs}/ribbon-step-audit.py" "${SANDBOX}/session.jsonl"
+
+  assert_failure 2
+  assert_output 'cannot tell: session.jsonl (no tool event)'
+  run --separate-stderr grep -c 'programs/ribbon-step-audit.py$' "${programs}/../SHA256SUMS"
+  assert_output '1'
 }

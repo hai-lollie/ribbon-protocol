@@ -166,7 +166,7 @@ FOREIGN_SKILLS = {
     "a-folded-name": ("skills/x/SKILL.md", "---\nname: >-\n  ribbon-x\n---\n"),
     "a-folded-name-with-a-comment": (
         "skills/x/SKILL.md",
-        "---\nname: >- # a comment\n  # another\n  ribbon-x\n---\n",
+        "---\nname: >- # a comment\n  ribbon-x\n---\n",
     ),
     "a-name-below-its-key": ("skills/x/SKILL.md", "---\nname: # c\n  ribbon-x\n---\n"),
     "an-indented-front": ("skills/x/SKILL.md", "---\n  a: b\n  name: ribbon-x\n---\n"),
@@ -175,6 +175,22 @@ FOREIGN_SKILLS = {
     "a-flow-mapping": (
         "skills/x/SKILL.md",
         "---\n{description: 'a, }', # c, }\n name: ribbon-x, a: b}\n---\n",
+    ),
+    "a-flow-mapping-with-a-quote-inside-a-text": (
+        "skills/x/SKILL.md",
+        '---\n{description: say "hi, name: ribbon-x, b: bye"}\n---\n',
+    ),
+    "a-flow-text-with-a-colon-beside-a-quote": (
+        "skills/x/SKILL.md",
+        "---\n{a\":'b, name: ribbon-x, c: d'}\n---\n",
+    ),
+    "a-flow-text-with-a-question-before-a-quote": (
+        "skills/x/SKILL.md",
+        "---\n{a? 'b, name: ribbon-x, c: d'}\n---\n",
+    ),
+    "a-byte-order-mark-below-the-start-mark": (
+        "skills/x/SKILL.md",
+        "---\n\ufeffname: ribbon-x\n---\n",
     ),
     "an-anchor-before-the-key": (
         "skills/x/SKILL.md",
@@ -256,6 +272,9 @@ OTHER_NAMES = {
     "a-nested-name-below-a-mark": "!!map\n  name: x\n  b:\n    name: ribbon-x",
     "a-mark-alone": "&ribbon-x",
     "a-long-run-of-marks": "&" * 40 + " x: ribbon-x",
+    "a-flow-text-behind-marks": "{? a: !!str &b 'c, name: ribbon-x', name: x}",
+    "a-flow-key-in-quotes": "{? 'a, name: ribbon-x' : b, name: x}",
+    "a-flow-text-beside-its-colon": "{\"a\":'b, name: ribbon-x', name: x}",
     "a-text-tag": "!!str description: ribbon-x",
     "a-later-part-after-the-end-mark": "name: x\n--- \r\nname: ribbon-x",
     "another-escape": 'name: x\ndescription: "\\x72ibbon-x"',

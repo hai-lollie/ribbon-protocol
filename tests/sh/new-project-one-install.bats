@@ -187,6 +187,27 @@ note_the_instance() {
   assert_success
 }
 
+# A link that realpath keeps stands in for the second spelling on a volume that ignores case.
+@test 'an update works when the block spells the folder of the same instance in another way' {
+  run --separate-stderr install first "${REPO}"
+  assert_success
+  ln -s first "${PROJECTS}/FIRST"
+  sed -i.bak "s|personal instance, \`${PROJECTS}/first\`|personal instance, \`${PROJECTS}/FIRST\`|" "${REPO}/AGENTS.local.md"
+  grep -qF "personal instance, \`${PROJECTS}/FIRST\`" "${REPO}/AGENTS.local.md"
+  find_host_gnu_realpath
+  mkdir "${SANDBOX}/stand-in"
+  # The single quotes are the point: the stand-in reads its own arguments.
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\n[[ "${!#}" != %q ]] || { printf "%%s\\n" "${!#}"; exit 0; }\nexec %q "$@"\n' \
+    "${PROJECTS}/FIRST" "${HOST_GNU_REALPATH}" > "${SANDBOX}/stand-in/realpath"
+  chmod +x "${SANDBOX}/stand-in/realpath"
+  cp "${SANDBOX}/stand-in/realpath" "${SANDBOX}/stand-in/grealpath"
+
+  PATH="${SANDBOX}/stand-in:${PATH}" run --separate-stderr install --update first "${REPO}"
+
+  assert_success
+}
+
 @test 'an update from the new place of a moved instance names that place in the block' {
   install first "${REPO}"
   mkdir "${SANDBOX}/new-place"

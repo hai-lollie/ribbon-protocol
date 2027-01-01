@@ -5,7 +5,7 @@ here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" || exit 1
 program="${1-}"
 [[ "${program}" == -I ]] && program="${2-}"
 case "${program}" in
-  */ribbon-bound-writes.py | */ribbon-launch-scan.py | */ribbon-settings.py | \
+  */ribbon-bound-writes.py | */ribbon-launch-scan.py | */ribbon-settings.py | */ribbon-step-audit.py | \
     */ribbon-uninstall-full.py | */ribbon-uninstall-standalone.py)
     if [[ "$1" == -I ]]; then
       shift

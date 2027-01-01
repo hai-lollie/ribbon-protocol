@@ -7,7 +7,7 @@ description: "Use when this holds: a validated plan with a card that has no code
 # Coder control (the architect's step)
 
 Work on one card at one revision. It reads its entry artifacts, the plan, the card and the acceptance file, at the
-resolved commit. The record's launch lines and the card's report choose exactly one phase:
+resolved commit. The record's launch lines and the card's report choose one phase:
 
 - an open launch line, and the card's code commit merged into the plan's branch: Check's last step, an
   interrupted merge;
@@ -32,14 +32,15 @@ A launch line closed as merged, stopped or superseded chooses no phase: the card
    Only exit 0 goes on; otherwise start and resume nothing, and bring its output to the senior architect. Record any
    harness but Claude Code as `prompt-only`.
 4. Write the launch line and start the agent in one command:
-   `printf '%s\n' '<the launch line>' >> <the record> && <the start command>`. When the start fails, close the line
-   as not started, with the failure. The line is in the one form of
-   `_orchestration.md`, "Launch lines". Inside Herdr, the start is ribbon-architect-launch's.
+   `printf '%s\n' '<the launch line>' >> <the record> && <the start command>`. Its form:
+   `- Launch: <id> r<revision>; <branch> at <commit>; <agent>; session <id or none>; open`. To close it, replace
+   `open`: `merged`, `superseded`, `stopped: <status or verdict>`, or, at once when the start fails,
+   `not started: <failure>`. Inside Herdr, the start is ribbon-architect-launch's.
 
 ## Watch
 
-Find the agent by its harness state and session record, and watch it; never start the card again. A resume
-runs the launch scan first. Inside Herdr, the watch is ribbon-architect-watch's. When the agent cannot be found, tell the
+Watch the agent by its harness state and session record; never start the card again. A resume
+runs the launch scan first. Inside Herdr, the watch is ribbon-architect-watch's. When it cannot be found, tell the
 senior architect and stop.
 
 ## Check
@@ -51,14 +52,14 @@ senior architect and stop.
    with the path (Stop).
 3. Only then merge that commit, not the branch's name: in a detached worktree at the plan's head, merge it (a
    fast-forward when the head is its base, otherwise `--no-ff`), then move the branch with `git update-ref
-   refs/heads/<plan branch> <result> <plan head>`. A refusal means that the branch moved: check again from fresh refs.
+   refs/heads/<plan branch> <result> <plan head>`. When it is refused, check again from fresh refs.
 4. Close the launch line: merged, or superseded by a new revision.
 
 <!-- ribbon:include parts/homes/09-the-measured-cost.md -->
 
 ## Stop
 
-Merge nothing and start no second coder. Close the launch line as stopped, with the report's status, and bring the
+Merge nothing and start no second coder. Close the launch line as stopped and bring the
 report to the senior architect, or answer its note by a revision of the card, a new assignment that the record names
 for ribbon-architect-plan.
 

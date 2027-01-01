@@ -66,6 +66,9 @@ def program():
         pytest.param(
             ".ribbon/skills/programs/ribbon-launch-scan.py", 2, id="the-launch-scan"
         ),
+        pytest.param(
+            ".ribbon/skills/programs/ribbon-step-audit.py", 2, id="the-step-audit"
+        ),
     ],
 )
 def test_permitted_accepts_a_path_the_receipt_may_own(program, name, version):

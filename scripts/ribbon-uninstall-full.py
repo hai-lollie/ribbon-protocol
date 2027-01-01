@@ -19,6 +19,7 @@ from types import ModuleType
 
 SECTION = "hook.ribbon-worktree-links"
 SETTINGS = ".claude/settings.json"
+PROGRAMS = (("ribbon-launch-scan.py",), ("ribbon-step-audit.py",))
 HOOK_KINDS = (b"hook", b"own-hook")
 SETTINGS_KINDS = (b"deny", *HOOK_KINDS, b"created-settings")
 
@@ -29,9 +30,9 @@ def refuse(message: str) -> None:
 
 
 def step_file(path: PurePosixPath) -> bool:
-    """Return whether the path is a step file, its reference or the launch scan."""
+    """Return whether the path is a step file, its reference or a program."""
     parts = path.parts
-    if parts == (".ribbon", "skills", "programs", "ribbon-launch-scan.py"):
+    if parts[:3] == (".ribbon", "skills", "programs") and parts[3:] in PROGRAMS:
         return True
     if (
         len(parts) < 4

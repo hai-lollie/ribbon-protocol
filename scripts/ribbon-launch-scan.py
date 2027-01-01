@@ -47,7 +47,8 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 LIMIT = 1024 * 1024
 FOLDERS = 10_000
 FRONT = re.compile(
-    r"\A\ufeff?\s*---[ \t]*\r?\n(.*?)(?:^---[ \t]*\r?$|\Z)", re.DOTALL | re.MULTILINE
+    r"\A\ufeff?\s*---[ \t]*\r?\n\ufeff?(.*?)(?:^---[ \t]*\r?$|\Z)",
+    re.DOTALL | re.MULTILINE,
 )
 # What can stand before a key: the `?` mark, a tag, an anchor.
 MARKS = r"(?:\?\s+|[&!]\S*\s+)*"
@@ -62,9 +63,9 @@ UNREAD_KEY = re.compile(MARKS + r"(?:[*{>|#]|\"[^\"]*\\)")
 MERGE = re.compile(r"(?:\?\s+|&\S*\s+)*(?:<<|!(?!!str\s))")
 MARKS_ALONE = re.compile(r"\s*(?:[&!]\S*(?:\s+|$))+(?:#.*)?")
 FLOW = re.compile(r"(?:[&!]\S*\s+)*\{(.*)\}\s*(?:#[^\n]*)?", re.DOTALL)
-# A part of a flow mapping: a quoted text, a comment, a whole tag, or one character.
+# A part of a flow mapping: a quoted text, a mark, a comment, or one character.
 FLOW_PART = re.compile(
-    r"(?<![^\s:,{\[])(?:\"(?:\\.|[^\"\\])*\"|'(?:''|[^'])*')|(?<!\S)#[^\n]*|!<[^>\s]*>|.",
+    r"\"(?:\\.|[^\"\\])*\"|'(?:''|[^'])*'|!<[^>\s]*>|[&!][^\s,{}\[\]]*|(?<!\S)#[^\n]*|.",
     re.DOTALL,
 )
 UNREAD_NAME = re.compile(r"[&!*]|\"[^\"]*\\")
@@ -119,14 +120,21 @@ def protocol_name(name: str) -> bool:
 
 def flow_entries(mapping: str) -> Iterator[str]:
     """Yield each entry of a flow mapping, a nested one whole, comments left out."""
-    depth, entry = 0, ""
-    for part in FLOW_PART.findall(mapping):
+    depth, entry, at, starts, quoted = 0, "", 0, True, False
+    while part := FLOW_PART.match(mapping, at):
+        # Inside a plain text, a quote is one more character.
+        part = part[0] if starts or part[0][0] not in "\"'" else mapping[at]
+        at += len(part)
         depth += (part in "{[") - (part in "}]")
         if part == "," and depth == 0:
             yield entry.strip()
             entry = ""
         elif not part.startswith("#"):
             entry += part
+        if not part.isspace() and part[0] not in "#&!":
+            value = part == ":" and (quoted or mapping[at : at + 1].isspace())
+            quoted = starts and part[0] in "\"'"
+            starts = value or part in "{[," or (starts and part == "?")
     yield entry.strip()
 
 

@@ -3134,7 +3134,22 @@ def test_a_review_start_writes_a_launch_line_too(step, run, end, render_reposito
 def test_coder_control_writes_the_launch_line_in_the_templates_form(render_repository):
     step = flat_step(render_repository, "ribbon-architect-coders")
 
-    assert 'in the one form of `_orchestration.md`, "Launch lines"' in step
+    record = (REPO / "docs/llm-context/_orchestration.md").read_text(encoding="utf-8")
+    (form,) = re.findall("`- Launch: .*?; open`", " ".join(record.split()))
+
+    assert f"Its form: {form}." in step
+
+
+def test_coder_control_closes_a_failed_start_at_once(render_repository):
+    step = flat_step(render_repository, "ribbon-architect-coders")
+
+    assert "at once when the start fails, `not started: <failure>`." in step
+
+
+def test_the_review_step_audits_the_coders_sessions_first(render_repository):
+    step = flat_step(render_repository, "ribbon-architect-review")
+
+    assert "ribbon-step-audit.py --commit <the brief's commit>" in step
 
 
 def test_a_card_without_a_size_reaches_the_plan_step(render_repository):

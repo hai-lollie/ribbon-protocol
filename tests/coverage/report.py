@@ -14,6 +14,7 @@ PROGRAMS = (
     "scripts/ribbon-launch-lines.py",
     "scripts/ribbon-launch-scan.py",
     "scripts/ribbon-settings.py",
+    "scripts/ribbon-step-audit.py",
     "scripts/ribbon-uninstall-full.py",
     "scripts/ribbon-uninstall-standalone.py",
 )

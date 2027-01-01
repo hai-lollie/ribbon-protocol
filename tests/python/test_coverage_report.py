@@ -14,6 +14,7 @@ REPORT = REPO / "tests" / "coverage" / "report.py"
 RUN = REPO / "tests" / "coverage" / "run.py"
 BOUND = REPO / "scripts" / "ribbon-bound-writes.py"
 LINES = REPO / "scripts" / "ribbon-launch-lines.py"
+AUDIT = REPO / "scripts" / "ribbon-step-audit.py"
 SCAN = REPO / "scripts" / "ribbon-launch-scan.py"
 SETTINGS = REPO / "scripts" / "ribbon-settings.py"
 FULL = REPO / "scripts" / "ribbon-uninstall-full.py"
@@ -51,6 +52,7 @@ def test_every_line_run_reports_each_program_ok(tmp_path):
             LINES: statements(LINES),
             SCAN: statements(SCAN),
             SETTINGS: statements(SETTINGS),
+            AUDIT: statements(AUDIT),
             FULL: statements(FULL),
         },
     )
@@ -61,18 +63,19 @@ def test_every_line_run_reports_each_program_ok(tmp_path):
     assert completed.returncode == 0
     assert [line.split()[:2] for line in completed.stdout.splitlines()] == [
         ["ok", f"scripts/{program.name}"]
-        for program in (BOUND, LINES, SCAN, SETTINGS, FULL, STANDALONE)
+        for program in (BOUND, LINES, SCAN, SETTINGS, AUDIT, FULL, STANDALONE)
     ]
 
 
 @pytest.mark.parametrize(
     "low",
-    [BOUND, LINES, SCAN, SETTINGS, FULL, STANDALONE],
+    [BOUND, LINES, SCAN, SETTINGS, AUDIT, FULL, STANDALONE],
     ids=lambda program: program.stem,
 )
 def test_a_program_under_95_percent_fails_the_check(tmp_path, low):
     lines = {
-        program: statements(program) for program in (BOUND, LINES, SCAN, SETTINGS, FULL)
+        program: statements(program)
+        for program in (BOUND, LINES, SCAN, SETTINGS, AUDIT, FULL)
     }
     lines[STANDALONE] = statements(STANDALONE)
     lines[low] = lines[low][: len(lines[low]) // 2]
@@ -97,6 +100,7 @@ def test_a_file_that_only_shares_a_programs_name_does_not_count(tmp_path):
             LINES: statements(LINES),
             SCAN: statements(SCAN),
             SETTINGS: statements(SETTINGS),
+            AUDIT: statements(AUDIT),
             STANDALONE: statements(STANDALONE),
         },
     )
@@ -118,6 +122,7 @@ def test_the_report_finds_the_data_in_a_folder_whose_name_holds_brackets(tmp_pat
             LINES: statements(LINES),
             SCAN: statements(SCAN),
             SETTINGS: statements(SETTINGS),
+            AUDIT: statements(AUDIT),
             FULL: statements(FULL),
         },
     )
@@ -129,7 +134,7 @@ def test_the_report_finds_the_data_in_a_folder_whose_name_holds_brackets(tmp_pat
 
 
 def test_the_report_fails_without_the_unit_tests_data(tmp_path):
-    for program in (BOUND, LINES, SCAN, SETTINGS, FULL, STANDALONE):
+    for program in (BOUND, LINES, SCAN, SETTINGS, AUDIT, FULL, STANDALONE):
         write_data(
             tmp_path / f".coverage.{program.stem}", {program: statements(program)}
         )
