@@ -505,15 +505,16 @@ launch_scan() {
   assert_files_equal "${RIBBON_HOME}/scripts/ribbon-step-audit.py" "${repo}/${installed}"
   commit="$(git -C "${repo}" log -1 --format=%H -- "${installed}")"
   {
-    printf '{"type":"assistant","sessionId":"s","timestamp":"t","message":{"content":[{"type":"tool_use",'
+    printf '{"type":"assistant","sessionId":"s","timestamp":"2027-01-01T00:00:00Z","message":{"content":[{"type":"tool_use",'
     printf '"id":"1","name":"Bash","input":{"command":"git show %s:.ribbon/skills/ribbon-any-gate/SKILL.md"}}]}}\n' "${commit}"
-    printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"1"}]}}\n'
+    printf '{"type":"user","timestamp":"2027-01-01T00:00:01Z","message":{"content":['
+    printf '{"type":"tool_result","tool_use_id":"1"}]}}\n'
   } > "${SANDBOX}/session.jsonl"
 
   run --separate-stderr python3 -I "${repo}/${installed}" --commit "${commit}" "${SANDBOX}/session.jsonl"
 
   assert_success
-  assert_output "read: ribbon-any-gate/SKILL.md at ${commit}; session s; t; agent main"
+  assert_output "read: ribbon-any-gate/SKILL.md at ${commit}; session s; 2027-01-01T00:00:00Z; agent main"
 }
 
 @test 'the launch scan of an install outside Git says not enforced' {
