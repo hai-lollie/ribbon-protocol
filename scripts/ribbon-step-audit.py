@@ -5,10 +5,10 @@ session file or an OpenCode session's id (ses_...), read through OpenCode's API.
 install needs each commit that a step resolved, in full; one outside Git has none, and
 is not audited. It prints a line per read and never a message, a file body or a tool's
 output; it writes nothing. It exits 0 with no finding, 1 with findings, and 2 when it
-cannot tell. `read` needs a plain command line: `git show COMMIT:FILE`, or cat, sed -n,
-head or tail of a file, after simple commands and with only `&&` behind it. It does not
-see a read inside a script, a here-document or a pipe's list, or by a search that names
-no step folder. In an instance, a passed check counts until a check fails.
+cannot tell. `read` needs a plain command line: `git show COMMIT:FILE`, or cat, head,
+tail or sed -n from line 1 of a file, after simple commands and with only `&&` behind
+it. It does not see a read inside a script, a here-document or a pipe's list, or by a
+search that names no step folder. In an instance, a passed check counts until one fails.
 """
 
 from __future__ import annotations
@@ -40,6 +40,10 @@ LITERAL = re.compile(
     r"(?:(?P<commit>[\w./~^@{}$-]{1,64}):)?(?P<folder>(?:.*/)?)"
     r"(?P<step>ribbon-[a-z0-9-]{1,57}/(?:SKILL|references/[^/`\x00-\x1f\x7f]+)\.md)"
 )
+# The folder of the step files from the root of a commit.
+AT_ROOT = ".ribbon/skills/"
+# A folder that the shell's CDPATH cannot lead to another tree.
+SURE_FOLDER = re.compile(r"/|\.\.?(?:/|$)")
 STEPS_FOLDER = re.compile(r"(?:.*/)?\.ribbon/skills/+")
 HEREDOC = re.compile(
     r"<<-?\s*(['\"]?)(\w+)\1(.*?)\n(?:.*?\n)?\s*\2(?=\n|\Z)", re.DOTALL
@@ -56,7 +60,8 @@ PLAIN = re.compile(
 TAME = ("cat", "cd", "echo", "git", "head", "ls", "pwd", "sed", "sha256sum", "tail")
 TAME += ("true",)
 PAGERS = ("GIT_PAGER=cat", "PAGER=cat")
-LINES = re.compile(r"\d+(?:,(?:\d+|\$))?p")
+# Lines from the first one: a later one may be past the end of the file.
+LINES = re.compile(r"1(?:,(?:\d+|\$))?p")
 WHOLE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 SHELLS, SKILLS = ("Bash", "shell"), ("Skill", "skill")
 READERS, SEARCHES = ("Read", "read"), ("Grep", "grep")
@@ -87,7 +92,7 @@ class Call:
     time: str
     agent: str = "main"
     outcome: str = "unknown"
-    hook: bool = False
+    hook: bool | None = False
     folder: str | None = None
     started: float = 0
     ended: float = math.inf
@@ -133,6 +138,12 @@ def moment(value: object) -> float:
     return value
 
 
+def instant(text: str) -> float:
+    """Return the moment of a session file's time; raise ValueError for no time."""
+    # Python 3.9 reads no 'Z'.
+    return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+
+
 def claude_calls(path: str) -> list[Call]:
     """Return the tool calls of a Claude Code session file, each with its outcome."""
     calls: dict[str, Call] = {}
@@ -142,27 +153,34 @@ def claude_calls(path: str) -> list[Call]:
     with open(fd, encoding="utf-8") as stream:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError("not a regular file")
-        for number, event in enumerate(map(json.loads, stream)):
+        for event in map(json.loads, stream):
             if event.get("type") not in ("assistant", "user"):
                 continue
-            blocks = event["message"]["content"]
+            blocks, when = event["message"]["content"], instant(event["timestamp"])
             for block in blocks if isinstance(blocks, list) else []:
                 if block["type"] == "tool_use" and block["id"] not in calls:
                     where = field(event["sessionId"]), field(event["timestamp"])
                     agent = field(event.get("agentId", "main"))
                     call = Call(block["name"], block["input"], *where, agent)
-                    call.folder, call.started = event.get("cwd"), number
+                    call.folder, call.started = event.get("cwd"), when
                     calls[block["id"]] = waiting[block["id"]] = call
                 elif block["type"] == "tool_result" and block["tool_use_id"] in waiting:
                     call = waiting.pop(block["tool_use_id"])
-                    decision = event.get("permissionDecision") or {}
-                    call.hook = decision.get("source") == "hook"
-                    call.outcome, call.ended = claude_outcome(event, block), number
+                    call.hook = claude_hook(event)
+                    call.outcome, call.ended = claude_outcome(event, block), when
                     # A call beside this one may have started in the folder it left.
                     for other in waiting.values():
                         if other.folder != event.get("cwd"):
                             other.folder = None
     return list(calls.values())
+
+
+def claude_hook(event: dict) -> bool | None:
+    """Return whether a hook decided the call, or None when the event does not tell."""
+    source = (event.get("permissionDecision") or {}).get("source")
+    if source is None and event.get("toolDenialKind") == "permission-rule":
+        return None
+    return source == "hook"
 
 
 def claude_outcome(event: dict, block: dict) -> str:
@@ -173,9 +191,10 @@ def claude_outcome(event: dict, block: dict) -> str:
     unsure = ("interrupted", "backgroundTaskId", "hiddenRunFailure")
     if isinstance(result, dict) and any(result.get(name) for name in unsure):
         return "unknown"
-    return {None: "read", False: "read", True: "failed"}.get(
-        block.get("is_error"), "unknown"
-    )
+    error = block.get("is_error")
+    if error is None or error is False:
+        return "read"
+    return "failed" if error is True else "unknown"
 
 
 def opencode_answer(request: str) -> dict:
@@ -220,6 +239,8 @@ def opencode_calls(session: str) -> list[Call]:
                     call.ended = math.inf if completed is None else moment(completed)
                     calls.append(call)
         following = page["cursor"].get("next")
+        if following == "":
+            raise ValueError("no cursor")
         position = "" if following is None else f"cursor={quote(following, safe='')}"
     return calls
 
@@ -295,7 +316,8 @@ def files_shown(words: list[str]) -> list[str]:
             rest = [word for word in rest if len(rest) == 1 and ":" in word]
     elif name == "sed":
         lines = rest[:1] == ["-n"] and LINES.fullmatch("".join(rest[1:2]))
-        rest = rest[2:] if lines else []
+        # The line numbers count through all the files.
+        rest = rest[2:] if lines and len(rest) == 3 else []
     elif name in ("head", "tail") and rest[:1] == ["-n"]:
         rest = rest[2:] if re.fullmatch(r"[1-9]\d*", "".join(rest[1:2])) else []
     elif name in ("head", "tail") and re.fullmatch(r"-[1-9]\d*", "".join(rest[:1])):
@@ -359,7 +381,7 @@ class Audit:
         self.steps, self.commits = os.path.realpath(steps), commits
         self.lines: list[str] = []
         self.found = self.unknown = False
-        self.blocked = math.inf
+        self.blocked = self.doubted = math.inf
         self.checks: list[tuple[float, bool | None]] = []
 
     def report(self, call: Call, what: str, outcome: str, finding: str = "") -> None:
@@ -414,11 +436,13 @@ class Audit:
             # What a name or a short commit meant at the time of the read is not told.
             hashed = re.fullmatch(r"[0-9a-f]{7,64}", commit)
             short = any(whole.startswith(commit) for whole in self.commits)
-            finding = "a read at another commit" if hashed and not short else ""
-            known = commit in self.commits or bool(finding)
+            rooted = name["folder"] == AT_ROOT
+            other = rooted and hashed and not short
+            finding = "a read at another commit" if other else ""
+            known = rooted and commit in self.commits or bool(finding)
             return commit if hashed else "a commit name", known, finding
         real = None if path is None else settled(path)
-        if self.commits and (path is None or real):
+        if self.commits and (path is None and name["folder"] or real):
             return "the working tree", True, "a working-tree read"
         if real is None:
             return "a folder not known", False, ""
@@ -439,6 +463,8 @@ class Audit:
         place, known, finding = self.place(name, path, checked)
         if self.blocked < call.started:
             finding = "a read after a hook block"
+        elif self.doubted <= call.started:
+            known = False
         if outcome in ("failed", "refused"):
             finding = ""
         elif not known:
@@ -476,7 +502,7 @@ class Audit:
         folder = call.folder if plain else None
         for words, own in plain or [(words, False) for words in loose_commands(line)]:
             if words[:1] == ["cd"]:
-                certain = own and len(words) == 2 and words[1][:1] not in ("", "-")
+                certain = own and len(words) == 2 and SURE_FOLDER.match(words[1])
                 folder = joined(folder, words[1]) if certain else None
                 if folder is not None:
                     continue
@@ -530,8 +556,9 @@ class Audit:
         whole = joined(call.folder, path)
         names = self.names(path, whole, not searches)
         for name, only in names:
-            # A search can succeed and show no line of the file.
-            sure = only and not searches or call.outcome != "read"
+            # A search, or a read from a later line, can succeed and show no line.
+            shows = not searches and given.get("offset") in (None, 0, 1)
+            sure = only and shows or call.outcome != "read"
             read = call.outcome if sure else "unknown"
             self.read(call, name, read, whole, self.checked(call))
         if (
@@ -544,9 +571,12 @@ class Audit:
     def session(self, calls: list[Call]) -> None:
         """Judge each call of one session, by the order of their starts and ends."""
         blocks = [
-            call.ended for call in calls if call.hook and call.outcome == "refused"
+            call
+            for call in calls
+            if call.hook is not False and call.outcome == "refused"
         ]
-        self.blocked = min(blocks, default=math.inf)
+        self.blocked = min((one.ended for one in blocks if one.hook), default=math.inf)
+        self.doubted = min((one.ended for one in blocks), default=math.inf)
         # Every check first: a harness may list a call before one that ended earlier.
         self.checks = [
             (call.ended, passed)

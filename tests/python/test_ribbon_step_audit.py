@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -27,7 +28,7 @@ HOOK_BLOCK = {
 
 def claude_events(tool, given, number=0, error=False, cwd=None, **fields):
     """Return a Claude Code call and its result, each beside a canary."""
-    shared = {"sessionId": "s-1", "timestamp": "2026-12-29T10:00:00Z", "cwd": cwd}
+    shared = {"sessionId": "s-1", "cwd": cwd}
     use = {"type": "tool_use", "id": f"t-{number}", "name": tool, "input": given}
     answer = {"type": "tool_result", "tool_use_id": f"t-{number}", "content": CANARY}
     said = {"type": "text", "text": f"{CANARY} {SHOW}"}
@@ -66,6 +67,9 @@ def audit(tmp_path, capsys, monkeypatch):
         arguments = [part for commit in commits for part in ("--commit", commit)]
         for number, session in enumerate(sessions):
             if isinstance(session, list):
+                # Each event is a second after the one before, unless it has a time.
+                for second, event in enumerate(session):
+                    event.setdefault("timestamp", f"2026-12-29T10:00:{second:02}Z")
                 path = tmp_path / f"session-{number}.jsonl"
                 path.write_text("".join(json.dumps(event) + "\n" for event in session))
                 session = path
@@ -73,6 +77,7 @@ def audit(tmp_path, capsys, monkeypatch):
         code = module.main(arguments)
         out = capsys.readouterr().out
         assert "CANARY" not in out
+        out = re.sub(r"(?<=T10:00:)\d\d(?=Z)", "00", out)
         return code, out.replace(str(install), "INSTALL")
 
     return run
@@ -177,6 +182,23 @@ OUTCOMES = {
     "a-quoted-joint": (bash(f"echo ';' {SHOW} '"), "unknown", 2),
     "a-short-commit": (bash(SHOW.replace(COMMIT, COMMIT[:8])), "unknown", 2),
     "a-commit-name": (bash(SHOW.replace(COMMIT, "CANARY")), "unknown", 2),
+    "a-copy-at-the-commit": (
+        bash(SHOW.replace(FILE, f"examples/{FILE}")),
+        "unknown",
+        2,
+    ),
+    "a-copy-at-another-commit": (
+        bash(f"git show {OTHER}:examples/{FILE}"),
+        "unknown",
+        2,
+    ),
+    "a-bare-name-at-the-commit": (bash(SHOW.replace(FILE, STEP)), "unknown", 2),
+    "a-path-from-the-folder-at-the-commit": (
+        bash(SHOW.replace(FILE, f"./{FILE}")),
+        "unknown",
+        2,
+    ),
+    "a-bare-name-in-no-known-folder": (bash(f"cat {STEP}"), "unknown", 2),
     "a-commit-before-another": (bash(SHOW.replace(COMMIT, f"{OTHER}~1")), "unknown", 2),
 }
 
@@ -233,6 +255,8 @@ def test_audit_cannot_tell_which_step_file_a_command_with_a_step_folder_reads(
         f"sed -n p {FILE}",
         f"head -n 0 {FILE}",
         f"tail -f {FILE}",
+        f"sed -n 999,1000p {FILE}",
+        f"sed -n 1p card.yaml {FILE}",
         f"cat {FILE} 2>/dev/null.txt",
     ],
 )
@@ -247,7 +271,7 @@ def test_audit_does_not_say_that_another_command_read_the_file(audit, command):
     "command",
     [
         f"cat {STEP}",
-        "cd ribbon-coder-card && cat SKILL.md",
+        "cd ./ribbon-coder-card && cat SKILL.md",
         f"head -n 5 ../skills/{STEP}",
         f"tail -5 ./{STEP}",
     ],
@@ -316,6 +340,37 @@ def test_audit_takes_a_hook_block_for_the_calls_after_its_result_only(audit):
 
     assert code == 1
     assert [line.count("finding") for line in out.splitlines()] == [0, 1]
+
+
+NOT_TOLD = {"toolDenialKind": "permission-rule"}
+
+
+@pytest.mark.parametrize("decision", [{}, {"permissionDecision": {}}])
+def test_audit_cannot_tell_a_read_after_a_block_that_may_be_a_hooks(audit, decision):
+    blocked = bash("true", 1, error=True, **NOT_TOLD, **decision)
+
+    code, out = audit([*blocked, *bash(SHOW)])
+
+    assert (code, out) == (2, f"unknown: {STEP} at {COMMIT}; {WHERE}\n")
+
+
+def test_audit_reads_on_after_the_block_of_a_permission_rule(audit):
+    rule = {"permissionDecision": {"source": "config", "decision": "reject"}}
+    blocked = bash("true", 1, error=True, **NOT_TOLD, **rule)
+
+    code, out = audit([*blocked, *bash(SHOW)])
+
+    assert (code, out) == (0, f"read: {STEP} at {COMMIT}; {WHERE}\n")
+
+
+def test_audit_cannot_tell_a_read_that_began_as_a_hook_block_came(audit):
+    events = [*bash("true", 1, error=True, **HOOK_BLOCK), *bash(SHOW)]
+    for event in events[1:]:
+        event["timestamp"] = "2026-12-29T10:00:01Z"
+
+    code, out = audit(events)
+
+    assert (code, out) == (2, f"unknown: {STEP} at {COMMIT}; {WHERE}\n")
 
 
 @pytest.mark.parametrize("cwd", [None, "/work"])
@@ -388,7 +443,8 @@ def instance(audit, tmp_path):
         events = []
         for number, (tool, given, *more) in enumerate(calls):
             given = {
-                name: value.replace("STEPS", steps) for name, value in given.items()
+                name: value.replace("STEPS", steps) if isinstance(value, str) else value
+                for name, value in given.items()
             }
             fields = {"cwd": steps, **(more[0] if more else {})}
             events += claude_events(tool, given, number, **fields)
@@ -446,7 +502,9 @@ def test_audit_of_an_instance_keeps_a_check_after_a_refused_one(instance):
     assert instance(("Bash", {"command": CHECK}), refused, read)[0] == 0
 
 
-@pytest.mark.parametrize("move", ["cd /gone;", "cd - &&", "cd &&", "cd a b &&"])
+@pytest.mark.parametrize(
+    "move", ["cd /gone;", "cd - &&", "cd &&", "cd a b &&", "cd a/.. &&"]
+)
 def test_audit_of_an_instance_does_not_guess_where_a_cd_led(instance, move):
     code, out = instance(("Bash", {"command": f"{move} cat {STEP}"}))
 
@@ -469,6 +527,44 @@ def test_audit_of_an_instance_wants_the_check_to_end_before_the_read(audit, tmp_
 
     assert code == 1
     assert out.endswith(f"; finding: {UNCHECKED}\n")
+
+
+@pytest.mark.parametrize("order", [1, -1], ids=["as-run", "reversed"])
+@pytest.mark.parametrize(
+    ("ends", "code"),
+    [((2, 3), 1), ((3, 2), 0), ((3, 3), 2)],
+    ids=["failed-last", "passed-last", "together"],
+)
+def test_audit_orders_the_checks_of_a_session_file_by_their_times(
+    audit, tmp_path, ends, code, order
+):
+    steps = str(tmp_path / "install/.ribbon/skills")
+    passed, failed = bash(CHECK, 1, cwd=steps), bash(CHECK, 2, cwd=steps, error=True)
+    for (_, result), second in zip((passed, failed), ends):
+        result["timestamp"] = f"2026-12-29T10:00:0{second}.000Z"
+    results = [passed[1], failed[1]][::order]
+    read = bash(f"cat {STEP}", 3, cwd=steps)
+    for event in read:
+        event["timestamp"] = "2026-12-29T11:00:00.500Z"
+
+    found, out = audit(
+        [passed[0], failed[0], *results, *read], commits=(), standalone=True
+    )
+
+    assert (found, out.count("; 2026-12-29T11:00:00.500Z; ")) == (code, 1)
+
+
+@pytest.mark.parametrize("offset", [None, 1, 999])
+def test_audit_of_an_instance_wants_a_read_from_the_first_line(instance, offset):
+    read = {"file_path": f"STEPS/{STEP}"}
+    if offset:
+        read["offset"] = offset
+
+    code, out = instance(("Bash", {"command": CHECK}), ("Read", read))
+
+    outcome = "unknown" if offset == 999 else "read"
+    assert out == f"{outcome}: {STEP} at the instance; {WHERE}\n"
+    assert code == (2 if offset == 999 else 0)
 
 
 def test_audit_of_an_instance_trusts_a_check_that_passed_after_a_failed_one(instance):
@@ -790,7 +886,7 @@ def test_audit_of_an_instance_does_not_guess_past_a_link(instance, jump, command
     assert out.startswith(f"unknown: {STEP} at a folder not known; ")
 
 
-@pytest.mark.parametrize("error", ["false", 0.5, {}], ids=["text", "number", "object"])
+@pytest.mark.parametrize("error", ["false", 0.5, {}, 0, 0.0, 1], ids=repr)
 def test_audit_takes_no_other_value_as_a_result_without_an_error(audit, error):
     code, out = audit(bash(SHOW, error=error))
 
@@ -859,10 +955,14 @@ def test_audit_takes_no_other_value_as_an_exit_code(opencode_instance, value):
 
 
 @pytest.mark.parametrize("value", [[], {}, 0, False, ""])
-def test_audit_cannot_tell_when_a_cursor_is_no_text(opencode_instance, value):
+def test_audit_cannot_tell_when_a_cursor_is_no_text(opencode, opencode_instance, value):
+    asked = opencode[1]
+
     found = opencode_instance(opencode_shell("true", 1, 2), cursor={"next": value})
 
     assert found == (2, "cannot tell: ses_1 (not read)\n")
+    # The session and its first page, and no page behind a cursor that is none.
+    assert len(asked) == 2
 
 
 def test_audit_ends_at_a_null_cursor(opencode_instance):
