@@ -2,7 +2,9 @@
 
 import importlib.util
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -48,7 +50,7 @@ def bash(command, number=0, **fields):
 def audit(tmp_path, capsys):
     """Run the audit of an install on events or session ids; no canary comes out."""
     install = tmp_path / "install"
-    (install / ".ribbon/skills").mkdir(parents=True)
+    (install / ".ribbon/skills").mkdir(parents=True, exist_ok=True)
 
     def run(*sessions, commits=(COMMIT,), standalone=False):
         spec = importlib.util.spec_from_file_location("ribbon_step_audit", PROGRAM)
@@ -79,6 +81,7 @@ def audit(tmp_path, capsys):
         "git show",
         "GIT_PAGER=cat git show",
         "true\ngit show",
+        "true 2> /dev/null && git show",
         "echo '=> a;' &&\n git --no-pager show",
         "git -C /work show \\\n",
     ],
@@ -127,6 +130,11 @@ OUTCOMES = {
     "no-result": (bash(SHOW)[:1], "unknown", 2),
     "background": (bash(SHOW, toolUseResult={"backgroundTaskId": "1"}), "unknown", 2),
     "piped": (bash(f"{SHOW} | head -5"), "unknown", 2),
+    "refused-in-a-pipe": (
+        bash(f"{SHOW} | head -5", toolDenialKind="user-rejected"),
+        "refused",
+        0,
+    ),
     "followed": (bash(f"{SHOW}\ntrue"), "unknown", 2),
     "either": (bash(f"true || {SHOW}"), "unknown", 2),
     "one-of-two-failed": (bash(f"{SHOW} && false", error=True), "unknown", 2),
@@ -175,6 +183,7 @@ FOLDER = ".ribbon/skills/ribbon-coder-card"
 UNNAMED = {
     "a-folder-pattern": f"cat {FOLDER}/*",
     "a-file-pattern": "cat .ribbon/skills/*/*.md",
+    "a-reference-pattern": f"cat /work/{FOLDER}/references/*.md",
     "a-loop": f"for f in SKILL.md; do git show {COMMIT}:{FOLDER}/$f; done",
     "a-folder-in-a-variable": f"d={FOLDER}; cat $d/SKILL.md",
     "inside-the-folder": f"cd {FOLDER} && cat SKILL.md",
@@ -198,7 +207,13 @@ def test_audit_cannot_tell_which_step_file_a_command_with_a_step_folder_reads(
 
 @pytest.mark.parametrize(
     "command",
-    [f"wc -l {FILE}", f"sed -n p {FILE}", f"head -n 0 {FILE}", f"tail -f {FILE}"],
+    [
+        f"wc -l {FILE}",
+        f"sed -n p {FILE}",
+        f"head -n 0 {FILE}",
+        f"tail -f {FILE}",
+        f"cat {FILE} 2>/dev/null.txt",
+    ],
 )
 def test_audit_does_not_say_that_another_command_read_the_file(audit, command):
     code, out = audit(bash(command))
@@ -238,6 +253,8 @@ def test_audit_does_not_use_a_folder_that_a_call_beside_it_may_have_left(audit):
 SEARCHES = {
     "a-step-folder": {"path": FOLDER},
     "the-steps-folder": {"path": ".ribbon/skills"},
+    "the-steps-folder-by-another-path": {"path": ".ribbon/./skills"},
+    "a-reference-pattern": {"path": f"{FOLDER}/references", "glob": "*.md"},
     "a-pattern": {"path": ".ribbon", "glob": "skills/ribbon-*/SKILL.md"},
 }
 
@@ -280,8 +297,9 @@ def test_audit_takes_a_hook_block_for_the_calls_after_its_result_only(audit):
     assert [line.count("finding") for line in out.splitlines()] == [0, 1]
 
 
-def test_audit_does_not_say_that_a_search_showed_the_file(audit):
-    code, out = audit(claude_events("Grep", {"pattern": "a", "path": FILE}))
+@pytest.mark.parametrize("cwd", [None, "/work"])
+def test_audit_does_not_say_that_a_search_showed_the_file(audit, cwd):
+    code, out = audit(claude_events("Grep", {"pattern": "a", "path": FILE}, cwd=cwd))
 
     assert code == 2
     assert out.startswith(f"unknown: {STEP} at the working tree; ")
@@ -329,6 +347,7 @@ CHECKS = {
     "checked": (CHECK, "read", ""),
     "unchecked": ("true", "read", UNCHECKED),
     "only-printed": ("sha256sum SHA256SUMS", "read", UNCHECKED),
+    "only-named": (f"cat {CHECK.split(maxsplit=1)[1]}", "read", UNCHECKED),
     "another-folder-checked": (f"cd /elsewhere && {CHECK}", "read", UNCHECKED),
     "an-option-last": (f"{CHECK} --quiet", "read", ""),
     "the-instance-checked": (f"cd / && cd STEPS && {CHECK}", "read", ""),
@@ -618,3 +637,216 @@ def test_audit_of_a_full_install_wants_a_whole_commit(audit, commits):
         audit(bash(SHOW), commits=commits)
 
     assert stop.value.code == 2
+
+
+NOT_THE_STEP = {
+    "more-of-a-name": f"git show '{COMMIT}:{FILE}#note'",
+    "a-quoted-redirection": f"git show '{COMMIT}:{FILE} 2>/dev/null note'",
+    "more-of-a-path": f"cat '{FILE}#note'",
+    "a-carriage-return": f"cat {FILE}\r",
+}
+
+
+NOT_READ = {name: bash(command) for name, command in NOT_THE_STEP.items()}
+NOT_READ["more-of-a-read-tools-path"] = claude_events(
+    "Read", {"file_path": f"{FILE}#a"}
+)
+
+
+@pytest.mark.parametrize("events", NOT_READ.values(), ids=NOT_READ)
+def test_audit_does_not_say_read_for_a_file_whose_name_holds_a_steps(audit, events):
+    code, out = audit(events)
+
+    assert (code, out.split(":")[0]) == (2, "unknown")
+
+
+REFERENCE = ".ribbon/skills/ribbon-coder-card/references/CANARY notes.md"
+
+
+@pytest.mark.parametrize(
+    ("events", "code", "place"),
+    [
+        (bash(f"git show '{COMMIT}:{REFERENCE}'"), 0, COMMIT),
+        (bash(f"git cat-file -p '{COMMIT}:{REFERENCE}'"), 2, COMMIT),
+        (claude_events("Read", {"file_path": REFERENCE}), 1, "the working tree"),
+        (bash(f"cat '{REFERENCE}'", cwd="/work"), 1, "the working tree"),
+    ],
+    ids=["git-show", "another-git-command", "read-tool", "cat"],
+)
+def test_audit_finds_a_reference_by_any_name_that_the_installers_take(
+    audit, events, code, place
+):
+    found, out = audit(events)
+
+    assert found == code
+    assert f": ribbon-coder-card/references/(not shown) at {place}; " in out
+
+
+def test_audit_of_an_instance_finds_a_step_file_behind_a_link(instance, tmp_path):
+    (tmp_path / "a link").symlink_to(tmp_path / "install/.ribbon/skills")
+    fields = {"cwd": str(tmp_path / "a link")}
+    calls = [("Bash", {"command": one}, fields) for one in (CHECK, f"cat {STEP}")]
+
+    code, out = instance(*calls)
+
+    assert (code, out) == (0, f"read: {STEP} at the instance; {WHERE}\n")
+
+
+def test_audit_of_an_instance_cannot_tell_a_read_behind_a_link_in_a_pipe(
+    instance, tmp_path
+):
+    (tmp_path / "link").symlink_to(tmp_path / "install/.ribbon/skills")
+
+    code, out = instance(
+        ("Bash", {"command": f"cat link/{STEP} gone | head"}, {"cwd": str(tmp_path)})
+    )
+
+    line = f"unknown: a step file that the command does not name; {WHERE}\n"
+    assert (code, out) == (2, line)
+
+
+def test_audit_finds_no_step_file_behind_a_link_of_a_folder_that_was_left(
+    instance, tmp_path
+):
+    (tmp_path / "link").symlink_to(tmp_path / "install/.ribbon/skills")
+    command = f"cd /elsewhere && cat link/{STEP}"
+
+    found = instance(("Bash", {"command": command}, {"cwd": str(tmp_path)}))
+
+    assert found == (0, "no step file read: session-0.jsonl\n")
+
+
+@pytest.fixture
+def jump(tmp_path):
+    """Put a link to a folder of another tree into the instance's steps."""
+    (tmp_path / "other/inside").mkdir(parents=True)
+    (tmp_path / "install/.ribbon/skills").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "install/.ribbon/skills/jump").symlink_to(tmp_path / "other/inside")
+
+
+def test_audit_of_an_instance_does_not_trust_a_check_past_a_link(instance, jump):
+    check = {"command": f"cd jump/.. && {CHECK}"}
+
+    code, out = instance(("Bash", check), ("Bash", {"command": f"cat {STEP}"}))
+
+    assert (code, out) == (2, f"unknown: {STEP} at the instance; {WHERE}\n")
+
+
+def test_audit_of_a_full_install_does_not_guess_past_a_link(audit, jump, tmp_path):
+    steps = str(tmp_path / "install/.ribbon/skills")
+
+    code, out = audit(bash(f"cat jump/../{STEP}", cwd=steps))
+
+    assert code == 2
+    assert out.startswith(f"unknown: {STEP} at a folder not known; ")
+
+
+@pytest.mark.parametrize("command", ["cat jump/../{}", "cd jump/.. && cat {}"])
+def test_audit_of_an_instance_does_not_guess_past_a_link(instance, jump, command):
+    code, out = instance(
+        ("Bash", {"command": CHECK}), ("Bash", {"command": command.format(STEP)})
+    )
+
+    assert code == 2
+    assert out.startswith(f"unknown: {STEP} at a folder not known; ")
+
+
+@pytest.mark.parametrize("error", ["false", 0.5, {}], ids=["text", "number", "object"])
+def test_audit_takes_no_other_value_as_a_result_without_an_error(audit, error):
+    code, out = audit(bash(SHOW, error=error))
+
+    assert (code, out.startswith("read")) == (2, False)
+
+
+def test_audit_waits_for_no_writer_of_a_session(tmp_path):
+    os.mkfifo(tmp_path / "a.jsonl")
+    command = [sys.executable, "-I", PROGRAM, tmp_path / "a.jsonl"]
+
+    ended = subprocess.run(
+        command, capture_output=True, check=False, text=True, timeout=10
+    )
+
+    answer = (ended.returncode, ended.stdout)
+    assert answer == (2, "cannot tell: a.jsonl (not read)\n")
+
+
+def opencode_shell(command, created, completed, code=0):
+    """Return an OpenCode message of one shell call, between its two times."""
+    message = opencode_message("shell", {"command": command}, metadata={"exit": code})
+    message["content"][1]["time"] = {"created": created, "completed": completed}
+    return message
+
+
+@pytest.fixture
+def opencode_instance(audit, opencode, tmp_path):
+    """Run the audit of an instance on one page of OpenCode's messages."""
+    steps = str(tmp_path / "install/.ribbon/skills")
+    opencode[0][0]["data"]["location"]["directory"] = steps
+
+    def run(*messages, cursor=None):
+        opencode[0].append({"data": list(messages), "cursor": cursor or {}})
+        return audit("ses_1", commits=(), standalone=True)
+
+    return run
+
+
+BOUNDARY = {
+    "ended-before": ([(CHECK, 1000, 1999)], 0),
+    "ended-as-the-read-began": ([(CHECK, 1000, 2000)], 2),
+    "one-before-and-one-then": ([(CHECK, 500, 900), (CHECK, 1000, 2000)], 0),
+    "ended-after": ([(CHECK, 1000, 2001)], 1),
+    "no-end": ([(CHECK, 1000, None)], 1),
+    "a-failure-listed-late": ([(CHECK, 1, 2), (CHECK, 3, 4, 1)], 1),
+}
+
+
+@pytest.mark.parametrize("order", [1, -1], ids=["as-run", "reversed"])
+@pytest.mark.parametrize(("checks", "code"), BOUNDARY.values(), ids=BOUNDARY)
+def test_audit_orders_checks_and_reads_by_their_times_alone(
+    opencode_instance, checks, code, order
+):
+    calls = [*checks, (f"cat {STEP}", 2000, 3000)]
+
+    found, out = opencode_instance(*[opencode_shell(*call) for call in calls][::order])
+
+    assert (found, out.count("\n")) == (code, 1)
+
+
+@pytest.mark.parametrize("value", [{}, False, "0", 0.5, None])
+def test_audit_takes_no_other_value_as_an_exit_code(opencode_instance, value):
+    messages = [opencode_shell(CHECK, 1, 2), opencode_shell(f"cat {STEP}", 3, 4, value)]
+
+    assert opencode_instance(*messages)[0] == 2
+
+
+@pytest.mark.parametrize("value", [[], {}, 0, False, ""])
+def test_audit_cannot_tell_when_a_cursor_is_no_text(opencode_instance, value):
+    found = opencode_instance(opencode_shell("true", 1, 2), cursor={"next": value})
+
+    assert found == (2, "cannot tell: ses_1 (not read)\n")
+
+
+def test_audit_ends_at_a_null_cursor(opencode_instance):
+    found = opencode_instance(opencode_shell("true", 1, 2), cursor={"next": None})
+
+    assert found == (0, "no step file read: ses_1\n")
+
+
+@pytest.mark.parametrize("value", [{}, [], False, "2", float("nan")])
+def test_audit_cannot_tell_when_a_time_is_no_number(opencode_instance, value):
+    found = opencode_instance(opencode_shell("true", 1, value))
+
+    assert found == (2, "cannot tell: ses_1 (not read)\n")
+
+
+@pytest.mark.parametrize("value", [{}, "", None], ids=["object", "text", "null"])
+def test_audit_cannot_tell_when_a_page_holds_no_list(audit, opencode, value):
+    opencode[0].append({"data": value, "cursor": {}})
+
+    assert audit("ses_1") == (2, "cannot tell: ses_1 (not read)\n")
+
+
+def test_audit_reads_on_past_a_command_with_a_nul(audit):
+    events = [*bash("cat '/a\0b'", 1), *bash(SHOW, 2)]
+
+    assert audit(events) == (0, f"read: {STEP} at {COMMIT}; {WHERE}\n")

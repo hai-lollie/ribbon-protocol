@@ -19,6 +19,7 @@ import math
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -32,6 +33,11 @@ STEP = re.compile(
     r"(?:(?P<commit>[\w./~^@{}$-]{1,64}):)?(?P<folder>(?:[^\s:'\"]*/)?)"
     r"(?P<step>ribbon-[a-z0-9-]{1,57}/(?:SKILL|references/[\w-]{1,64})\.md)(?![\w./~-])"
 )
+# A whole operand or path that is one step file, by the installers' rule for names.
+LITERAL = re.compile(
+    r"(?:(?P<commit>[\w./~^@{}$-]{1,64}):)?(?P<folder>(?:.*/)?)"
+    r"(?P<step>ribbon-[a-z0-9-]{1,57}/(?:SKILL|references/[^/`\x00-\x1f\x7f]+)\.md)"
+)
 STEPS_FOLDER = re.compile(r"(?:.*/)?\.ribbon/skills/+")
 HEREDOC = re.compile(
     r"<<-?\s*(['\"]?)(\w+)\1(.*?)\n(?:.*?\n)?\s*\2(?=\n|\Z)", re.DOTALL
@@ -41,6 +47,7 @@ ASSIGNED = re.compile(r"\w+=")
 # A plain line: blanks, a joint, or a word that the shell takes as it stands.
 PLAIN = re.compile(
     r"(?:[ \t]+(?:\\\n)?)+|(?P<joint>&&|[;\n])"
+    r"|2>(?:&1|[ \t]*/dev/null)(?=[ \t\n;&]|\Z)"
     r"|(?P<word>(?:[\w./:@%+,=-]|'[^'\n]*'|\"[^\"\\$`!\n]*\")+)"
 )
 # Commands that leave the shell as it was for the commands after them.
@@ -98,14 +105,41 @@ def joined(folder: str | None, path: str) -> str | None:
     """Return the path from the folder, or None when that is not known."""
     if folder is None and not os.path.isabs(path):
         return None
-    return os.path.normpath(os.path.join(folder or "", path))
+    return os.path.join(folder or "", path)
+
+
+def settled(path: str) -> str | None:
+    """Return the path without links, or None when a '..' behind a link gives two."""
+    try:
+        real = os.path.realpath(path)
+        return real if real == os.path.realpath(os.path.normpath(path)) else None
+    except ValueError:
+        return None
+
+
+def rows(value: object) -> list:
+    """Return the list of an API's answer; raise TypeError for anything else."""
+    if not isinstance(value, list):
+        raise TypeError("no list")
+    return value
+
+
+def moment(value: object) -> float:
+    """Return a time of an API's answer; raise ValueError for anything else."""
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError("no time")
+    return value
 
 
 def claude_calls(path: str) -> list[Call]:
     """Return the tool calls of a Claude Code session file, each with its outcome."""
     calls: dict[str, Call] = {}
     waiting: dict[str, Call] = {}
-    with open(path, encoding="utf-8") as stream:
+    # O_NONBLOCK: a FIFO in the file's place reaches the type check, not a wait.
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    with open(fd, encoding="utf-8") as stream:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("not a regular file")
         for number, event in enumerate(map(json.loads, stream)):
             if event.get("type") not in ("assistant", "user"):
                 continue
@@ -137,7 +171,9 @@ def claude_outcome(event: dict, block: dict) -> str:
     unsure = ("interrupted", "backgroundTaskId", "hiddenRunFailure")
     if isinstance(result, dict) and any(result.get(name) for name in unsure):
         return "unknown"
-    return "failed" if block.get("is_error") else "read"
+    return {None: "read", False: "read", True: "failed"}.get(
+        block.get("is_error"), "unknown"
+    )
 
 
 def opencode_answer(request: str) -> dict:
@@ -165,25 +201,24 @@ def opencode_calls(session: str) -> list[Call]:
         seen.add(position)
         request = f"/api/session/{session}/message?type=assistant&{position}"
         page = opencode_answer(request)
-        for message in page["data"]:
-            for part in message["content"]:
+        for message in rows(page["data"]):
+            for part in rows(message["content"]):
                 if part["type"] == "tool" and isinstance(part["state"]["input"], dict):
                     state, time = part["state"], part["time"]
-                    moment = datetime.fromtimestamp(
-                        time["created"] / 1000, timezone.utc
-                    )
-                    made = moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+                    created, completed = moment(time["created"]), time.get("completed")
+                    made = datetime.fromtimestamp(created / 1000, timezone.utc)
+                    made = made.strftime("%Y-%m-%dT%H:%M:%SZ")
                     call = Call(part["name"], state["input"], session, made)
                     call.agent, call.outcome = (
                         field(message["agent"]),
                         opencode_outcome(state),
                     )
                     call.folder = joined(folder, state["input"].get("workdir") or "")
-                    call.started = time["created"]
-                    call.ended = time.get("completed") or math.inf
+                    call.started = created
+                    call.ended = math.inf if completed is None else moment(completed)
                     calls.append(call)
         following = page["cursor"].get("next")
-        position = f"cursor={quote(following, safe='')}" if following else ""
+        position = "" if following is None else f"cursor={quote(following, safe='')}"
     return calls
 
 
@@ -197,12 +232,12 @@ def opencode_outcome(state: dict) -> str:
     if "command" not in state["input"]:
         return "read"
     code = (state.get("metadata") or {}).get("exit")
-    return "unknown" if code is None else "failed" if code else "read"
+    return "unknown" if type(code) is not int else "failed" if code else "read"
 
 
 def plain_commands(line: str) -> list[tuple[list[str], bool]]:
     """Return a plain line's commands, and whether the line's success is each one's."""
-    line, at = QUIET.sub("", line).strip(), 0
+    at = 0
     found: list[list[str]] = [[]]
     joints: list[str] = []
     while at < len(line):
@@ -285,12 +320,27 @@ def git_command(words: list[str]) -> str:
     return ""
 
 
-def reads_nothing(words: list[str]) -> bool:
+def step_names(text: str, literal: bool) -> list[tuple[re.Match, bool]]:
+    """Return each step file that a text names, and whether the text is only that."""
+    whole = LITERAL.fullmatch(text) if literal else None
+    found = [(whole, True)] if whole else [(one, False) for one in STEP.finditer(text)]
+    return [(name, only) for name, only in found if in_steps_folder(name)]
+
+
+def in_steps_folder(name: re.Match) -> bool:
+    """Return whether the name stands alone or behind a folder of step files."""
+    folder = name["folder"].removeprefix("./")
+    return not folder or bool(STEPS_FOLDER.fullmatch(folder))
+
+
+def reads_nothing(words: list[str], literal: bool) -> bool:
     """Return whether the command gives no line of a file that it names."""
     if any("$(" in word or "`" in word for word in words):
         return False
     if words[:1] == ["git"]:
-        named = any(name["commit"] for word in words for name in step_names(word))
+        named = any(
+            name["commit"] for word in words for name, _ in step_names(word, literal)
+        )
         return not named and git_command(words) not in GIT_READ
     return not words or words[0] in NO_READ
 
@@ -321,11 +371,33 @@ class Audit:
 
     def checked(self, call: Call) -> bool | None:
         """Return whether the last check that ended before the call passed, if known."""
-        before = [check for check in self.checks if check[0] <= call.started]
-        end = max((ended for ended, _ in before), default=0)
-        last = {passed for ended, passed in before if ended == end}
-        # Checks that ended together and do not agree give no answer.
-        return last.pop() if len(last) == 1 else None if last else False
+        answers = set()
+        # A check that ended as the call started may have ended before it or after it.
+        for before in (
+            [check for check in self.checks if check[0] < call.started],
+            [check for check in self.checks if check[0] <= call.started],
+        ):
+            end = max((ended for ended, _ in before), default=0)
+            # Checks that ended together and do not agree give no answer.
+            answers |= {passed for ended, passed in before if ended == end} or {False}
+        return answers.pop() if len(answers) == 1 else None
+
+    def names(
+        self, text: str, path: str | None, literal: bool
+    ) -> list[tuple[re.Match, bool]]:
+        """Return each step file of the text, by its path when that is known."""
+        if path is None:
+            return step_names(text, literal)
+        real, own, spelled = settled(path) or "", f"{self.steps}/", [path]
+        if real.startswith(own):
+            # A link to the steps' folder gives the file another name.
+            spelled.insert(0, f"/.ribbon/skills/{real[len(own) :]}")
+        for one in map(os.path.normpath, spelled):
+            tail = one[one.rfind("/.ribbon/skills/") + 1 :]
+            name = (LITERAL if literal else STEP).fullmatch(tail)
+            if name and in_steps_folder(name):
+                return [(name, True)]
+        return []
 
     def place(
         self, name: re.Match, path: str | None, checked: bool | None
@@ -342,11 +414,12 @@ class Audit:
             )
             finding = "a read at another commit" if other and not short else ""
             return place, known, finding
-        if self.commits:
+        real = None if path is None else settled(path)
+        if self.commits and (path is None or real):
             return "the working tree", True, "a working-tree read"
-        if path is None:
+        if real is None:
             return "a folder not known", False, ""
-        if os.path.realpath(path) != os.path.join(self.steps, name["step"]):
+        if real != os.path.join(self.steps, name["step"]):
             return "another folder", True, "a read outside the instance"
         finding = "a read with no passed check" if checked is False else ""
         return "the instance", checked is not None, finding
@@ -367,45 +440,53 @@ class Audit:
             finding = ""
         elif not known:
             outcome = "unknown"
-        self.report(call, f"{name['step']} at {place}", outcome, finding)
+        step = name["step"]
+        if not STEP.fullmatch(step):
+            step = f"{step.partition('/')[0]}/references/(not shown)"
+        self.report(call, f"{step} at {place}", outcome, finding)
 
     def check(
         self, call: Call, words: list[str], own: bool, folder: str | None
-    ) -> bool | None:
-        """Keep what a check of the instance's list gave, and return the last one."""
+    ) -> list[bool | None]:
+        """Return what a check of the instance's list gave, or nothing for no check."""
         options = {word for word in words[1:] if word.startswith("-")}
         lists = [word for word in words[1:] if word.endswith("SHA256SUMS")]
-        here = folder is None or os.path.realpath(folder) == self.steps
-        if not lists or not options & CHECKS or not here or call.outcome == "refused":
-            return self.checked(call)
+        here = folder is None or settled(folder) in (None, self.steps)
+        check = words[:1] == ["sha256sum"] and lists and options & CHECKS
+        if not check or not here or call.outcome == "refused":
+            return []
         whole = joined(folder, lists[0])
-        sure = whole and os.path.realpath(whole) == f"{self.steps}/SHA256SUMS"
+        sure = whole and settled(whole) == f"{self.steps}/SHA256SUMS"
         passed = None
         if sure and own and options <= CHECKS | QUIETLY:
             passed = {"read": True, "failed": False}.get(call.outcome)
-        self.checks.append((call.ended, passed))
-        return passed
+        return [passed]
 
-    def shell(self, call: Call) -> None:
-        """Judge each command of a shell call."""
+    def commands(self, call: Call) -> Iterator[tuple[list[str], bool, int, str | None]]:
+        """Yield each command: words, if it is sure, how many are plain, folder."""
         line = call.given.get("command", "")
         plain = plain_commands(line)
-        folder, checked = call.folder if plain else None, self.checked(call)
+        folder = call.folder if plain else None
         for words, own in plain or [(words, False) for words in loose_commands(line)]:
-            files = files_shown(words) if own else []
             if words[:1] == ["cd"]:
                 certain = own and len(words) == 2 and words[1][:1] not in ("", "-")
                 folder = joined(folder, words[1]) if certain else None
                 if folder is not None:
                     continue
-            if words[:1] == ["sha256sum"]:
-                checked = self.check(call, words, own, folder)
-            alone = len(plain) == 1 and words[:1] == ["git"]
+            yield words, own, len(plain), folder
+
+    def shell(self, call: Call) -> None:
+        """Judge each command of a shell call."""
+        checked = self.checked(call)
+        for words, own, plain, folder in self.commands(call):
+            files = files_shown(words) if own else []
+            checked = [checked, *self.check(call, words, own, folder)][-1]
+            alone = plain == 1 and words[:1] == ["git"]
             outcome = call.outcome
             if outcome == "read" and not files or outcome == "failed" and not alone:
                 outcome = "unknown"
-            if not reads_nothing(words):
-                self.command(call, words, outcome, folder, checked)
+            if not reads_nothing(words, plain > 0):
+                self.command(call, words, outcome, folder, checked, plain > 0)
 
     def command(
         self,
@@ -414,16 +495,21 @@ class Audit:
         outcome: str,
         folder: str | None,
         checked: bool | None,
+        literal: bool,
     ) -> None:
         """Judge each step file that a command names, or the step folder it names."""
-        git, named = words[:1] == ["git"], False
+        git, named, linked = words[:1] == ["git"], False, False
         for word in words:
             path = None if git else joined(folder, word)
-            for name in step_names(word, path):
+            for name, only in self.names(word, path, literal):
                 if name["commit"] or not git:
-                    self.read(call, name, outcome, path, checked)
+                    sure = only or outcome == "refused"
+                    self.read(call, name, outcome if sure else "unknown", path, checked)
                     named = True
-        if not named and names_a_step_folder(words):
+            # Behind a link, only the call's own folder can show that it is a step file.
+            own = None if git or folder is not None else joined(call.folder, word)
+            linked = linked or own is not None and bool(self.names(word, own, literal))
+        if not named and (linked or names_a_step_folder(words)):
             self.unnamed(call)
 
     def tool(self, call: Call) -> None:
@@ -435,12 +521,17 @@ class Audit:
         if searches and pattern:
             path = os.path.join(path, pattern)
         whole = joined(call.folder, path)
-        names = list(step_names(path, whole))
-        for name in names:
+        names = self.names(path, whole, not searches)
+        for name, only in names:
             # A search can succeed and show no line of the file.
-            read = "unknown" if searches and call.outcome == "read" else call.outcome
+            sure = only and not searches or call.outcome != "read"
+            read = call.outcome if sure else "unknown"
             self.read(call, name, read, whole, self.checked(call))
-        if searches and not names and STEP_FOLDER.search(whole or path):
+        if (
+            searches
+            and not names
+            and STEP_FOLDER.search(os.path.normpath(whole or path))
+        ):
             self.unnamed(call)
 
     def session(self, calls: list[Call]) -> None:
@@ -448,7 +539,15 @@ class Audit:
         blocks = [
             call.ended for call in calls if call.hook and call.outcome == "refused"
         ]
-        self.blocked, self.checks = min(blocks, default=math.inf), []
+        self.blocked = min(blocks, default=math.inf)
+        # Every check first: a harness may list a call before one that ended earlier.
+        self.checks = [
+            (call.ended, passed)
+            for call in calls
+            if call.tool in SHELLS
+            for words, own, _, folder in self.commands(call)
+            for passed in self.check(call, words, own, folder)
+        ]
         for call in calls:
             if call.tool in SHELLS:
                 self.shell(call)
@@ -459,19 +558,6 @@ class Audit:
                 if re.fullmatch(r"ribbon-[a-z0-9-]{1,57}", skill):
                     what = f"{skill} by the skill tool"
                     self.report(call, what, call.outcome, "a skill-tool call")
-
-
-def step_names(text: str, path: str | None = None) -> Iterator[re.Match]:
-    """Yield the step file at the path, or each one that the text names without it."""
-    if path is not None:
-        name = STEP.fullmatch(path[path.rfind("/.ribbon/skills/") + 1 :])
-        found = iter([name] if name else [])
-    else:
-        found = STEP.finditer(text)
-    for name in found:
-        folder = name["folder"].removeprefix("./")
-        if not folder or STEPS_FOLDER.fullmatch(folder):
-            yield name
 
 
 def main(argv: list[str]) -> int:

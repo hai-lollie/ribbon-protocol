@@ -80,8 +80,10 @@ def raw_end(text: str, goes_on: bool) -> re.Pattern | None:
 class Blocks:
     """The Markdown blocks that are open at a line of a record."""
 
-    def __init__(self, level: int = 0) -> None:
+    def __init__(self, lazy: bool, level: int = 0) -> None:
         """Start with no open block, inside this number of quotes."""
+        # Whether a tag alone on its line goes on in the paragraph of a block it left.
+        self.lazy = lazy
         # The columns of the open list items, and how many hold the fence or raw HTML.
         self.columns: list[int] = []
         self.held = 0
@@ -124,7 +126,7 @@ class Blocks:
     def read_quote(self, text: str, depth: int) -> None:
         """Read the text of a quote's line, in the open quote or in a new one."""
         if not self.quote or depth < len(self.columns):
-            self.quote = Blocks(self.level + 1)
+            self.quote = Blocks(self.lazy, self.level + 1)
         del self.columns[depth:]
         if self.level < DEEP:
             self.quote.read(text)
@@ -142,7 +144,8 @@ class Blocks:
         if self.goes_on(spaced, depth):
             return fenced
         rest, depth = self.open_items(spaced, depth)
-        fence, self.raw = FENCE.match(rest), raw_end(rest, self.paragraph)
+        own = self.lazy or not self.quote and depth == len(self.columns)
+        fence, self.raw = FENCE.match(rest), raw_end(rest, self.paragraph and own)
         self.fence = fence[1] if fence else ""
         if mark := QUOTE.match(rest):
             self.read_quote(rest[mark.end() :], depth)
@@ -158,19 +161,27 @@ class Blocks:
         return bool(self.fence)
 
 
+def fenced(lines: list[str], lazy: bool) -> set[int]:
+    """Return the numbers of the lines inside a fenced code block that closes."""
+    held: set[int] = set()
+    inside: list[int] = []
+    blocks = Blocks(lazy)
+    for number, line in enumerate(lines):
+        if not blocks.read(line):
+            continue
+        inside.append(number)
+        if not blocks.fence:
+            held.update(inside)
+            inside = []
+    return held
+
+
 def unfenced(text: str) -> list[str]:
     """Return the lines outside a fenced code block; a fence never closed hides none."""
-    lines: list[str] = []
-    fenced: list[str] = []
-    blocks = Blocks()
-    for line in (line.rstrip(" \t\r") for line in text.split("\n")):
-        if not blocks.read(line):
-            lines.append(line)
-        elif blocks.fence:
-            fenced.append(line)
-        else:
-            fenced = []
-    return lines + fenced
+    lines = [line.rstrip(" \t") for line in re.split(r"\r\n|\n|\r", text)]
+    # Markdown programs differ on a lazy tag: a line is an example when both ways agree.
+    held = fenced(lines, lazy=True) & fenced(lines, lazy=False)
+    return [line for number, line in enumerate(lines) if number not in held]
 
 
 def open_launches(folder: str) -> list[str]:

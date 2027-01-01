@@ -14,12 +14,18 @@ LINE = "- Launch: x-01 r1; quiz/x-card-01 at 1a2b3c4; Lyn-chan; session none; "
 
 
 @pytest.fixture
-def open_launches():
-    """Return the program's function."""
+def program():
+    """Return the program, loaded by its path."""
     spec = importlib.util.spec_from_file_location("ribbon_launch_lines", PROGRAM)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.open_launches
+    return module
+
+
+@pytest.fixture
+def open_launches(program):
+    """Return the program's function."""
+    return program.open_launches
 
 
 @pytest.fixture
@@ -97,8 +103,7 @@ FENCES = {
     "after-a-mark-in-a-paragraph": "a\n*\n  ```\n{}\n  ```\n",
     "less-indented-than-an-empty-item": "-\n ```\n{}\n ```\n",
     "after-an-empty-item": "-\n```\n{}\n```\n",
-    "after-a-quote-in-a-new-item": "> ```\n- > a\n<b>\n```\n{}\n```\n",
-    "after-a-quote-behind-an-item": "- > ```\n> a\n<b>\n```\n{}\n```\n",
+    "after-lines-that-end-in-cr": "```\r{}\r```\r",
     "after-a-paragraph-behind-a-quote": ">\na\n2. b\n   ```\n{}\n   ```\n",
     "before-a-fence-that-never-closes": "```\n{}\n```\n```\n",
 }
@@ -132,6 +137,8 @@ ITEMS = {
     "an-empty-item-after-an-item": "- a\n-\n  ```\n  c\n",
     "an-item-with-an-empty-first-line": "-\n  a\n\n  ```\n  c\n",
     "a-quote-that-goes-on": "- > a\nb\n  ```\n  c\n",
+    "a-quote-in-a-new-item": "> ```\n- > a\nb\n  ```\n  c\n",
+    "a-quote-in-an-outer-item": "1. - > ```\n   > a\nb\n   ```\n   c\n",
 }
 
 
@@ -157,19 +164,45 @@ def test_an_indented_fence_after_the_list_hides_its_lines(named):
         "- a\n<div>",
         "> ```\n> a\n<b>",
         "a\n-\n<b>",
+        "- a\n<b>",
+        "> a\n<pre/>",
+        "> ```\n- > a\n<b>",
+        "- > ```\n> a\n<b>",
+        "<div>\r",
     ],
 )
 def test_a_fence_mark_inside_raw_html_hides_no_line(named, start):
-    text = f"{start}\n```\n{LINE}open\n```\n"
+    end = "\r\n" if start.endswith("\r") else "\n"
+    text = end.join([start.rstrip("\r"), "```", f"{LINE}open", "```", ""])
+
+    assert named(text) == [f"x-orchestration.md: {LINE[2:]}open"]
+
+
+def test_a_fence_that_only_one_reading_of_a_tag_sees_hides_no_line(named):
+    text = f"- a\n</b>\n+ b\n\n  ```\n{LINE}open\n  ```\n"
+
+    assert named(text) == [f"x-orchestration.md: {LINE[2:]}open"]
+
+
+def test_a_line_that_ends_in_a_carriage_return_is_a_line(named):
+    text = f"# a\r{LINE}open\r# b\r"
 
     assert named(text) == [f"x-orchestration.md: {LINE[2:]}open"]
 
 
 @pytest.mark.parametrize("mark", ["- ", "> "])
 def test_a_line_of_many_marks_ends_no_reading(named, mark):
-    assert named(f"{mark * 5000}\n\n{LINE}open\n") == [
+    assert named(f"{mark * 5000}a\n\n{LINE}open\n") == [
         f"x-orchestration.md: {LINE[2:]}open"
     ]
+
+
+def test_a_line_of_many_list_marks_opens_a_bounded_number_of_items(program):
+    blocks = program.Blocks(lazy=True)
+
+    blocks.read("- " * 5000 + "a")
+
+    assert len(blocks.columns) == program.DEEP
 
 
 def test_an_inline_code_span_opens_no_fence(named):
