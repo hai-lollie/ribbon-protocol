@@ -411,11 +411,18 @@ def test_the_review_template_names_a_way_out_in_its_finding():
     assert "\n- To unblock: " in finding
 
 
-def test_the_review_template_says_that_its_verdicts_come_last():
-    review = (LLM_CONTEXT / "_review.md").read_text(encoding="utf-8")
-    order = " ".join(review.split("\n## Verdicts\n")[0].split())
+def test_the_review_template_has_its_sections_in_the_order_of_the_review():
+    lines = text_of("_review.md").splitlines()
+    headings = [line for line in lines if line.startswith("## ")]
 
-    assert "first Findings and Round 2, then Done, and the Verdicts last" in order
+    assert headings == [
+        "## The plan as a deliverable",
+        "## Findings",
+        "## Round 2: the diff",
+        "## Learnings",
+        "## Done",
+        "## Verdicts",
+    ]
 
 
 def test_the_readme_entries_section_comes_before_its_rules():
