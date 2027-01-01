@@ -3048,6 +3048,20 @@ def test_the_reviewer_step_goes_on_to_done_before_its_verdict(render_repository)
     assert "Next step: ribbon-any-done, for the boot and the five" in step
 
 
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "the reviewer reads the plan's whole diff again, hunk by hunk",
+        "The verdict counts both rounds, which are one review cycle",
+        "in words and never as a patch, the smallest change that would unblock it",
+    ],
+)
+def test_the_reviewer_step_holds_the_second_round_and_its_way_out(
+    phrase, render_repository
+):
+    assert phrase in flat_step(render_repository, "ribbon-reviewer-review")
+
+
 def test_coder_control_states_the_measured_cost_before_stop(render_repository):
     step = flat_step(render_repository, "ribbon-architect-coders")
 

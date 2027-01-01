@@ -54,7 +54,15 @@ evidence and whose run or judgment it is; the reviewer runs the boot itself.
 - Where: <path:line>
 - Counterexample: <the input or state, and the wrong output or missing refusal>
 - Evidence: <the command you ran, and what it printed>
+- To unblock: <in words, never a patch: the smallest change that closes it; or "not blocking">
 - Next owner: architect                  # architect | coder | senior architect
+
+## Round 2: the diff
+
+The whole diff of the range, read again hunk by hunk in the same session, for what each change
+can break or let through. Each new finding takes the next number and the fields above.
+
+Round 2: <N> new findings
 
 ## Learnings
 

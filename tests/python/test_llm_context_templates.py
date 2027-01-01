@@ -396,6 +396,21 @@ def test_no_plain_value_of_an_entry_fence_holds_a_colon_space(name, heading):
     assert not holders, "\n".join(holders)
 
 
+def test_the_review_template_holds_the_second_round_after_the_findings():
+    review = (LLM_CONTEXT / "_review.md").read_text(encoding="utf-8")
+    findings, second_round = review.split("\n## Round 2: the diff\n")
+
+    assert "\n## Findings\n" in findings
+    assert "\nRound 2: <N> new findings\n" in second_round.split("\n## ")[0]
+
+
+def test_the_review_template_names_a_way_out_in_its_finding():
+    review = (LLM_CONTEXT / "_review.md").read_text(encoding="utf-8")
+    finding = review.split("\n### F1. ")[1].split("\n## ")[0]
+
+    assert "\n- To unblock: " in finding
+
+
 def test_the_readme_entries_section_comes_before_its_rules():
     lines = text_of("README.md").splitlines()
 
