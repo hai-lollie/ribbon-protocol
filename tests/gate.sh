@@ -35,6 +35,8 @@ OUTPUT_FOLDER=''
 SUITES=()
 SUITE_IDS=()
 REPORTED=0
+# The TMPDIR of the suites of --jobs: a folder that the gate made, and removes at its exit.
+SUITES_TMPDIR=''
 # The coverage data of the measured programs' runs, a folder in the one above.
 COVERAGE_FOLDER=''
 
@@ -56,14 +58,45 @@ remove_own_files() {
   fi
 }
 
-# At exit, the gate stops the suites that still run, each with its processes, and waits for them.
+# say <format> [<value>...]: a line of the gate; when nobody can read it, the gate stops, and fails.
+say() {
+  # shellcheck disable=SC2059
+  printf "$@" || exit 1
+}
+
+# stop_groups <id>...: end each process group: TERM, then KILL for one that stays five seconds.
+stop_groups() {
+  local signal id attempt left
+  for signal in TERM KILL; do
+    for id in "$@"; do
+      kill -s "${signal}" -- "-${id}" 2> /dev/null
+    done
+    for ((attempt = 0; attempt < 50; attempt++)); do
+      left=0
+      for id in "$@"; do
+        ! kill -0 -- "-${id}" 2> /dev/null || left=1
+      done
+      ((left)) || return 0
+      sleep 0.1
+    done
+  done
+}
+
+# At exit, the gate stops all that the unreported suites left, then removes its own files.
 # shellcheck disable=SC2329
 leave() {
-  local id
-  for id in $(jobs -rp); do
-    kill -TERM -- "-${id}" 2> /dev/null
+  local id ids=()
+  # A second signal would leave the rest undone; the wait below has an end.
+  trap '' HUP INT TERM
+  for id in "${SUITE_IDS[@]:REPORTED}"; do
+    [[ -z "${id}" ]] || ids+=("${id}")
   done
-  wait
+  stop_groups "${ids[@]}"
+  if [[ -n "${SUITES_TMPDIR}" && -d "${SUITES_TMPDIR}" ]]; then
+    # A suite that was stopped may leave a folder that nobody can write to.
+    chmod -R u+rwX -- "${SUITES_TMPDIR}"
+    rm -rf -- "${SUITES_TMPDIR}"
+  fi
   [[ -n "${EVIDENCE}" ]] || remove_own_files
 }
 
@@ -83,8 +116,17 @@ report() {
   # The counts of today's gate: lines that start with ok or PASSED, and with FAIL, ERROR or not ok.
   passed="$(grep -cE '^(ok|PASSED)' "${output}")"
   failed="$(grep -cE '^(FAIL|ERROR|not ok)' "${output}")"
-  printf '%s exit %d ok %s FAIL %s\n' "${name}" "${code}" "${passed}" "${failed}"
+  say '%s exit %d ok %s FAIL %s\n' "${name}" "${code}" "${passed}" "${failed}"
   [[ "${code}" -eq 0 ]] || STATUS=1
+}
+
+# has_slot: fewer suites than --jobs run.
+has_slot() {
+  local id running=0
+  for id in $(jobs -rp); do
+    running=$((running + 1))
+  done
+  ((running < JOBS))
 }
 
 # check_suite <name> <command...>: a check; with --jobs, beside the suites that run already.
@@ -94,7 +136,7 @@ check_suite() {
     check "$@"
     return
   fi
-  while (($(jobs -rp | wc -l) >= JOBS)); do
+  while ! has_slot; do
     wait -n
     report_suites ended
   done
@@ -103,7 +145,7 @@ check_suite() {
   shift
   # Job control gives each suite a process group, so that the gate can stop all its processes.
   set -m
-  "$@" > "${output}" 2>&1 < /dev/null &
+  TMPDIR="${SUITES_TMPDIR}" "$@" > "${output}" 2>&1 < /dev/null &
   set +m
   SUITE_IDS+=("$!")
 }
@@ -117,15 +159,20 @@ exclude_suite() {
 
 # report_suites ended|all: the lines of the suites in order, up to one that runs, or after a wait.
 report_suites() {
-  local id code
+  local id code output
   while ((REPORTED < ${#SUITES[@]})); do
     id="${SUITE_IDS[REPORTED]}"
     if [[ -z "${id}" ]]; then
-      printf '%s excluded\n' "${SUITES[REPORTED]}"
+      say '%s excluded\n' "${SUITES[REPORTED]}"
     else
       [[ "$1" == all ]] || ! kill -0 "${id}" 2> /dev/null || return 0
       code=0
       wait "${id}" || code=$?
+      # What a suite leaves running ends with it.
+      stop_groups "${id}"
+      # A suite that wrote nothing gave no result: its exit code proves nothing.
+      output="${OUTPUT_FOLDER}/${LABEL}-${SUITES[REPORTED]}.txt"
+      [[ "${code}" -ne 0 || -s "${output}" ]] || code=1
       report "${SUITES[REPORTED]}" "${code}"
     fi
     REPORTED=$((REPORTED + 1))
@@ -202,14 +249,14 @@ for suite in "${EXCLUDED_SUITES[@]}"; do
 done
 
 trap leave EXIT
+# A relative TMPDIR is the caller's: the gate makes it absolute before it changes folder.
+root="${TMPDIR:-/tmp}"
+[[ "${root}" == /* ]] || root="${PWD}/${root}"
 # DIR is made when missing; its absolute path keeps a relative DIR the caller's.
 if [[ -n "${EVIDENCE}" ]]; then
   mkdir -p -- "${EVIDENCE}" || exit 2
   OUTPUT_FOLDER="$(cd -- "${EVIDENCE}" && pwd)" || exit 2
 else
-  # A relative TMPDIR is the caller's: the gate makes it absolute before it changes folder.
-  root="${TMPDIR:-/tmp}"
-  [[ "${root}" == /* ]] || root="${PWD}/${root}"
   # The name stands before the folder: an interrupt in between finds nothing to remove.
   OUTPUT_FOLDER="$(mktemp -u "${root}/ribbon-gate.XXXXXXXXXX")" || exit 2
   # A folder the gate fails to make is not its own: emptied, the exit handler leaves it alone.
@@ -219,6 +266,13 @@ else
   }
 fi
 readonly OUTPUT_FOLDER
+if ((JOBS > 1)); then
+  SUITES_TMPDIR="$(mktemp -u "${root}/ribbon-suites.XXXXXXXXXX")" || exit 2
+  mkdir -m 0700 -- "${SUITES_TMPDIR}" || {
+    SUITES_TMPDIR=''
+    exit 2
+  }
+fi
 
 # anchored <program>: its executable file, absolute: a builtin or a function is none.
 anchored() {
@@ -316,8 +370,8 @@ measured() {
 }
 
 case "${TOOL_SET}" in
-  gnu) printf 'tool set gnu: no suite runs as a Mac\n' ;;
-  macos) printf 'tool set macos: only the suites that run as a Mac\n' ;;
+  gnu) say 'tool set gnu: no suite runs as a Mac\n' ;;
+  macos) say 'tool set macos: only the suites that run as a Mac\n' ;;
 esac
 
 # Each suite runs under bats --tap, and one with the exact line again as a Mac with Homebrew tools.
@@ -342,7 +396,7 @@ done
 report_suites all
 
 if [[ "${TOOL_SET}" == macos ]]; then
-  printf 'gate %s: overall exit %d\n' "${LABEL}" "${STATUS}"
+  say 'gate %s: overall exit %d\n' "${LABEL}" "${STATUS}"
   exit "${STATUS}"
 fi
 
@@ -367,5 +421,5 @@ check ruff-check "${RUFF}" check --no-cache
 check ruff-format "${RUFF}" format --no-cache --check
 check diff-check git diff --check HEAD
 
-printf 'gate %s: overall exit %d\n' "${LABEL}" "${STATUS}"
+say 'gate %s: overall exit %d\n' "${LABEL}" "${STATUS}"
 exit "${STATUS}"

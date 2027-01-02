@@ -100,7 +100,7 @@ write_gate_counting_stand_in() {
 folder=${quoted}
 mkdir -p "\${folder}/runs/\$\$"
 sleep 0.3
-ls "\${folder}/runs" | wc -l | tr -d ' ' >> "\${folder}/at-once"
+ls "\${folder}/runs" | grep -c . >> "\${folder}/at-once"
 sleep 0.3
 rmdir "\${folder}/runs/\$\$"
 echo 'ok 1'
@@ -112,8 +112,19 @@ STAND_IN
 write_gate_sleeping_stand_in() {
   local file="$1" quoted
   quoted="$(printf '%q' "$2")" || return 1
-  printf '#!/usr/bin/env bash\necho $$ >> %s\nsleep 5\necho ended >> %s\n' "${quoted}" \
-    "${quoted}" > "${file}" || return 1
+  # It notes a TERM and goes on, and leaves a closed folder in TMPDIR, as a stopped suite may.
+  cat > "${file}" << STAND_IN || return 1
+#!/usr/bin/env bash
+trap 'echo stopped >> ${quoted}-signals' TERM
+folder="\$(mktemp -d)"
+touch "\${folder}/file"
+chmod 0500 "\${folder}"
+echo \$\$ >> ${quoted}
+for ((second = 0; second < 12; second++)); do
+  sleep 1
+done
+echo ended >> ${quoted}
+STAND_IN
   chmod +x "${file}" || return 1
 }
 

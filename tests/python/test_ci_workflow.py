@@ -62,9 +62,11 @@ BASH_VERSIONS_SKIPPED = "              */bash-versions.bats) continue ;;"
 GATE_CHECKOUT_STEP = CHECKOUT_STEP + ["          fetch-depth: 0"]
 # The line that runs the gate: the checks of the committed range follow it.
 GATE_RUN = (
-    "        run: tests/gate.sh --label ci --exclude-suite bash-versions"
-    ' --tool-set "$TOOL_SET" --jobs "$(nproc)"'
+    "          tests/gate.sh --label ci --exclude-suite bash-versions"
+    ' --tool-set "$TOOL_SET" --jobs "$jobs"'
 )
+# A count that fails ends the step here: inside the line of the gate, its failure would be lost.
+GATE_JOBS = '          jobs="$(nproc)"'
 # The committed range's two checks, one per event: its if, its env line, its command.
 RANGE_STEP_NAME = "      - name: Check the committed range for whitespace"
 # The push step's message when the event's earlier tip is not in the checkout.
@@ -311,7 +313,7 @@ def test_the_gate_job_checks_a_download_against_its_verified_pin(pin, check):
 
 def test_the_gate_job_runs_the_gate_without_the_bash_versions_suite():
     gate = block(workflow_lines(), "  gate:")
-    assert GATE_RUN in gate
+    assert gate[gate.index(GATE_RUN) - 1] == GATE_JOBS
 
 
 def test_the_gate_job_runs_once_for_each_tool_set():

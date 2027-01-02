@@ -363,8 +363,9 @@ OUTPUT
   write_gate_counting_stand_in "${TOOLS}/bats" "${BATS_TEST_TMPDIR}"
   gate_with_stand_ins --jobs 2
   assert_success
+  # A slow start may keep the suites apart: the test of the long suite shows that two run at once.
   run sort -n "${BATS_TEST_TMPDIR}/at-once"
-  assert_line --index -1 2
+  assert_line --index -1 --regexp '^[12]$'
 }
 
 @test '--jobs 3 with a failing suite: its line shows the exit code, and the gate exits 1' {
@@ -388,7 +389,50 @@ OUTPUT
   make_gate_tools "${TOOLS}"
   printf '#!/usr/bin/env bash\ncat\n' > "${TOOLS}/bats"
   gate_with_stand_ins --jobs 3 <<< 'not ok 1'
-  assert_line --index 0 'bats-a exit 0 ok 0 FAIL 0'
+  assert_line --index 0 --partial ' ok 0 FAIL 0'
+}
+
+@test '--jobs 3 with a suite that gives no result: its line shows exit 1, and the gate exits 1' {
+  make_gate_tools "${TOOLS}"
+  printf '#!/usr/bin/env bash\n' > "${TOOLS}/bats"
+  gate_with_stand_ins --jobs 3
+  assert_equal "${status}" 1
+  assert_line --index 0 'bats-a exit 1 ok 0 FAIL 0'
+}
+
+@test '--jobs 2 and a count that fails: no more than two suites run at once' {
+  make_gate_tools "${TOOLS}"
+  write_gate_counting_stand_in "${TOOLS}/bats" "${BATS_TEST_TMPDIR}"
+  # The stand-in counts with ls and grep: only the gate would meet this wc.
+  mkdir "${BATS_TEST_TMPDIR}/bin"
+  printf '#!/usr/bin/env bash\nexit 7\n' > "${BATS_TEST_TMPDIR}/bin/wc"
+  chmod +x "${BATS_TEST_TMPDIR}/bin/wc"
+  PATH="${BATS_TEST_TMPDIR}/bin:${PATH}" gate_with_stand_ins --jobs 2
+  assert_success
+  run sort -n "${BATS_TEST_TMPDIR}/at-once"
+  assert_line --index -1 --regexp '^[12]$'
+}
+
+@test '--jobs 3 and a closed output: the gate fails, also when its caller ignores the signal' {
+  make_gate_tools "${TOOLS}"
+  # shellcheck disable=SC2016
+  run --separate-stderr env BATS="${TOOLS}/bats" SHELLCHECK="${TOOLS}/shellcheck" \
+    SHFMT="${TOOLS}/shfmt" RUFF="${TOOLS}/ruff" PYTHON="${TOOLS}/python3" \
+    bash -c 'trap "" PIPE; "$1" --jobs 3 >&-' _ "${REPOSITORY}/tests/gate.sh"
+  assert_equal "${status}" 1
+}
+
+@test '--jobs 3: a child that a suite leaves behind ends with its suite' {
+  make_gate_tools "${TOOLS}"
+  printf '#!/usr/bin/env bash\nsleep 30 &\necho "$!" >> %q\necho "ok 1"\n' \
+    "${BATS_TEST_TMPDIR}/children" > "${TOOLS}/bats"
+  gate_with_stand_ins --jobs 3
+  assert_success
+  local child
+  while read -r child; do
+    run kill -0 "${child}"
+    assert_failure
+  done < "${BATS_TEST_TMPDIR}/children"
 }
 
 @test '--jobs 3 --exclude-suite a: the line of the excluded suite keeps its place' {
@@ -408,7 +452,7 @@ OUTPUT
   done
 }
 
-@test '--jobs 3 and a TERM during the suites: the gate stops them, and leaves nothing in TMPDIR' {
+@test '--jobs 3 and a TERM during the suites: the gate stops even those that ignore it, and leaves nothing in TMPDIR' {
   local temporary="${BATS_TEST_TMPDIR}/temporary" gate attempt code=0 suite
   mkdir "${temporary}"
   make_gate_tools "${TOOLS}"
@@ -422,9 +466,14 @@ OUTPUT
     [[ "$(cat "${BATS_TEST_TMPDIR}/sleeping" 2> /dev/null | wc -l)" -eq 3 ]] && break
     sleep 0.1
   done
+  assert_equal "$(wc -l < "${BATS_TEST_TMPDIR}/sleeping" | tr -d ' ')" 3
+  kill -TERM "${gate}"
+  # A second signal changes nothing: the gate is at its exit already.
+  sleep 0.5
   kill -TERM "${gate}"
   wait "${gate}" || code=$?
   assert_equal "${code}" 143
+  assert_equal "$(grep -c stopped "${BATS_TEST_TMPDIR}/sleeping-signals")" 3
   # No suite came to its end, and none runs.
   run grep ended "${BATS_TEST_TMPDIR}/sleeping"
   assert_failure
