@@ -70,6 +70,65 @@ STAND_IN
   chmod +x "$1" || return 1
 }
 
+# write_gate_meeting_stand_in <file> <folder>: a bats whose suite a ends after b as a Mac.
+write_gate_meeting_stand_in() {
+  local file="$1" quoted
+  quoted="$(printf '%q' "$2")" || return 1
+  cat > "${file}" << STAND_IN || return 1
+#!/usr/bin/env bash
+# Suite a ends 'ok 1' once b as a Mac has ended, or 'not ok 1' after ten seconds.
+folder=${quoted} own="\${2##*/}\${RIBBON_TEST_TOOLS:+-macos}" behind=''
+[[ "\${own}" != a.bats ]] || behind=b.bats-macos
+for attempt in {1..100}; do
+  [[ -z "\${behind}" || -e "\${folder}/ended-\${behind}" ]] && break
+  sleep 0.1
+done
+[[ -z "\${behind}" || -e "\${folder}/ended-\${behind}" ]] || { echo 'not ok 1'; exit 1; }
+: > "\${folder}/ended-\${own}"
+echo 'ok 1'
+STAND_IN
+  chmod +x "${file}" || return 1
+}
+
+# write_gate_counting_stand_in <file> <folder>: a bats that writes how many of it run to at-once.
+write_gate_counting_stand_in() {
+  local file="$1" quoted
+  quoted="$(printf '%q' "$2")" || return 1
+  cat > "${file}" << STAND_IN || return 1
+#!/usr/bin/env bash
+# One folder for each run that goes on: their count is the number of suites at once.
+folder=${quoted}
+mkdir -p "\${folder}/runs/\$\$"
+sleep 0.3
+ls "\${folder}/runs" | grep -c . >> "\${folder}/at-once"
+sleep 0.3
+rmdir "\${folder}/runs/\$\$"
+echo 'ok 1'
+STAND_IN
+  chmod +x "${file}" || return 1
+}
+
+# write_gate_sleeping_stand_in <file> <list>: a bats that adds its process id to the list, then 'ended'.
+write_gate_sleeping_stand_in() {
+  local file="$1" quoted
+  quoted="$(printf '%q' "$2")" || return 1
+  # It notes a TERM and goes on, and leaves a closed folder in TMPDIR, as a stopped suite may.
+  cat > "${file}" << STAND_IN || return 1
+#!/usr/bin/env bash
+signals=${quoted}-signals
+trap 'echo stopped >> "\${signals}"' TERM
+folder="\$(mktemp -d)"
+touch "\${folder}/file"
+chmod 0500 "\${folder}"
+echo \$\$ >> ${quoted}
+for ((second = 0; second < 12; second++)); do
+  sleep 1
+done
+echo ended >> ${quoted}
+STAND_IN
+  chmod +x "${file}" || return 1
+}
+
 # write_gate_occupied_name_fixture <file> <folder>: a BASH_ENV whose mktemp names that folder.
 write_gate_occupied_name_fixture() {
   local file="$1" folder="$2" quoted

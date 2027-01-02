@@ -63,7 +63,9 @@ jobs:
         env:
           PYTHON: python
           TOOL_SET: ${{ matrix.tool-set }}
-        run: tests/gate.sh --label ci --exclude-suite bash-versions --tool-set "$TOOL_SET"
+        run: |
+          jobs="$(nproc)"
+          tests/gate.sh --label ci --exclude-suite bash-versions --tool-set "$TOOL_SET" --jobs "$jobs"
       # A step takes one if: one per kind of event. An event's SHA reaches its command through env.
       - name: Check the committed range for whitespace
         if: github.event_name == 'pull_request'

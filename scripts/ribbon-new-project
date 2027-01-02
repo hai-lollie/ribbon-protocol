@@ -2356,6 +2356,7 @@ main() {
   parse_args "$@"
   find_gnu_realpath
   load_common_library
+  ((UNINSTALL == 1)) || refuse_without_sha256sum
   ((UNINSTALL == 1)) || refuse_scratch_inside_a_destination
   validate_flags
   validate_canonical_path 'the template repository' "${RIBBON_HOME}"
