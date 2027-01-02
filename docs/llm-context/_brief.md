@@ -50,11 +50,12 @@ only, on its review branch; in a standalone install both stay in the instance, u
 security engineer: its own procedure, with no commit. A helper: read-only work, with no file
 written. Each: how to ask a question.
 
-For an agent that reads step files, also the recovery: after a compaction, read this brief again,
-then follow the core's section "The steps" in its order: the seat's recovery source first, with its
-stop, then the current step's file again and its check. Read that file at the brief's commit,
-`git show <commit>:<path>` with the hash written out, never in the working tree. A standalone
-install, or a project outside Git, has no such commit: it reads its own file.
+For an agent that reads step files, also the recovery: after a compaction, follow the core's section
+"The steps" in its order: before any other action the seat's recovery source, with its stop, then
+the current step's file again and its check. Before the source, read this brief again only to find
+it. Read the step's file at the brief's commit, `git show <commit>:<path>` with the hash written
+out, never in the working tree. A standalone install, or a project outside Git, has no such commit:
+it reads its own file.
 
 ## Output
 

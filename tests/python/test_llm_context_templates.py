@@ -111,10 +111,11 @@ BRIEF_STEPS_SECURITY = "A security engineer: its own procedure, with no commit"
 BRIEF_STEPS_HELPER = "A helper: read-only work, with no file written"
 BRIEF_STEPS_RECOVERY = {
     "the-order-of-the-core": (
-        "after a compaction, read this brief again, then follow the core's section "
-        '"The steps" in its order: the seat\'s recovery source first, with its stop, '
-        "then the current step's file again and its check"
+        'after a compaction, follow the core\'s section "The steps" in its order: '
+        "before any other action the seat's recovery source, with its stop, then the "
+        "current step's file again and its check"
     ),
+    "the-brief-again": ("Before the source, read this brief again only to find it"),
     "the-commit": (
         "at the brief's commit, `git show <commit>:<path>` with the hash written out, "
         "never in the working tree"
