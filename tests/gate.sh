@@ -82,23 +82,28 @@ stop_groups() {
   done
 }
 
+# remove_suites_tmpdir: also a folder in it that nobody can write to, as a stopped suite may leave.
+remove_suites_tmpdir() {
+  [[ -n "${SUITES_TMPDIR}" && -d "${SUITES_TMPDIR}" ]] || return 0
+  chmod -R u+rwX -- "${SUITES_TMPDIR}"
+  rm -rf -- "${SUITES_TMPDIR}"
+}
+
 # At exit, the gate stops all that the unreported suites left, then removes its own files.
 # shellcheck disable=SC2329
 leave() {
-  local id ids=()
+  local id
+  # Each group once: a suite that ran on is in both lists.
+  local -A groups=()
   # A second signal would leave the rest undone; the wait below has an end.
   trap '' HUP INT TERM
   # A suite that has just started may not be in the list yet: bash knows it as a job.
   for id in "${SUITE_IDS[@]:REPORTED}" $(jobs -p); do
-    [[ -z "${id}" ]] || ids+=("${id}")
+    [[ -z "${id}" ]] || groups["${id}"]=1
   done
-  stop_groups "${ids[@]}"
+  stop_groups "${!groups[@]}"
   [[ -n "${EVIDENCE}" ]] || remove_own_files
-  if [[ -n "${SUITES_TMPDIR}" && -d "${SUITES_TMPDIR}" ]]; then
-    # A suite that was stopped may leave a folder that nobody can write to.
-    chmod -R u+rwX -- "${SUITES_TMPDIR}"
-    rm -rf -- "${SUITES_TMPDIR}" || exit 1
-  fi
+  remove_suites_tmpdir || exit 1
 }
 
 # check <name> <command...>: the command's output goes to one file, then one line says how it went.
@@ -171,9 +176,9 @@ report_suites() {
       wait "${id}" || code=$?
       # What a suite leaves running ends with it.
       stop_groups "${id}"
-      # A suite that wrote nothing gave no result: its exit code proves nothing.
+      # A suite that wrote no line of TAP gave no result: its exit code proves nothing.
       output="${OUTPUT_FOLDER}/${LABEL}-${SUITES[REPORTED]}.txt"
-      [[ "${code}" -ne 0 || -s "${output}" ]] || code=1
+      [[ "${code}" -ne 0 ]] || grep -qE '^(1\.\.|ok|not ok)' "${output}" || code=1
       report "${SUITES[REPORTED]}" "${code}"
     fi
     REPORTED=$((REPORTED + 1))
@@ -395,6 +400,8 @@ for suite_file in tests/sh/*.bats; do
   fi
 done
 report_suites all
+# Before the last line, which would say that all went well.
+remove_suites_tmpdir || STATUS=1
 
 if [[ "${TOOL_SET}" == macos ]]; then
   say 'gate %s: overall exit %d\n' "${LABEL}" "${STATUS}"

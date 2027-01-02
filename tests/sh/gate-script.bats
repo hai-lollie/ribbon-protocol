@@ -394,7 +394,7 @@ OUTPUT
 
 @test '--jobs 3 with a suite that gives no result: its line shows exit 1, and the gate exits 1' {
   make_gate_tools "${TOOLS}"
-  printf '#!/usr/bin/env bash\n' > "${TOOLS}/bats"
+  printf '#!/usr/bin/env bash\necho "a warning" >&2\n' > "${TOOLS}/bats"
   gate_with_stand_ins --jobs 3
   assert_equal "${status}" 1
   assert_line --index 0 'bats-a exit 1 ok 0 FAIL 0'
@@ -505,6 +505,7 @@ HOOK
   TMPDIR="${temporary}" gate_with_stand_ins --jobs 3
   chmod 0700 "${temporary}"
   assert_equal "${status}" 1
+  assert_line --index -1 'gate gate: overall exit 1'
   assert_stderr --partial 'ribbon-suites.'
 }
 
@@ -530,7 +531,17 @@ HOOK
   mkdir "${temporary}"
   make_gate_tools "${TOOLS}"
   write_gate_sleeping_stand_in "${TOOLS}/bats" "${BATS_TEST_TMPDIR}/sleeping"
-  TMPDIR="${temporary}" env BATS="${TOOLS}/bats" SHELLCHECK="${TOOLS}/shellcheck" \
+  # The gate writes down each signal that it sends.
+  printf 'SENT=%q\n' "${BATS_TEST_TMPDIR}/sent" > "${BATS_TEST_TMPDIR}/hook"
+  cat >> "${BATS_TEST_TMPDIR}/hook" << 'HOOK'
+if [[ "$0" == */tests/gate.sh ]]; then
+  kill() {
+    echo "$*" >> "${SENT}"
+    builtin kill "$@"
+  }
+fi
+HOOK
+  TMPDIR="${temporary}" BASH_ENV="${BATS_TEST_TMPDIR}/hook" env BATS="${TOOLS}/bats" SHELLCHECK="${TOOLS}/shellcheck" \
     SHFMT="${TOOLS}/shfmt" RUFF="${TOOLS}/ruff" PYTHON="${TOOLS}/python3" \
     "${REPOSITORY}/tests/gate.sh" --jobs 3 > "${BATS_TEST_TMPDIR}/gate.out" 2>&1 &
   gate=$!
@@ -547,6 +558,7 @@ HOOK
   wait "${gate}" || code=$?
   assert_equal "${code}" 143
   assert_equal "$(grep -c stopped "${BATS_TEST_TMPDIR}/sleeping-signals")" 3
+  assert_equal "$(grep -c -e '-s TERM' "${BATS_TEST_TMPDIR}/sent")" 3
   # No suite came to its end, and none runs.
   run grep ended "${BATS_TEST_TMPDIR}/sleeping"
   assert_failure
