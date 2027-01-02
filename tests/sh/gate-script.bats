@@ -435,6 +435,68 @@ OUTPUT
   done < "${BATS_TEST_TMPDIR}/children"
 }
 
+@test '--jobs 2 and a TERM behind a suite that left a child: the gate stops the child too' {
+  local children="${BATS_TEST_TMPDIR}/children" gate attempt child
+  make_gate_tools "${TOOLS}"
+  : > "${children}"
+  # The first suite runs on, so the gate has not reported the second one, which has ended.
+  cat > "${TOOLS}/bats" << STAND_IN
+#!/usr/bin/env bash
+[[ "\$2" != */a.bats ]] || exec sleep 20
+sleep 20 &
+echo "\$!" >> '${children}'
+echo 'ok 1'
+STAND_IN
+  env BATS="${TOOLS}/bats" SHELLCHECK="${TOOLS}/shellcheck" SHFMT="${TOOLS}/shfmt" \
+    RUFF="${TOOLS}/ruff" PYTHON="${TOOLS}/python3" \
+    "${REPOSITORY}/tests/gate.sh" --jobs 2 > "${BATS_TEST_TMPDIR}/gate.out" 2>&1 &
+  gate=$!
+  # Bounded: the third suite starts when the gate has seen the end of the second.
+  for ((attempt = 0; attempt < 100; attempt++)); do
+    [[ "$(wc -l < "${children}")" -lt 2 ]] || break
+    sleep 0.1
+  done
+  kill -TERM "${gate}"
+  wait "${gate}" || true
+  assert_equal "$(wc -l < "${children}" | tr -d ' ')" 2
+  while read -r child; do
+    run kill -0 "${child}"
+    assert_failure
+  done < "${children}"
+}
+
+@test '--jobs 3 and a TERM just as a suite starts: the gate stops that suite too' {
+  local hook="${BATS_TEST_TMPDIR}/hook" started="${BATS_TEST_TMPDIR}/started" suite
+  make_gate_tools "${TOOLS}"
+  printf '#!/usr/bin/env bash\necho $$ >> %q\nsleep 20\n' "${started}" > "${TOOLS}/bats"
+  # The gate takes the signal behind the start of its first suite, before its next command.
+  cat > "${hook}" << 'HOOK'
+if [[ "$0" == */tests/gate.sh ]]; then
+  set -T
+  trap '[[ "${BASH_COMMAND}" != "set +m" ]] || { sleep 0.5; kill -TERM $$; }' DEBUG
+fi
+HOOK
+  BASH_ENV="${hook}" gate_with_stand_ins --jobs 3
+  assert_equal "${status}" 143
+  assert_file_exists "${started}"
+  while read -r suite; do
+    run kill -0 "${suite}"
+    assert_failure
+  done < "${started}"
+}
+
+@test '--jobs 3 and a folder of the suites that cannot be removed: the gate fails' {
+  local temporary="${BATS_TEST_TMPDIR}/temporary"
+  mkdir "${temporary}"
+  make_gate_tools "${TOOLS}"
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nchmod 0500 "${TMPDIR%%/*}"\necho "ok 1"\n' > "${TOOLS}/bats"
+  TMPDIR="${temporary}" gate_with_stand_ins --jobs 3
+  chmod 0700 "${temporary}"
+  assert_equal "${status}" 1
+  assert_stderr --partial 'ribbon-suites.'
+}
+
 @test '--jobs 3 --exclude-suite a: the line of the excluded suite keeps its place' {
   make_gate_tools "${TOOLS}" bats tests/sh/a.bats
   gate_with_stand_ins --jobs 3 --exclude-suite a

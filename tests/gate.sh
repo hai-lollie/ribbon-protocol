@@ -88,16 +88,17 @@ leave() {
   local id ids=()
   # A second signal would leave the rest undone; the wait below has an end.
   trap '' HUP INT TERM
-  for id in "${SUITE_IDS[@]:REPORTED}"; do
+  # A suite that has just started may not be in the list yet: bash knows it as a job.
+  for id in "${SUITE_IDS[@]:REPORTED}" $(jobs -p); do
     [[ -z "${id}" ]] || ids+=("${id}")
   done
   stop_groups "${ids[@]}"
+  [[ -n "${EVIDENCE}" ]] || remove_own_files
   if [[ -n "${SUITES_TMPDIR}" && -d "${SUITES_TMPDIR}" ]]; then
     # A suite that was stopped may leave a folder that nobody can write to.
     chmod -R u+rwX -- "${SUITES_TMPDIR}"
-    rm -rf -- "${SUITES_TMPDIR}"
+    rm -rf -- "${SUITES_TMPDIR}" || exit 1
   fi
-  [[ -n "${EVIDENCE}" ]] || remove_own_files
 }
 
 # check <name> <command...>: the command's output goes to one file, then one line says how it went.
