@@ -109,6 +109,11 @@ BRIEF_STEPS_STANDALONE_REVIEWER = (
 )
 BRIEF_STEPS_SECURITY = "A security engineer: its own procedure, with no commit"
 BRIEF_STEPS_HELPER = "A helper: read-only work, with no file written"
+BRIEF_STEPS_RECOVERY = (
+    "after a compaction, read this brief again, then the current step's file at the "
+    "brief's commit, `git show <commit>:<path>` with the hash written out, never the "
+    "file in the working tree"
+)
 BRIEF_OUTPUT_HELPER = "A helper writes no report"
 BRIEF_OUTPUT_HELPER_PARENT = (
     "its answer returns to its parent, the agent that started it"
@@ -889,6 +894,14 @@ def test_the_brief_steps_give_a_helper_no_file_written():
 
     assert BRIEF_STEPS_HELPER in steps, (
         f"the Steps of _brief.md lack {BRIEF_STEPS_HELPER!r}"
+    )
+
+
+def test_the_brief_steps_say_how_to_go_on_after_a_compaction():
+    steps = flattened(section_of(text_of("_brief.md"), "## Steps"))
+
+    assert BRIEF_STEPS_RECOVERY in steps, (
+        f"the Steps of _brief.md lack {BRIEF_STEPS_RECOVERY!r}"
     )
 
 
