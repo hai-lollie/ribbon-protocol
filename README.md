@@ -86,12 +86,14 @@ You need bash 4.4 or newer, GNU `realpath`, `sha256sum`, python3 3.9 or newer an
 newer in a Git project. On macOS, run `brew install bash coreutils git` once. "Two ways to wear the
 belt" has the details.
 
-Run `sha256sum --version` before you install. If it fails, stop and install GNU coreutils: the
-installers do not check it, and an install without it is not complete.
+The installers check `sha256sum` first. When it is missing, or does not work as the one of GNU
+coreutils, they stop before they change the project.
 
 In a Git project, the installers make a commit. So first commit or stash your own changes, and give
-Git your name and email (`git config user.name "Your Name"` and `git config user.email
-you@example.com`). In a project without Git, skip each "commit" below.
+Git your name and email:
+`git -C ~/dev/my-project config user.name "Your Name"` and
+`git -C ~/dev/my-project config user.email you@example.com`. In a project without Git, skip this and
+each "commit" below.
 
 **The whole team wears it.** The files that the team shares are committed with the project. If your
 main branch is not `main`, add `--main-branch NAME` to the first `ribbon-seed-project` command; the
