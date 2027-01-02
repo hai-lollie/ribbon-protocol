@@ -7,10 +7,11 @@ is not audited. It prints a line per read and never a message, a file body or a 
 output; it writes nothing. It exits 0 with no finding, 1 with findings, and 2 when it
 cannot tell. `read` needs a plain command line: `git show COMMIT:FILE`, or cat, head,
 tail or sed -n from line 1 of a file, among simple commands, and a failure that ends the
-line: only `&&` behind it, `|| exit`, or `set -e` in `sh -c '...'`. It follows variables
-and `for` loops with literal values only. It does not see a read inside a script file, a
-here-document or a pipe's list, or by a search that names no step folder. In an
-instance, a passed check counts until one fails.
+line: only `&&` behind it, `|| exit`, or `set -e` in `sh -c '...'`, the one script that
+it reads, also after `timeout N`. It follows variables and `for` loops with literal
+values only, and no variable that a shell may keep for itself. It does not see a read
+inside a script file, a here-document or a pipe's list, or by a search that names no
+step folder. In an instance, a passed check counts until one fails.
 """
 
 from __future__ import annotations
@@ -61,7 +62,7 @@ VALUE = r"\$(?:[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_])|\{[A-Za-z_][A-Za-z0-9_]*\}
 PLAIN = re.compile(
     r"(?:[ \t]+(?:\\\n)?)+"
     r"|(?P<joint>&&|[;\n]|\|\|[ \t]*exit(?:[ \t]+[1-9]\d?)?(?=[ \t]*(?:[;\n]|\Z)))"
-    r"|2>(?:&1|[ \t]*/dev/null)(?=[ \t\n;&|]|\Z)"
+    r"|(?P<quiet>2>(?:&1|[ \t]*/dev/null)(?=[ \t\n;&|]|\Z))"
     r"|(?P<word>(?:[\w./:@%+,=-]|'[^'\n]*'"
     rf"|\"(?:[^\"\\$`!\n]|\\[\w ]|{VALUE})*\"|{VALUE})+)"
 )
@@ -69,10 +70,15 @@ PIECE = re.compile(rf"'(?P<as_is>[^']*)'|\"(?P<quoted>[^\"]*)\"|{VALUE}|.", re.D
 # A line that is one script for a shell of its own.
 SCRIPT = re.compile(r"\s*(?:timeout +\d+[smhd]? +)?(?:ba)?sh +-c +'([^']*)'\s*")
 SET = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.+)", re.DOTALL)
-# Variables that change what the shell or git does, or that do not keep a value.
-SPECIAL = re.compile(
-    r"_|(?:GIT|LD|DYLD|BASH)_?\w*|(?:CD)?PATH|IFS|HOME|E?UID|PPID|RANDOM|SECONDS|LINENO"
+# Names that no shell keeps for itself: one in capitals may be a shell's own.
+NAME = re.compile(
+    r"(?!(?:histchars|pipestatus)\Z)[a-z][a-z0-9_]*|[A-Z]"
+    r"|(?:BASE|COMMIT|FILE|HASH|HEAD|REV|SHA|STEP|TIP)(?:_?[0-9]+)?"
 )
+# Any other conversion of printf can set a variable, or take a word as a sum.
+CONVERTS = re.compile(r"%(?![sb%])")
+# The quoted parts of a line, to find those that the shell takes as they stand.
+QUOTED = re.compile(r"\\.|\"(?:\\.|[^\"\\])*\"|'(?P<as_is>[^']*)'", re.DOTALL)
 # A value that the shell splits into no more words.
 SIMPLE = re.compile(r"[\w./:@%+,=-]+")
 OPTIONS = re.compile(r"-(?:[eux]+|[eux]*o pipefail)")
@@ -293,6 +299,8 @@ def plain_lists(line: str) -> list[tuple[list[list[str]], bool]]:
         if part["word"]:
             if commands[-1] or part["word"] != "do":
                 commands[-1].append(part["word"])
+        elif part["quiet"] and not commands[-1]:
+            raise ValueError("no command before the redirection")
         elif part["joint"] == "&&" and commands[-1]:
             commands.append([])
         elif part["joint"] and commands[-1]:
@@ -318,21 +326,24 @@ class PlainLine:
         while at < len(lists):
             commands, guarded = lists[at]
             loop = commands[-1] if commands[-1][:1] == ["for"] else []
-            body = []
+            body, behind = [], []
             if loop:
                 start = at + 1
-                while lists[at][0] != [["done"]]:
+                while lists[at][0][0] != ["done"]:
                     at += 1
-                body, guarded = lists[start:at], lists[at][1]
-            alone = len(commands) == 1
+                body, (after, guarded) = lists[start:at], lists[at]
+                behind = after[1:]
+            alone = len(commands) == 1 and not behind
             at += 1
             # Whether a failure in the list always ends the line with a failure.
             sure = guarded or at == len(lists) or self.stops and alone
             for index, words in enumerate(commands[:-1] if loop else commands):
                 self.command(words, sure, sure or index == 0)
             if loop:
-                stops = self.stops and not guarded
-                self.loop(loop, body, sure, (sure or alone, stops))
+                stops = self.stops and not guarded and not behind
+                self.loop(loop, body, sure, (sure or len(commands) == 1, stops))
+            for words in behind:
+                self.command(words, sure, sure)
 
     def loop(
         self,
@@ -358,7 +369,7 @@ class PlainLine:
 
     def assign(self, name: str, value: str) -> None:
         """Keep a variable's value, when the shell takes both as they stand."""
-        if SPECIAL.fullmatch(name) or not SIMPLE.fullmatch(value):
+        if not NAME.fullmatch(name) or not SIMPLE.fullmatch(value):
             raise ValueError("no simple variable")
         self.values[name] = value
 
@@ -395,8 +406,10 @@ class PlainLine:
             words = words[1:]
         if words[0] == "timeout" and re.fullmatch(r"\d+[smhd]?", words[1]):
             words = words[2:]
-        if words[0] not in TAME or words[0] == "printf" and words[1][:2] == "-v":
+        if words[0] not in TAME:
             raise ValueError("no plain command")
+        if words[0] == "printf" and (words[1][:1] == "-" or CONVERTS.search(words[1])):
+            raise ValueError("it may set a variable")
         self.found.append((words, sure))
 
 
@@ -411,10 +424,17 @@ def plain_commands(line: str) -> list[tuple[list[str], bool]]:
     return plain.found
 
 
+def printed(part: re.Match) -> str:
+    """Return a part of a line, with no mark of a substitution in single quotes."""
+    if part["as_is"] is None:
+        return part[0]
+    return part[0].replace("$(", "$ (").replace("`", " ")
+
+
 def loose_commands(line: str) -> list[list[str]]:
     """Return the words of each command of any line, as well as they can be told."""
     script = SCRIPT.fullmatch(line)
-    line = script[1] if script else line
+    line = QUOTED.sub(printed, script[1] if script else line)
     line = QUIET.sub("", HEREDOC.sub(r"\3", line)).replace("\\\n", " ").strip()
     line = line.replace("\n", f" {LINE_END} ")
     lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
@@ -496,7 +516,8 @@ def gives_a_value(words: list[str]) -> bool:
 
 def reads_nothing(words: list[str], literal: bool) -> bool:
     """Return whether the command gives no line of a file that it names."""
-    if any("$(" in word or "`" in word for word in words):
+    # A plain line has no substitution: such a mark in it is a quoted text.
+    if not literal and any("$(" in word or "`" in word for word in words):
         return False
     if words[:1] == ["git"]:
         named = any(

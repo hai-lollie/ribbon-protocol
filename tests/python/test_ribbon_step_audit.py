@@ -319,6 +319,10 @@ printf "== End ==\\n"
     "a-guarded-loop": f"base={COMMIT}; for path in card.yaml {FILE}; do {SAID}; "
     'git show "$base:$path" || exit; done; echo end; cat ../brief.md',
     "a-guard": f"{SHOW} || exit 1\ntrue",
+    "a-loop-before-a-command": f"for f in {FILE}; do "
+    f"git show {COMMIT}:$f || exit; done && pwd",
+    "behind-a-loop": f"for f in 1; do true; done && {SHOW}",
+    "a-name-in-capitals": f"BASE_2={COMMIT}; git show $BASE_2:{FILE}",
     "the-end-of-a-loop-behind-a-cd": f"cd /work && for f in {FILE}; do\n"
     f"git show {COMMIT}:$f\ndone",
 }
@@ -341,10 +345,11 @@ def test_audit_names_each_step_file_of_a_loop(audit):
 
 
 def test_audit_is_sure_of_the_last_turn_of_a_loop_with_no_guard(audit):
-    code, out = audit(bash(f"for f in 1 2; do {SHOW}; done"))
+    code, out = audit(bash(f"{EACH} git show {COMMIT}:$path; done"))
 
+    line = f"{{}}: {{}} at {COMMIT}; {WHERE}\n"
     assert code == 2
-    assert [line.partition(":")[0] for line in out.splitlines()] == ["unknown", "read"]
+    assert out == line.format("unknown", STEP) + line.format("read", GATE)
 
 
 def test_audit_finds_the_read_that_gives_a_variable_its_value(audit):
@@ -382,6 +387,14 @@ NOT_SURE = {
     "a-guard-that-wraps-to-0": f"{SHOW} || exit 256; true",
     "a-guard-in-a-chain": f"{SHOW} || exit && true",
     "a-loop-that-goes-on": f"for f in 1 2; do {SHOW}; done; true",
+    "a-loop-before-a-chain-that-goes-on": f"for f in 1; do {SHOW}; done && pwd; true",
+    "behind-a-loop-in-a-chain-that-goes-on": f"for f in 1; do true; done && {SHOW}; "
+    "true",
+    "strict-before-a-chain": f"sh -c 'set -e; for f in 1; do {SHOW}; done && pwd; "
+    "true'",
+    "strict-in-a-loop-before-a-chain": f"sh -c 'set -e; for f in 1; do {SHOW}; true; "
+    "done && pwd; true'",
+    "a-redirection-with-no-command": f"ls gone && {SHOW} && 2>&1; true",
 }
 
 
@@ -401,6 +414,10 @@ NOT_TOLD = {
     "with-a-blank": "B='a b'",
     "the-variable-of-a-loop": f"for B in {OTHER}; do true; done",
     "the-path-of-the-shell": f"B={OTHER}; PATH=gone",
+    "set-by-the-format-of-printf": f"B={OTHER}; printf %n B",
+    "set-by-the-number-of-printf": f"B={OTHER}; printf %d B=1",
+    "a-variable-that-the-shell-keeps": f"PWD={COMMIT}; B=$PWD",
+    "an-array-that-the-shell-keeps": f"pipestatus={COMMIT}; B=$pipestatus",
     "an-option-that-runs-nothing": f"B={OTHER}; set -n",
 }
 
@@ -418,6 +435,10 @@ def test_audit_does_not_guess_the_value_of_a_variable(audit, before):
         'sh -c \'for path in {}; do printf "%s" "$path"; wc $path; done\'',
         "for path in {}; do printf '%s' {} | cat; done",
         "sh -c 'git grep -n rule main -- {} | head'",
+        "printf '%s' {} '$('",
+        "printf '%s' {} '`' | cat",
+        "for path in {} '$('; do printf '%s' \"$path\"; done",
+        "text='$( {}'",
     ],
 )
 def test_audit_finds_no_working_tree_read_in_a_word_that_no_command_reads(
