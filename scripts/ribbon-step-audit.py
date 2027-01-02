@@ -86,6 +86,8 @@ NAME = re.compile(
 CONVERTS = re.compile(r"%(?![sb%])")
 # The start of a substitution, and the same behind a backslash, which makes it text.
 MARK, ESCAPED = re.compile(r"\$\(|`"), re.compile(r"(?<!\\)((?:\\\\)*)\\(?:\$\(|`)")
+# A substitution that only prints its own words.
+PRINTS = re.compile(r"(?:\$\(|`)(?:echo|printf)[ \t][^()`$;&|<>'\"\n]*[)`]")
 # The quoted parts of a line, to find those that the shell takes as they stand.
 QUOTED = re.compile(r"\\.|\"(?:\\.|[^\"\\])*\"|'(?P<as_is>[^']*)'", re.DOTALL)
 # A value that the shell splits into no more words.
@@ -111,6 +113,7 @@ STEP_FOLDER = re.compile(
     r"(?:\.ribbon/|(?:^|:)(?:\./)?)skills/+(?:ribbon-|[*?\[{$.])"
     r"|^(?:\./)?ribbon-[a-z0-9-]+/(?:SKILL|references|[*?\[{$])"
     r"|(?:^|/)\.ribbon/skills/*$"
+    r"|\$[^\s'\"]{0,1024}/ribbon-[a-z0-9-]+/(?:SKILL|references)"
 )
 LINE_END = ";;;"
 CHECKS, QUIETLY = {"-c", "--check"}, {"--quiet", "--status", "--strict", "-w", "--warn"}
@@ -541,13 +544,12 @@ def may_read(words: list[str]) -> list[str]:
     if words[0] not in NO_READ:
         return words
     # Such a command reads only what a substitution in a word of it does.
-    return [word for word in words if MARK.search(word)]
+    return [word for word in words if runs_a_command(word)]
 
 
-def gives_a_value(words: list[str]) -> bool:
-    """Return whether the command reads no file itself: it sets a variable or a loop."""
-    runs = any(map(MARK.search, words))
-    return bool(GIVES.match(words[0])) and not runs
+def runs_a_command(word: str) -> bool:
+    """Return whether a substitution in the word may do more than print."""
+    return bool(MARK.search(PRINTS.sub(" ", word)))
 
 
 def reads_nothing(words: list[str], literal: bool) -> bool:
@@ -705,7 +707,8 @@ class Audit:
         for words, own, plain, folder in self.commands(call):
             files = files_shown(words) if own else []
             checked = [checked, *self.check(call, words, own, folder)][-1]
-            alone = plain == 1 and words[:1] == ["git"]
+            # A search that shows a file, or shows none, can end with a failure.
+            alone = plain == 1 and words[0] == "git" and not searches_files(words)
             outcome = call.outcome
             if outcome == "read" and not files or outcome == "failed" and not alone:
                 outcome = "unknown"
@@ -725,8 +728,10 @@ class Audit:
         """Judge each step file that a command names, or the step folder it names."""
         git = words[:1] == ["git"] and not searches_files(words)
         named = linked = False
-        gives = gives_a_value(words)
+        # Such a command reads no file itself: it sets a variable or a loop.
+        sets = bool(GIVES.match(words[0]))
         for word in words:
+            gives = sets and not runs_a_command(word)
             path = None if git else joined(folder, word)
             for name, only in self.names(word, path, literal):
                 linked |= gives

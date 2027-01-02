@@ -396,6 +396,30 @@ def test_audit_finds_a_working_tree_read_in_a_command_that_it_cannot_follow(
     assert (code, out) == (2, f"unknown: {end}")
 
 
+@pytest.mark.parametrize("search", ["diff --no-index card.yaml", "grep --untracked a"])
+def test_audit_finds_the_files_of_a_search_that_ends_with_a_failure(audit, search):
+    code, out = audit(bash(f"git {search} {FILE}", error=True))
+
+    end = f"{STEP} at the working tree; {WHERE}; finding: a working-tree read\n"
+    assert (code, out) == (2, f"unknown: {end}")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'for f in =ribbon-probe; do cat "${f}.d/ribbon-any-gate/SKILL.md"; done',
+        "cat $folder/ribbon-any-gate/SKILL.md",
+        'for f in "$(echo {})"; do cat "$f"; done',
+        'cat "$(echo {})"',
+    ],
+)
+def test_audit_cannot_tell_a_read_by_a_name_that_it_does_not_know(audit, command):
+    code, out = audit(bash(command.replace("{}", FILE)))
+
+    assert code == 2
+    assert out.startswith("unknown: ")
+
+
 def test_audit_takes_no_value_in_single_quotes(audit):
     code, out = audit(bash(f"B={COMMIT}; git show '$B:{FILE}'"))
 
@@ -487,6 +511,9 @@ def test_audit_does_not_guess_the_value_of_a_variable(audit, before):
         "printf '%s' {} \"\\`\"",
         "printf '%s' {} \"$(echo marker)\"",
         "printf '%s' \"\\$(cat {})\"",
+        "printf '%s' \"$(echo {})\"",
+        'for path in {} "$(date)"; do printf \'%s\' "$path"; done',
+        'text="$(echo {})"',
     ],
 )
 def test_audit_finds_no_working_tree_read_in_a_word_that_no_command_reads(
