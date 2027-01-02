@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # The gate: every check of the belt, in one order, from one script, for a person and for CI.
 # Usage: tests/gate.sh [--label NAME] [--evidence DIR] [--exclude-suite NAME] [--tool-set gnu|macos]
+#   [--jobs N]
 # The label is gate unless --label names one.
 # --exclude-suite NAME: tests/sh/NAME.bats is not run; in its place, a line says excluded.
 # --tool-set gnu leaves out the suites as a Mac; --tool-set macos runs them alone, for two CI jobs.
+# --jobs N: at most N suites run at once, 1 without it; the other checks run after all the suites.
 # Each tool comes from its variable (BATS, SHELLCHECK, SHFMT, RUFF, PYTHON), or from PATH by name.
 # A check's output goes to DIR/<label>-<check>.txt, or to a folder the gate removes at its exit.
 # No range check here: the caller adds git diff --check BASE...HEAD with its base.
@@ -19,7 +21,7 @@ unset CDPATH
 
 set -u
 
-readonly USAGE="usage: tests/gate.sh [--label NAME] [--evidence DIR] [--exclude-suite NAME] [--tool-set gnu|macos]; a label is letters, digits, '.', '_' or '-'"
+readonly USAGE="usage: tests/gate.sh [--label NAME] [--evidence DIR] [--exclude-suite NAME] [--tool-set gnu|macos] [--jobs N]; a label is letters, digits, '.', '_' or '-'"
 readonly MACOS_LINE='# ribbon-test: also with RIBBON_TEST_TOOLS=macos-coreutils'
 readonly BATS="${BATS:-bats}" SHELLCHECK="${SHELLCHECK:-shellcheck}" SHFMT="${SHFMT:-shfmt}" \
   RUFF="${RUFF:-ruff}" PYTHON="${PYTHON:-python3}"
@@ -29,6 +31,10 @@ STATUS=0
 WRITTEN=()
 # The folder of the gate's files: DIR, or the temporary folder it made and removes at its exit.
 OUTPUT_FOLDER=''
+# The suites of --jobs, in order, the process id of each (empty: excluded), and the next to report.
+SUITES=()
+SUITE_IDS=()
+REPORTED=0
 # The coverage data of the measured programs' runs, a folder in the one above.
 COVERAGE_FOLDER=''
 
@@ -50,19 +56,80 @@ remove_own_files() {
   fi
 }
 
+# At exit, the gate stops the suites that still run, each with its processes, and waits for them.
+# shellcheck disable=SC2329
+leave() {
+  local id
+  for id in $(jobs -rp); do
+    kill -TERM -- "-${id}" 2> /dev/null
+  done
+  wait
+  [[ -n "${EVIDENCE}" ]] || remove_own_files
+}
+
 # check <name> <command...>: the command's output goes to one file, then one line says how it went.
 check() {
-  local name="$1" output="${OUTPUT_FOLDER}/${LABEL}-$1.txt" code passed failed
+  local name="$1" output="${OUTPUT_FOLDER}/${LABEL}-$1.txt"
   shift
   # The gate knows the file before the command opens it: an interrupt leaves none behind.
   WRITTEN+=("${output}")
   "$@" > "${output}" 2>&1
-  code=$?
+  report "${name}" $?
+}
+
+# report <name> <code>: the check's line, from its exit code and its output.
+report() {
+  local name="$1" code="$2" output="${OUTPUT_FOLDER}/${LABEL}-$1.txt" passed failed
   # The counts of today's gate: lines that start with ok or PASSED, and with FAIL, ERROR or not ok.
   passed="$(grep -cE '^(ok|PASSED)' "${output}")"
   failed="$(grep -cE '^(FAIL|ERROR|not ok)' "${output}")"
   printf '%s exit %d ok %s FAIL %s\n' "${name}" "${code}" "${passed}" "${failed}"
   [[ "${code}" -eq 0 ]] || STATUS=1
+}
+
+# check_suite <name> <command...>: a check; with --jobs, beside the suites that run already.
+check_suite() {
+  local output="${OUTPUT_FOLDER}/${LABEL}-$1.txt"
+  if ((JOBS == 1)); then
+    check "$@"
+    return
+  fi
+  while (($(jobs -rp | wc -l) >= JOBS)); do
+    wait -n
+    report_suites ended
+  done
+  WRITTEN+=("${output}")
+  SUITES+=("$1")
+  shift
+  # Job control gives each suite a process group, so that the gate can stop all its processes.
+  set -m
+  "$@" > "${output}" 2>&1 < /dev/null &
+  set +m
+  SUITE_IDS+=("$!")
+}
+
+# exclude_suite <name>: the line of a suite that is not run, in its place.
+exclude_suite() {
+  SUITES+=("$1")
+  SUITE_IDS+=('')
+  report_suites ended
+}
+
+# report_suites ended|all: the lines of the suites in order, up to one that runs, or after a wait.
+report_suites() {
+  local id code
+  while ((REPORTED < ${#SUITES[@]})); do
+    id="${SUITE_IDS[REPORTED]}"
+    if [[ -z "${id}" ]]; then
+      printf '%s excluded\n' "${SUITES[REPORTED]}"
+    else
+      [[ "$1" == all ]] || ! kill -0 "${id}" 2> /dev/null || return 0
+      code=0
+      wait "${id}" || code=$?
+      report "${SUITES[REPORTED]}" "${code}"
+    fi
+    REPORTED=$((REPORTED + 1))
+  done
 }
 
 # Any other argument, a missing value, or a NAME of another shape: the usage line on stderr, exit 2.
@@ -88,6 +155,8 @@ EVIDENCE=''
 EXCLUDED_SUITES=()
 # The tool set of this run: gnu, macos, or empty for both.
 TOOL_SET=''
+# The most suites at once.
+JOBS=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --label)
@@ -111,6 +180,12 @@ while [[ $# -gt 0 ]]; do
       TOOL_SET="$2"
       shift 2
       ;;
+    --jobs)
+      require_value "$@"
+      [[ "$2" =~ ^[1-9][0-9]?$ ]] || refuse_arguments
+      JOBS="$2"
+      shift 2
+      ;;
     *)
       refuse_arguments
       ;;
@@ -126,6 +201,7 @@ for suite in "${EXCLUDED_SUITES[@]}"; do
   [[ -f "$(dirname -- "${BASH_SOURCE[0]}")/sh/${suite}.bats" ]] || refuse_arguments
 done
 
+trap leave EXIT
 # DIR is made when missing; its absolute path keeps a relative DIR the caller's.
 if [[ -n "${EVIDENCE}" ]]; then
   mkdir -p -- "${EVIDENCE}" || exit 2
@@ -136,7 +212,6 @@ else
   [[ "${root}" == /* ]] || root="${PWD}/${root}"
   # The name stands before the folder: an interrupt in between finds nothing to remove.
   OUTPUT_FOLDER="$(mktemp -u "${root}/ribbon-gate.XXXXXXXXXX")" || exit 2
-  trap remove_own_files EXIT
   # A folder the gate fails to make is not its own: emptied, the exit handler leaves it alone.
   mkdir -m 0700 -- "${OUTPUT_FOLDER}" || {
     OUTPUT_FOLDER=''
@@ -252,18 +327,19 @@ for suite_file in tests/sh/*.bats; do
   suite="${suite_file##*/}"
   suite="${suite%.bats}"
   if is_excluded "${suite}"; then
-    printf 'bats-%s excluded\n' "${suite}"
+    exclude_suite "bats-${suite}"
     if holds_macos_line "${suite_file}"; then
-      printf 'bats-%s-macos excluded\n' "${suite}"
+      exclude_suite "bats-${suite}-macos"
     fi
     continue
   fi
-  [[ "${TOOL_SET}" == macos ]] || check "bats-${suite}" measured "${BATS}" --tap "${suite_file}"
+  [[ "${TOOL_SET}" == macos ]] || check_suite "bats-${suite}" measured "${BATS}" --tap "${suite_file}"
   if [[ "${TOOL_SET}" != gnu ]] && holds_macos_line "${suite_file}"; then
-    check "bats-${suite}-macos" measured env RIBBON_TEST_TOOLS=macos-coreutils "${BATS}" --tap \
-      "${suite_file}"
+    check_suite "bats-${suite}-macos" measured env RIBBON_TEST_TOOLS=macos-coreutils "${BATS}" \
+      --tap "${suite_file}"
   fi
 done
+report_suites all
 
 if [[ "${TOOL_SET}" == macos ]]; then
   printf 'gate %s: overall exit %d\n' "${LABEL}" "${STATUS}"

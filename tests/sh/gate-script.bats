@@ -5,7 +5,7 @@
 bats_require_minimum_version 1.5.0
 
 # The usage line of the gate: a label is one word of the characters the line names.
-GATE_USAGE="usage: tests/gate.sh [--label NAME] [--evidence DIR] [--exclude-suite NAME] [--tool-set gnu|macos]; a label is letters, digits, '.', '_' or '-'"
+GATE_USAGE="usage: tests/gate.sh [--label NAME] [--evidence DIR] [--exclude-suite NAME] [--tool-set gnu|macos] [--jobs N]; a label is letters, digits, '.', '_' or '-'"
 
 setup() {
   load 'test_helper/common'
@@ -342,6 +342,99 @@ OUTPUT
   gate_with_stand_ins --tool-set macos
   assert_failure 1
   assert_line 'bats-b-macos exit 1 ok 0 FAIL 1'
+}
+
+@test '--jobs 2: a long suite holds back no other, and the lines keep the order of the suites' {
+  make_gate_tools "${TOOLS}"
+  # Suite a ends after b as a Mac, which starts in the place of b.
+  write_gate_meeting_stand_in "${TOOLS}/bats" "${BATS_TEST_TMPDIR}"
+  gate_with_stand_ins --jobs 2
+  assert_success
+  assert_output --partial --stdin << 'OUTPUT'
+bats-a exit 0 ok 1 FAIL 0
+bats-b exit 0 ok 1 FAIL 0
+bats-b-macos exit 0 ok 1 FAIL 0
+shellcheck exit 0 ok 1 FAIL 0
+OUTPUT
+}
+
+@test '--jobs 2: no more than two suites run at once' {
+  make_gate_tools "${TOOLS}"
+  write_gate_counting_stand_in "${TOOLS}/bats" "${BATS_TEST_TMPDIR}"
+  gate_with_stand_ins --jobs 2
+  assert_success
+  run sort -n "${BATS_TEST_TMPDIR}/at-once"
+  assert_line --index -1 2
+}
+
+@test '--jobs 3 with a failing suite: its line shows the exit code, and the gate exits 1' {
+  make_gate_tools "${TOOLS}" bats tests/sh/a.bats
+  gate_with_stand_ins --jobs 3
+  assert_equal "${status}" 1
+  assert_line --index 0 'bats-a exit 1 ok 0 FAIL 1'
+  assert_line --index 1 'bats-b exit 0 ok 1 FAIL 0'
+  assert_line 'gate gate: overall exit 1'
+}
+
+@test '--jobs 3 with a suite that is killed: its line shows the signal, and the gate exits 1' {
+  make_gate_tools "${TOOLS}"
+  printf '#!/usr/bin/env bash\nkill -KILL $$\n' > "${TOOLS}/bats"
+  gate_with_stand_ins --jobs 3
+  assert_equal "${status}" 1
+  assert_line --index 0 'bats-a exit 137 ok 0 FAIL 0'
+}
+
+@test '--jobs 3: a suite reads nothing from the stdin of the gate' {
+  make_gate_tools "${TOOLS}"
+  printf '#!/usr/bin/env bash\ncat\n' > "${TOOLS}/bats"
+  gate_with_stand_ins --jobs 3 <<< 'not ok 1'
+  assert_line --index 0 'bats-a exit 0 ok 0 FAIL 0'
+}
+
+@test '--jobs 3 --exclude-suite a: the line of the excluded suite keeps its place' {
+  make_gate_tools "${TOOLS}" bats tests/sh/a.bats
+  gate_with_stand_ins --jobs 3 --exclude-suite a
+  assert_success
+  assert_line --index 0 'bats-a excluded'
+  assert_line --index 1 'bats-b exit 0 ok 1 FAIL 0'
+}
+
+@test '--jobs with a value that is no number from 1 to 99: the gate exits 2, with the usage line on stderr' {
+  local jobs
+  for jobs in 0 00 x 1x 100 -1 ''; do
+    gate_with_stand_ins --jobs "${jobs}"
+    assert_equal "${status}" 2 "jobs '${jobs}'"
+    assert_stderr "${GATE_USAGE}"
+  done
+}
+
+@test '--jobs 3 and a TERM during the suites: the gate stops them, and leaves nothing in TMPDIR' {
+  local temporary="${BATS_TEST_TMPDIR}/temporary" gate attempt code=0 suite
+  mkdir "${temporary}"
+  make_gate_tools "${TOOLS}"
+  write_gate_sleeping_stand_in "${TOOLS}/bats" "${BATS_TEST_TMPDIR}/sleeping"
+  TMPDIR="${temporary}" env BATS="${TOOLS}/bats" SHELLCHECK="${TOOLS}/shellcheck" \
+    SHFMT="${TOOLS}/shfmt" RUFF="${TOOLS}/ruff" PYTHON="${TOOLS}/python3" \
+    "${REPOSITORY}/tests/gate.sh" --jobs 3 > "${BATS_TEST_TMPDIR}/gate.out" 2>&1 &
+  gate=$!
+  # Bounded: each of the three suites writes its process id when it starts.
+  for ((attempt = 0; attempt < 100; attempt++)); do
+    [[ "$(cat "${BATS_TEST_TMPDIR}/sleeping" 2> /dev/null | wc -l)" -eq 3 ]] && break
+    sleep 0.1
+  done
+  kill -TERM "${gate}"
+  wait "${gate}" || code=$?
+  assert_equal "${code}" 143
+  # No suite came to its end, and none runs.
+  run grep ended "${BATS_TEST_TMPDIR}/sleeping"
+  assert_failure
+  while read -r suite; do
+    run kill -0 "${suite}"
+    assert_failure
+  done < "${BATS_TEST_TMPDIR}/sleeping"
+  run --separate-stderr find "${temporary}" -mindepth 1 -print -quit
+  assert_success
+  assert_output ''
 }
 
 @test '--tool-set with a set that is none of the two: the gate exits 2, with the usage line on stderr' {

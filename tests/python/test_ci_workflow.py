@@ -63,7 +63,7 @@ GATE_CHECKOUT_STEP = CHECKOUT_STEP + ["          fetch-depth: 0"]
 # The line that runs the gate: the checks of the committed range follow it.
 GATE_RUN = (
     "        run: tests/gate.sh --label ci --exclude-suite bash-versions"
-    ' --tool-set "$TOOL_SET"'
+    ' --tool-set "$TOOL_SET" --jobs "$(nproc)"'
 )
 # The committed range's two checks, one per event: its if, its env line, its command.
 RANGE_STEP_NAME = "      - name: Check the committed range for whitespace"
