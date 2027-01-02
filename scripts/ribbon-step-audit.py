@@ -388,14 +388,18 @@ class PlainLine:
             raise ValueError("no simple variable")
         self.values[name] = value
 
+    def spend(self, letters: int) -> None:
+        """Count what the line is written out to; raise ValueError past the limit."""
+        self.letters += letters
+        if self.letters > LETTERS:
+            raise ValueError("too long")
+
     def value(self, word: str) -> str:
         """Return the word that the shell makes, or raise KeyError."""
 
         def known(name: re.Match) -> str:
             value = self.values[name[0].strip("${}")]
-            self.letters += len(value)
-            if self.letters > LETTERS:
-                raise ValueError("too long")
+            self.spend(len(value))
             return value
 
         def made(piece: re.Match) -> str:
@@ -421,6 +425,7 @@ class PlainLine:
                 raise ValueError("no plain option")
             return
         words = [self.value(word) for word in raw]
+        self.spend(sum(map(len, words)))
         if words[:1] and words[0] in PAGERS:
             words = words[1:]
         if words[0] == "timeout" and re.fullmatch(r"\d+[smhd]?", words[1]):
@@ -708,12 +713,12 @@ class Audit:
             files = files_shown(words) if own else []
             checked = [checked, *self.check(call, words, own, folder)][-1]
             # A search that shows a file, or shows none, can end with a failure.
-            alone = plain == 1 and words[0] == "git" and not searches_files(words)
+            alone = plain == 1 and words[:1] == ["git"] and not searches_files(words)
             outcome = call.outcome
             if outcome == "read" and not files or outcome == "failed" and not alone:
                 outcome = "unknown"
-            if not reads_nothing(words, plain > 0):
-                reads = may_read(words)
+            reads = [] if reads_nothing(words, plain > 0) else may_read(words)
+            if reads:
                 self.command(call, reads, outcome, folder, checked, plain > 0)
 
     def command(

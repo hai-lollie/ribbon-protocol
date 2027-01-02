@@ -522,7 +522,19 @@ def test_audit_finds_no_working_tree_read_in_a_word_that_no_command_reads(
     code, out = audit(bash(command.replace("{}", FILE)))
 
     assert "finding" not in out
+    assert "(not read)" not in out
     assert code in (0, 2)
+
+
+@pytest.mark.parametrize(
+    "command",
+    ['echo "$(echo hi)"', "printf '%s' \"$(printf hi)\"", 'text="$(echo hi)"'],
+)
+def test_audit_reads_on_behind_a_substitution_that_only_prints(audit, command):
+    code, out = audit([*bash(command), *bash(f"cat {FILE}", 1)])
+
+    assert code == 1
+    assert out.endswith("; finding: a working-tree read\n")
 
 
 @pytest.mark.parametrize(
@@ -532,6 +544,7 @@ def test_audit_finds_no_working_tree_read_in_a_word_that_no_command_reads(
         "for f in " + "a " * 9000 + "; do " + "echo $f; " * 9000 + "done",
         "for f in a; do " * 9000,
         "a=" + "a" * 9000 + "; echo " + "$a" * 9000,
+        "for f in " + "a " * 1000 + "; do echo " + "b" * 90000 + "; done",
         "cat <<E\n" + "a\n" * 20000,
     ],
     ids=[
@@ -539,6 +552,7 @@ def test_audit_finds_no_working_tree_read_in_a_word_that_no_command_reads(
         "a-long-loop",
         "loops-with-no-end",
         "a-long-word",
+        "a-long-text-in-a-loop",
         "an-open-text",
     ],
 )
