@@ -28,6 +28,7 @@ import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import lru_cache
 from itertools import dropwhile
 from pathlib import Path
 from urllib.parse import quote
@@ -38,6 +39,8 @@ STEP = re.compile(
 )
 # A word of a text: only one that holds 'ribbon-' is worth the slow search for a step.
 NAMED = re.compile(r"[^\s'\"]+")
+# The longest word that the search takes: a longer one is no path of a step file.
+LONGEST = 1024
 # A whole operand or path that is one step file, by the installers' rule for names.
 LITERAL = re.compile(
     r"(?:(?P<commit>[\w./~^@{}$-]{1,64}):)?(?P<folder>(?:.*/)?)"
@@ -49,7 +52,7 @@ AT_ROOT = ".ribbon/skills/"
 SURE_FOLDER = re.compile(r"/|\.\.?(?:/|$)")
 STEPS_FOLDER = re.compile(r"(?:.*/)?\.ribbon/skills/+")
 HEREDOC = re.compile(
-    r"<<-?\s*(['\"]?)(\w+)\1(.*?)\n(?:.*?\n)?\s*\2(?=\n|\Z)", re.DOTALL
+    r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n(?:(?s:.*?)\n)?[ \t]*\2(?=\n|\Z)"
 )
 QUIET = re.compile(r"(?<!\S)2>\s*(?:&1|/dev/null)(?!\S)")
 # What may stand before the name of a command.
@@ -63,13 +66,17 @@ PLAIN = re.compile(
     r"(?:[ \t]+(?:\\\n)?)+"
     r"|(?P<joint>&&|[;\n]|\|\|[ \t]*exit(?:[ \t]+[1-9]\d?)?(?=[ \t]*(?:[;\n]|\Z)))"
     r"|(?P<quiet>2>(?:&1|[ \t]*/dev/null)(?=[ \t\n;&|]|\Z))"
-    r"|(?P<word>(?:[\w./:@%+,=-]|'[^'\n]*'"
+    # In zsh, a word that starts with `=` is the path of the command that it names.
+    r"|(?P<word>(?!=)(?:[\w./:@%+,=-]|'[^'\n]*'"
     rf"|\"(?:[^\"\\$`!\n]|\\[\w ]|{VALUE})*\"|{VALUE})+)"
 )
 PIECE = re.compile(rf"'(?P<as_is>[^']*)'|\"(?P<quoted>[^\"]*)\"|{VALUE}|.", re.DOTALL)
 # A line that is one script for a shell of its own.
-SCRIPT = re.compile(r"\s*(?:timeout +\d+[smhd]? +)?(?:ba)?sh +-c +'([^']*)'\s*")
-SET = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.+)", re.DOTALL)
+SCRIPT = re.compile(
+    r"\s*(?:timeout[ \t]+\d+[smhd]?[ \t]+)?(?:ba)?sh[ \t]+-c[ \t]+'([^']*)'\s*"
+)
+# In zsh, a value is also looked up when `=` starts it, or a part of it behind `:`.
+SET = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(?!(?:.*:)?=)(.+)", re.DOTALL)
 # Names that no shell keeps for itself: one in capitals may be a shell's own.
 NAME = re.compile(
     r"(?!(?:histchars|pipestatus)\Z)[a-z][a-z0-9_]*|[A-Z]"
@@ -77,6 +84,8 @@ NAME = re.compile(
 )
 # Any other conversion of printf can set a variable, or take a word as a sum.
 CONVERTS = re.compile(r"%(?![sb%])")
+# The start of a substitution, and the same behind a backslash, which makes it text.
+MARK, ESCAPED = re.compile(r"\$\(|`"), re.compile(r"(?<!\\)((?:\\\\)*)\\(?:\$\(|`)")
 # The quoted parts of a line, to find those that the shell takes as they stand.
 QUOTED = re.compile(r"\\.|\"(?:\\.|[^\"\\])*\"|'(?P<as_is>[^']*)'", re.DOTALL)
 # A value that the shell splits into no more words.
@@ -367,7 +376,8 @@ class PlainLine:
                 ends = guarded or stops and len(commands) == 1
                 for command in commands:
                     self.command(command, last or reached and ends, False)
-        self.values.pop(name, None)
+        if not reached:
+            self.values.pop(name, None)
 
     def assign(self, name: str, value: str) -> None:
         """Keep a variable's value, when the shell takes both as they stand."""
@@ -419,6 +429,7 @@ class PlainLine:
         self.found.append((words, sure))
 
 
+@lru_cache(maxsize=1)
 def plain_commands(line: str) -> list[tuple[list[str], bool]]:
     """Return a plain line's commands, and whether the line's success is each one's."""
     script = SCRIPT.fullmatch(line)
@@ -431,10 +442,9 @@ def plain_commands(line: str) -> list[tuple[list[str], bool]]:
 
 
 def printed(part: re.Match) -> str:
-    """Return a part of a line, with no mark of a substitution in single quotes."""
-    if part["as_is"] is None:
-        return part[0]
-    return part[0].replace("$(", "$ (").replace("`", " ")
+    """Return a part of a line, with no mark that the shell takes as plain text."""
+    marks = MARK if part["as_is"] is not None else ESCAPED
+    return marks.sub(" ", part[0])
 
 
 def loose_commands(line: str) -> list[list[str]]:
@@ -479,11 +489,18 @@ def files_shown(words: list[str]) -> list[str]:
     return rest if shows and not any(word[:1] in ("", "-") for word in rest) else []
 
 
+def too_long(text: str) -> bool:
+    """Return whether a word of the text is too long for the search of a step."""
+    return any(
+        "ribbon-" in word[0] and len(word[0]) > LONGEST for word in NAMED.finditer(text)
+    )
+
+
 def names_a_step_folder(words: list[str]) -> bool:
-    """Return whether a word is, or a command enters, a step folder."""
+    """Return whether a word is, or a command enters, a step folder, or may be one."""
     if words[:1] == ["cd"]:
         return bool(re.search(r"(?:^|skills/+)(?:\./)?ribbon-", words[-1]))
-    return any(STEP_FOLDER.search(word) for word in words)
+    return any(STEP_FOLDER.search(word) or too_long(word) for word in words)
 
 
 def git_command(words: list[str]) -> str:
@@ -503,7 +520,7 @@ def step_names(text: str, literal: bool) -> list[tuple[re.Match, bool]]:
     found = [(whole, True)] if whole else []
     words = [] if whole else NAMED.finditer(text)
     for word in words:
-        if "ribbon-" in word[0]:
+        if "ribbon-" in word[0] and len(word[0]) <= LONGEST:
             found += [(one, False) for one in STEP.finditer(text, *word.span())]
     return [(name, only) for name, only in found if in_steps_folder(name)]
 
@@ -514,16 +531,29 @@ def in_steps_folder(name: re.Match) -> bool:
     return not folder or bool(STEPS_FOLDER.fullmatch(folder))
 
 
+def searches_files(words: list[str]) -> bool:
+    """Return whether git reads the files of the folder, and no commit."""
+    return words[:1] == ["git"] and bool({"--no-index", "--untracked"} & set(words))
+
+
+def may_read(words: list[str]) -> list[str]:
+    """Return the words of a command that may name a file that it reads."""
+    if words[0] not in NO_READ:
+        return words
+    # Such a command reads only what a substitution in a word of it does.
+    return [word for word in words if MARK.search(word)]
+
+
 def gives_a_value(words: list[str]) -> bool:
     """Return whether the command reads no file itself: it sets a variable or a loop."""
-    runs = any("$(" in word or "`" in word for word in words)
+    runs = any(map(MARK.search, words))
     return bool(GIVES.match(words[0])) and not runs
 
 
 def reads_nothing(words: list[str], literal: bool) -> bool:
     """Return whether the command gives no line of a file that it names."""
     # A plain line has no substitution: such a mark in it is a quoted text.
-    if not literal and any("$(" in word or "`" in word for word in words):
+    if not literal and any(map(MARK.search, words)):
         return False
     if words[:1] == ["git"]:
         named = any(
@@ -680,7 +710,8 @@ class Audit:
             if outcome == "read" and not files or outcome == "failed" and not alone:
                 outcome = "unknown"
             if not reads_nothing(words, plain > 0):
-                self.command(call, words, outcome, folder, checked, plain > 0)
+                reads = may_read(words)
+                self.command(call, reads, outcome, folder, checked, plain > 0)
 
     def command(
         self,
@@ -692,7 +723,8 @@ class Audit:
         literal: bool,
     ) -> None:
         """Judge each step file that a command names, or the step folder it names."""
-        git, named, linked = words[:1] == ["git"], False, False
+        git = words[:1] == ["git"] and not searches_files(words)
+        named = linked = False
         gives = gives_a_value(words)
         for word in words:
             path = None if git else joined(folder, word)
