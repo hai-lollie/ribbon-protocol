@@ -376,6 +376,8 @@ NOT_SURE = {
     "strict-in-the-harness-shell": f"set -e; {SHOW}; true",
     "strict-in-a-chain": f"sh -c 'set -e; {SHOW} && true; true'",
     "strict-behind-a-chain": f"sh -c 'set -e; ls gone && {SHOW}; true'",
+    "strict-in-a-loop-that-ends-in-a-chain": f"sh -c 'set -e; for f in 1; do {SHOW} "
+    "&& pwd; done; true'",
     "strict-too-late": f"sh -c '{SHOW}; set -e; true'",
     "not-strict": f"sh -c 'set -u; {SHOW}; true'",
     "strict-in-a-chain-of-a-loop": f"sh -c 'set -e; for f in 1; do {SHOW} && true; "
@@ -394,6 +396,7 @@ NOT_SURE = {
     "true'",
     "strict-in-a-loop-before-a-chain": f"sh -c 'set -e; for f in 1; do {SHOW}; true; "
     "done && pwd; true'",
+    "behind-a-value-of-2-million-letters": "a=ab; " + 'a="$a$a"; ' * 20 + SHOW,
     "a-redirection-with-no-command": f"ls gone && {SHOW} && 2>&1; true",
 }
 
@@ -456,8 +459,9 @@ def test_audit_finds_no_working_tree_read_in_a_word_that_no_command_reads(
         'echo "' + "$ab" * 9000,
         "for f in " + "a " * 9000 + "; do " + "echo $f; " * 9000 + "done",
         "for f in a; do " * 9000,
+        "a=" + "a" * 9000 + "; echo " + "$a" * 9000,
     ],
-    ids=["an-open-quote", "a-long-loop", "loops-with-no-end"],
+    ids=["an-open-quote", "a-long-loop", "loops-with-no-end", "a-long-word"],
 )
 def test_audit_writes_out_a_long_line_in_a_short_time(audit, line):
     start = time.perf_counter()

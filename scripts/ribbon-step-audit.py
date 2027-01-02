@@ -82,8 +82,8 @@ QUOTED = re.compile(r"\\.|\"(?:\\.|[^\"\\])*\"|'(?P<as_is>[^']*)'", re.DOTALL)
 # A value that the shell splits into no more words.
 SIMPLE = re.compile(r"[\w./:@%+,=-]+")
 OPTIONS = re.compile(r"-(?:[eux]+|[eux]*o pipefail)")
-# The most commands that a loop is written out to.
-WRITTEN = 1000
+# The most commands that a loop, and letters that the variables, are written out to.
+WRITTEN, LETTERS = 1000, 1000000
 # Commands that leave the shell as it was for the commands after them.
 TAME = ("cat", "cd", "date", "echo", "git", "head", "ls", "printf", "pwd", "sed")
 TAME += ("sha256sum", "tail", "true")
@@ -318,6 +318,7 @@ class PlainLine:
         """Trust `set -e` in the line's own shell only: a harness can undo it."""
         self.own_shell, self.stops = own_shell, False
         self.values: dict[str, str] = {}
+        self.letters = 0
         self.found: list[tuple[list[str], bool]] = []
 
     def run(self, lists: list[tuple[list[list[str]], bool]]) -> None:
@@ -333,15 +334,16 @@ class PlainLine:
                     at += 1
                 body, (after, guarded) = lists[start:at], lists[at]
                 behind = after[1:]
-            alone = len(commands) == 1 and not behind
+            alone = len(commands) == 1
             at += 1
             # Whether a failure in the list always ends the line with a failure.
-            sure = guarded or at == len(lists) or self.stops and alone
+            # `set -e` is no help behind a loop: it lets a failure in a chain go by.
+            sure = guarded or at == len(lists) or self.stops and alone and not loop
             for index, words in enumerate(commands[:-1] if loop else commands):
                 self.command(words, sure, sure or index == 0)
             if loop:
                 stops = self.stops and not guarded and not behind
-                self.loop(loop, body, sure, (sure or len(commands) == 1, stops))
+                self.loop(loop, body, sure, (sure or alone, stops))
             for words in behind:
                 self.command(words, sure, sure)
 
@@ -377,7 +379,11 @@ class PlainLine:
         """Return the word that the shell makes, or raise KeyError."""
 
         def known(name: re.Match) -> str:
-            return self.values[name[0].strip("${}")]
+            value = self.values[name[0].strip("${}")]
+            self.letters += len(value)
+            if self.letters > LETTERS:
+                raise ValueError("too long")
+            return value
 
         def made(piece: re.Match) -> str:
             if piece["as_is"] is not None:
