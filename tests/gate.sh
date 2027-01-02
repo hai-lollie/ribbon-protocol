@@ -176,9 +176,9 @@ report_suites() {
       wait "${id}" || code=$?
       # What a suite leaves running ends with it.
       stop_groups "${id}"
-      # A suite that wrote no line of TAP gave no result: its exit code proves nothing.
+      # A suite with no numbered TAP result gave none: its exit code proves nothing.
       output="${OUTPUT_FOLDER}/${LABEL}-${SUITES[REPORTED]}.txt"
-      [[ "${code}" -ne 0 ]] || grep -qE '^(1\.\.|ok|not ok)' "${output}" || code=1
+      [[ "${code}" -ne 0 ]] || grep -qE '^(not )?ok [0-9]+( |$)' "${output}" || code=1
       report "${SUITES[REPORTED]}" "${code}"
     fi
     REPORTED=$((REPORTED + 1))

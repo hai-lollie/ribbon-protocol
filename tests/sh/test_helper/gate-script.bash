@@ -115,7 +115,8 @@ write_gate_sleeping_stand_in() {
   # It notes a TERM and goes on, and leaves a closed folder in TMPDIR, as a stopped suite may.
   cat > "${file}" << STAND_IN || return 1
 #!/usr/bin/env bash
-trap 'echo stopped >> ${quoted}-signals' TERM
+signals=${quoted}-signals
+trap 'echo stopped >> "\${signals}"' TERM
 folder="\$(mktemp -d)"
 touch "\${folder}/file"
 chmod 0500 "\${folder}"

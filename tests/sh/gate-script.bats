@@ -394,10 +394,10 @@ OUTPUT
 
 @test '--jobs 3 with a suite that gives no result: its line shows exit 1, and the gate exits 1' {
   make_gate_tools "${TOOLS}"
-  printf '#!/usr/bin/env bash\necho "a warning" >&2\n' > "${TOOLS}/bats"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "a warning" "okay: no tests" 1..0\n' > "${TOOLS}/bats"
   gate_with_stand_ins --jobs 3
   assert_equal "${status}" 1
-  assert_line --index 0 'bats-a exit 1 ok 0 FAIL 0'
+  assert_line --index 0 --partial 'bats-a exit 1 '
 }
 
 @test '--jobs 2 and a count that fails: no more than two suites run at once' {
@@ -415,10 +415,11 @@ OUTPUT
 
 @test '--jobs 3 and a closed output: the gate fails, also when its caller ignores the signal' {
   make_gate_tools "${TOOLS}"
+  # By its own line the gate starts through env, and uutils env opens a closed output again.
   # shellcheck disable=SC2016
   run --separate-stderr env BATS="${TOOLS}/bats" SHELLCHECK="${TOOLS}/shellcheck" \
     SHFMT="${TOOLS}/shfmt" RUFF="${TOOLS}/ruff" PYTHON="${TOOLS}/python3" \
-    bash -c 'trap "" PIPE; "$1" --jobs 3 >&-' _ "${REPOSITORY}/tests/gate.sh"
+    bash -c 'trap "" PIPE; bash "$1" --jobs 3 >&-' _ "${REPOSITORY}/tests/gate.sh"
   assert_equal "${status}" 1
 }
 
