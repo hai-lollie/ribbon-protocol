@@ -65,7 +65,7 @@ GATE_RUN = (
     "          tests/gate.sh --label ci --exclude-suite bash-versions"
     ' --tool-set "$TOOL_SET" --jobs "$jobs"'
 )
-# A count that fails ends the step here: inside the line of the gate, its failure would be lost.
+# A count that fails ends the step here: in the line of the gate, it would be lost.
 GATE_JOBS = '          jobs="$(nproc)"'
 # The committed range's two checks, one per event: its if, its env line, its command.
 RANGE_STEP_NAME = "      - name: Check the committed range for whitespace"
