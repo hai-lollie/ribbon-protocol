@@ -6,9 +6,11 @@ install needs each commit that a step resolved, in full; one outside Git has non
 is not audited. It prints a line per read and never a message, a file body or a tool's
 output; it writes nothing. It exits 0 with no finding, 1 with findings, and 2 when it
 cannot tell. `read` needs a plain command line: `git show COMMIT:FILE`, or cat, head,
-tail or sed -n from line 1 of a file, after simple commands and with only `&&` behind
-it. It does not see a read inside a script, a here-document or a pipe's list, or by a
-search that names no step folder. In an instance, a passed check counts until one fails.
+tail or sed -n from line 1 of a file, among simple commands, and a failure that ends the
+line: only `&&` behind it, `|| exit`, or `set -e` in `sh -c '...'`. It follows variables
+and `for` loops with literal values only. It does not see a read inside a script file, a
+here-document or a pipe's list, or by a search that names no step folder. In an
+instance, a passed check counts until one fails.
 """
 
 from __future__ import annotations
@@ -49,16 +51,36 @@ HEREDOC = re.compile(
     r"<<-?\s*(['\"]?)(\w+)\1(.*?)\n(?:.*?\n)?\s*\2(?=\n|\Z)", re.DOTALL
 )
 QUIET = re.compile(r"(?<!\S)2>\s*(?:&1|/dev/null)(?!\S)")
-ASSIGNED = re.compile(r"\w+=")
-# A plain line: blanks, a joint, or a word that the shell takes as it stands.
+# What may stand before the name of a command.
+BEFORE = re.compile(r"\w+=|(?:do|then|else)\Z")
+# A command that only gives a variable its value, or the words of a loop.
+GIVES = re.compile(r"\w+=|for\Z")
+# The lookahead keeps a long line from being tried name by shorter name.
+VALUE = r"\$(?:[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_])|\{[A-Za-z_][A-Za-z0-9_]*\})"
+# A plain line: blanks, a joint, or a word with no more than a variable's value in it.
 PLAIN = re.compile(
-    r"(?:[ \t]+(?:\\\n)?)+|(?P<joint>&&|[;\n])"
-    r"|2>(?:&1|[ \t]*/dev/null)(?=[ \t\n;&]|\Z)"
-    r"|(?P<word>(?:[\w./:@%+,=-]|'[^'\n]*'|\"[^\"\\$`!\n]*\")+)"
+    r"(?:[ \t]+(?:\\\n)?)+"
+    r"|(?P<joint>&&|[;\n]|\|\|[ \t]*exit(?:[ \t]+[1-9]\d?)?(?=[ \t]*(?:[;\n]|\Z)))"
+    r"|2>(?:&1|[ \t]*/dev/null)(?=[ \t\n;&|]|\Z)"
+    r"|(?P<word>(?:[\w./:@%+,=-]|'[^'\n]*'"
+    rf"|\"(?:[^\"\\$`!\n]|\\[\w ]|{VALUE})*\"|{VALUE})+)"
 )
+PIECE = re.compile(rf"'(?P<as_is>[^']*)'|\"(?P<quoted>[^\"]*)\"|{VALUE}|.", re.DOTALL)
+# A line that is one script for a shell of its own.
+SCRIPT = re.compile(r"\s*(?:timeout +\d+[smhd]? +)?(?:ba)?sh +-c +'([^']*)'\s*")
+SET = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.+)", re.DOTALL)
+# Variables that change what the shell or git does, or that do not keep a value.
+SPECIAL = re.compile(
+    r"_|(?:GIT|LD|DYLD|BASH)_?\w*|(?:CD)?PATH|IFS|HOME|E?UID|PPID|RANDOM|SECONDS|LINENO"
+)
+# A value that the shell splits into no more words.
+SIMPLE = re.compile(r"[\w./:@%+,=-]+")
+OPTIONS = re.compile(r"-(?:[eux]+|[eux]*o pipefail)")
+# The most commands that a loop is written out to.
+WRITTEN = 1000
 # Commands that leave the shell as it was for the commands after them.
-TAME = ("cat", "cd", "echo", "git", "head", "ls", "pwd", "sed", "sha256sum", "tail")
-TAME += ("true",)
+TAME = ("cat", "cd", "date", "echo", "git", "head", "ls", "printf", "pwd", "sed")
+TAME += ("sha256sum", "tail", "true")
 PAGERS = ("GIT_PAGER=cat", "PAGER=cat")
 # Lines from the first one: a later one may be past the end of the file.
 LINES = re.compile(r"1(?:,(?:\d+|\$))?p")
@@ -258,36 +280,141 @@ def opencode_outcome(state: dict) -> str:
     return "unknown" if type(code) is not int else "failed" if code else "read"
 
 
-def plain_commands(line: str) -> list[tuple[list[str], bool]]:
-    """Return a plain line's commands, and whether the line's success is each one's."""
+def plain_lists(line: str) -> list[tuple[list[list[str]], bool]]:
+    """Return a plain line's lists of `&&`, and whether `|| exit` is behind each."""
+    lists: list[tuple[list[list[str]], bool]] = [([[]], False)]
     at = 0
-    found: list[list[str]] = [[]]
-    joints: list[str] = []
     while at < len(line):
         part = PLAIN.match(line, at)
         if not part:
-            return []
+            raise ValueError("not plain")
         at = part.end()
+        commands = lists[-1][0]
         if part["word"]:
-            found[-1] += shlex.split(part["word"])
-        elif part["joint"] and found[-1]:
-            joints.append(part["joint"])
-            found.append([])
-    found = [
-        words[1:] if words[:1] and words[0] in PAGERS else words for words in found
-    ]
-    if not found[-1] and joints[-1:] != ["&&"]:
-        found, joints = found[:-1], joints[:-1]
-    if not all(words and words[0] in TAME for words in found):
+            if commands[-1] or part["word"] != "do":
+                commands[-1].append(part["word"])
+        elif part["joint"] == "&&" and commands[-1]:
+            commands.append([])
+        elif part["joint"] and commands[-1]:
+            lists[-1] = commands, part["joint"].startswith("|")
+            lists.append(([[]], False))
+    if lists[-1][0] == [[]]:
+        lists.pop()
+    return lists
+
+
+class PlainLine:
+    """The commands that a plain line runs, with its variables and loops written out."""
+
+    def __init__(self, own_shell: bool) -> None:
+        """Trust `set -e` in the line's own shell only: a harness can undo it."""
+        self.own_shell, self.stops = own_shell, False
+        self.values: dict[str, str] = {}
+        self.found: list[tuple[list[str], bool]] = []
+
+    def run(self, lists: list[tuple[list[list[str]], bool]]) -> None:
+        """Write out each list; raise LookupError or ValueError for a line not plain."""
+        at = 0
+        while at < len(lists):
+            commands, guarded = lists[at]
+            loop = commands[-1] if commands[-1][:1] == ["for"] else []
+            body = []
+            if loop:
+                start = at + 1
+                while lists[at][0] != [["done"]]:
+                    at += 1
+                body, guarded = lists[start:at], lists[at][1]
+            alone = len(commands) == 1
+            at += 1
+            # Whether a failure in the list always ends the line with a failure.
+            sure = guarded or at == len(lists) or self.stops and alone
+            for index, words in enumerate(commands[:-1] if loop else commands):
+                self.command(words, sure, sure or index == 0)
+            if loop:
+                stops = self.stops and not guarded
+                self.loop(loop, body, sure, (sure or alone, stops))
+
+    def loop(
+        self,
+        words: list[str],
+        body: list[tuple[list[list[str]], bool]],
+        sure: bool,
+        shell: tuple[bool, bool],
+    ) -> None:
+        """Write out a loop; the shell surely gets to it, and a failure stops it."""
+        reached, stops = shell
+        name, values = words[1], [self.value(word) for word in words[3:]]
+        size = len(values) * sum(len(commands) for commands, _ in body)
+        if words[2] != "in" or size > WRITTEN:
+            raise ValueError("no loop over words")
+        for turn, value in enumerate(values, 1):
+            self.assign(name, value)
+            for at, (commands, guarded) in enumerate(body, 1):
+                last = sure and turn == len(values) and at == len(body)
+                ends = guarded or stops and len(commands) == 1
+                for command in commands:
+                    self.command(command, last or reached and ends, False)
+        self.values.pop(name, None)
+
+    def assign(self, name: str, value: str) -> None:
+        """Keep a variable's value, when the shell takes both as they stand."""
+        if SPECIAL.fullmatch(name) or not SIMPLE.fullmatch(value):
+            raise ValueError("no simple variable")
+        self.values[name] = value
+
+    def value(self, word: str) -> str:
+        """Return the word that the shell makes, or raise KeyError."""
+
+        def known(name: re.Match) -> str:
+            return self.values[name[0].strip("${}")]
+
+        def made(piece: re.Match) -> str:
+            if piece["as_is"] is not None:
+                return piece["as_is"]
+            if piece["quoted"] is not None:
+                return re.sub(VALUE, known, piece["quoted"])
+            return known(piece) if piece[0][0] == "$" else piece[0]
+
+        return PIECE.sub(made, word)
+
+    def command(self, raw: list[str], sure: bool, reached: bool) -> None:
+        """Add a command, or take the variable or the options that it sets."""
+        setting = SET.fullmatch(raw[0]) if len(raw) == 1 else None
+        if setting or raw[:1] == ["set"]:
+            if not reached:
+                raise ValueError("it may not be set")
+            if setting:
+                self.assign(setting[1], self.value(setting[2]))
+            elif OPTIONS.fullmatch(" ".join(raw[1:])):
+                self.stops |= self.own_shell and "e" in raw[1]
+            else:
+                raise ValueError("no plain option")
+            return
+        words = [self.value(word) for word in raw]
+        if words[:1] and words[0] in PAGERS:
+            words = words[1:]
+        if words[0] == "timeout" and re.fullmatch(r"\d+[smhd]?", words[1]):
+            words = words[2:]
+        if words[0] not in TAME or words[0] == "printf" and words[1][:2] == "-v":
+            raise ValueError("no plain command")
+        self.found.append((words, sure))
+
+
+def plain_commands(line: str) -> list[tuple[list[str], bool]]:
+    """Return a plain line's commands, and whether the line's success is each one's."""
+    script = SCRIPT.fullmatch(line)
+    plain = PlainLine(bool(script))
+    try:
+        plain.run(plain_lists(script[1] if script else line))
+    except (LookupError, ValueError):
         return []
-    return [
-        (words, all(joint == "&&" for joint in joints[index:]))
-        for index, words in enumerate(found)
-    ]
+    return plain.found
 
 
 def loose_commands(line: str) -> list[list[str]]:
     """Return the words of each command of any line, as well as they can be told."""
+    script = SCRIPT.fullmatch(line)
+    line = script[1] if script else line
     line = QUIET.sub("", HEREDOC.sub(r"\3", line)).replace("\\\n", " ").strip()
     line = line.replace("\n", f" {LINE_END} ")
     lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
@@ -302,7 +429,7 @@ def loose_commands(line: str) -> list[list[str]]:
             found[-1].append(token)
         else:
             found.append([])
-    return [list(dropwhile(ASSIGNED.match, words)) or words for words in found]
+    return [list(dropwhile(BEFORE.match, words)) or words for words in found]
 
 
 def files_shown(words: list[str]) -> list[str]:
@@ -359,6 +486,12 @@ def in_steps_folder(name: re.Match) -> bool:
     """Return whether the name stands alone or behind a folder of step files."""
     folder = name["folder"].removeprefix("./")
     return not folder or bool(STEPS_FOLDER.fullmatch(folder))
+
+
+def gives_a_value(words: list[str]) -> bool:
+    """Return whether the command reads no file itself: it sets a variable or a loop."""
+    runs = any("$(" in word or "`" in word for word in words)
+    return bool(GIVES.match(words[0])) and not runs
 
 
 def reads_nothing(words: list[str], literal: bool) -> bool:
@@ -533,10 +666,12 @@ class Audit:
     ) -> None:
         """Judge each step file that a command names, or the step folder it names."""
         git, named, linked = words[:1] == ["git"], False, False
+        gives = gives_a_value(words)
         for word in words:
             path = None if git else joined(folder, word)
             for name, only in self.names(word, path, literal):
-                if name["commit"] or not git:
+                linked |= gives
+                if not gives and (name["commit"] or not git):
                     # Only git takes a commit: to another program, it is a file's name.
                     told = only and (git or not name["commit"])
                     sure = told or outcome == "refused"
@@ -544,7 +679,7 @@ class Audit:
                     named = True
             # Behind a link, only the call's own folder can show that it is a step file.
             own = None if git or folder is not None else joined(call.folder, word)
-            linked = linked or own is not None and bool(self.names(word, own, literal))
+            linked |= own is not None and bool(self.names(word, own, literal))
         if not named and (linked or names_a_step_folder(words)):
             self.unnamed(call)
 

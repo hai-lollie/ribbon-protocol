@@ -162,7 +162,7 @@ OUTCOMES = {
     "followed": (bash(f"{SHOW}\ntrue"), "unknown", 2),
     "either": (bash(f"true || {SHOW}"), "unknown", 2),
     "one-of-two-failed": (bash(f"{SHOW} && false", error=True), "unknown", 2),
-    "in-a-shell": (bash(f"bash -c '{SHOW}'"), "unknown", 2),
+    "in-a-login-shell": (bash(f"bash -lc '{SHOW}'"), "unknown", 2),
     "no-shell-words": (bash(f"{SHOW} '"), "unknown", 2),
     "existence-only": (bash(SHOW.replace("show", "cat-file -e")), "unknown", 2),
     "a-variable": (bash(SHOW.replace(COMMIT, "$c")), "unknown", 2),
@@ -227,8 +227,11 @@ UNNAMED = {
     "a-folder-pattern": f"cat {FOLDER}/*",
     "a-file-pattern": "cat .ribbon/skills/*/*.md",
     "a-reference-pattern": f"cat /work/{FOLDER}/references/*.md",
-    "a-loop": f"for f in SKILL.md; do git show {COMMIT}:{FOLDER}/$f; done",
-    "a-folder-in-a-variable": f"d={FOLDER}; cat $d/SKILL.md",
+    "a-loop-over-a-list": f"for f in $(ls); do git show {COMMIT}:{FOLDER}/$f; done",
+    "a-loop-that-goes-on": f"for f in {FILE}; do cat $f | head; done",
+    "a-loop-with-no-list": f"for f of {FILE}; do git show {COMMIT}:$f; done",
+    "a-file-in-a-variable": f"f={FILE}; cat $f | head",
+    "a-folder-in-a-variable": f"d={FOLDER}; cat $d/SKILL.md | head",
     "inside-the-folder": f"cd {FOLDER} && cat SKILL.md",
     "a-pattern-in-the-folder": "cat ribbon-coder-card/*",
     "inside-the-step-folder": "cd ribbon-coder-card && cat SKILL.md",
@@ -293,6 +296,155 @@ def test_audit_does_not_use_a_folder_that_a_call_beside_it_may_have_left(audit):
 
     assert code == 2
     assert out.startswith(f"unknown: {STEP} at a folder not known; ")
+
+
+GATE = "ribbon-any-gate/SKILL.md"
+SAID = 'printf "\\n--- %s ---\\n" "$path"'
+EACH = f"for path in {FILE} .ribbon/skills/{GATE}; do"
+# The shapes of commands that agents wrote in real sessions.
+WRITTEN_OUT = {
+    "a-variable": f"cd /work && B={COMMIT} && echo '=' && git show $B:{FILE}",
+    "braces": f'B="{COMMIT}"; git show "${{B}}:{FILE}"',
+    "a-time-limit": f"timeout 60 {SHOW}",
+    "a-shell": f"bash -c '{SHOW}'",
+    "a-strict-script": f"""timeout 60 sh -c '
+set -eu
+base={COMMIT}
+printf "== Step ==\\n"
+git rev-parse --verify "$base^{{commit}}"
+git show "$base:{FILE}"
+printf "== End ==\\n"
+'""",
+    "a-loop": f"for f in SKILL.md; do git show {COMMIT}:{FOLDER}/$f; done",
+    "a-guarded-loop": f"base={COMMIT}; for path in card.yaml {FILE}; do {SAID}; "
+    'git show "$base:$path" || exit; done; echo end; cat ../brief.md',
+    "a-guard": f"{SHOW} || exit 1\ntrue",
+    "the-end-of-a-loop-behind-a-cd": f"cd /work && for f in {FILE}; do\n"
+    f"git show {COMMIT}:$f\ndone",
+}
+
+
+@pytest.mark.parametrize("command", WRITTEN_OUT.values(), ids=WRITTEN_OUT)
+def test_audit_follows_the_literal_values_that_a_command_sets(audit, command):
+    code, out = audit(bash(command))
+
+    assert (code, out) == (0, f"read: {STEP} at {COMMIT}; {WHERE}\n")
+
+
+def test_audit_names_each_step_file_of_a_loop(audit):
+    loop = f"{EACH} git show {COMMIT}:$path || exit; done"
+
+    code, out = audit(bash(loop))
+
+    line = f"read: {{}} at {COMMIT}; {WHERE}\n"
+    assert (code, out) == (0, line.format(STEP) + line.format(GATE))
+
+
+def test_audit_is_sure_of_the_last_turn_of_a_loop_with_no_guard(audit):
+    code, out = audit(bash(f"for f in 1 2; do {SHOW}; done"))
+
+    assert code == 2
+    assert [line.partition(":")[0] for line in out.splitlines()] == ["unknown", "read"]
+
+
+def test_audit_finds_the_read_that_gives_a_variable_its_value(audit):
+    code, out = audit(bash(f'text="$(cat {FILE})"'))
+
+    assert code == 2
+    assert out.startswith(f"unknown: {STEP} at the working tree; ")
+
+
+def test_audit_takes_no_value_in_single_quotes(audit):
+    code, out = audit(bash(f"B={COMMIT}; git show '$B:{FILE}'"))
+
+    assert (code, out) == (2, f"unknown: {STEP} at a commit name; {WHERE}\n")
+
+
+def test_audit_finds_a_working_tree_read_in_a_loop(audit):
+    code, out = audit(bash(f"for f in {FILE}; do cat $f; done"))
+
+    line = f"read: {STEP} at the working tree; {WHERE}; finding: a working-tree read\n"
+    assert (code, out) == (1, line)
+
+
+NOT_SURE = {
+    "strict-in-the-harness-shell": f"set -e; {SHOW}; true",
+    "strict-in-a-chain": f"sh -c 'set -e; {SHOW} && true; true'",
+    "strict-behind-a-chain": f"sh -c 'set -e; ls gone && {SHOW}; true'",
+    "strict-too-late": f"sh -c '{SHOW}; set -e; true'",
+    "not-strict": f"sh -c 'set -u; {SHOW}; true'",
+    "strict-in-a-chain-of-a-loop": f"sh -c 'set -e; for f in 1; do {SHOW} && true; "
+    "true; done'",
+    "strict-in-a-guarded-loop": f"sh -c 'set -e; for f in 1; do {SHOW}; true; done "
+    "|| exit'",
+    "a-loop-behind-a-chain": f"cd /w && for f in 1; do {SHOW} || exit; done; true",
+    "a-guard-that-exits-0": f"{SHOW} || exit 0; true",
+    "a-guard-that-wraps-to-0": f"{SHOW} || exit 256; true",
+    "a-guard-in-a-chain": f"{SHOW} || exit && true",
+    "a-loop-that-goes-on": f"for f in 1 2; do {SHOW}; done; true",
+}
+
+
+@pytest.mark.parametrize("command", NOT_SURE.values(), ids=NOT_SURE)
+def test_audit_does_not_say_read_when_a_failure_may_be_hidden(audit, command):
+    code, out = audit(bash(command))
+
+    assert code == 2
+    assert set(out.splitlines()) == {f"unknown: {STEP} at {COMMIT}; {WHERE}"}
+
+
+NOT_TOLD = {
+    "set-by-a-command": "B=$(git rev-parse HEAD)",
+    "set-behind-a-chain": f"ls gone && B={OTHER}; true",
+    "set-by-printf": f"B={OTHER}; printf -v B {COMMIT}",
+    "set-in-a-loop": f"for f in 1; do B={OTHER}; done",
+    "with-a-blank": "B='a b'",
+    "the-variable-of-a-loop": f"for B in {OTHER}; do true; done",
+    "the-path-of-the-shell": f"B={OTHER}; PATH=gone",
+    "an-option-that-runs-nothing": f"B={OTHER}; set -n",
+}
+
+
+@pytest.mark.parametrize("before", NOT_TOLD.values(), ids=NOT_TOLD)
+def test_audit_does_not_guess_the_value_of_a_variable(audit, before):
+    code, out = audit(bash(f"{before}; git show $B:{FILE}"))
+
+    assert (code, out) == (2, f"unknown: {STEP} at a commit name; {WHERE}\n")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'sh -c \'for path in {}; do printf "%s" "$path"; wc $path; done\'',
+        "for path in {}; do printf '%s' {} | cat; done",
+        "sh -c 'git grep -n rule main -- {} | head'",
+    ],
+)
+def test_audit_finds_no_working_tree_read_in_a_word_that_no_command_reads(
+    audit, command
+):
+    code, out = audit(bash(command.replace("{}", FILE)))
+
+    assert "finding" not in out
+    assert code in (0, 2)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'echo "' + "$ab" * 9000,
+        "for f in " + "a " * 9000 + "; do " + "echo $f; " * 9000 + "done",
+        "for f in a; do " * 9000,
+    ],
+    ids=["an-open-quote", "a-long-loop", "loops-with-no-end"],
+)
+def test_audit_writes_out_a_long_line_in_a_short_time(audit, line):
+    start = time.perf_counter()
+
+    code, _ = audit(bash(line))
+
+    assert code == 0
+    assert time.perf_counter() - start < 3
 
 
 SEARCHES = {
