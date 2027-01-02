@@ -771,7 +771,8 @@ check, which fails when a Python program of `scripts/` (each `.py` file) runs le
 of its lines in those suites and tests; a compile check of the renderer; ShellCheck; `shfmt -d`; ruff; the
 bats-trap lint; and `git diff --check HEAD`. It prints one line per check and the overall result,
 and with `--evidence DIR` it keeps each check's output there. `--tool-set gnu` leaves out the runs
-as a Mac, and `--tool-set macos` runs them alone. `tests/sh/bash-versions.bats` runs both
+as a Mac, and `--tool-set macos` runs them alone. `--jobs N` runs at most N suites at once.
+`tests/sh/bash-versions.bats` runs both
 installers under bash 3.2 and 4.4 and needs podman: drop `--exclude-suite bash-versions` when you
 have it.
 
