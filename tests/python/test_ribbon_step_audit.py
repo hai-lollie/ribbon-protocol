@@ -139,6 +139,16 @@ def test_audit_reads_a_long_word_in_a_short_time(audit, tail, first):
     assert out.startswith(f"{first}: ")
 
 
+def test_audit_cannot_tell_a_step_in_a_word_that_is_no_path(audit):
+    start = time.perf_counter()
+
+    code, out = audit(bash(f"git diff {'a' * 20000}{STEP}"))
+
+    line = f"unknown: a step file that the command does not name; {WHERE}\n"
+    assert (code, out) == (2, line)
+    assert time.perf_counter() - start < 3
+
+
 def test_audit_names_a_skill_tool_call_of_a_protocol_id_and_no_other(audit):
     calls = claude_events("Skill", {"skill": "ribbon-any-gate"}, 1, **HOOK_BLOCK)
 
@@ -299,14 +309,17 @@ def test_audit_does_not_use_a_folder_that_a_call_beside_it_may_have_left(audit):
 
 
 GATE = "ribbon-any-gate/SKILL.md"
-SAID = 'printf "\\n--- %s ---\\n" "$path"'
-EACH = f"for path in {FILE} .ribbon/skills/{GATE}; do"
+SAID = 'printf "\\n--- %s ---\\n" "$file"'
+EACH = f"for file in {FILE} .ribbon/skills/{GATE}; do"
 # The shapes of commands that agents wrote in real sessions.
 WRITTEN_OUT = {
     "a-variable": f"cd /work && B={COMMIT} && echo '=' && git show $B:{FILE}",
     "braces": f'B="{COMMIT}"; git show "${{B}}:{FILE}"',
     "a-time-limit": f"timeout 60 {SHOW}",
     "a-shell": f"bash -c '{SHOW}'",
+    "a-time-limit-with-tabs": f"timeout\t5\tbash\t-c\t'{SHOW}'",
+    "the-last-value-of-a-loop": f"for f in 1 {FILE}; do true; done && "
+    f"git show {COMMIT}:$f",
     "a-strict-script": f"""timeout 60 sh -c '
 set -eu
 base={COMMIT}
@@ -316,8 +329,8 @@ git show "$base:{FILE}"
 printf "== End ==\\n"
 '""",
     "a-loop": f"for f in SKILL.md; do git show {COMMIT}:{FOLDER}/$f; done",
-    "a-guarded-loop": f"base={COMMIT}; for path in card.yaml {FILE}; do {SAID}; "
-    'git show "$base:$path" || exit; done; echo end; cat ../brief.md',
+    "a-guarded-loop": f"base={COMMIT}; for file in card.yaml {FILE}; do {SAID}; "
+    'git show "$base:$file" || exit; done; echo end; cat ../brief.md',
     "a-guard": f"{SHOW} || exit 1\ntrue",
     "a-loop-before-a-command": f"for f in {FILE}; do "
     f"git show {COMMIT}:$f || exit; done && pwd",
@@ -336,7 +349,7 @@ def test_audit_follows_the_literal_values_that_a_command_sets(audit, command):
 
 
 def test_audit_names_each_step_file_of_a_loop(audit):
-    loop = f"{EACH} git show {COMMIT}:$path || exit; done"
+    loop = f"{EACH} git show {COMMIT}:$file || exit; done"
 
     code, out = audit(bash(loop))
 
@@ -345,7 +358,7 @@ def test_audit_names_each_step_file_of_a_loop(audit):
 
 
 def test_audit_is_sure_of_the_last_turn_of_a_loop_with_no_guard(audit):
-    code, out = audit(bash(f"{EACH} git show {COMMIT}:$path; done"))
+    code, out = audit(bash(f"{EACH} git show {COMMIT}:$file; done"))
 
     line = f"{{}}: {{}} at {COMMIT}; {WHERE}\n"
     assert code == 2
@@ -357,6 +370,30 @@ def test_audit_finds_the_read_that_gives_a_variable_its_value(audit):
 
     assert code == 2
     assert out.startswith(f"unknown: {STEP} at the working tree; ")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"printf '%s' card.yaml \"$(cat {FILE})\"",
+        f"if true; then git grep --untracked -n a -- {FILE}; fi",
+        f"git diff --no-index card.yaml {FILE}",
+        f"cat {'a/' * 400}{FILE} | head -1",
+    ],
+    ids=[
+        "in-a-word-to-print",
+        "by-a-search-of-all-files",
+        "by-a-diff-with-no-index",
+        "by-a-long-path",
+    ],
+)
+def test_audit_finds_a_working_tree_read_in_a_command_that_it_cannot_follow(
+    audit, command
+):
+    code, out = audit(bash(command))
+
+    end = f"{STEP} at the working tree; {WHERE}; finding: a working-tree read\n"
+    assert (code, out) == (2, f"unknown: {end}")
 
 
 def test_audit_takes_no_value_in_single_quotes(audit):
@@ -415,12 +452,16 @@ NOT_TOLD = {
     "set-by-printf": f"B={OTHER}; printf -v B {COMMIT}",
     "set-in-a-loop": f"for f in 1; do B={OTHER}; done",
     "with-a-blank": "B='a b'",
-    "the-variable-of-a-loop": f"for B in {OTHER}; do true; done",
+    "a-command-that-zsh-looks-up-in-a-loop": "for B in =true; do true; done",
     "the-path-of-the-shell": f"B={OTHER}; PATH=gone",
     "set-by-the-format-of-printf": f"B={OTHER}; printf %n B",
     "set-by-the-number-of-printf": f"B={OTHER}; printf %d B=1",
     "a-variable-that-the-shell-keeps": f"PWD={COMMIT}; B=$PWD",
     "an-array-that-the-shell-keeps": f"pipestatus={COMMIT}; B=$pipestatus",
+    "the-last-value-of-a-loop-that-may-not-run": f"B={OTHER}; ls gone && "
+    f"for B in {COMMIT}; do true; done; true",
+    "a-command-that-zsh-looks-up": "B==true",
+    "a-command-that-zsh-looks-up-behind-a-colon": "B=a:=true",
     "an-option-that-runs-nothing": f"B={OTHER}; set -n",
 }
 
@@ -442,6 +483,10 @@ def test_audit_does_not_guess_the_value_of_a_variable(audit, before):
         "printf '%s' {} '`' | cat",
         "for path in {} '$('; do printf '%s' \"$path\"; done",
         "text='$( {}'",
+        "printf '%s' {} \"\\$(\"",
+        "printf '%s' {} \"\\`\"",
+        "printf '%s' {} \"$(echo marker)\"",
+        "printf '%s' \"\\$(cat {})\"",
     ],
 )
 def test_audit_finds_no_working_tree_read_in_a_word_that_no_command_reads(
@@ -460,8 +505,15 @@ def test_audit_finds_no_working_tree_read_in_a_word_that_no_command_reads(
         "for f in " + "a " * 9000 + "; do " + "echo $f; " * 9000 + "done",
         "for f in a; do " * 9000,
         "a=" + "a" * 9000 + "; echo " + "$a" * 9000,
+        "cat <<E\n" + "a\n" * 20000,
     ],
-    ids=["an-open-quote", "a-long-loop", "loops-with-no-end", "a-long-word"],
+    ids=[
+        "an-open-quote",
+        "a-long-loop",
+        "loops-with-no-end",
+        "a-long-word",
+        "an-open-text",
+    ],
 )
 def test_audit_writes_out_a_long_line_in_a_short_time(audit, line):
     start = time.perf_counter()
@@ -652,6 +704,18 @@ def test_audit_of_an_instance_wants_the_check_before_the_read(
     end = f"; finding: {end}" if end else ""
     line = f"{outcome}: {STEP} at the instance; {WHERE}{end}\n"
     assert (code, out) == (2 if outcome == "unknown" else int(bool(end)), line)
+
+
+def test_audit_of_an_instance_follows_1000_checks_in_a_short_time(instance):
+    loop = f"for f in {'1 ' * 1000}; do {CHECK} || exit; done"
+    start = time.perf_counter()
+
+    code, _ = instance(
+        ("Bash", {"command": loop}), ("Bash", {"command": f"cat {STEP}"})
+    )
+
+    assert code == 0
+    assert time.perf_counter() - start < 3
 
 
 @pytest.mark.parametrize(
