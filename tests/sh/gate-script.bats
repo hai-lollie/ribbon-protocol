@@ -470,10 +470,21 @@ STAND_IN
   make_gate_tools "${TOOLS}"
   printf '#!/usr/bin/env bash\necho $$ >> %q\nsleep 20\n' "${started}" > "${TOOLS}/bats"
   # The gate takes the signal behind the start of its first suite, before its next command.
-  cat > "${hook}" << 'HOOK'
+  # Bounded: it waits ten seconds at most for the suite's process id.
+  printf 'STARTED=%q\n' "${started}" > "${hook}"
+  cat >> "${hook}" << 'HOOK'
+stop_at_the_start() {
+  local attempt
+  [[ "${BASH_COMMAND}" == 'set +m' ]] || return 0
+  for ((attempt = 0; attempt < 100; attempt++)); do
+    [[ ! -s "${STARTED}" ]] || break
+    sleep 0.1
+  done
+  kill -TERM $$
+}
 if [[ "$0" == */tests/gate.sh ]]; then
   set -T
-  trap '[[ "${BASH_COMMAND}" != "set +m" ]] || { sleep 0.5; kill -TERM $$; }' DEBUG
+  trap stop_at_the_start DEBUG
 fi
 HOOK
   BASH_ENV="${hook}" gate_with_stand_ins --jobs 3
