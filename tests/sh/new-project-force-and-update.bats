@@ -764,6 +764,126 @@ EOF
   assert_stderr_line --partial 'brew install coreutils'
 }
 
+@test 'refuses without sha256sum before its first write' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  mkdir "${SANDBOX}/no-sums" "${SANDBOX}/scratch"
+  # shellcheck disable=SC2016
+  printf '#!/bin/sh\nls -A "${TMPDIR}" > "%s"\nexit 127\n' "${SANDBOX}/scratch-then" > "${SANDBOX}/no-sums/sha256sum"
+  chmod +x "${SANDBOX}/no-sums/sha256sum"
+
+  run --separate-stderr env PATH="${SANDBOX}/no-sums:${PATH}" TMPDIR="${SANDBOX}/scratch" \
+    "${INSTALLER}" --projects "${PROJECTS}" example-project "${repo}" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'needs sha256sum'
+  assert_not_exists "${PROJECTS}/example-project"
+  assert_not_exists "${repo}/AGENTS.local.md"
+  assert_not_exists "${repo}/.claude"
+  assert_files_equal /dev/null "${SANDBOX}/scratch-then"
+}
+
+# The hook of an instance runs this very check, so a program that only hashes is not enough.
+@test 'refuses a sha256sum that cannot run the check of the hook' {
+  new_sandbox
+  local real
+  real="$(command -v sha256sum)"
+  mkdir "${SANDBOX}/no-check"
+  # shellcheck disable=SC2016
+  printf '#!/bin/sh\nfor word; do [ "${word}" != --strict ] || exit 1; done\nexec "%s" "$@"\n' "${real}" \
+    > "${SANDBOX}/no-check/sha256sum"
+  chmod +x "${SANDBOX}/no-check/sha256sum"
+
+  run --separate-stderr env PATH="${SANDBOX}/no-check:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" \
+    example-project "${SANDBOX}/repos/example-project" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'needs sha256sum'
+  assert_not_exists "${PROJECTS}/example-project"
+}
+
+@test 'refuses a sha256sum that prints no sum and reports success' {
+  new_sandbox
+  mkdir "${SANDBOX}/silent"
+  printf '#!/bin/sh\nexit 0\n' > "${SANDBOX}/silent/sha256sum"
+  chmod +x "${SANDBOX}/silent/sha256sum"
+
+  run --separate-stderr env PATH="${SANDBOX}/silent:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" \
+    example-project "${SANDBOX}/repos/example-project" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'needs sha256sum'
+  assert_not_exists "${PROJECTS}/example-project"
+}
+
+@test 'refuses a sha256sum whose check accepts a wrong sum' {
+  new_sandbox
+  local real
+  real="$(command -v sha256sum)"
+  mkdir "${SANDBOX}/yes-check"
+  # shellcheck disable=SC2016
+  printf '#!/bin/sh\n[ "$#" -eq 0 ] || exit 0\nexec "%s"\n' "${real}" > "${SANDBOX}/yes-check/sha256sum"
+  chmod +x "${SANDBOX}/yes-check/sha256sum"
+
+  run --separate-stderr env PATH="${SANDBOX}/yes-check:${PATH}" "${INSTALLER}" --projects "${PROJECTS}" \
+    example-project "${SANDBOX}/repos/example-project" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'needs sha256sum'
+  assert_not_exists "${PROJECTS}/example-project"
+}
+
+@test 'an update refuses without sha256sum' {
+  new_sandbox
+  run install example-project "${SANDBOX}/repos/example-project"
+  assert_success
+  mkdir "${SANDBOX}/no-sums"
+  printf '#!/bin/sh\nexit 127\n' > "${SANDBOX}/no-sums/sha256sum"
+  chmod +x "${SANDBOX}/no-sums/sha256sum"
+
+  run --separate-stderr env PATH="${SANDBOX}/no-sums:${PATH}" "${INSTALLER}" --update example-project \
+    --projects "${PROJECTS}" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'needs sha256sum'
+}
+
+@test 'a --force refuses without sha256sum' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  run install example-project "${repo}"
+  assert_success
+  mkdir "${SANDBOX}/no-sums"
+  printf '#!/bin/sh\nexit 127\n' > "${SANDBOX}/no-sums/sha256sum"
+  chmod +x "${SANDBOX}/no-sums/sha256sum"
+
+  run --separate-stderr env PATH="${SANDBOX}/no-sums:${PATH}" "${INSTALLER}" --force --yes \
+    --projects "${PROJECTS}" example-project "${repo}" < /dev/null
+
+  assert_failure 1
+  assert_stderr --partial 'needs sha256sum'
+}
+
+@test 'an uninstall never runs sha256sum' {
+  new_sandbox
+  local repo="${SANDBOX}/repos/example-project"
+  run install example-project "${repo}"
+  assert_success
+  mkdir "${SANDBOX}/spy"
+  printf '#!/bin/sh\ntouch "%s"\nexit 127\n' "${SANDBOX}/asked" > "${SANDBOX}/spy/sha256sum"
+  chmod +x "${SANDBOX}/spy/sha256sum"
+
+  run --separate-stderr env PATH="${SANDBOX}/spy:${PATH}" "${INSTALLER}" --uninstall example-project \
+    --projects "${PROJECTS}" < /dev/null
+  assert_success
+  run --separate-stderr env PATH="${SANDBOX}/spy:${PATH}" "${INSTALLER}" --uninstall --remove-ribbon \
+    --yes example-project --projects "${PROJECTS}" < /dev/null
+  assert_success
+
+  assert_not_exists "${repo}/AGENTS.local.md"
+  assert_not_exists "${SANDBOX}/asked"
+}
+
 @test 'import rules usage order works' {
   new_sandbox
   mkdir -p "${HOME}/.claude/rules"
