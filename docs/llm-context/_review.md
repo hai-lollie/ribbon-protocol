@@ -8,36 +8,6 @@ Range: <base commit>..<head commit>
 Read: the plan at revision N, cards 01 to NN, their reports, ADRs NNNN and NNNN
 Date: <YYYY-MM-DD>
 
-## Verdicts
-
-| Card | Verdict | Findings |
-|---|---|---|
-| <plan-id>-01 | APPROVE | |
-| <plan-id>-02 | CHANGES | F1 |
-| plan | CHANGES | F1 |
-
-`APPROVE`, `CHANGES` or `ESCALATE`. `CHANGES` means the architect cuts repair cards for
-the findings that break one of the five of "Done" and lists the rest under the plan's
-`debt`; a `CHANGES` whose findings are all debt reads as `APPROVE` with debt.
-`ESCALATE` means the senior architect decides. Cycle 1 is the initial review; cycles 2 and 3 cover
-repair cards and name the previous review and repair range. Cycle 3 is terminal: its non-blocking
-findings become debt and its blocking findings need the senior architect's disposition. A successor
-plan may address recorded debt but may not repeat the same findings or acceptance scope as a
-fourth cycle.
-
-## Done
-
-The five of "Done, and when the loop stops" (the implementation flow), each with its
-evidence and whose run or judgment it is; the reviewer runs the boot itself.
-
-| Holds | By | Evidence |
-|---|---|---|
-| the gate, locally and on the trusted verifier | <the reviewer, locally; the trusted verifier> | <each command, its exit code, the verifier's run id> |
-| the boot by the entry point a person runs, its smoke check, its stop | the reviewer | <the command, its output's first lines, the exit code> |
-| the acceptance file, name for name | <the reviewer, or the coder's run that it re-read> | <the count, and the table under Findings or its own section> |
-| coverage at the plan's line | <the reviewer, or the coder's run that it re-read> | <the numbers> |
-| no open SEMANTIC or SCOPE finding on production code | the reviewer | <the finding ids that remain, each with its class> |
-
 ## The plan as a deliverable
 
 - Lines: <measured with the unit over the range> against <the sum of the cards' size>;
@@ -68,8 +38,8 @@ Round 2: <N> new findings
 
 Record additional observations from the review for the architect, one entry each, as the
 README's "Entries" shows, their limits in `known_by`.
-Keep defects under Findings; learnings do not change verdicts. Write `None` if there are no
-additional learnings. Leave persistent memory unchanged.
+Keep defects under Findings or Round 2; learnings do not change verdicts. Write `None` if there
+are no additional learnings. Leave persistent memory unchanged.
 
 ```yaml
 - attempt: <n, and what was tried>
@@ -80,3 +50,35 @@ additional learnings. Leave persistent memory unchanged.
   status: checked              # checked | unconfirmed
   lesson: <one line a later session can act on>
 ```
+
+## Done
+
+The five of "Done, and when the loop stops" (the implementation flow), each with its
+evidence and whose run or judgment it is; the reviewer runs the boot itself.
+
+| Holds | By | Evidence |
+|---|---|---|
+| the gate, locally and on the trusted verifier | <the reviewer, locally; the trusted verifier> | <each command, its exit code, the verifier's run id> |
+| the boot by the entry point a person runs, its smoke check, its stop | the reviewer | <the command, its output's first lines, the exit code> |
+| the acceptance file, name for name | <the reviewer, or the coder's run that it re-read> | <the count, and the table under Findings or its own section> |
+| coverage at the plan's line | <the reviewer, or the coder's run that it re-read> | <the numbers> |
+| no open SEMANTIC or SCOPE finding on production code | the reviewer | <the finding ids that remain, each with its class> |
+
+## Verdicts
+
+Written last; they count both rounds.
+
+| Card | Verdict | Findings |
+|---|---|---|
+| <plan-id>-01 | APPROVE | |
+| <plan-id>-02 | CHANGES | F1 |
+| plan | CHANGES | F1 |
+
+`APPROVE`, `CHANGES` or `ESCALATE`. `CHANGES` means the architect cuts repair cards for
+the findings that break one of the five of "Done" and lists the rest under the plan's
+`debt`; a `CHANGES` whose findings are all debt reads as `APPROVE` with debt.
+`ESCALATE` means the senior architect decides. Cycle 1 is the initial review; cycles 2 and 3 cover
+repair cards and name the previous review and repair range. Cycle 3 is terminal: its non-blocking
+findings become debt and its blocking findings need the senior architect's disposition. A successor
+plan may address recorded debt but may not repeat the same findings or acceptance scope as a
+fourth cycle.

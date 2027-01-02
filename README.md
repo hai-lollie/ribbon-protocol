@@ -86,16 +86,22 @@ You need bash 4.4 or newer, GNU `realpath`, `sha256sum`, python3 3.9 or newer an
 newer in a Git project. On macOS, run `brew install bash coreutils git` once. "Two ways to wear the
 belt" has the details.
 
-In a Git project, the installers make a commit. So first commit or stash your own changes, and give
-Git your name and email (`git config user.name` and `git config user.email`).
+Run `sha256sum --version` before you install. If it fails, stop and install GNU coreutils: the
+installers do not check it, and an install without it is not complete.
 
-**The whole team wears it.** Ribbon's files are committed with the project:
+In a Git project, the installers make a commit. So first commit or stash your own changes, and give
+Git your name and email (`git config user.name "Your Name"` and `git config user.email
+you@example.com`). In a project without Git, skip each "commit" below.
+
+**The whole team wears it.** The files that the team shares are committed with the project. If your
+main branch is not `main`, add `--main-branch NAME` to the first `ribbon-seed-project` command; the
+updates remember it:
 
 ```sh
 git clone https://github.com/hai-lollie/ribbon-protocol.git ~/ribbon-protocol
 ~/ribbon-protocol/scripts/ribbon-seed-project ~/dev/my-project
 
-# now fill the belt in AGENTS.md (see below) and commit it: an update needs a clean tree
+# now fill the belt in AGENTS.md (see below); in a Git project, commit it before an update
 
 # later: get the newer version, and update the project
 git -C ~/ribbon-protocol pull
@@ -106,18 +112,20 @@ git -C ~/ribbon-protocol pull
 ~/ribbon-protocol/scripts/ribbon-seed-project --uninstall --remove-ribbon ~/dev/my-project
 ```
 
-If your main branch is not `main`, add `--main-branch NAME` to the first `ribbon-seed-project`
-command; the updates remember it. The last command commits nothing: commit its deletions yourself.
+The last command commits nothing: commit its deletions yourself.
 
 **Ribbon for me.** The working files stay out of the project's repository, in an instance.
-The project needs a committed `AGENTS.md` first, which this install does not create:
+The project needs an `AGENTS.md` first, which this install does not create. In a Git project, also add
+`AGENTS.local.md` and `.claude/settings.local.json` to `.gitignore`, since both belong to your machine
+only, and commit `AGENTS.md` and `.gitignore`. The install adds one line to `AGENTS.md` and commits it:
 
 ```sh
 git clone https://github.com/hai-lollie/ribbon-protocol.git ~/ribbon-protocol
 mkdir -p ~/ribbon-projects
 ~/ribbon-protocol/scripts/ribbon-new-project --projects ~/ribbon-projects my-project ~/dev/my-project
 
-# now fill the belt in the project's AGENTS.local.md (see below)
+# now fill the belt in the project's AGENTS.local.md (see below); if the summary says that the line
+# in AGENTS.md is left uncommitted, commit AGENTS.md, and only that file, before an update
 
 # later: get the newer version, and update the instance
 git -C ~/ribbon-protocol pull
@@ -128,8 +136,7 @@ git -C ~/ribbon-protocol pull
 ~/ribbon-protocol/scripts/ribbon-new-project --uninstall --remove-ribbon my-project --projects ~/ribbon-projects
 ```
 
-This install commits one line in the project's `AGENTS.md`. If its summary says that it left that
-line to you, commit it before an update. The uninstall keeps the instance, with your work in it.
+The uninstall keeps the instance, with your work in it.
 
 To fill the belt, name your models and your gate where the block says `TODO(belt)` (see "Fill the
 belt"). Then tell your architect to read that file.
@@ -230,14 +237,18 @@ affiliated with this project. **Tailscale** reaches the handler from anywhere, a
 while away.
 
 **Did an agent read its rules?** Both installs copy a small program that reads the record of a
-Claude Code or OpenCode session and names each step file that the agent read. Run it from the
-project's root, or from the instance's folder for a standalone install, which takes no `--commit`:
+Claude Code or OpenCode session and names each step file that the agent read:
 
 ```sh
+# a full install, from the project's root
 python3 -I .ribbon/skills/programs/ribbon-step-audit.py --commit <commit> <session>
+
+# a standalone install, from the instance's folder
+python3 -I .ribbon/skills/programs/ribbon-step-audit.py <session>
 ```
 
-`<commit>` is the full hash of the commit that the agent's brief names. `<session>` is the path of a
+`<commit>` is the full hash of the commit that the agent's brief names; when the briefs name more
+than one, repeat `--commit` for each. `<session>` is the path of a
 Claude Code session file, or the id of an OpenCode session (`ses_...`). The program prints no message
 and no file text, and it writes nothing. It exits 0 with no finding, 1 with findings, and 2 when it
 cannot tell, even if it also has findings. It cannot audit a full install outside Git, and it does

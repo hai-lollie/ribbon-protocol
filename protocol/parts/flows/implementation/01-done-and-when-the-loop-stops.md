@@ -1,6 +1,6 @@
 ## Done, and when the loop stops
 
-A review finds something every round, so the loop converges by a rule, never by a round
+A review finds something every cycle, so the loop converges by a rule, never by a cycle
 that finds nothing; the deliverable is a working product, not a perfect one. A plan is
 done when five things hold on its head, each proven by a command, its exit code and its
 output on disk, never by a sentence:

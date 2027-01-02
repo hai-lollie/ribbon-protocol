@@ -406,9 +406,23 @@ def test_the_review_template_holds_the_second_round_after_the_findings():
 
 def test_the_review_template_names_a_way_out_in_its_finding():
     review = (LLM_CONTEXT / "_review.md").read_text(encoding="utf-8")
-    finding = review.split("\n### F1. ")[1].split("\n## ")[0]
+    finding = review.split("\n### F1. ")[1].split("\n##")[0]
 
     assert "\n- To unblock: " in finding
+
+
+def test_the_review_template_has_its_sections_in_the_order_of_the_review():
+    lines = text_of("_review.md").splitlines()
+    headings = [line for line in lines if line.startswith("## ")]
+
+    assert headings == [
+        "## The plan as a deliverable",
+        "## Findings",
+        "## Round 2: the diff",
+        "## Learnings",
+        "## Done",
+        "## Verdicts",
+    ]
 
 
 def test_the_readme_entries_section_comes_before_its_rules():
