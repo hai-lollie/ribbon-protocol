@@ -109,11 +109,21 @@ BRIEF_STEPS_STANDALONE_REVIEWER = (
 )
 BRIEF_STEPS_SECURITY = "A security engineer: its own procedure, with no commit"
 BRIEF_STEPS_HELPER = "A helper: read-only work, with no file written"
-BRIEF_STEPS_RECOVERY = (
-    "after a compaction, read this brief again, then the current step's file at the "
-    "brief's commit, `git show <commit>:<path>` with the hash written out, never the "
-    "file in the working tree"
-)
+BRIEF_STEPS_RECOVERY = {
+    "the-order-of-the-core": (
+        "after a compaction, read this brief again, then follow the core's section "
+        '"The steps" in its order: the seat\'s recovery source first, with its stop, '
+        "then the current step's file again and its check"
+    ),
+    "the-commit": (
+        "at the brief's commit, `git show <commit>:<path>` with the hash written out, "
+        "never in the working tree"
+    ),
+    "no-commit": (
+        "A standalone install, or a project outside Git, has no such commit: it reads "
+        "its own file"
+    ),
+}
 BRIEF_OUTPUT_HELPER = "A helper writes no report"
 BRIEF_OUTPUT_HELPER_PARENT = (
     "its answer returns to its parent, the agent that started it"
@@ -897,12 +907,13 @@ def test_the_brief_steps_give_a_helper_no_file_written():
     )
 
 
-def test_the_brief_steps_say_how_to_go_on_after_a_compaction():
+@pytest.mark.parametrize(
+    "rule", BRIEF_STEPS_RECOVERY.values(), ids=BRIEF_STEPS_RECOVERY
+)
+def test_the_brief_steps_say_how_to_go_on_after_a_compaction(rule):
     steps = flattened(section_of(text_of("_brief.md"), "## Steps"))
 
-    assert BRIEF_STEPS_RECOVERY in steps, (
-        f"the Steps of _brief.md lack {BRIEF_STEPS_RECOVERY!r}"
-    )
+    assert rule in steps, f"the Steps of _brief.md lack {rule!r}"
 
 
 def test_the_brief_boundaries_point_to_the_report_that_output_names():
